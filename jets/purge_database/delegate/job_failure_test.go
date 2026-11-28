@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const jobFailureDB = "br_purge_job_failure"
+const jobFailureDB = "purge_job_failure_test"
 
 // jobFailureTestDB is purgetest.DB with the source_period key sequence moved
 // past the row purgetest writes with an explicit key, so the record can add

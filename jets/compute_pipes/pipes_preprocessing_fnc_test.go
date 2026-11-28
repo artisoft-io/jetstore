@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// format_date has one behaviour since JM-432: a value that is not a date writes
+// format_date has one behaviour since 2026-11-28: a value that is not a date writes
 // an empty part of the key and is not an error. These rows pin it through the
 // parser both callers use (the hash and map_reduce evaluators), including the
 // values the date parser refuses since 2026-11-28.

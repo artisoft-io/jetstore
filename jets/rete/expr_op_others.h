@@ -492,7 +492,7 @@ struct CastVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNee
     // negative value is out of range (boost::bad_numeric_cast, null) and -0 is 0:
     // boost::lexical_cast to an unsigned type accepts a minus sign and wraps, "-1" to
     // 4294967295. Until 2026-11-28 uint read the text as int32_t, so "-1" was a uint
-    // holding -1 and a uint above 2147483647 did not read (JM-430).
+    // holding -1 and a uint above 2147483647 did not read.
     bool const negative = view.front() == '-';
     switch (this->type) {
     case rdf::rdf_literal_int32_t    : return rdf::LInt32(boost::lexical_cast<int32_t>(view));

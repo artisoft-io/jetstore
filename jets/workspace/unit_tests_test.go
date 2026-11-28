@@ -174,13 +174,13 @@ func TestReadUnitTestsWithNoUnitTestsDirectory(t *testing.T) {
 // The criterion it pins is 18: every test case is recorded, and an invalid test
 // file does not fail the compile.
 func TestCompileRecordsUnitTestsAndIsNotFailedByAnInvalidOne(t *testing.T) {
-	if os.Getenv("RUT_AD1_CHILD") == "1" {
+	if os.Getenv("UNIT_TESTS_CHILD") == "1" {
 		ctl, err := rete.LoadWorkspaceControl(filepath.Join(workspaceHome, "test_ws", "workspace_control.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctl.WorkspaceName = "test_ws"
-		if log, err := compileWorkspaceV2(nil, ctl, "rut_ad1"); err != nil {
+		if log, err := compileWorkspaceV2(nil, ctl, "unit_tests"); err != nil {
 			t.Fatalf("compile failed: %v\n%s", err, log)
 		} else if !strings.Contains(log, "Recorded 4 rules unit tests in workspace.db, 3 of them invalid") {
 			t.Fatalf("the compile log does not report the tests:\n%s", log)
@@ -199,7 +199,7 @@ func TestCompileRecordsUnitTestsAndIsNotFailedByAnInvalidOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCompileRecordsUnitTestsAndIsNotFailedByAnInvalidOne$", "-test.count=1")
-	cmd.Env = append(os.Environ(), "RUT_AD1_CHILD=1", "WORKSPACES_HOME="+home, "WORKSPACE=test_ws",
+	cmd.Env = append(os.Environ(), "UNIT_TESTS_CHILD=1", "WORKSPACES_HOME="+home, "WORKSPACE=test_ws",
 		"JETS_WORKSPACE_DB_SCHEMA_SCRIPT="+schema)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("child compile: %v\n%s", err, out)

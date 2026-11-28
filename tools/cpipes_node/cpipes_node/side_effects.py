@@ -14,7 +14,7 @@ assessment's list of six had not taken.
 six *tables* and the measurements count five; this node writes **three
 tables** through **five statements**, and a sentence carrying one of those
 numbers without saying which is a known defect. It was four statements until
-2026-11-28, when the step index's UPDATE was added (JM-423).
+2026-11-28, when the step index's UPDATE was added.
 
 | table | op | where | when |
 |---|---|---|---|
@@ -485,7 +485,7 @@ class SideEffects:
     #: wrote, and then no step index is recorded, as on the Go node.
     step_index: int | None = None
     #: The step id the worker row records (`recorded_step_id`, Go's
-    #: `RecordedStepId`), written by the INSERT since 2026-11-28 (JM-439) so
+    #: `RecordedStepId`), written by the INSERT since 2026-11-28 so
     #: that a worker that never reaches its UPDATE still names its step, and by
     #: the UPDATE as before.
     cpipes_step_id: str = ""
@@ -505,7 +505,7 @@ class SideEffects:
         is fatal — the alternative is a worker whose completion nothing can be
         joined to. The row names its step from the start, `cpipes_step_id` in
         the INSERT and the step index right after it, as the Go node does since
-        2026-11-28 (JM-439); until then both waited for `finish`.
+        2026-11-28; until then both waited for `finish`.
         """
         with self.connection.cursor() as cur:
             cur.execute(
@@ -595,7 +595,7 @@ class SideEffects:
         node's record must not fail for it. The transaction the refusal aborted
         is rolled back, when the connection can, so the statements that follow
         are not refused with it. Returns whether the
-        index was written. Until 2026-11-28 this node wrote none (JM-423), so
+        index was written. Until 2026-11-28 this node wrote none, so
         its rows grouped by `cpipes_step_id` alone in
         `cpipes_execution_status_details`.
         """

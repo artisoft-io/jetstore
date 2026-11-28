@@ -3,9 +3,9 @@ package main
 // preview_session_deletion, delete_sessions and the runner that executes them.
 //
 // The database tests need JETS_TEST_DSN and are skipped otherwise; each rebuilds
-// the database srg_delete_apiserver. Locally:
+// the database session_delete_test. Locally:
 //
-//	docker run -d --rm --name srg-e-pg -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:16
+//	docker run -d --rm --name session-delete-pg -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:55432/postgres \
 //	  go test -count=1 ./jets/apiserver/ -run 'Deletion|DeleteSessions|SingleFlight'
 
@@ -152,10 +152,10 @@ func seededRoles(t *testing.T) string {
 // knowledge_engineer, and a file session f1 read by m1, read in turn by r1.
 func newDeleteFixture(t *testing.T) *deleteFixture {
 	t.Helper()
-	pool := purgetest.DB(t, "srg_delete_apiserver")
+	pool := purgetest.DB(t, "session_delete_test")
 	purgetest.Exec(t, pool, seededRoles(t))
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = sdAdmin, "srg-delete-test"
+	user.AdminEmail, user.ApiSecret = sdAdmin, "delete-test-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 	f := &deleteFixture{server: &Server{dbpool: pool, AuditLogger: zap.NewNop()}, pool: pool, tokens: map[string]string{}}
 	for email, roles := range map[string][]string{sdDesig: {"designated_admin"}, sdEngineer: {"knowledge_engineer"}} {

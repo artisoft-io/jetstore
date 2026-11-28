@@ -570,7 +570,7 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
 
       {/* Under the top bar, or in the topmost open dialog while one is open: a
           modal dialog leaves everything outside it behind its backdrop and
-          inert (JM-421, `notifications.tsx`). */}
+          inert (`notifications.tsx`). */}
       {bannerSlot === null ? banners : createPortal(banners, bannerSlot)}
 
       {/* The provider wraps only the routed screen: it is the screen that may

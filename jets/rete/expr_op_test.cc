@@ -2064,7 +2064,7 @@ TEST(CastToADate, ToTypeOfVisitor) {
   EXPECT_TRUE(null(or_threw(cast_no_row, dt, RDFTTYPE(rdf::NamedResource("ex:some_date")))));
 }
 
-// Text cast_to an unsigned type (JM-430): a negative number is out of range, so null, as a
+// Text cast_to an unsigned type: a negative number is out of range, so null, as a
 // negative int is. uint read the text as int32_t until 2026-11-28, so "-1" was a uint
 // holding -1 (4294967295) and a uint above 2147483647 was null; ulong read "-1" as
 // 18446744073709551615, which boost::lexical_cast to an unsigned type gives.

@@ -19,11 +19,11 @@ import (
 // names docs/ or runbooks/ on the way elsewhere, and another README.
 func TestOnlyUncompiledFilesAreExemptFromTheCompile(t *testing.T) {
 	for fileName, want := range map[string]bool{
-		"runbooks/phase2.rb.json":              false,
-		"runbooks/phase2/01_counts.sql":        false,
+		"runbooks/counts.rb.json":              false,
+		"runbooks/counts/01_counts.sql":        false,
 		"runbooks/README.md":                   false,
 		"runbooks/../jet_rules/main_rules.jr":  true,
-		"myrunbooks/phase2.rb.json":            true,
+		"myrunbooks/counts.rb.json":            true,
 		"user_flows/flow.uf.json":              true,
 		"table_configs/table.tc.json":          true,
 		"provenance/claim.pv.json":             true,

@@ -16,7 +16,7 @@
  * is a status with a `warn` tone, shown in the warning colours, rather than a
  * third level with its own rules about what supersedes what.
  *
- * ## Over an open dialog (JM-421, 2026-11-28)
+ * ## Over an open dialog (2026-11-28)
  *
  * The shell draws the banners under its top bar, and a modal `<dialog>` is in
  * the browser's top layer with the rest of the document inert behind its

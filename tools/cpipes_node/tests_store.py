@@ -123,7 +123,7 @@ def test_the_sentinel_is_the_literal_go_checks_against():
     exported upload functions, `UploadToS3` and `UploadToS3FromReader`, build
     the body and hand the bucket to that one function, which resolves it. The
     test looked for the call in `UploadToS3FromReader`'s own body and failed
-    from then on (JM-410), so it now checks that both hand the bucket to
+    from then on, so it now checks that both hand the bucket to
     `uploadToS3` unchanged and that `uploadToS3` asks the question first.
     """
     from conftest import go_source

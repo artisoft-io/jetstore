@@ -411,8 +411,8 @@ def _follow(
     from `start`, and names the code commit it was followed from otherwise.
 
     **When line n does not name what the row cites at `start`, it is followed from
-    the first later version of the file in which it does** (since 2026-11-28,
-    JM-442): a citation written ahead of the code, or whose line a later commit of
+    the first later version of the file in which it does** (since
+    2026-11-28): a citation written ahead of the code, or whose line a later commit of
     the code corrected rather than the matrix, is then anchored at the code commit
     that made it right. Before, such a citation was unverified for ever. Every
     check below still applies from that version, the namesake check included."""

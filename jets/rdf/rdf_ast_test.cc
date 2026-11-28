@@ -234,7 +234,7 @@ TEST(RdfAstTest, DatetimeRules)
     {"2025-02-30 10:30", ""},
     {"03/07/25 10:30", ""},
     {"not a datetime", ""},
-    // A time of day out of range is refused (JM-433): time_duration normalised it until
+    // A time of day out of range is refused: time_duration normalised it until
     // then, 25:00 to 01:00 the next day, 10:75 to 11:15 and 10:30:75 to 10:31:15.
     {"2025-03-07 25:00", ""},
     {"2025-03-07 24:00:00", ""},

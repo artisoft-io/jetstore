@@ -116,7 +116,7 @@ const resubmitSessionsResponse: { status: number; body: unknown } = {
 
 /**
  * `pipeline_execution_status_archive` rows: the pipelines columns, then archived_at and archive_reason,
- * in `pipelineArchiveTable.tc.json`'s order (26 since *Skipped Steps*, JM-425).
+ * in `pipelineArchiveTable.tc.json`'s order (26 since *Skipped Steps*, 2026-11-28).
  */
 const archiveRows: (string | null)[][] = [
   [
@@ -1320,7 +1320,7 @@ describe("Session Registry and Archived Pipelines", () => {
   });
 
   it("shows the archived run's Skipped Steps, as Pipelines Status does", async () => {
-    // JM-425: the archive keeps the column (jetstore#2688) and the tab did not show it.
+    // The archive keeps the column (jetstore#2688) and until 2026-11-28 the tab did not show it.
     await mount("/home?tab=pipelineArchiveTable", ARCHIVE_MARKER);
     const panel = within(screen.getByRole("tabpanel"));
     expect(panel.getByRole("columnheader", { name: /Skipped Steps/ })).toBeTruthy();

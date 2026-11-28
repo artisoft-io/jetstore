@@ -15,7 +15,7 @@ package sessionpurge
 // row, so the post map pipeline never starts. Until release 4.1.26 the map row
 // went with the last of its items, so deleting the session of the only run that
 // had finished took it while another run of the map was still running
-// (JM-408). So the map row, and a lock row no session holds, go only when the
+// (until 2026-11-28). So the map row, and a lock row no session holds, go only when the
 // request is finished and nothing of it is left (finishedRequestsStmt): not a
 // map still registering, no item row, no live input_registry row whose schema
 // provider names it, and no pending or submitted run of the map. That is the
@@ -31,7 +31,7 @@ package sessionpurge
 // ever touched is never reached so: a map whose first step failed to register,
 // having registered nothing, keeps its map row and its register_step_1 lock,
 // and a map whose registration stopped before its first step was written stays
-// registering (JM-407). PurgeUnreferencedRequests deletes those once the map is
+// registering. PurgeUnreferencedRequests deletes those once the map is
 // older than the purge's retention.
 import (
 	"context"

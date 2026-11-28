@@ -37,7 +37,7 @@ func capabilitiesOf(t *testing.T, pool *pgxpool.Pool, role string) string {
 }
 
 func TestInitDbScriptAppliesTwiceAndKeepsAnInstallationRole(t *testing.T) {
-	pool := purgetest.DB(t, "jm_init_db_script")
+	pool := purgetest.DB(t, "init_db_script_test")
 	bg := context.Background()
 	buf, err := os.ReadFile(filepath.Join(purgetest.JetsDir(), "jets_init_db.sql"))
 	if err != nil {

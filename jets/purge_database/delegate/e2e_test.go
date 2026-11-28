@@ -4,7 +4,7 @@ package delegate
 // jets_schema.json with the shapes a site holds, and runs purgeSessions, the
 // purge as the lambda runs it, with a real configuration. They are skipped
 // unless JETS_TEST_DSN names a PostgreSQL, and rebuild the database
-// srg_purge_e2e. See jets/sessionpurge/purgetest for how to run them, and run
+// purge_e2e_test. See jets/sessionpurge/purgetest for how to run them, and run
 // them with -count=1.
 //
 // The report is read from the log, as a site reads it, so the dry run and the
@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	e2eDB            = "srg_purge_e2e"
+	e2eDB            = "purge_e2e_test"
 	e2eRetentionDays = 30
 )
 

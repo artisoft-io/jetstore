@@ -66,7 +66,7 @@ func treeMarks(t *testing.T, root string) (map[string]nodeMark, []*WorkspaceNode
 
 // Every file the install wrote is marked installed, with the note, and stays
 // editable: read_only is IsReadOnly's alone. The workspace's own files beside
-// them are not marked (JM-389).
+// them are not marked.
 func TestTheFilesJetStoreInstallsAreMarkedAndStayEditable(t *testing.T) {
 	root := installedWorkspace(t)
 	marks, nodes := treeMarks(t, root)

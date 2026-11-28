@@ -6,10 +6,10 @@ package datatable
 // a stopped apiserver left.
 //
 // Skipped unless JETS_TEST_DSN names a PostgreSQL. The tests create a database of
-// their own, rut_ac_datatable, and recreate their tables in it on every test, so
+// their own, unit_test_runs_test, and recreate their tables in it on every test, so
 // they share nothing with the other suites of this package. Locally:
 //
-//	docker run -d --rm --name rut-ac-pg -e POSTGRES_PASSWORD=pw -p 5471:5432 postgres:16
+//	docker run -d --rm --name jets-5471-pg -e POSTGRES_PASSWORD=pw -p 5471:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5471/postgres \
 //	  go test -count=1 -run 'RulesUnitTest|Compile|Sweep' ./jets/datatable/
 
@@ -68,7 +68,7 @@ type rutFixture struct {
 
 func rutDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	pool := scratchDatabase(t, "rut_ac_datatable")
+	pool := scratchDatabase(t, "unit_test_runs_test")
 	ctx := context.Background()
 	// Reads run on the reader login (readOnlyTx), as they do after an apiserver start.
 	if err := EnsureRestrictedLogins(ctx, pool); err != nil {
@@ -134,7 +134,7 @@ func newRutFixture(t *testing.T) *rutFixture {
 	t.Setenv("WORKSPACE", rutActiveWorkspace)
 
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = rutAdminEmail, "rut-ac-test"
+	user.AdminEmail, user.ApiSecret = rutAdminEmail, "unit-test-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 
 	seed := []string{
@@ -613,7 +613,7 @@ func (f *rutFixture) stubPullAndCompile(t *testing.T) *pullRecorder {
 	t.Cleanup(func() { pullWorkspace, compileWorkspace = previousPull, previousCompile })
 
 	previousKey := user.JetsEncriptionKey
-	user.JetsEncriptionKey = "rut-oi-pull-Kq7#xZ2!mW9$vB4&nR6@"
+	user.JetsEncriptionKey = "ut-key-pull-Kq7#xZ2!mW9$vB4&nR6@"
 	t.Cleanup(func() { user.JetsEncriptionKey = previousKey })
 	token, err := user.EncryptGitToken("rut-git-token")
 	if err != nil {

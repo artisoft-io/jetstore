@@ -283,7 +283,7 @@ def test_the_side_effect_set_is_the_four_writes_and_no_others():
     }, f"the write set moved: {sorted(found)}"
     # The worker row's writes. actions_process_file.go's INSERT and UPDATE are
     # this node's begin and finish; step_record.go's is the step index, this
-    # node's record_step_index since 2026-11-28 (JM-423), which until then it
+    # node's record_step_index since 2026-11-28, which until then it
     # did not write. input_span.go's and retain_window.go's are a map_record
     # step's input span and retain window, which this node's map_record does
     # not compute, so it has nothing to write there.
@@ -621,7 +621,7 @@ def test_begin_inserts_in_progress_and_keeps_the_returned_key():
 
 def test_begin_names_the_step_so_a_worker_that_never_finishes_has_one():
     """`InsertPipelineExecutionStatus` writes `RecordedStepId` and then the step
-    index, since 2026-11-28 (JM-439): until then both waited for the UPDATE, so
+    index, since 2026-11-28: until then both waited for the UPDATE, so
     a worker that never reached it had no step label."""
     source = go_source(PROCESS_FILE_GO)
     insert = source[

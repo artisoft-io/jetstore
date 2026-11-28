@@ -1,7 +1,7 @@
 package delegate
 
 // The session purge as the lambda runs it, against a real PostgreSQL: skipped
-// unless JETS_TEST_DSN names one, and rebuilding the database srg_purge_delegate.
+// unless JETS_TEST_DSN names one, and rebuilding the database purge_sessions_test.
 // See jets/sessionpurge/purgetest for how to run it.
 
 import (
@@ -57,7 +57,7 @@ func seedPurge(t *testing.T, pool *pgxpool.Pool) {
 
 // A dry run changes no row count in any table, whatever it finds.
 func TestPurgeSessionsDryRunWritesNothing(t *testing.T) {
-	pool := purgetest.DB(t, "srg_purge_delegate")
+	pool := purgetest.DB(t, "purge_sessions_test")
 	seedPurge(t, pool)
 	before := purgetest.RowCounts(t, pool)
 	now := time.Now()
@@ -78,7 +78,7 @@ func TestPurgeSessionsDryRunWritesNothing(t *testing.T) {
 // A real run whose deadline has already passed queues its candidates and leaves
 // every one pending, with none of its rows deleted.
 func TestPurgeSessionsDeadlinePassed(t *testing.T) {
-	pool := purgetest.DB(t, "srg_purge_delegate")
+	pool := purgetest.DB(t, "purge_sessions_test")
 	seedPurge(t, pool)
 	rows := map[string]map[string]int64{}
 	for _, id := range []string{"expired", "busy", "orphan"} {
@@ -105,7 +105,7 @@ func TestPurgeSessionsDeadlinePassed(t *testing.T) {
 // keeps the recent one with its old status row (the age-based status delete is
 // gone), and purges the old archived run and tombstone.
 func TestPurgeSessionsRealRun(t *testing.T) {
-	pool := purgetest.DB(t, "srg_purge_delegate")
+	pool := purgetest.DB(t, "purge_sessions_test")
 	seedPurge(t, pool)
 	keep := map[string]map[string]int64{}
 	for _, id := range []string{"busy", "recent"} {

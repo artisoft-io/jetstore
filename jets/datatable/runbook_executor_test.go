@@ -5,10 +5,10 @@ package datatable
 // through the operations /runbook calls and the executor's own step loop.
 //
 // Skipped unless JETS_TEST_DSN names a PostgreSQL. The tests create a database of
-// their own, rbk_ab_datatable, and recreate the tables they use in it on every
+// their own, runbook_executor_test, and recreate the tables they use in it on every
 // test, from the shipped jets_schema.json. Locally:
 //
-//	docker run -d --rm --name rbk-ab-pg -e POSTGRES_PASSWORD=pw -p 5481:5432 postgres:16-alpine
+//	docker run -d --rm --name runbook-pg -e POSTGRES_PASSWORD=pw -p 5481:5432 postgres:16-alpine
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5481/postgres \
 //	  go test -count=1 -run Runbook ./jets/datatable/
 //
@@ -87,7 +87,7 @@ type rbkFixture struct {
 
 func rbkDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return scratchDatabase(t, "rbk_ab_datatable")
+	return scratchDatabase(t, "runbook_executor_test")
 }
 
 func newRbkFixture(t *testing.T) *rbkFixture {

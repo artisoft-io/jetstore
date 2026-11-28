@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const registryLiveDB = "jm_input_registry_live"
+const registryLiveDB = "registry_live_test"
 
 func markInputOf(t *testing.T, pool *pgxpool.Pool, peKey int) {
 	t.Helper()

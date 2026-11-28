@@ -224,7 +224,7 @@ func TestParseDateRules(t *testing.T) {
 		in   string
 		want string // ParseDate; "" means refused
 	}{
-		// An impossible day is refused (JM-399): time.Date normalised it until then.
+		// An impossible day is refused: time.Date normalised it until 2026-11-28.
 		{"2025-02-30", ""},
 		{"02/29/2025", ""},
 		{"20250230", ""},
@@ -233,14 +233,14 @@ func TestParseDateRules(t *testing.T) {
 		{"02/29/2024", "2024-02-29"},
 		{"2000-02-29", "2000-02-29"},
 		{"2025-12-31", "2025-12-31"},
-		// The year is 1400 to 9999 (JM-401), the range the C++ engine always had.
+		// The year is 1400 to 9999, the range the C++ engine always had.
 		{"03/07/25", ""},
 		{"0025-01-20", ""},
 		{"1399-12-31", ""},
 		{"1-2025-03-07", ""}, // matched as 1-20-25, read as year 25 until then
 		{"1400-01-01", "1400-01-01"},
 		{"9999-12-31", "9999-12-31"},
-		// A day before a month name (JM-400).
+		// A day before a month name.
 		{"07-MAR-2025", "2025-03-07"},
 		{"07MAR2025", "2025-03-07"},
 		{"7-Mar-2025", "2025-03-07"},
@@ -274,7 +274,7 @@ func TestParseDatetimeRules(t *testing.T) {
 		in   string
 		want string // ParseDatetime in UTC, RFC 3339 with nanoseconds; "" means refused
 	}{
-		// A time follows a T or a space (JM-402): these were 20:25:03.31 and 01:00.
+		// A time follows a T or a space: these were 20:25:03.31 and 01:00.
 		{"20250301-20250331", "2025-03-01T00:00:00Z"},
 		{"D20020324-01", "2002-03-24T00:00:00Z"},
 		{"03/07/20251", "2025-03-07T00:00:00Z"},
@@ -307,7 +307,7 @@ func TestParseDatetimeRules(t *testing.T) {
 		{"2025-02-30 10:30", ""},
 		{"03/07/25 10:30", ""},
 		{"not a datetime", ""},
-		// A time of day out of range is refused (JM-433): time.Date normalised it until
+		// A time of day out of range is refused: time.Date normalised it until
 		// then, 25:00 to 01:00 the next day, 10:75 to 11:15 and 10:30:75 to 10:31:15.
 		{"2025-03-07 25:00", ""},
 		{"2025-03-07 24:00:00", ""},

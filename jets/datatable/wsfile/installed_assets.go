@@ -9,7 +9,7 @@ import (
 )
 
 // The workspace IDE marks the files JetStore installs into a workspace
-// (JM-389, Michel, 2026-11-27), and leaves them editable.
+// (since 2026-11-27), and leaves them editable.
 //
 // **The install writes over them at every build** (workspace_assets.Install,
 // run by the image build before the compile), so a change saved to one is a
@@ -17,14 +17,14 @@ import (
 // writes a row of jetsapi.workspace_changes, which every start applies over
 // the newly installed file (SyncWorkspaceFiles, jets/workspace); Commit
 // Workspace leaves it out of the commit, where the next install would refuse
-// it (OwnedAssetOverrides, JM-032); and each start marks it in Workspace
+// it (OwnedAssetOverrides); and each start marks it in Workspace
 // Changes when a JetStore release has changed the file under it
-// (CheckOverrideBases, JM-033). What this adds is that the IDE says so before
+// (CheckOverrideBases). What this adds is that the IDE says so before
 // the save rather than after the release.
 //
 // **Making them read-only was decided and reversed the same day**: it would
 // have taken away the one way to change a JetStore file in an installation
-// without waiting for a release, which JM-032 and JM-033 exist to support.
+// without waiting for a release, which those two checks exist to support.
 //
 // Which files they are is the manifests' to say (workspace_assets.InstalledFiles):
 // the names the last install recorded. A file of the workspace's own beside

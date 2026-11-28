@@ -150,7 +150,7 @@ func TestHypothesesForTakesThePHIDecisionToo(t *testing.T) {
 func TestInstallSchemaAddsANullableColumnToAnAlreadyInstalledTable(t *testing.T) {
 	testPool(t)
 	ctx := context.Background()
-	name := dbtest.CreateDatabase(t, "ab4_premigration")
+	name := dbtest.CreateDatabase(t, "premigration_test")
 	cfg, err := pgxpool.ParseConfig(os.Getenv("JETS_TEST_DSN"))
 	if err != nil {
 		t.Fatal(err)

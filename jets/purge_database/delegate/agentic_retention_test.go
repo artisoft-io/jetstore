@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const agenticDB = "bq_purge_agentic"
+const agenticDB = "purge_agentic_test"
 
 func agenticPurgeDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()

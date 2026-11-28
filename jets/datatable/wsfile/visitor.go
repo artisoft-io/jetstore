@@ -41,7 +41,7 @@ type WorkspaceNode struct {
 	// Installed is set on a file JetStore installs into the workspace
 	// (markInstalledAssets, installed_assets.go), which stays editable, and
 	// InstalledNote says what the install does to it and what a save of it
-	// becomes. Both omitted otherwise. Added 2026-11-27 (JM-389).
+	// becomes. Both omitted otherwise. Added 2026-11-27.
 	Installed     bool              `json:"installed,omitempty"`
 	InstalledNote string            `json:"installed_note,omitempty"`
 	RoutePath     string            `json:"route_path"`

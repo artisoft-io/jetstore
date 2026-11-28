@@ -1,7 +1,7 @@
 package datatable
 
 // A file JetStore installs into a workspace is marked in the IDE's tree and
-// stays saveable (JM-389, revised 2026-11-27): a save of one is a local
+// stays saveable (revised 2026-11-27): a save of one is a local
 // override, as for any other file, through the same checks.
 
 import (

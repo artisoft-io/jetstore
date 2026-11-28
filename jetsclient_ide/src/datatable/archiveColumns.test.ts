@@ -1,6 +1,6 @@
 /**
  * The Archived Pipelines tab shows what Pipelines Status shows. Added
- * 2026-11-28 (JM-425).
+ * 2026-11-28.
  *
  * `pipeline_execution_status_archive` is `pipeline_execution_status` plus
  * `archived_at` and `archive_reason` (`jets/jets_schema.json`), and the user

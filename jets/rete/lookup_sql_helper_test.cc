@@ -17,7 +17,7 @@ namespace {
 // What a lookup row of acme:ProcedureLookup carries: its four columns, and jets:row_id,
 // which every lookup row has carried since 2026-10-11. LookupTest1 and LookupTest2
 // predate it, so they failed on it, unseen: this file was left out of jets_test from
-// 2023-06-09 to 2026-11-28 (JM-429).
+// 2023-06-09 to 2026-11-28.
 std::set<std::string> const kRowPredicates = {
   "PROC_RID", "FROM_DATE", "EXCL", "EVENT_DURATION", "jets:row_id",
 };
@@ -299,7 +299,7 @@ TEST_F(LookupSqlHelperTest, ToTypeOfADateProperty) {
   EXPECT_EQ(rdf::get_type(&out), rdf::rdf_null_t);
 }
 
-// type_of on a helper whose initialize failed or never ran (JM-431): no type, -1, as a
+// type_of on a helper whose initialize failed or never ran: no type, -1, as a
 // lookup on a table it cannot find is, where it dereferenced a null TypeOf until
 // 2026-11-28. to_type_of reads -1 as no type, so null.
 TEST(LookupSqlHelperNotInitialized, TypeOfIsNoType) {

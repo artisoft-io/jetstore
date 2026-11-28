@@ -241,7 +241,7 @@ func TestMultiPartCopyRetriesTheCreationAndTheCompletion(t *testing.T) {
 }
 
 // An upload S3 created for a creation whose answer was lost is aborted
-// (JM-435): the creation is retried, a second upload is made and used, and
+// (since 2026-11-28): the creation is retried, a second upload is made and used, and
 // the first, which nothing would complete or abort, is aborted. An upload to
 // the same key from long before, and one to another key under the same
 // prefix, are left alone.

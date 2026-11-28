@@ -6,7 +6,7 @@ sidebar:
   order: 18
 ---
 
-**Recorded 2026-11-28 (JM-432).**
+**Recorded 2026-11-28.**
 
 A key expression may name a column bare (`dob`) or wrapped in a pre-processing function
 (`format_date(dob)`, `remove_mi(name)`). One parser reads them, `ParsePreprocessingExpressions`
