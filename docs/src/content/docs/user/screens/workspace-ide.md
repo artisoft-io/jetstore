@@ -186,7 +186,7 @@ installation and not yet committed.
 | **Change OID** | The identifier of the stored content. |
 | **File Name** | The file's path in the workspace. |
 | **Content Type** | The kind of file. |
-| **Change Status** | For a change to a file JetStore installs: *overrides JetStore asset*, or **JetStore asset updated since override** when a JetStore release has changed the file since the change was saved, or *overrides JetStore asset, base unknown* for a change saved before release 4.1.25. Empty for any other file. |
+| **Change Status** | *deleted* for a file deleted in the IDE (since release 4.1.26). For a change to a file JetStore installs: *overrides JetStore asset*, or **JetStore asset updated since override** when a JetStore release has changed the file since the change was saved, or *overrides JetStore asset, base unknown* for a change saved before release 4.1.25. Empty for any other file. |
 | **User Email** | Who saved it. |
 | **Last Update** | When it was saved. |
 
@@ -195,6 +195,13 @@ your saved version, not JetStore's new one. Compare the two, revert the change, 
 JetStore's new version, and make your change again on it if it is still needed. Saving the change
 again does not clear the mark, since an edit may have nothing to do with the update. The mark is set
 when the change is saved and each time JetStore starts.
+
+**A file deleted in the IDE stays deleted, since release 4.1.26.** It is listed here as *deleted*,
+every restart of the installation removes it again, **Delete/Revert Changes** brings it back as the
+workspace was deployed with it, and **Commit & Push Workspace** deletes it from the repository. A file
+added on the installation and then deleted leaves the list instead, as its revert would. Until
+release 4.1.26 a deleted file came back empty at the next restart, and a commit pushed it emptied;
+such a file is still listed here with no status, and deleting it again, or reverting it, settles it.
 
 **Delete/Revert Changes** reverts the selected overrides, and **Delete/Revert ALL Changes** reverts
 every one, each after a confirmation: the file in the image applies again. A file added since the
@@ -232,8 +239,10 @@ in the section, and **Delete**, which deletes the selected files. **Add File** a
 there already, or that the tree would not list, is refused, and so is an empty file its checks refuse,
 such as an empty `.json`. **Delete** refuses, since JetStore 4.1.26, what a save refuses for its
 name: a file the IDE shows read-only, such as a README outside `docs/`, a file the tree would not
-list, and a page under `docs/reference/`, where the workspace guide's generated pages go. The selected
-files are all checked first, so a refused one deletes none of them. A compiled view reflects the last
+list, and a page under `docs/reference/`, where the workspace guide's generated pages go, and since
+the same release a name with no file. The selected files are all checked first, so a refused one
+deletes none of them. A deleted file is listed in *Workspace Changes* as *deleted* and stays deleted
+across restarts. A compiled view reflects the last
 compile, so it does not show an edit until the workspace is compiled again.
 
 ## See also

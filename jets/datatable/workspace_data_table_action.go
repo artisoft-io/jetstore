@@ -912,8 +912,15 @@ func (ctx *DataTableContext) AddWorkspaceFile(dataTableAction *DataTableAction, 
 }
 
 // DeleteWorkspaceFile is the `delete_workspace_files` action: each row's
-// `source_file_name` deleted from the workspace, recorded as an empty override
-// and removed from disk.
+// `source_file_name` removed from disk and recorded as deleted, so that it
+// stays deleted across a start (wsfile.DeleteContent).
+//
+// **Until release 4.1.26 a delete was recorded as an empty override**, which
+// every start wrote back, so a file deleted in the IDE came back empty at the
+// next start and a commit pushed it emptied. The override was also written
+// before the file was removed, and the write made the file, so a name with no
+// file answered success and made an empty file at the next start; such a row
+// is now refused before anything is deleted.
 //
 // **It refuses what the IDE would not let you save or add, since release
 // 4.1.26** (deleteRefusal): a file the IDE shows read-only, a file the IDE does
@@ -929,8 +936,7 @@ func (ctx *DataTableContext) DeleteWorkspaceFile(dataTableAction *DataTableActio
 	}
 	workspaceName := dataTableAction.WorkspaceName
 	httpStatus, err = deleteWorkspaceFiles(workspaceName, dataTableAction.Data, func(fileName string) error {
-		// Write empty file to local workspace & db
-		return wsfile.SaveContent(ctx.Dbpool, workspaceName, fileName, "", signedIn.Email)
+		return wsfile.DeleteContent(ctx.Dbpool, workspaceName, fileName, signedIn.Email)
 	})
 	if err != nil {
 		return
@@ -941,17 +947,16 @@ func (ctx *DataTableContext) DeleteWorkspaceFile(dataTableAction *DataTableActio
 }
 
 // deleteWorkspaceFiles is DeleteWorkspaceFile once the user's capability is
-// established: every row is checked, then each file is recorded empty with
-// saveEmpty and removed from disk. It answers 200 or the refusal's status.
+// established: every row is checked, a file that is not there included, then
+// each file is deleted with deleteFile. It answers 200 or the refusal's status.
 func deleteWorkspaceFiles(workspaceName string, rows []map[string]any,
-	saveEmpty func(fileName string) error) (httpStatus int, err error) {
+	deleteFile func(fileName string) error) (httpStatus int, err error) {
 	if workspaceName == "" {
 		err = fmt.Errorf("DeleteWorkspaceFile: missing workspace_name")
 		log.Println(err)
 		return http.StatusBadRequest, err
 	}
-	type target struct{ fileName, fullFileName string }
-	targets := make([]target, 0, len(rows))
+	targets := make([]string, 0, len(rows))
 	for _, request := range rows {
 		wsFileName, ok := request["source_file_name"].(string)
 		if !ok {
@@ -974,16 +979,17 @@ func deleteWorkspaceFiles(workspaceName string, rows []map[string]any,
 			log.Println(err)
 			return http.StatusBadRequest, err
 		}
-		targets = append(targets, target{fileName, fullFileName})
-	}
-	for _, t := range targets {
-		if err = saveEmpty(t.fileName); err != nil {
+		// A file that is not there is refused with the others, before any is
+		// deleted (wsfile.DeleteContent checks again as it deletes).
+		if info, statErr := os.Lstat(fullFileName); statErr != nil || !info.Mode().IsRegular() {
+			err = fmt.Errorf("DeleteWorkspaceFile: %s cannot be deleted: the workspace has no such file", fileName)
 			log.Println(err)
 			return http.StatusBadRequest, err
 		}
-		// Delete the local file
-		if err = os.Remove(t.fullFileName); err != nil {
-			err = fmt.Errorf("while removing workspace file: %v", err)
+		targets = append(targets, fileName)
+	}
+	for _, fileName := range targets {
+		if err = deleteFile(fileName); err != nil {
 			log.Println(err)
 			return http.StatusBadRequest, err
 		}
@@ -996,8 +1002,10 @@ func deleteWorkspaceFiles(workspaceName string, rows []map[string]any,
 // (checkWorkspaceFileIn, checkAddedFiles), so that deleting is no wider than
 // saving. A file the IDE shows read-only (wsfile.IsReadOnly), a file the IDE
 // does not list (wsfile.ListedInIde), and a file where the workspace guide's
-// generated pages go (wsfile.IsGeneratedDocsPath), since the deletion records
-// an empty file there, on which the next UI image build would fail.
+// generated pages go (wsfile.IsGeneratedDocsPath), which are made from the
+// compiled workspace rather than edited. (Until release 4.1.26 a deletion
+// there also recorded an empty file, on which the next UI image build would
+// fail.)
 func deleteRefusal(fileName string) error {
 	switch {
 	case wsfile.IsReadOnly(fileName):

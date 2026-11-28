@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/dbutils"
 	workspace_assets "github.com/artisoft-io/jetstore/jets/workspace_assets"
 )
@@ -112,5 +113,59 @@ func TestIsRetiredNamesOnlyRetiredPaths(t *testing.T) {
 		if got := workspace_assets.IsRetired(name); got != want {
 			t.Errorf("IsRetired(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// A row recording a file deleted in the IDE (wsfile.DeletedStatus, since
+// release 4.1.26) removes the file at a start instead of writing it back, and a
+// deletion that changes what a compile reads requires one; a deletion of a file
+// that is not there (the image does not carry it) is nothing to do. Until then
+// a delete was an empty override, and the start wrote the file back empty.
+// Needs JETS_TEST_DSN.
+func TestSyncRemovesAFileDeletedInTheIde(t *testing.T) {
+	for _, c := range []struct {
+		name, file   string
+		onDisk       bool
+		wantsCompile bool
+	}{
+		{"a rule file", "jet_rules/main.jr", true, true},
+		{"a page of the workspace guide", "docs/guide/intro.md", true, false},
+		{"a file the image does not carry", "jet_rules/gone.jr", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pool := workspaceChangesPool(t)
+			home := t.TempDir()
+			t.Setenv("WORKSPACES_HOME", home)
+			savedHome, savedDev := workspaceHome, devMode
+			workspaceHome, devMode = home, false
+			t.Cleanup(func() { workspaceHome, devMode = savedHome, savedDev })
+
+			const ws = "sync_ws"
+			local := filepath.Join(home, ws, filepath.FromSlash(c.file))
+			if err := os.MkdirAll(filepath.Dir(local), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if c.onDisk {
+				// The image's copy, put back by the start before the sync.
+				if err := os.WriteFile(local, []byte("from the image"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fo := dbutils.FileDbObject{WorkspaceName: ws, FileName: c.file,
+				ContentType: strings.SplitN(c.file, "/", 2)[0], Status: wsfile.DeletedStatus, UserEmail: "ke@example.com"}
+			if _, err := fo.WriteObject(pool, []byte("last content")); err != nil {
+				t.Fatal(err)
+			}
+			compile, err := SyncWorkspaceFiles(pool, ws, "", true, true)
+			if err != nil {
+				t.Fatalf("SyncWorkspaceFiles: %v", err)
+			}
+			if _, err := os.Stat(local); !os.IsNotExist(err) {
+				t.Errorf("stat after the sync: %v, want the file removed", err)
+			}
+			if compile != c.wantsCompile {
+				t.Errorf("compile required %v, want %v", compile, c.wantsCompile)
+			}
+		})
 	}
 }

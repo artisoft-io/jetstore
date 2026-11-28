@@ -152,7 +152,8 @@ func RecordOverrideBase(dbpool *pgxpool.Pool, workspaceName, fileName string, ch
 // CheckOverrideBases compares the base of each override of a JetStore-owned
 // asset in the workspace with the version installed now, sets each override's
 // status accordingly, clears the status of a row that is no longer an owned
-// asset's override, and deletes the bases of overrides that are gone. It
+// asset's override, and deletes the bases of overrides that are gone. A row
+// recording a deletion (IsDeletion) is left alone and not returned. It
 // returns the owned assets' overrides, in file name order. A database without
 // the base table returns none and changes nothing.
 //
@@ -194,6 +195,11 @@ func CheckOverrideBases(dbpool *pgxpool.Pool, workspaceName string) ([]OverrideA
 	dir := workspaceDir(workspaceName)
 	var owned []OverrideAsset
 	for _, c := range changes {
+		// A file deleted in the IDE is not an override of its content, and its
+		// status is what makes it a deletion (DeletedStatus): it is left as it is.
+		if IsDeletion(c.status) {
+			continue
+		}
 		installed, isOwned, err := workspace_assets.InstalledHash(dir, c.fileName)
 		if err != nil {
 			return nil, fmt.Errorf("while reading the installed version of %s: %w", c.fileName, err)

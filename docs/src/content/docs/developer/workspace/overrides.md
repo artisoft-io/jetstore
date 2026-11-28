@@ -63,6 +63,33 @@ removes its folders, innermost first, while each is empty and absent from the st
 2026-11-22 *Add File* created an empty file on disk and recorded nothing, so the next start of an
 installation lost it, and it emptied a file of the same name.
 
+**A file deleted in the IDE is a row whose `status` is `deleted`, since release 4.1.26**
+(`wsfile.DeleteContent`, `jets/datatable/wsfile/delete_file.go`). The `delete_workspace_files` action
+checks every row first, a name with no file included, then for each file removes it from disk and
+only then records it. A file added since the stash was taken has its row deleted instead, as its
+revert would, so nothing is left to apply. Any other file's row is written with
+`status = 'deleted'` (`wsfile.DeletedStatus`) and, as its data, the file's content just before the
+delete. Each start, and the sync before a compile, a commit or after a pull, **removes** the file
+named by such a row rather than writing it (`SyncWorkspaceFiles`, `wsfile.IsDeletion`), and requires
+a compile as an override of the file would. So a commit stages the deletion (`git add -A`), a revert
+restores the stash's copy, and a save of the file clears the status (`WriteObject` writes the save's
+empty status). A failure to record the delete puts the file back.
+
+| | until release 4.1.26 | since |
+|---|---|---|
+| the row | the file emptied (`SaveContent` with no content), written before the file was removed | `status = 'deleted'`, data the file's last content, written after it is removed |
+| the next start | writes the file back, empty | removes the file |
+| a commit | pushes the file emptied | deletes it from the branch |
+| a name with no file | answered success, recorded an empty override, and the next start made the file | refused before anything is deleted |
+
+**The row's content is there for an image from before release 4.1.26**, which writes every row's data
+at its start and knows nothing of the status: on such an image the file comes back as it was before
+the delete, not empty, so the delete is undone and nothing is lost; an image of release 4.1.25
+still lists the row as *deleted*, in its *Change Status* column. Its start also leaves the status alone, except on a JetStore-owned
+asset, where its `CheckOverrideBases` overwrites it with an asset status and the row becomes an
+ordinary override of the file's last content. The current `CheckOverrideBases` leaves a deletion
+alone. `workspace_changes.status` has always been in the table, so nothing changes in the schema.
+
 **An override of a JetStore-owned asset says when JetStore changes the asset under it, since
 release 4.1.25** (`jets/datatable/wsfile/override_base.go`). An owned asset is a file directly in an
 asset group's directory (`data_model/`, `pipes_config/`, `user_flows/`, `table_configs/`) that the
