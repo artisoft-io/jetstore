@@ -41,9 +41,9 @@ const shardRows: JetsRow[] = [
   ["102", "1", "failed", "boom: the loader could not parse row 44", "p2", "load", "9", "3000", "7", "0", "0", "00:00:12"],
 ];
 
-/** `cpipesExecDetailsTable`'s seven. */
+/** `cpipesExecDetailsTable`'s eight (Step Index added 2026-11-28). */
 const stepRows: JetsRow[] = [
-  ["loadClaims", "reducing", "8", "220", "44000", "43000", "sess-9"],
+  ["loadClaims", "1", "reducing", "8", "220", "44000", "43000", "sess-9"],
 ];
 
 interface Posted {

@@ -23,7 +23,8 @@ The rows are sorted by input size, the largest first. The table has no buttons.
 | Column | What it holds |
 |---|---|
 | Process Name | the process run |
-| CPIPES Step Id | the step: `sharding`, `reducing00`, `reducing01`… |
+| Step Index | the step's position in the pipeline's list of steps, the sharding step being 0; empty on rows written before JetStore 4.1.26 |
+| CPIPES Step Id | the step, by what it reads: `reducing00`, `reducing01`…; two steps that read the same stage share it, and the index tells them apart |
 | Nbr Nodes | how many nodes ran the step |
 | Total Input Files Size (Mb) | the size of the files the step read, in megabytes, over all nodes |
 | Total Input Records Count | the records it read |

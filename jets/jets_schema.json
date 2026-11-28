@@ -2416,6 +2416,11 @@
         "isNotNull": true
       },
       {
+        "columnName": "cpipes_step_index",
+        "description": "The step by its position in the pipeline's list of steps, the sharding step 0, as pipeline_execution_details.cpipes_step_index. NULL for rows written before the column, and for a step whose worker rows carry no step index.",
+        "dataType": "int"
+      },
+      {
         "columnName": "cpipes_step_id",
         "dataType": "text",
         "isNotNull": true

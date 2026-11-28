@@ -1104,8 +1104,8 @@ describe("the two execution-detail tables, which are one screen behind two route
     expect(stats.from).toEqual([{ schema: "jetsapi", table: "cpipes_execution_status_details" }]);
     expect([status.sortColumn, status.sortAscending]).toEqual(["shard_id", true]);
     expect([stats.sortColumn, stats.sortAscending]).toEqual(["total_input_files_size_mb", undefined]);
-    // 13 since 2026-11-28: the details table gained Step Index (cpipes_step_index).
-    expect([status.columns.length, stats.columns.length]).toEqual([13, 7]);
+    // 13 and 8 since 2026-11-28: both tables gained Step Index (cpipes_step_index).
+    expect([status.columns.length, stats.columns.length]).toEqual([13, 8]);
     expect([status.rowsPerPage, stats.rowsPerPage]).toEqual([20, 20]);
   });
 

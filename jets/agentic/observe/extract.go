@@ -276,7 +276,7 @@ func ReadExtent(ctx context.Context, db DB) (*Extent, error) {
 // header columns that are not on it, when the header survived.
 //
 // The six counts are pointers because the column is nullable and is NULL for
-// exactly as long as the worker is running: the insert names eleven columns
+// exactly as long as the worker is running: the insert names twelve columns
 // and none of them is a count, and only UpdatePipelineExecutionStatus
 // (actions_process_file.go:320) sets them. So *nil* here is the same
 // observation as Status == StatusInProgress, and arithmetic on the counts of a

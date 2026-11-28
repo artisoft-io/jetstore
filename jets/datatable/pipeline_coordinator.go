@@ -65,7 +65,7 @@ func (ca *StatusUpdate) updatePipelineCoordinator(sessionId string, schemaProvid
 		if len(notice.FailureDetails) == 0 && ca.Status != "failed" {
 			notice.FailureDetails = fmt.Sprintf("task %s of the map ended %s", sessionId, ca.Status)
 		}
-		return failPipelineCoordinatorMap(ca.Dbpool, schemaProvider.RequestID, sessionId, mapStatus, schemaEventJson, &notice)
+		return failPipelineCoordinatorMap(ca.Dbpool, schemaProvider.RequestID, sessionId, schemaEventJson, &notice)
 	default:
 		// Record the task, then start the post map pipeline if this was the
 		// map's last run to finish. Whether it was is read from the runs'
@@ -217,25 +217,39 @@ func startPostMapWhenDone(dbpool *pgxpool.Pool, requestId, sessionId string) err
 	return nil
 }
 
-// failPipelineCoordinatorMap sets the map of requestId failed, unless mapStatus
-// says it already is, and sends the failure notice if this call takes the map's
-// lock, so a map announces its failure once however many of its tasks fail.
+// failPipelineCoordinatorMap sets the map of requestId failed and, when this
+// call is the one that failed it, takes the map's lock and sends the failure
+// notice, so a map announces its failure once however many of its tasks fail.
 // postMapEventJson is the map's schema_provider_json, read for the notification
 // overrides; notice is the failure to announce, with Status "failed". sessionId
 // names who takes the lock.
-func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, mapStatus, postMapEventJson string,
+//
+// **The notice goes with the map's change to failed, since release 4.1.26.**
+// It went with the lock until then: a failing task sent it when it took the
+// lock. The lock row goes with the session that holds it, and the map row stays
+// while a run of the map is still running, so when the session of the task that
+// failed the map was deleted, the next task of the map to fail took the lock
+// again and sent a second notice. The change is one row's update, conditional
+// on the map not being failed already, so of tasks failing at once only one
+// makes it: the others wait on the row and find it failed. The lock is still
+// taken, and a map whose lock is held already, by the start of its post map
+// pipeline, announces no failure, as before.
+func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, postMapEventJson string,
 	notice *StatusUpdate) error {
-	// Fail the coordination if not already failed
-	if mapStatus != "failed" {
-		updateStmt := `UPDATE jetsapi.pipeline_coordinator_map SET status = 'failed' WHERE request_id = $1`
-		_, err := dbpool.Exec(context.Background(), updateStmt, requestId)
-		if err != nil {
-			err = fmt.Errorf("%s while updating pipeline_coordinator_map to failed for request_id %s: %v\n", sessionId, requestId, err)
-			log.Println(err)
-			return err
-		}
-		log.Printf("%s Updated pipeline_coordinator_map to failed for request_id %s\n", sessionId, requestId)
+	tag, err := dbpool.Exec(context.Background(),
+		`UPDATE jetsapi.pipeline_coordinator_map SET status = 'failed' WHERE request_id = $1 AND status <> 'failed'`,
+		requestId)
+	if err != nil {
+		err = fmt.Errorf("%s while updating pipeline_coordinator_map to failed for request_id %s: %v\n", sessionId, requestId, err)
+		log.Println(err)
+		return err
 	}
+	if tag.RowsAffected() == 0 {
+		log.Printf("%s Coordinator map %s is failed already, or has no map row; its failure is not announced again\n",
+			sessionId, requestId)
+		return nil
+	}
+	log.Printf("%s Updated pipeline_coordinator_map to failed for request_id %s\n", sessionId, requestId)
 	// Insert in pipeline_coordinator_lock, if successful notify the API Gateway of the failure using postMapEventJson for notification
 	if insertPipelineCoordinatorLock(dbpool, requestId, sessionId) != nil {
 		return nil
