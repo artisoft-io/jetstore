@@ -2,7 +2,7 @@
   "name": "vscode-jetrule",
   "displayName": "JetRule Language Support",
   "description": "Syntax highlighting for the JetStore JetRule DSL (.jr files).",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "jetstore",
   "license": "Apache-2.0",
   "repository": {

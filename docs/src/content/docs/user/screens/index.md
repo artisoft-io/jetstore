@@ -67,7 +67,9 @@ Hover over a column heading to see what the column holds.
 A dialog opens over the screen and keeps it until you close it with its own button: *Close*,
 *Cancel* or *Save*. A field that fails its check says why beneath it, and the dialog stays open
 until you correct it. Messages from JetStore, such as *Pending pipelines checked*, or an error from
-the server, appear in a banner at the top of the screen.
+the server, appear in a banner at the top of the screen. While a dialog is open the banner is drawn
+over it, at the same place, so an error raised from inside a dialog can be read and dismissed
+without closing the dialog first.
 
 ## User flows
 

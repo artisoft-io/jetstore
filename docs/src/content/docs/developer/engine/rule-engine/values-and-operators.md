@@ -1,6 +1,6 @@
 ---
 title: "Values and operators"
-description: "What the rule engine computes for sums, doubles, text and its characters, substrings, regular expressions, arithmetic, comparisons, ties, lookups and text read as a bool."
+description: "What the rule engine computes for dates read from text, date casts, sums, doubles, text and its characters, substrings, regular expressions, arithmetic, comparisons, ties, lookups and text read as a bool."
 kind: reference
 sidebar:
   order: 2
@@ -11,6 +11,81 @@ settled on 2026-10-22, when the C++ and Go engines were compared value by value 
 decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engine/)); what the Go engine did is kept as history, and a Go file
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
+
+## Dates read from text — 2026-11-28
+
+Both engines read a date or a datetime from text by one rule. The Go side is `rdf.ParseDate` and
+`rdf.ParseDatetime` (`jets/jetrules/rdf/datetime_parser.go`): compute pipes use them for a session's
+input values, the `validate_date` cleansing function, `format_date` and a typed file read. The C++
+side is `rdf::parse_date` and `rdf::parse_datetime` (`jets/rdf/rdf_date_time.cc`): the rule engine
+uses them for a rule's date literals, lookup values, the text of `age_in_months_as_of` and
+`cast_to`. Text that is not a date is an error in Go and not-a-date in C++.
+
+| Form | Example | Notes |
+|---|---|---|
+| `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYYMMDD` | `2025-03-07`, `20250307` | an all-digit value is a date only with eight digits |
+| `MM-DD-YYYY`, `MM/DD/YYYY` | `03/07/2025`, `3/7/2025` | the month first |
+| `YYYY-MON-DD`, `YYYYMONDD` | `2025-MAR-07` | a month's three-letter name, in any case |
+| `DD-MON-YYYY`, `DDMONYYYY` | `07-MAR-2025`, `7-Mar-2025`, `07MAR2025` | the day first when the month is named; since 2026-11-28 |
+
+- **The year is 1400 to 9999 and the day is one its month has**, leap years included: February 29
+  only in a leap year, April 31 never. There is no two-digit year: `03/07/25` is not a date.
+- **The match is not anchored**, by design, so a date written in a datetime format reads as its
+  date (`2025-03-07 23:30:00-05:00` is 2025-03-07, the day written, whatever the offset), and text
+  around it is ignored (`D20020324-01` is 2002-03-24). Go's `rdf.ParseDateStrict` is the anchored
+  form.
+- **A datetime's time follows a `T` or a space**, optionally, after the date (`20170101T000000,150`,
+  `2017-01-01T12:34`, `2012-07-27 23:37:18`), then an offset (`+01:23`, ` -01:23`, `-01`) that is
+  subtracted to give UTC. Digits after the date with no `T` or space are not a time.
+- **A month's name first is not a form.** `MAR-07-2025` matches its digits only, `07-20-25`, whose
+  year 25 is refused.
+
+What changed on 2026-11-28, in Go and C++ together (`TestParseDateRules` and
+`TestParseDatetimeRules` in `datetime_parser_test.go`, `RdfAstTest.DateRules` and
+`RdfAstTest.DatetimeRules` in `jets/rdf/rdf_ast_test.cc`, with the same rows):
+
+| Text | Was | Now |
+|---|---|---|
+| an impossible day: `2025-02-30`, `02/29/2025`, `2025-04-31` | Go: a day of the next month (2025-03-02, 2025-03-01, 2025-05-01), as `time.Date` normalises one; C++: not a date | not a date in either |
+| a year below 1400: `03/07/25`, `0025-01-20`, `1-2025-03-07` | Go: the year 25 (0025-03-07, 0025-01-20, 0025-01-20); C++: not a date | not a date in either |
+| `DD-MON-YYYY`: `07-MAR-2025`, `07MAR2025` | not a date in either: the first token was read as the month | the date |
+| `MON-DD-YYYY`: `MAR-07-2025` | Go: 0025-07-20; C++: not a date | not a date in either |
+| digits after a date with no `T` or space, read as a datetime: `20250301-20250331`, `D20020324-01`, `03/07/20251`, `2017-01-01-12.34.56` | a time from those digits: 20:25:03.31, 01:00, 01:00, 12:34:56 | midnight |
+
+**What a deployment sees.** Text that read as a wrong date in Go is now refused, as text that is
+not a date always was: `validate_date` gives its default, `format_date` writes nothing (and a domain
+key that uses it is an error), a session's input value fails its cast, and a typed file read fails.
+A `DD-MON-YYYY` value reads where it was refused. A value read as a datetime keeps only its date
+when what followed the date was not a time.
+
+## `cast_to` and `to_type_of`, and the operators that take a date — 2026-11-28
+
+**`cast_to` and `to_type_of` are operators again**, in the compiler (`operators.txt`) and the engine
+(`ToTypeOfVisitor`, `jets/rete/expr_op_others.h`). They were registered until 2022, when the binary
+operators became visitors of values and their struct was not ported.
+
+| Form | The type |
+|---|---|
+| `(?v cast_to "date")` | a type name: `date`, `datetime`, `text`, `int`, `uint`, `long`, `ulong`, `double`, `resource` (`bool` is `int`) |
+| `(?v cast_to 9)` | a type's number, `rdf_literal_date_t` here |
+| `(?v to_type_of ex:some_date)` | the type the workspace declares for a data property |
+
+- A datetime becomes its date, text becomes a date or a datetime as the rule above reads it, a date
+  becomes a datetime at midnight, numbers convert to one another, and a number, a date, a
+  datetime or a resource converts to text.
+- **What does not convert is null**, in a session's rule as with no row: text that is not a date or
+  a number, a number out of the type's range, a conversion with no case (a number to a date), and a
+  type that is not a type. The rows are `CastToADate.ToTypeOfVisitor` in `expr_op_test.cc`.
+
+**`to_timestamp`, `month_period_of`, `week_period_of` and `day_period_of` of anything but a date
+are null**, in a session's rule as with no row, as `age_as_of` and `to_text` are since 2026-11-27.
+They threw in a session's rule, which failed the session. A datetime is still not taken as its date:
+`(?dt cast_to "date")` gives the date. The rows are in `DatePeriods.NotADateIsNull`.
+
+**A number minus a date or a datetime is null.** An integer minus a datetime moved the datetime
+back (`1 - dt` was `dt - 1`), while an integer minus a date and a double minus either were already
+null. A date or a datetime minus a number, and a date minus a date, compute as they did. The rows
+are `ArithmeticTypes.ANumberMinusADateIsNull`.
 
 ## Text positions and lengths count characters — 2026-11-14
 
@@ -361,10 +436,10 @@ computes anything different; every other value computes as it did. The rows are 
   1, week 1 and day 1, and 1969-12-31 is month 0, week 1 and day 0. A rule may compare a date with
   the session period of the same kind. The month and week periods did not change; the day period
   changed for every date outside 1969-11-20 to 1970-02-12.
-- **`to_timestamp` and the three periods still take only a date.** A datetime or text throws in
-  a session's rule and is null with no row, as before, because no date-only operator takes a
-  datetime as its date part (`age_as_of` gives null for one). The message now names the operator;
-  three of the four named `month_period_of`.
+- **`to_timestamp` and the three periods still take only a date.** ~~A datetime or text throws in
+  a session's rule and is null with no row, as before.~~ Anything but a date is null since
+  2026-11-28 (see *`cast_to` and `to_type_of`, and the operators that take a date* above); no
+  date-only operator takes a datetime as its date part (`age_as_of` gives null for one).
 
 **Ties in `min_of`, `max_of` and `sorted_head`, and Go's `min_head_of` and `max_head_of`.**
 Among equal values the first met used to win, and the graph's iteration order varies from run to

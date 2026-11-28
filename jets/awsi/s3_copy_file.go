@@ -48,8 +48,12 @@ func newCreateMultipartUploadInput(destBucket, destKey string) *s3.CreateMultipa
 	return createInput
 }
 
-// function that starts, perform each part upload, and completes the copy;
-// each part copy is retried as every S3 send is (RetrySend)
+// function that starts, perform each part upload, and completes the copy.
+// The creation of the upload, each part copy, the completion and the abort are
+// retried as every S3 send is (RetrySend). When a part fails the upload is
+// aborted and not completed: until 2026-11-28 the completion was still sent
+// after the abort, with the parts copied so far, and failed on the aborted
+// upload, and the creation and the completion were sent once.
 func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 	srcBucket string, srcKey string, destBucket string, destKey string, debug bool) error {
 	if maxPoolSize == 0 {
@@ -139,7 +143,13 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 
 	// Create the multipart upload: get the upload id as it is needed later
 	var uploadId string
-	createOutput, err := svc.CreateMultipartUpload(ctx, newCreateMultipartUploadInput(destBucket, destKey))
+	var createOutput *s3.CreateMultipartUploadOutput
+	createInput := newCreateMultipartUploadInput(destBucket, destKey)
+	err = RetrySend(ctx, fmt.Sprintf("create multipart upload to s3://%s/%s", destBucket, destKey),
+		func() (err error) {
+			createOutput, err = svc.CreateMultipartUpload(ctx, createInput)
+			return err
+		})
 	if err != nil {
 		return err
 	}
@@ -156,20 +166,30 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 	}
 	numUploads := int(totalFileSize/partSize + 1)
 	poolSize := min(maxPoolSize, numUploads)
+	// abort is sent once, whichever worker fails first, and with its own
+	// context, so that an upload is aborted even when ctx is done: an upload
+	// neither completed nor aborted keeps its parts in the bucket.
+	var abortOnce sync.Once
 	abort := func(errMsg string) {
-		log.Printf("%s, attempting to abort upload\n", errMsg)
-		abortIn := s3.AbortMultipartUploadInput{
-			Bucket:   &destBucket,
-			Key:      &destKey,
-			UploadId: &uploadId,
-		}
-		// ignoring any errors with aborting the copy
-		_, err := svc.AbortMultipartUpload(context.TODO(), &abortIn)
-		if err != nil {
-			log.Printf("WARNING: Abort upload failed: %v\n", err)
-		} else {
-			log.Printf("Upload aborted")
-		}
+		abortOnce.Do(func() {
+			log.Printf("%s, attempting to abort upload\n", errMsg)
+			abortIn := s3.AbortMultipartUploadInput{
+				Bucket:   &destBucket,
+				Key:      &destKey,
+				UploadId: &uploadId,
+			}
+			// ignoring any errors with aborting the copy
+			err := RetrySend(context.Background(), fmt.Sprintf("abort multipart upload to s3://%s/%s", destBucket, destKey),
+				func() error {
+					_, err := svc.AbortMultipartUpload(context.Background(), &abortIn)
+					return err
+				})
+			if err != nil {
+				log.Printf("WARNING: Abort upload failed: %v\n", err)
+			} else {
+				log.Printf("Upload aborted")
+			}
+		})
 	}
 
 	// Use a channel to distribute the part upload to a pool of workers
@@ -177,17 +197,21 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 	taskResultsCh := make(chan types.CompletedPart, 1)
 	errCh := make(chan error, 100)
 	done := make(chan struct{})
+	// The first error cancels the part copies under way, so that the copy
+	// returns soon after it rather than after their retries.
+	partCtx, cancelParts := context.WithCancel(ctx)
+	defer cancelParts()
+	var doneOnce sync.Once
 	sendError := func(err error) {
 		if err == nil {
 			return
 		}
 		errCh <- err
-		// Interrupt the process, avoid closing a closed channel
-		select {
-		case <-done:
-		default:
+		// Interrupt the process, closing done once
+		doneOnce.Do(func() {
 			close(done)
-		}
+			cancelParts()
+		})
 	}
 
 	// Set the worker pool
@@ -205,9 +229,9 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 					// throttling and transient errors only, with a jittered
 					// backoff. Copying a part again replaces it.
 					var partResp *s3.UploadPartCopyOutput
-					err := RetrySend(ctx, fmt.Sprintf("copy of part %d to s3://%s/%s", *partInput.PartNumber, destBucket, destKey),
+					err := RetrySend(partCtx, fmt.Sprintf("copy of part %d to s3://%s/%s", *partInput.PartNumber, destBucket, destKey),
 						func() (err error) {
-							partResp, err = svc.UploadPartCopy(ctx, &partInput)
+							partResp, err = svc.UploadPartCopy(partCtx, &partInput)
 							return err
 						})
 					if err != nil {
@@ -225,6 +249,7 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 							PartNumber: &partNum,
 						}
 					} else {
+						abort(fmt.Sprintf("Upload worker %d, part %d returned no CopyPartResult", iworker, *partInput.PartNumber))
 						sendError(fmt.Errorf(
 							"error: worker %d,upload part had no error but did not returned CopyPartResult", iworker))
 						return
@@ -331,6 +356,14 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 			// log.Printf("***Got from taskResultsCh OK (copy part) for part %d", *result.PartNumber)
 			parts = append(parts, result)
 		}
+		// A failed part has aborted the upload and sent its error, before the
+		// workers closed taskResultsCh, so done is closed by now: the upload
+		// is not completed with the parts copied so far.
+		select {
+		case <-done:
+			return
+		default:
+		}
 		// Sort the result my part number
 		slices.SortFunc(parts, func(lhs, rhs types.CompletedPart) int {
 			a := *lhs.PartNumber
@@ -354,24 +387,26 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 				Parts: parts,
 			},
 		}
-		compOutput, err := svc.CompleteMultipartUpload(ctx, &complete)
+		err := RetrySend(ctx, fmt.Sprintf("complete multipart upload to s3://%s/%s", destBucket, destKey),
+			func() error {
+				_, err := svc.CompleteMultipartUpload(ctx, &complete)
+				return err
+			})
 		if err != nil {
 			abort("error while completing the upload")
 			sendError(fmt.Errorf("while completing upload: %v", err))
 			return
 		}
-		if compOutput != nil {
-			// log.Printf("*** Successfully copied Bucket: %s Key: %s to Bucket: %s Key: %s", srcBucket, srcKey, destBucket, destKey)
-		}
 	}()
 
-	// Collect if there were any errors
+	// Collect the errors until the collector is done, so that nothing is
+	// still sent to s3 for this copy once it returns, and return the first.
+	var firstErr error
 	for err := range errCh {
-		if err != nil {
-			err = fmt.Errorf("while multipart copy file: %v", err)
-			log.Println(err)
-			return err
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("while multipart copy file: %v", err)
+			log.Println(firstErr)
 		}
 	}
-	return nil
+	return firstErr
 }

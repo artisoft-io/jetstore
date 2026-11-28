@@ -230,7 +230,10 @@ The *Data Model Files* and *Jet Rules Files* tabs also have **Add File**, which 
 in the section, and **Delete**, which deletes the selected files. **Add File** adds the file as
 [Adding files](#adding-files) describes, as an override listed in *Workspace Changes*: a name that is
 there already, or that the tree would not list, is refused, and so is an empty file its checks refuse,
-such as an empty `.json`. A compiled view reflects the last
+such as an empty `.json`. **Delete** refuses, since JetStore 4.1.26, what a save refuses for its
+name: a file the IDE shows read-only, such as a README outside `docs/`, a file the tree would not
+list, and a page under `docs/reference/`, where the workspace guide's generated pages go. The selected
+files are all checked first, so a refused one deletes none of them. A compiled view reflects the last
 compile, so it does not show an edit until the workspace is compiled again.
 
 ## See also

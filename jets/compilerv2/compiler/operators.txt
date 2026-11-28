@@ -73,6 +73,10 @@ binary multi_lookup writes_graph
 binary age_as_of
 binary age_in_months_as_of
 
+# Casts
+binary to_type_of
+binary cast_to
+
 # Arithmetic
 unary abs
 unary to_int

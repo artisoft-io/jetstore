@@ -1,4 +1,5 @@
 
+#include <cctype>
 #include <string>
 #include <glog/logging.h>
 
@@ -52,54 +53,78 @@ static int digits_value(std::string const& text, int from, int to) {
   return v;
 }
 
+// The date of three tokens, or not-a-date. A first token of four digits is the year
+// (YYYY-MM-DD, YYYY-MON-DD); otherwise the year is last, and the first token is the
+// day when the second is a month name (DD-MON-YYYY, DDMONYYYY) and the month when it is
+// not (MM-DD-YYYY). Until 2026-11-28 the first was always read as the month, so
+// 07-MAR-2025 was never a date. Same rule as getDateComponents in
+// jets/jetrules/rdf/datetime_parser.go.
+static bool is_month_name(std::string const& tok) {
+  return tok.size() == 3 and std::isalpha(static_cast<unsigned char>(tok[0]));
+}
+
+// A date the engine holds: year 1400 to 9999 (boost::gregorian's range), month 1 to 12,
+// and a day the month has, leap years included. The Go engine applies the same rule
+// (validateYMD in jets/jetrules/rdf/datetime_parser.go), so a two-digit year (03/07/25)
+// and an impossible day (2025-02-30, 02/29/2025) are not a date in either.
+static bool valid_ymd(std::string const& text, int y, int m, int d) {
+  if(y < 1400 or y > 9999) {
+    LOG(ERROR) <<"parse_date: Argument date has not a valid year: " << text << ", year parsed: "<<y;
+    return false;
+  }
+  if(m < 1 or m > 12) {
+    LOG(ERROR) <<"parse_date: Argument date has not a valid month: " << text << ", month parsed: "<<m;
+    return false;
+  }
+  if(d < 1 or d > boost::gregorian::gregorian_calendar::end_of_month_day(y, m)) {
+    LOG(ERROR) <<"parse_date: Argument date has not a valid day: " << text << ", day parsed: "<<d;
+    return false;
+  }
+  return true;
+}
+
+static date date_from_tokens(std::string const& text, std::string const& tok1,
+                             std::string const& tok2, std::string const& tok3) {
+  int y, m, d;
+  if (tok1.size() == 4) {
+    // year, month, day
+    y = boost::lexical_cast<int>(tok1);
+    m = month_2_int(tok2);
+    d = boost::lexical_cast<int>(tok3);
+  } else if (is_month_name(tok2)) {
+    // day, month name, year
+    y = boost::lexical_cast<int>(tok3);
+    m = month_2_int(tok2);
+    d = boost::lexical_cast<int>(tok1);
+  } else {
+    // month, day, year
+    y = boost::lexical_cast<int>(tok3);
+    m = month_2_int(tok1);
+    d = boost::lexical_cast<int>(tok2);
+  }
+  if(not valid_ymd(text, y, m, d)) return date();
+  return date(y, m, d);
+}
+
 date parse_date_internal(std::string&& text) {
   try {
-    int y, m, d;
     if (is_all_digits(text)) {
       if (text.size() != 8) {
         LOG(ERROR) <<"parse_date: an all-digit date must have 8 digits (YYYYMMDD): " << text;
         return date();
       }
-      y = digits_value(text, 0, 4);
-      m = digits_value(text, 4, 6);
-      d = digits_value(text, 6, 8);
-    } else {
-      std::smatch what;
-      if (not std::regex_search(text, what, internal::date_regex) or what.size() < 4) {
-        LOG(ERROR) <<"parse_date: Argument is not a date: " << text;
-        return date();
-      }
-
-      // get the date portion
-      std::string const& tok1 = what[1];
-      std::string const& tok2 = what[2];
-      std::string const& tok3 = what[3];
-
-      if (tok1.size() == 4) {
-        // year, month, day
-        y = boost::lexical_cast<int>(tok1);
-        m = month_2_int(tok2);
-        d = boost::lexical_cast<int>(tok3);
-      } else {
-        // month, day, year
-        y = boost::lexical_cast<int>(tok3);
-        m = month_2_int(tok1);
-        d = boost::lexical_cast<int>(tok2);
-      }
+      int y = digits_value(text, 0, 4);
+      int m = digits_value(text, 4, 6);
+      int d = digits_value(text, 6, 8);
+      if(not valid_ymd(text, y, m, d)) return date();
+      return date(y, m, d);
     }
-    if(y < 1400 or y > 9999) {
-      LOG(ERROR) <<"parse_date: Argument date has not a valid year: " << text << ", year parsed: "<<y;
+    std::smatch what;
+    if (not std::regex_search(text, what, internal::date_regex) or what.size() < 4) {
+      LOG(ERROR) <<"parse_date: Argument is not a date: " << text;
       return date();
     }
-    if(m < 1 or m > 12) {
-      LOG(ERROR) <<"parse_date: Argument date has not a valid month: " << text << ", month parsed: "<<m;
-      return date();
-    }
-    if(d < 1 or d > 31) {
-      LOG(ERROR) <<"parse_date: Argument date has not a valid day: " << text << ", day parsed: "<<d;
-      return date();
-    }
-    return date(y, m, d);
+    return date_from_tokens(text, what[1], what[2], what[3]);
   } catch(...) {
     LOG(ERROR) <<"parse_date: catch... Argument is not a date: " << text;
     return date();
@@ -117,8 +142,13 @@ date parse_date(std::string&& str) {
   return parse_date_internal(std::forward<std::string>(str));
 }
 
+// A time follows the date after a T (20170101T000000, 2017-01-01T12:34) or a space
+// (2017-01-01 12:34:00), and is optional. Until 2026-11-28 the separator was [T-]?\s?,
+// optional, so digits after the date were read as a time: 20250301-20250331 (a range)
+// was 20:25:03 and D20020324-01 was 01:00. The capture groups are unchanged. Same
+// expression as datetimeRe in jets/jetrules/rdf/datetime_parser.go.
 std::regex const internal::date_time_regex(
-    R"X((\d{1,4})-?\/?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d{1,2})-?\/?(\d{1,4})[T-]?\s?(\d{1,2})?[:.]?(\d{1,2})?[:.]?(\d{1,2})?[.,]?(\d+)?\s?([+-])?(\d{1,2})?[:.]?(\d{1,2})?)X");
+    R"X((\d{1,4})-?\/?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d{1,2})-?\/?(\d{1,4})(?:(?:T\s?|\s)(\d{1,2})[:.]?(\d{1,2})?[:.]?(\d{1,2})?[.,]?(\d+)?\s?([+-])?(\d{1,2})?[:.]?(\d{1,2})?)?)X");
 
 datetime parse_time_internal(std::string&& text) {
   try {
@@ -135,16 +165,8 @@ datetime parse_time_internal(std::string&& text) {
       std::string tok2 = what[2];
       std::string tok3 = what[3];
 
-      date ddate;
-      if (tok1.size() == 4) {
-        // year, month, day
-        ddate = date(boost::lexical_cast<int>(tok1), month_2_int(tok2),
-                    boost::lexical_cast<int>(tok3));
-      } else {
-        // month, day, year
-        ddate = date(boost::lexical_cast<int>(tok3), month_2_int(tok1),
-                    boost::lexical_cast<int>(tok2));
-      }
+      date ddate = date_from_tokens(text, tok1, tok2, tok3);
+      if (ddate.is_not_a_date()) return datetime();
 
       // get the duration portion
       time_duration offset;

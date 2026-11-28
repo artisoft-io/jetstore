@@ -8,17 +8,19 @@ was enumerated and **each site was then read to decide whether it is reachable
 and whose it is** — which is the step that changes the answer, and the step the
 assessment's list of six had not taken.
 
-# The measurement: three tables over four statements
+# The measurement: three tables over five statements
 
 **Two counts and two subjects, kept apart deliberately.** The assessment counts
 six *tables* and the measurements count five; this node writes **three
-tables** through **four statements**, and a sentence carrying one of those
-numbers without saying which is a known defect.
+tables** through **five statements**, and a sentence carrying one of those
+numbers without saying which is a known defect. It was four statements until
+2026-11-28, when the step index's UPDATE was added (JM-423).
 
 | table | op | where | when |
 |---|---|---|---|
 | `pipeline_execution_details` | INSERT … RETURNING key | `actions_process_file.go:304` | every node, first act |
 | `pipeline_execution_details` | UPDATE | `actions_process_file.go:325` | every node, last act |
+| `pipeline_execution_details` | UPDATE `cpipes_step_index` | `step_record.go`, `setStepIndexStmt` | after the UPDATE, when the config carries a step index; best effort |
 | `pipeline_execution_channel_details` | INSERT ×N | `compute_pipes_results.go:271` | every node, after the UPDATE |
 | `cpipes_metrics` | INSERT ×N | `runtime_metrics.go:10` | only with a `metrics_config` interval |
 | `process_errors` | — | not a direct write | through a `sql` **output channel** |
@@ -121,6 +123,14 @@ UPDATE_EXECUTION_DETAILS = (
     "input_bad_records_count, input_files_size_mb, input_files_count, "
     "rete_sessions_count, output_records_count, last_update) "
     "= (%s, %s, %s, %s, %s, %s, %s, %s, %s, DEFAULT) WHERE key = %s"
+)
+
+#: `setStepIndexStmt` (`jets/compute_pipes/step_record.go`): the worker row's
+#: step index, a statement of its own rather than a column of the UPDATE above,
+#: because a database whose `update_db` has not added `cpipes_step_index`
+#: refuses it and the worker's own record must not fail for it.
+UPDATE_STEP_INDEX = (
+    "UPDATE jetsapi.pipeline_execution_details SET cpipes_step_index = %s WHERE key = %s"
 )
 
 INSERT_CHANNEL_DETAILS = (
@@ -469,6 +479,10 @@ class SideEffects:
     node_id: int = 0
     jets_partition_label: str = ""
     user_email: str = ""
+    #: `common_runtime_args.step_index`: the step's position in the pipeline's
+    #: list of steps, the sharding step 0. None in a config an earlier starter
+    #: wrote, and then no step index is recorded, as on the Go node.
+    step_index: int | None = None
     #: The key the INSERT returned, which the UPDATE and every child row need.
     #: None until `begin()` has run, and every later method refuses without it —
     #: because a child row inserted against no parent is an orphan no query
@@ -524,7 +538,8 @@ class SideEffects:
         output_records_count: int = 0,
         channel_results: Sequence[WriterResult] = (),
     ) -> None:
-        """`UpdatePipelineExecutionStatus`, then `InsertChannelExecutionDetails`.
+        """`UpdatePipelineExecutionStatus`, `recordStepIndex`, then
+        `InsertChannelExecutionDetails`.
 
         In that order and in one method, because the order is a property of the
         record rather than of the caller: the child rows carry the parent's key
@@ -558,7 +573,48 @@ class SideEffects:
                 ),
             )
         self.connection.commit()
+        self.record_step_index()
         self.record_channels(channel_results)
+
+    def record_step_index(self) -> bool:
+        """`recordStepIndex`: the worker row's `cpipes_step_index`, best effort.
+
+        Written when the config carries a step index, after the row's UPDATE, as
+        the Go node writes it. **A failure is logged and not raised**: a
+        database whose `update_db` has not added the column refuses the
+        statement, and the node's record must not fail for it. The transaction
+        the refusal aborted is rolled back, when the connection can, so the
+        child rows that follow are not refused with it. Returns whether the
+        index was written. Until 2026-11-28 this node wrote none (JM-423), so
+        its rows grouped by `cpipes_step_id` alone in
+        `cpipes_execution_status_details`.
+        """
+        if self.step_index is None:
+            return False
+        key = self._require_key("record_step_index")
+        try:
+            with self.connection.cursor() as cur:
+                cur.execute(UPDATE_STEP_INDEX, (self.step_index, key))
+            self.connection.commit()
+        except Exception as error:
+            rollback = getattr(self.connection, "rollback", None)
+            if callable(rollback):
+                try:
+                    rollback()
+                except Exception:
+                    log.exception("rolling back after the step index was refused")
+            log.warning(
+                "%s node %d WARNING: could not record the step index %d of "
+                "pipeline_execution_details row %d (update_db may not have added "
+                "cpipes_step_index): %s",
+                self.session_id,
+                self.node_id,
+                self.step_index,
+                key,
+                error,
+            )
+            return False
+        return True
 
     def record_channels(self, channel_results: Sequence[WriterResult]) -> None:
         """`InsertChannelExecutionDetails`: one row per edge, as children.
@@ -703,6 +759,9 @@ class NoSideEffects:
     def finish(self, **kwargs: Any) -> None:
         return None
 
+    def record_step_index(self) -> bool:
+        return False
+
     def record_channels(self, channel_results: Sequence[WriterResult]) -> None:
         return None
 
@@ -803,6 +862,7 @@ __all__ = [
     "STATUS_INTERRUPTED",
     "UNMEASURABLE_METRICS",
     "UPDATE_EXECUTION_DETAILS",
+    "UPDATE_STEP_INDEX",
     "ChannelExecutionDetail",
     "Connection",
     "KillSwitch",

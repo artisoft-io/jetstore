@@ -173,16 +173,14 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest1) {
 
 TEST_F(LookupSqlHelperTest, ToTypeOfTest2) {
 
-  // Type Of Test ToTypeOfOperator
-  std::cout<<"ToTypeOfOperator Test "<<std::endl;
+  // to_type_of and cast_to, ToTypeOfVisitor (expr_op_others.h)
 
   // lhs is int 1 (value)
   rdf::RdfAstType lhs(rdf::LInt32(121));
   // rhs is type to cast to, text is 8
   rdf::RdfAstType rhs(rdf::LInt32(8));
 
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   EXPECT_EQ(rdf::get_text(&out), "121");
 }
 
@@ -192,8 +190,7 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest3) {
   // rhs is type to cast to, 
   rdf::RdfAstType rhs(rdf::LInt32(8));
 
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   EXPECT_EQ(rdf::get_type(&out), 0);
 }
 
@@ -202,8 +199,7 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest4) {
   rdf::RdfAstType lhs(rdf::LString("-123.45"));
   // rhs is type to cast to, 
   rdf::RdfAstType rhs(rdf::LInt32(7)); // cast to double
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   EXPECT_EQ(boost::get<rdf::LDouble>(out).data, -123.45);
   EXPECT_EQ(rdf::get_type(&out), 7);
 }
@@ -213,8 +209,7 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest5) {
   rdf::RdfAstType lhs(rdf::LString("-123.45"));
   // rhs is type to cast to, 
   rdf::RdfAstType rhs(rdf::LString("double")); // cast to double
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   EXPECT_EQ(boost::get<rdf::LDouble>(out).data, -123.45);
   EXPECT_EQ(rdf::get_type(&out), 7);
 }
@@ -224,8 +219,7 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest6) {
   rdf::RdfAstType lhs(rdf::LString("01/22/2022"));
   // rhs is type to cast to, 
   rdf::RdfAstType rhs(rdf::LString("date")); 
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   // std::cout<<"*** The Date is: "<<out<<std::endl;
   EXPECT_EQ(boost::get<rdf::LDate>(out).data, rdf::parse_date("01/22/2022"));
   EXPECT_EQ(rdf::get_type(&out), 9);
@@ -236,8 +230,7 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest61) {
   rdf::RdfAstType lhs(rdf::LString("01/22/2022"));
   // rhs is type to cast to, 
   rdf::RdfAstType rhs(rdf::LInt32(9)); 
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   // std::cout<<"*** The Date is: "<<out<<std::endl;
   EXPECT_EQ(boost::get<rdf::LDate>(out).data, rdf::parse_date("01/22/2022"));
   EXPECT_EQ(rdf::get_type(&out), 9);
@@ -248,8 +241,7 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest7) {
   rdf::RdfAstType lhs(rdf::LString("01/22/2022"));
   // rhs is type to cast to, 
   rdf::RdfAstType rhs(rdf::NamedResource("date_of_service")); 
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   // std::cout<<"*** The Date from Named Resource is: "<<out<<std::endl;
   EXPECT_EQ(boost::get<rdf::LDate>(out).data, rdf::parse_date("01/22/2022"));
   EXPECT_EQ(rdf::get_type(&out), 9);
@@ -260,11 +252,30 @@ TEST_F(LookupSqlHelperTest, ToTypeOfTest8) {
   rdf::RdfAstType lhs(rdf::LString("123"));
   // rhs is type to cast to, 
   rdf::RdfAstType rhs(rdf::NamedResource("count")); 
-  ToTypeOfOperator op(this->rete_session.get(), nullptr, &lhs, &rhs);
-  rdf::RdfAstType out = op();
+  rdf::RdfAstType out = boost::apply_visitor(ToTypeOfVisitor(this->rete_session.get(), nullptr), lhs, rhs);
   // std::cout<<"*** The count from Named Resource is: "<<out<<std::endl;
   EXPECT_EQ(boost::get<rdf::LInt32>(out).data, 123);
   EXPECT_EQ(rdf::get_type(&out), 3);
+}
+
+// to_type_of a data property of type date (2026-11-28): a datetime becomes its date, text
+// that is not a date is null, and a property the workspace does not declare is no type,
+// so null.
+TEST_F(LookupSqlHelperTest, ToTypeOfADateProperty) {
+  ToTypeOfVisitor to_type_of(this->rete_session.get(), nullptr);
+  rdf::RdfAstType const property(rdf::NamedResource("date_of_service"));
+  rdf::RdfAstType const dt(rdf::LDatetime(rdf::parse_datetime("2022-01-22T23:30:00")));
+  rdf::RdfAstType out = boost::apply_visitor(to_type_of, dt, property);
+  EXPECT_EQ(rdf::get_type(&out), rdf::rdf_literal_date_t);
+  EXPECT_EQ(boost::get<rdf::LDate>(out).data, rdf::date(2022, 1, 22));
+
+  rdf::RdfAstType const not_a_date(rdf::LString("not a date"));
+  out = boost::apply_visitor(to_type_of, not_a_date, property);
+  EXPECT_EQ(rdf::get_type(&out), rdf::rdf_null_t);
+
+  rdf::RdfAstType const unknown(rdf::NamedResource("no_such_property"));
+  out = boost::apply_visitor(to_type_of, dt, unknown);
+  EXPECT_EQ(rdf::get_type(&out), rdf::rdf_null_t);
 }
 
 }   // namespace

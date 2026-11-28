@@ -95,11 +95,10 @@ ReteMetaStoreFactory::create_binary_expr(int key, ExprBasePtr lhs, std::string c
   if(op == "age_as_of")            return create_expr_binary_operator<AgeAsOfVisitor>(key, lhs, rhs);
   if(op == "age_in_months_as_of")  return create_expr_binary_operator<AgeInMonthsAsOfVisitor>(key, lhs, rhs);
 
-  // //* TODO FIX ME to_type_of operator
-  // // Cast operators (in expr_op_others.h)
-  // if(op == "to_type_of")        return create_expr_binary_operator<ToTypeOfOperator>(key, lhs, rhs);
-  // if(op == "cast_to")           return create_expr_binary_operator<ToTypeOfOperator>(key, lhs, rhs);
-  
+  // Cast operators (in expr_op_others.h)
+  if(op == "to_type_of")        return create_expr_binary_operator<ToTypeOfVisitor>(key, lhs, rhs);
+  if(op == "cast_to")           return create_expr_binary_operator<ToTypeOfVisitor>(key, lhs, rhs);
+
   LOG(ERROR) << "create_binary_expr: ERROR unknown binary operator: "<<
     op<<", called with key "<<key;
   RETE_EXCEPTION("create_binary_expr: ERROR unknown binary operator: "<<

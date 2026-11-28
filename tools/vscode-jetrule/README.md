@@ -25,10 +25,18 @@ Syntax highlighting for the JetStore **JetRule** DSL (`.jr` files).
 
 ## Packaging
 
+The packaged extension, `vscode-jetrule-<version>.vsix`, is committed beside the sources so it can
+be installed without building it. **Rebuild it whenever the grammar, the snippets or the language
+configuration change**, and bump `version` in `package.json` first, so an editor that has the
+previous package installed takes the new one:
+
 ```bash
-npm install -g @vscode/vsce
-vsce package
-code --install-extension vscode-jetrule-0.1.0.vsix
+npx @vscode/vsce package --no-dependencies
+code --install-extension vscode-jetrule-<version>.vsix
 ```
+
+Delete the previous `.vsix` in the same commit; `.vscodeignore` keeps it out of the new package.
+0.1.1 (2026-11-28) is the first rebuild: 0.1.0 still highlighted `$max_rule_exec`, `toText` and
+`r?`, which the grammar had dropped.
 
 The grammar is derived from `jets/compilerv2/compiler/JetRule.g4`.
