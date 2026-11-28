@@ -157,7 +157,11 @@ failure. **The failure is announced once**, by the call that changes the map to 
 failed, so a run that fails after the post map event started announces nothing. The notice carries
 the failed run's file key and error, with the notification overrides of the map's `post_map_event`,
 or, for a map with none, those of what failed the map (the failed run's schema provider, or the step
-that failed to register), and the deployment's templates and routing where those name none. Until
+that failed to register), and the deployment's templates and routing where those name none. For a
+map with no `post_map_event` whose failure is a run that ended `failed`, the map sends nothing more:
+that run's own failure notice has gone to the same place with the same overrides. An interrupted
+run, or a step that failed to register, sends no failure notice of its own, so the map announces
+those. Until
 release 4.1.26 a map with no `post_map_event` announced no failure, and the failure was announced by
 the call that took the map's lock, so deleting that call's session while another run of the map was still
 running let that run's failure announce it a second time. Until release 4.1.25 the post map event started
