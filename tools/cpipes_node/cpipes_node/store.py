@@ -14,11 +14,12 @@ rather than the ordinary one.
 
 `put_stream` is the one thing the first paragraph used to rule out, and this is
 why it is here: `stream_data_out` is a flag a document sets and the Go engine
-honours (`s3_device_writter.go:40`), and a flag this node accepted and ignored is
-this repository's standing class. It is deliberately **push**-shaped — the caller
-is handed a sink and writes into it — rather than a reader the store pulls from,
-because a pull seam needs a thread to bridge an encoder that writes, and the
-node's whole execution model is the one that has no concurrency to reason about.
+honours (`S3DeviceWriter.WritePartition`, `s3_device_writter.go`), and a flag
+this node accepted and ignored is this repository's standing class. It is
+deliberately **push**-shaped — the caller is handed a sink and writes into it —
+rather than a reader the store pulls from, because a pull seam needs a thread to
+bridge an encoder that writes, and the node's whole execution model is the one
+that has no concurrency to reason about.
 
 Keys are S3 keys — forward-slashed, no leading slash, no `..` — in both
 implementations, so a key that works against a directory works against a
@@ -270,7 +271,7 @@ class S3:
         of the two APIs rather than a preference: `upload_fileobj` *pulls* from a
         reader, and an encoder *pushes* into a sink, so bridging the two needs a
         thread and a pipe — which is exactly what Go does (`io.Pipe` plus a
-        goroutine, `s3_device_writter.go:44`) and exactly what this node's
+        goroutine, in `S3DeviceWriter.WritePartition`) and exactly what this node's
         execution model is built to avoid. A multipart upload takes bytes as they
         arrive, so the push seam needs no concurrency at all.
 
@@ -319,9 +320,10 @@ class S3:
         )
 
 
-#: `transfermanager`'s `PartSizeBytes` at both JetStore call sites
-#: (`awsi.go:602` and `:619`), so a part this node uploads is the size a part the
-#: Go engine uploads is. It bounds what `put_stream` holds.
+#: `transfermanager`'s `PartSizeBytes` at both places JetStore's upload sets it
+#: (`uploadToS3` in `awsi.go`, behind `UploadToS3FromReader`), so a part this
+#: node uploads is the size a part the Go engine uploads is. It bounds what
+#: `put_stream` holds.
 S3_PART_SIZE_BYTES = 64 * 1024 * 1024
 
 

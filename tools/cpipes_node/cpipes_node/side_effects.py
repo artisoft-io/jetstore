@@ -21,8 +21,8 @@ numbers without saying which is a known defect. It was four statements until
 | `pipeline_execution_details` | INSERT … RETURNING key | `actions_process_file.go`, `InsertPipelineExecutionStatus` | every node, first act; names the step (`cpipes_step_id`) since 2026-11-28 |
 | `pipeline_execution_details` | UPDATE `cpipes_step_index` | `step_record.go`, `setStepIndexStmt` | right after the INSERT, when the config carries a step index; best effort |
 | `pipeline_execution_details` | UPDATE | `actions_process_file.go`, `UpdatePipelineExecutionStatus` | every node, last act |
-| `pipeline_execution_channel_details` | INSERT ×N | `compute_pipes_results.go:271` | every node, after the UPDATE |
-| `cpipes_metrics` | INSERT ×N | `runtime_metrics.go:10` | only with a `metrics_config` interval |
+| `pipeline_execution_channel_details` | INSERT ×N | `compute_pipes_results.go`, `InsertChannelExecutionDetails` | every node, after the UPDATE |
+| `cpipes_metrics` | INSERT ×N | `runtime_metrics.go`, `ReportMetrics` | only with a `metrics_config` interval |
 | `process_errors` | — | not a direct write | through a `sql` **output channel** |
 
 **How six became three, and it is three separate findings rather than one.**
@@ -34,7 +34,7 @@ nothing at all. And `cpipes_execution_status` is behind a guard no document this
 node accepts can pass. Each is below with its own citation.
 
 **`cpipes_results` is written by nothing.** Its only INSERT is in
-`SaveResultsContext.Save` (`compute_pipes_results.go:136`), and every call site
+`SaveResultsContext.Save` (`compute_pipes_results.go`), and every call site
 of that method is commented out in `actions_process_file.go` — five of them,
 commented on 2024-07-18 and never restored. `purge_database` still purges the
 table and `jets_schema.json` still creates it. So the Go node has not written it
@@ -44,11 +44,11 @@ this repository's standing class in its money form: a function defined,
 exported, tested by nothing and reached from nowhere. Recorded as an issue.
 
 **`cpipes_execution_status` is not a write this node can reach, and the guard is
-two conditions rather than one.** `compute_pipes.go:126` has
+two conditions rather than one.** `StartComputePipes` (`compute_pipes.go`) has
 `if cpCtx.NodeId == 0` around the UPDATE, which is the condition the brief named
-— and that `if` sits **inside** `if inputSchemaCh != nil` (`:87`), and
+— and that `if` sits **inside** `if inputSchemaCh != nil`, and
 `inputSchemaCh` is non-nil only when the input format is parquet **and**
-`cpipes_mode` is `sharding` (`actions_load_files.go:55-59`). This node refuses
+`cpipes_mode` is `sharding` (`LoadFiles`, `actions_load_files.go`). This node refuses
 every non-generator channel and every sharding-mode document
 (`node._file_keys`), so **no document it accepts can reach the Go write**.
 Implementing it would be a path no document can take — and writing it
@@ -183,7 +183,7 @@ class KillSwitch(NodeError):
 #: channel spec written before `cpipes_step_id`, `error_channel` and
 #: `operator_type` existed still works and gets NULLs for them.
 #:
-#: Read off `DefaultProcessErrorColumns` (`error_channel_default.go:113`), which
+#: Read off `DefaultProcessErrorColumns` (`error_channel_default.go`), which
 #: is the list the synthesised channel declares, and asserted against it.
 PROCESS_ERROR_COLUMNS: tuple[str, ...] = (
     "pipeline_execution_status_key",
