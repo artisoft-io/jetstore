@@ -87,6 +87,15 @@ operators became visitors of values and their struct was not ported.
   `"-0"` is 0. Until 2026-11-28 `uint` read the text as a signed 32-bit number, so `"-1"` was a
   `uint` holding 4294967295 and a `uint` above 2147483647 was null, and `ulong` took `"-1"` as
   18446744073709551615. The rows are `CastToAnUnsigned.ToTypeOfVisitor`.
+- **A lookup's integer column gives a literal of the type it is declared, and null for a value
+  out of that type's range**, as a cast does: a `uint` column a `uint`, a negative value in a `uint`
+  or `ulong` column null, and a value outside the 32-bit range of an `int`, `bool` or `uint` column null.
+  Until 2026-11-28 a `uint` column gave an `int`, an `int`, `bool` or `uint` column kept the low 32
+  bits of a larger value, and a negative value in a `ulong` column failed the lookup, and with it
+  the session's rules. The retired Go engine had no `uint` or `ulong` lookup column: a row served
+  from one failed on the unknown type (`lookup_table_sqlite3.go` at `go-engine-final`), so there
+  was no Go behaviour for these columns to agree with.
+  The rows are `LookupSqlHelperIntegerColumns` in `lookup_sql_helper_test.cc`.
 - **`to_type_of` is null when the engine has no workspace metadata** to read the property's type
   from (its lookup helper did not initialise): it dereferenced a null pointer until 2026-11-28.
   The rows are `LookupSqlHelperNotInitialized.TypeOfIsNoType` in `lookup_sql_helper_test.cc`,

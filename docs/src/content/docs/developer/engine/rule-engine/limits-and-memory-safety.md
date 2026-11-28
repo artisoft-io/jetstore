@@ -70,7 +70,16 @@ without a limit before.
 - **`lookup.db` is opened only when a lookup table is declared, and read-only**. It was
   opened on every engine build with `sqlite3_open`'s default flags, which create a missing file.
   Every pooled connection is read-only too: their statements are all `SELECT`s. A missing
-  `lookup.db` with a table declared is now an error that creates nothing.
+  `lookup.db` with a table declared is now an error that creates nothing. **The workspace db is
+  opened read-only by the lookup helper too**, since 2026-11-28, so a missing one is an error that
+  creates nothing there (`LookupSqlHelperInitialize.AMissingWorkspaceDbIsAnErrorAndIsNotCreated`);
+  the factory's own connection to it, opened first, still uses the default flags.
+- **The lookup helper fails when its `TypeOf` does**, since 2026-11-28. The failure was ignored,
+  so a `TypeOf` with no prepared statement was kept and `type_of` ran on it; now the engine build
+  fails, and the helper keeps no `TypeOf` (`LookupSqlHelperInitialize.ATypeOfThatFailsFailsTheHelper`).
+  And reading `lookup_tables` finalizes its statement when a row fails as when the rows are done: a
+  statement left open kept the connection from closing, and its memory with it
+  (`LookupSqlHelperInitialize.ALookupTablesErrorFinalizesItsStatement`).
 - **The antecedent query keys are set once, when the meta store is built**.
   `ReteMetaStore::initialize` numbers each vertex's children by the index of the parent relation
   they query (`AlphaNode::antecedent_query_index`); each session's `BetaRelation::initialize` used
