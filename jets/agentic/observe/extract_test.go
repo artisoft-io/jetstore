@@ -84,7 +84,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("found %d of the %d execution tables in %s", found, len(executionTables), schemaPath)
 	}
 	// jetsapi.anomaly rides the audit store's generated DDL, which is where
-	// update_db installs it from too (jets/update_db/main.go:71).
+	// update_db installs it from too (MigrateSystemTables, jets/migratedb/migrate.go).
 	if err := audit.InstallSchema(context.Background(), pool); err != nil {
 		t.Fatalf("installing the agentic DDL: %v", err)
 	}

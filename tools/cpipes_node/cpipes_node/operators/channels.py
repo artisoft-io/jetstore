@@ -34,6 +34,10 @@ class Generator(InputChannel):
     token = "generator"
     owed_by = "the channel and fan-out work"
     summary = "source with no input: nbr_nodes partitions of nbr_rows empty records"
+    #: The contract gives a `generator` channel no config block of its own;
+    #: declaring an empty list means one it gains later is refused until this
+    #: node honours it.
+    config_honoured = ()
 
     @classmethod
     def build(cls, env: object, spec: object) -> object:
@@ -63,6 +67,10 @@ class Memory(InputChannel):
     token = "memory"
     owed_by = "the channel and fan-out work"
     summary = "an in-process channel a previous step of this node wrote"
+    #: The contract gives a `memory` channel no config block of its own;
+    #: declaring an empty list means one it gains later is refused until this
+    #: node honours it.
+    config_honoured = ()
 
     @classmethod
     def build(cls, env: object, spec: object) -> object:

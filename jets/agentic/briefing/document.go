@@ -4,7 +4,7 @@ import "github.com/artisoft-io/jetstore/jets/wsvalidate"
 
 // DocumentSuffix is the workspace file suffix of a provenance schema, and the
 // row it takes in the save path's per-suffix validator table
-// (`workspaceFileValidators`, `jets/datatable/workspace_file_validators.go:29`).
+// (`workspaceFileValidators`, `jets/datatable/workspace_file_validators.go`).
 //
 // **The checker left this open on purpose and this file closes it**: `ParseSchema`
 // already returned `wsvalidate.Finding`, which is the signature a row takes, so

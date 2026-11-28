@@ -8,7 +8,7 @@
 //   - The execution tables are installed from jets/jets_schema.json by the same
 //     jets/schema code `update_db -migrateDb` runs, and jetsapi.anomaly,
 //     jetsapi.incident and jetsapi.hypothesis by audit.InstallSchema, which is
-//     the same call update_db makes (jets/update_db/main.go:71).
+//     the same call update_db makes (MigrateSystemTables, jets/migratedb/migrate.go).
 //   - Worker rows are written by ComputePipesContext.InsertPipelineExecutionStatus
 //     and UpdatePipelineExecutionStatus; DAG edges by AggregateChannelResults and
 //     InsertChannelExecutionDetails. This is triage's arrangement and the reason

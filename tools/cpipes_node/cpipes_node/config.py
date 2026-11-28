@@ -254,28 +254,40 @@ def _unhonoured_config(kind: TokenKind, token: str, obj: Any, where: str) -> lis
     drops. So a declaration that names what it honours (`Operator
     .config_honoured`) has every other set property refused here, by name, before
     a record moves. A declaration naming nothing is not checked.
+
+    **A step's `conditional_config` is checked too.** A `then` without a `type`
+    replaces the step's block with its own when its `when` holds
+    (`graph.apply_conditional_config`), which happens after this gate, so a
+    property set only there would otherwise reach the operator unexamined.
     """
     declaration = declaration_for(kind, token)
     honoured = getattr(declaration, "config_honoured", None)
     if honoured is None:
         return []
-    block_name = f"{token}_config"
-    block = getattr(obj, block_name, None)
-    if not isinstance(block, BaseModel):
-        return []
-    findings = []
-    for name in type(block).model_fields:
-        if name in honoured or not _is_set(getattr(block, name, None)):
-            continue
-        findings.append(
-            Finding(
-                FindingKind.OUT_OF_SCOPE,
-                kind,
-                token,
-                f"{where}.{block_name}.{name}",
-                f"{block_name}.{name} is a JetStore property this node does not "
-                "implement, so the step would run differently here than on the "
-                "Go node; run this pipeline on the Go node",
+    block_name = declaration.config_block_name()
+    blocks = [(getattr(obj, block_name, None), where)]
+    for i, condition in enumerate(getattr(obj, "conditional_config", None) or ()):
+        then = getattr(condition, "then", None)
+        if then is not None:
+            blocks.append(
+                (getattr(then, block_name, None), f"{where}.conditional_config[{i}].then")
             )
-        )
+    findings = []
+    for block, at in blocks:
+        if not isinstance(block, BaseModel):
+            continue
+        for name in type(block).model_fields:
+            if name in honoured or not _is_set(getattr(block, name, None)):
+                continue
+            findings.append(
+                Finding(
+                    FindingKind.OUT_OF_SCOPE,
+                    kind,
+                    token,
+                    f"{at}.{block_name}.{name}",
+                    f"{block_name}.{name} is a JetStore property this node does not "
+                    "implement, so the step would run differently here than on the "
+                    "Go node; run this pipeline on the Go node",
+                )
+            )
     return findings

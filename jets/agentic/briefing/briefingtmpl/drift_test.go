@@ -12,7 +12,7 @@ package briefingtmpl_test
 // not checked out is a test that fails on a fresh clone, and a suite that is red
 // for a known reason is a suite people stop reading. So it follows
 // `JETS_PC_CORPUS_DIR`'s established pattern: skip unless pointed at a corpus
-// (`error_channel_default_corpus_test.go:37`).
+// (`TestCorpusAuthoredErrorChannelsAreUntouched`, `error_channel_default_corpus_test.go`).
 //
 //	JETS_PC_CORPUS_DIR=<...>/workspaces go test -count=1 ./jets/agentic/briefing/briefingtmpl/
 //

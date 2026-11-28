@@ -20,8 +20,8 @@ import (
 // # The two properties are not equally load bearing, and saying so is the point
 //
 // **The separator is.** `parseProse` ends a clause at `;` (`parseProse`,
-// `jets/agentic/briefing/score/text.go:107`) and attribution is clause bounded
-// before it is windowed (`claimant`, `:298`). A medication clause of this
+// `jets/agentic/briefing/score/text.go`) and attribution is clause bounded
+// before it is windowed (`claimant`). A medication clause of this
 // briefing reads *"lisinopril, a maintenance medication, three fills, most
 // recently 24 August"* - commas throughout - so a document that separated
 // medications with a comma would put every drug of the list in one clause and a
@@ -31,7 +31,7 @@ import (
 //
 // **The width is not, and the risk prices it too high.** `unwrap` collapses a
 // single newline to a space at any width and is a no-op on text that carries
-// none (`unwrap`, `:89`), so a document that wrapped at 60, or stopped wrapping,
+// none (`unwrap`), so a document that wrapped at 60, or stopped wrapping,
 // would not move a single finding. What the width change would break is the
 // sentence in `unwrap`'s own doc block, which says the briefing wraps at 78 and
 // is the reason anybody believes this package needs it. So the width is
@@ -180,7 +180,7 @@ func TestTheArtefactIsStillWrappedAtTheDocumentedWidth(t *testing.T) {
 			}
 			if !wrappedSomewhere {
 				t.Errorf("no paragraph carries a line break, so the briefing is not wrapped and `unwrap` " +
-					"no longer does anything; `unwrap`'s doc block (text.go:69) describes an artefact this is not")
+					"no longer does anything; `unwrap`'s doc block in text.go describes an artefact this is not")
 			}
 		})
 	}
@@ -190,7 +190,7 @@ func TestTheArtefactIsStillWrappedAtTheDocumentedWidth(t *testing.T) {
 // is the one with the sharpest consequence.
 //
 // `stripNotice` removes the intended-use notice by splitting at the renderer's
-// horizontal rule (`SplitNotice`, `jets/agentic/briefing/prose/prose.go:106`),
+// horizontal rule (`SplitNotice`, `jets/agentic/briefing/prose/prose.go`),
 // and the rule is a **literal element of the document** - sixty-eight hyphens,
 // configuration like everything else. A document that dropped it leaves
 // `SplitNotice` returning the whole artefact as body, and the notice is then

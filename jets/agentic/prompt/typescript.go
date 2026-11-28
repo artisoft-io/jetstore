@@ -10,7 +10,7 @@ package prompt
 // 1 of 1 on the other, and adding one worked example per variant scored 9 of 9.
 // The remedy written down then — *the schema has to be in the prompt* — was
 // implemented in the Python toolchain (`as_typescript`,
-// `tools/cpipes_contract/cpipes_contract/authoring.py:466`) and never reached
+// `tools/cpipes_contract/cpipes_contract/authoring.py`) and never reached
 // Go. That is the gap, and a later run tried the cheap half of it — the
 // JSON Schema pasted into the instruction — and the figure moved by nothing.
 //

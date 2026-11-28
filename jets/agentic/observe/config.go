@@ -21,8 +21,8 @@ import (
 // with it:
 //
 //   - It holds at most ONE step's config. The sharding start inserts the
-//     sharding config (actions_start_sharding_cp.go:385) and every reducing
-//     step overwrites it with its own (actions_start_reducing_cp.go:289), so
+//     sharding config (StartShardingComputePipes, actions_start_sharding_cp.go) and every reducing
+//     step overwrites it with its own (StartReducingComputePipes, actions_start_reducing_cp.go), so
 //     what is there at read time is the last step to have started, not the
 //     step an anomaly is about.
 //   - A run that failed at sharding validation leaves no row at all, because
@@ -123,10 +123,10 @@ func ReadConfigConfounders(ctx context.Context, db DB, sessionId string) (*Confi
 //
 // Against: a key-name scan cannot tell two uses of one key apart, and there is
 // exactly one such collision — sampling_max_count is a record cap on an input
-// channel and on a partition writer (pipes_model.go:782, :1013) and is the
-// number of rows used to guess a date format on a parse_date config
-// (ParseDateSpec, pipes_model.go:946). The scan reports the confounder for
-// both. That over-reports, which is the safe direction for a confounder: the
+// channel and on a partition writer (InputChannelConfig and
+// PartitionWriterSpec, pipes_model.go) and is the number of rows used to
+// guess a date format on a parse_date config (ParseDateSpec, pipes_model.go).
+// The scan reports the confounder for both. That over-reports, which is the safe direction for a confounder: the
 // field says what could not be ruled out, so a spurious member costs an
 // operator one look and a missing one costs a wrong conclusion.
 //
@@ -135,7 +135,7 @@ func ReadConfigConfounders(ctx context.Context, db DB, sessionId string) (*Confi
 // that fails to build because a new operator landed is worse than one that
 // scans for a key. The engine's own error sites are the authority on where
 // these keys may appear and there are more of them than any struct — max_input_count
-// alone is declared on three specs (pipes_model.go:1176, :1288, :1344).
+// alone is declared on three specs (JetrulesSpec, InferCommonSpec and ClusteringSpec, pipes_model.go).
 func scanConfigConfounders(doc any) []string {
 	found := map[string]bool{}
 	var walk func(node any)
@@ -145,7 +145,7 @@ func scanConfigConfounders(doc any) []string {
 			for k, v := range n {
 				switch k {
 				case "on_error":
-					// map_record's OnErrorDrop (MapRecordTransformationPipe.Apply, pipe_transformation_map_record.go:120).
+					// map_record's OnErrorDrop (MapRecordTransformationPipe.Apply, pipe_transformation_map_record.go).
 					// The other two arms, pass_through and fail, are not a silent drop.
 					if s, ok := v.(string); ok && s == "drop" {
 						found[ConfounderOnErrorDrop] = true
@@ -167,7 +167,7 @@ func scanConfigConfounders(doc any) []string {
 						found[ConfounderDeviceWriterOutput] = true
 					}
 				case "format":
-					// The reader's inputFormat switch (actions_load_main_input.go:142);
+					// The reader's inputFormat switch (loadMainInput, actions_load_main_input.go);
 					// its parquet arm is what was measured.
 					if s, ok := v.(string); ok && (s == "parquet" || s == "parquet_select") {
 						found[ConfounderParquetInput] = true

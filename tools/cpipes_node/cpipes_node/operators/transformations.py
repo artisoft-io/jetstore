@@ -317,6 +317,10 @@ class Filter(Transformation):
     token = "filter"
     owed_by = "the expression and column evaluator work"
     summary = "pass on the records satisfying the authored condition"
+    #: Every property of `filter_config`, each read by `build` below (`comment`
+    #: changes no record in Go either). Declared so that a property JetStore
+    #: adds later is refused here until this node takes it on.
+    config_honoured = ("comment", "max_output_records", "row_length_strict", "when")
 
     @classmethod
     def build(cls, env: Any, args: Any) -> Any:
@@ -552,6 +556,20 @@ class PartitionWriter(Transformation):
     token = "partition_writer"
     owed_by = "the partition writer work"
     summary = "write the input channel's records to partition files"
+    #: Every property of `partition_writer_config`: `build_from` reads the
+    #: writer type, the stream switch, the partition size and the two sampling
+    #: counts, `partition_label` reads `jets_partition_key`, and `comment`
+    #: changes no record in Go either. Declared so that a property JetStore adds
+    #: later is refused here until this node takes it on.
+    config_honoured = (
+        "comment",
+        "device_writer_type",
+        "jets_partition_key",
+        "partition_size",
+        "sampling_max_count",
+        "sampling_rate",
+        "stream_data_out",
+    )
 
     @classmethod
     def build(cls, env: Any, args: Any) -> Any:

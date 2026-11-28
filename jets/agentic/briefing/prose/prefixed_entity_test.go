@@ -11,13 +11,13 @@ import (
 // **Where the prefix refusal belongs, settled in the package that holds it.**
 //
 // `prose.Render` refuses an entity whose root keys still carry a model prefix
-// (`prefixedKey`, `jets/agentic/briefing/prose/entity.go:135`): that is
+// (`prefixedKey`, `jets/agentic/briefing/prose/entity.go`): that is
 // `remove_model_prefixes: false` on the `column_encodings` entry, and without
 // the refusal the briefing renders as *"No claims activity on record for this
 // member"* for a member who has claims. One question was where that check goes when
 // the configured engine replaces this renderer, and the operator was proposed.
 // The answer was that the operator must not have it: `ParseSelector` accepts a
-// colon (`ParseSelector`, `jets/agentic/briefing/selector.go:57`), so a template
+// colon (`ParseSelector`, `jets/agentic/briefing/selector.go`), so a template
 // written against an unstripped entity is legal and an unconditional refusal
 // would refuse a working configuration.
 //

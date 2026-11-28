@@ -13,7 +13,7 @@ import (
 // # Why the checker learns to read toon rather than the projection emitting json
 //
 // `ColumnEncodingSpec` (`ColumnEncodingSpec`,
-// `jets/compute_pipes/pipes_model.go:291`) admits both, and
+// `jets/compute_pipes/pipes_model.go`) admits both, and
 // `workspaces/jets_ws/pipes_config/patient_profile.pc.json` chooses toon. The
 // provenance schema had two branches open: the projection emits json, or
 // something learns to read toon. **The second is right and it is not a
@@ -31,7 +31,7 @@ import (
 //
 // What it cost is one library call. `github.com/toon-format/toon-go` is already
 // in go.mod for `EncodeColumnData`'s `Marshal`
-// (`EncodeColumnData`, `jets/compute_pipes/jetrules_extract_entity.go:13`) and
+// (`EncodeColumnData`, `jets/compute_pipes/jetrules_extract_entity.go`) and
 // exports the decoder beside it, at the same version.
 //
 // # What a round trip does and does not preserve

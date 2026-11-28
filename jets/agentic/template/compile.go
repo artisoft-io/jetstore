@@ -40,7 +40,7 @@ type element struct {
 //
 // The twelve failures it admits are C1 to C12. Each names the construct
 // and its position, on `compileInferPromptTemplate`'s precedent
-// (`compileInferPromptTemplate`, `jets/compute_pipes/pipe_transformation_infer.go:529`):
+// (`compileInferPromptTemplate`, `jets/compute_pipes/pipe_transformation_infer.go`):
 // the reader of the error is the author of the template.
 func Compile(spec *Spec) (*Template, error) {
 	if spec == nil {
