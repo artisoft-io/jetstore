@@ -171,6 +171,12 @@ ReteMetaStoreFactory::read_resources_cb(int argc, char **argv, char **colnm)
   //       since it is the var seq in the beta_row (seq column of table beta_row_config)
   //       This is taken into consideration in sql stmt of load_resources()
   //
+  // key is the rowid, never null; a row with no type, or a var with no is_binded,
+  // is an error naming its key rather than a std::string built from a null pointer
+  if(argc < 10 or not argv[0]) {
+    LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: ERROR: read_resources_cb: resource row with no key";
+    return SQLITE_ERROR;
+  }
   int key = std::stoi(argv[0]);
   char * type     =  argv[1];
   char * id       =  argv[2];
@@ -179,8 +185,19 @@ ReteMetaStoreFactory::read_resources_cb(int argc, char **argv, char **colnm)
   char * binded   =  argv[5];
   char * pos      =  argv[9];
 
+  if(not type) {
+    LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: ERROR: read_resources_cb: resource with key " <<
+      key << " has no type";
+    return SQLITE_ERROR;
+  }
+
   // Capture var as we'll need them for the rete_nodes
   if( strcmp(type, "var") == 0 ) {
+    if(not binded) {
+      LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: ERROR: read_resources_cb: var with key " <<
+        key << " has no is_binded";
+      return SQLITE_ERROR;
+    }
     bool is_binded = std::stoi(binded);
     int row_pos = 0;
     if(pos) row_pos = std::stoi(pos);
@@ -381,7 +398,6 @@ ReteMetaStoreFactory::load_node_vertexes(int file_key, NodeVertexVector & node_v
       continue;
     }
 
-    std::string type     ((char const*)sqlite3_column_text( this->node_vertexes_stmt_, 2 ));   //  STRING NOT NULL,
     char const* nlabel = (char const*)sqlite3_column_text( this->node_vertexes_stmt_, 8 );
     std::string_view normalized_label("");
     if(nlabel) normalized_label = nlabel;
@@ -471,8 +487,14 @@ ReteMetaStoreFactory::load_alpha_nodes(int file_key, NodeVertexVector const& nod
     // Get the data out of the row
     int key                = get_column_int_value( this->alpha_nodes_stmt_,      0  );   //  INTEGER NOT NULL,
     int vertex             = get_column_int_value( this->alpha_nodes_stmt_,      1  );   //  INTEGER NOT NULL,
-    std::string type ((char const*)sqlite3_column_text( this->alpha_nodes_stmt_, 2 ));   //  STRING NOT NULL,
-    int subject_key        = get_column_int_value( this->alpha_nodes_stmt_,      3  );   //  INTEGER,
+    char const* typec = (char const*)sqlite3_column_text( this->alpha_nodes_stmt_, 2 );   //  STRING NOT NULL,
+    if(not typec) {
+      LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: " <<
+        "rete_nodes row with key " << key << " has no type";
+      return -1;
+    }
+    std::string type(typec);
+    int subject_key       = get_column_int_value( this->alpha_nodes_stmt_,      3  );   //  INTEGER,
     int predicate_key      = get_column_int_value( this->alpha_nodes_stmt_,      4  );   //  INTEGER,
     int object_key         = get_column_int_value( this->alpha_nodes_stmt_,      5  );   //  INTEGER,
     int obj_expr_key       = get_column_int_value( this->alpha_nodes_stmt_,      6  );   //  INTEGER,
@@ -809,6 +831,11 @@ ReteMetaStoreFactory::create_beta_row_initializer(int vertex, int file_key, Beta
     " AND source_file_key = " << file_key;
   std::string sql = buf.str();
   int br_sz = this->run_count_stmt(sql.c_str());
+  if(br_sz < 0) {
+    LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: " <<
+      "SQL error while counting beta_row_config rows for vertex " << vertex;
+    return -1;
+  }
 
   bri = create_row_initializer(br_sz);
 
@@ -828,7 +855,13 @@ ReteMetaStoreFactory::create_beta_row_initializer(int vertex, int file_key, Beta
     int seq                   = get_column_int_value( this->br_stmt_, 2  );   //  INTEGER NOT NULL,
     int row_pos               = get_column_int_value( this->br_stmt_, 4  );   //  INTEGER NOT NULL,
     int is_binded             = get_column_int_value( this->br_stmt_, 5  );   //  INTEGER,
-    std::string id ((char const*)sqlite3_column_text( this->br_stmt_, 6 ));   //  STRING NOT NULL,
+    char const* idc = (char const*)sqlite3_column_text( this->br_stmt_, 6 );   //  STRING, never null as written
+    if(not idc) {
+      LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: " <<
+        "beta_row_config row for vertex " << vertex << ", seq " << seq << " has no id";
+      return -1;
+    }
+    std::string id(idc);
 
     // Add the initializer row
     if(is_binded) {

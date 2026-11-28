@@ -101,11 +101,10 @@ int run_count_statement( sqlite3 * db, std::string sql )
   if ( res != SQLITE_OK )
     return -1;
 
+  // finalized on every path, no row and a failed step included (since 2026-11-28): a
+  // statement left open keeps its connection from closing, and its memory with it
   res = sqlite3_step( stmt );
-  if ( res != SQLITE_ROW )
-    return -1;
-
-  int count = sqlite3_column_int( stmt, 0 );
+  int count = res == SQLITE_ROW ? sqlite3_column_int( stmt, 0 ) : -1;
   sqlite3_finalize( stmt );
   return count;
 }
@@ -366,6 +365,14 @@ class LookupTable {
     // name             0  STRING NOT NULL,
     // type             1  STRING NOT NULL,
     // as_array         2  BOOL, (not implemented)
+    // A column with no name or no type is an error naming the table, which aborts
+    // the read (sqlite3_exec stops on a non-zero return): both were read from a null
+    // pointer.
+    if(argc < 2 or not argv[0] or not argv[1]) {
+      LOG(ERROR) << "LookupTable::initialize: ERROR a column of lookup table " << this->lookup_name_ <<
+        " has no " << (argc < 1 or not argv[0] ? "name" : "type");
+      return 1;
+    }
     this->columns_.push_back({this->rmgr_->create_resource(argv[0]), rdf::type_name2which(argv[1])});
     return 0;
   }
@@ -456,7 +463,14 @@ class TypeOf {
       return -1;
     }
 
-    int type = rdf::type_name2which((char*)sqlite3_column_text(lc.stmt1, 0));
+    // a property with no type has none, as an unknown property: it was read from a null pointer
+    char const* type_name = (char const*)sqlite3_column_text(lc.stmt1, 0);
+    if(not type_name) {
+      LOG(ERROR)<<"TypeOf::type_of: ERROR Data Property with no type: "<<data_property;
+      this->db_pool_.put_connection(lc);
+      return -1;
+    }
+    int type = rdf::type_name2which(type_name);
     this->db_pool_.put_connection(lc);
     return type;
   }
@@ -690,10 +704,20 @@ class LookupSqlHelper {
         sqlite3_finalize( stmt );
         return err;
       }
-      // Get the data out of the row and in the lookup map
+      // Get the data out of the row and in the lookup map. A table with no name is an
+      // error naming its key, not a table skipped: the compiler writes every name (the
+      // schema declares it NOT NULL), so a null one means the workspace db was not
+      // written by it, and a table no rule can name would only hide that. It was a
+      // std::string built from a null pointer until 2026-11-28.
       int key = sqlite3_column_int( stmt, 0 );
-      std::string name((char const*)sqlite3_column_text( stmt, 1 ));
-      this->lookup_tbl_info_.push_back({key, name});
+      char const* name = (char const*)sqlite3_column_text( stmt, 1 );
+      if(not name) {
+        LOG(ERROR) << "LookupSqlHelper::load_lookup_table_info: ERROR lookup_tables row with key " <<
+          key << " has no name";
+        sqlite3_finalize( stmt );
+        return -1;
+      }
+      this->lookup_tbl_info_.push_back({key, std::string(name)});
     }
     sqlite3_finalize( stmt );
     return 0;
