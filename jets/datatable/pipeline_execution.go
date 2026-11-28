@@ -1279,8 +1279,14 @@ func (ctx *DataTableContext) ProcessCoordinatorMapRegisterSchemaEvent(dbpool *pg
 				CpipesEnv:                step.Env,
 				NotifyApiGatewayOverride: step.NotifyApiGatewayOverride,
 			}
+			failed := &SchemaProviderShort{
+				NotifyApiGatewayOverride:         step.NotifyApiGatewayOverride,
+				RequestID:                        requestId,
+				NotificationTemplatesOverrides:   step.NotificationTemplatesOverrides,
+				NotificationRoutingOverridesJson: step.NotificationRoutingOverridesJson,
+			}
 			if ferr := failPipelineCoordinatorMap(dbpool, requestId, notice.SessionId,
-				postMapEventJson, notice); ferr != nil {
+				postMapEventJson, failed, notice); ferr != nil {
 				log.Printf("while failing coordinator map %s: %v", requestId, ferr)
 			}
 			return err

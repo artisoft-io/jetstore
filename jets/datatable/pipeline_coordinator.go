@@ -19,7 +19,8 @@ import (
 // - pipeline_coordinator_lock
 //
 // The pipeline_coordinator_map table contains the list of the request_id that are being coordinated,
-// the status of the coordination (registering while its steps register, then in_progress, or failed),
+// the status of the coordination (registering while its steps register, then in_progress, then
+// completed when its post map pipeline starts, or failed),
 // the number of runs its registration started (nbr_tasks) and the schema provider json for the post
 // map pipeline.
 //
@@ -27,7 +28,8 @@ import (
 // each request_id, their status and their pe_key to link them to the executions of a client's SQS listener.
 //
 // The pipeline_coordinator_lock table is used to lock the coordination for a request_id to avoid race conditions
-// in submitting the post map pipeline execution.
+// in submitting the post map pipeline execution. Since release 4.1.26 the map's status decides, and the lock
+// is still taken beside it, for an image before then.
 //
 // The coordination is used to coordinate the execution of the post map pipeline after all the tasks
 // linked to the same request_id are completed. The status of the coordination is updated based on the status of the tasks
@@ -65,7 +67,8 @@ func (ca *StatusUpdate) updatePipelineCoordinator(sessionId string, schemaProvid
 		if len(notice.FailureDetails) == 0 && ca.Status != "failed" {
 			notice.FailureDetails = fmt.Sprintf("task %s of the map ended %s", sessionId, ca.Status)
 		}
-		return failPipelineCoordinatorMap(ca.Dbpool, schemaProvider.RequestID, sessionId, schemaEventJson, &notice)
+		return failPipelineCoordinatorMap(ca.Dbpool, schemaProvider.RequestID, sessionId, schemaEventJson,
+			schemaProvider, &notice)
 	default:
 		// Record the task, then start the post map pipeline if this was the
 		// map's last run to finish. Whether it was is read from the runs'
@@ -153,12 +156,20 @@ func mapRuns(dbpool *pgxpool.Pool, requestId string) ([]mapRun, error) {
 // finished reports whether the run has ended for its map: its completion is
 // recorded (updatePipelineCoordinator), or it failed or ended interrupted.
 func (r mapRun) finished() bool {
-	return r.recorded || r.status == "failed" || r.status == "interrupted"
+	return r.recorded || r.unusable()
+}
+
+// unusable reports whether the run failed or ended interrupted, which fails the
+// map. Its status is written before the map hears of it (CoordinateWork), so
+// for a moment the map is in_progress with such a run.
+func (r mapRun) unusable() bool {
+	return r.status == "failed" || r.status == "interrupted"
 }
 
 // startPostMapWhenDone starts the post map pipeline of the map requestId when
 // its registration has ended (status in_progress) and every run of the map has
-// finished, once: the first caller to take the map's lock starts it. It is
+// finished, none of them failed or interrupted, once: the caller that changes
+// the map to completed starts it (claimPostMapStart). It is
 // called when a run of the map finishes and when the map's registration ends, so
 // a run that finished while the steps were still registering is not missed, and
 // a map whose steps started no run starts its post map pipeline when its
@@ -181,10 +192,13 @@ func startPostMapWhenDone(dbpool *pgxpool.Pool, requestId, sessionId string) err
 	if err != nil {
 		return fmt.Errorf("%s %v", sessionId, err)
 	}
-	running := 0
+	running, unusable := 0, 0
 	for _, r := range runs {
 		if !r.finished() {
 			running++
+		}
+		if r.unusable() {
+			unusable++
 		}
 	}
 	if sessionId == "" {
@@ -197,16 +211,26 @@ func startPostMapWhenDone(dbpool *pgxpool.Pool, requestId, sessionId string) err
 	if running > 0 {
 		return nil
 	}
-	// All tasks are completed, lock the coordination and kick off the post map pipeline execution
-	if insertPipelineCoordinatorLock(dbpool, requestId, sessionId) != nil {
+	// A run that failed or ended interrupted is failing the map: its own status
+	// update fails it and announces it (failPipelineCoordinatorMap). Until
+	// release 4.1.26 a run completing in between started the post map pipeline.
+	if unusable > 0 {
+		log.Printf("%s Coordinator map %s: %d of its runs failed or ended interrupted; its post map pipeline is not started\n",
+			sessionId, requestId, unusable)
 		return nil
+	}
+	// All tasks are completed: change the map to completed, with its lock, and
+	// kick off the post map pipeline execution if this call made the change.
+	started, err := claimPostMapStart(dbpool, requestId, sessionId)
+	if err != nil || !started {
+		return err
 	}
 	// Lock successful, start the post map pipeline execution using schemaEventJson as the schema provider for the post map pipeline
 	if len(schemaEventJson) > 0 {
 		log.Printf("%s All tasks completed for request_id %s, inserted lock and performing post map pipeline execution\n", sessionId, requestId)
 		processDate := time.Now().Format("2006-01-02")
 		triggerKey := fmt.Sprintf("%s/pipeline_coordination/%s/%s_post.json", awsi.JetStoreSchemaEventsPrefix(), processDate, requestId)
-		err = awsi.UploadBufToS3("", triggerKey, []byte(schemaEventJson))
+		err = uploadPostMapEvent(triggerKey, []byte(schemaEventJson))
 		if err != nil {
 			return fmt.Errorf("while uploading schema trigger to s3: %v", err)
 		}
@@ -217,12 +241,61 @@ func startPostMapWhenDone(dbpool *pgxpool.Pool, requestId, sessionId string) err
 	return nil
 }
 
+// claimPostMapStart changes the map requestId from in_progress to completed and
+// takes its lock, as one transaction, and reports whether this call did both:
+// the call that did starts the post map pipeline, so a map starts it once.
+//
+// **The start goes with the map's change to completed, since release 4.1.26.**
+// It went with the lock until then, and the lock row goes with the session that
+// holds it while the map row stays as long as anything of the map is left
+// (jets/sessionpurge, coordinator.go). So when the session that started the post
+// map pipeline was deleted while another session's item kept the map row, a
+// later run of the map, a rerun on one of its inputs, found every run finished,
+// took the lock again and started the post map pipeline a second time. Of calls
+// at once, one changes the row and the others wait on it and find it completed.
+// The lock is still taken, for an image before release 4.1.26, which starts the
+// post map pipeline when it takes the lock and leaves the map in_progress: when
+// the lock is held already, by such an image, the change is rolled back and
+// nothing starts here.
+func claimPostMapStart(dbpool *pgxpool.Pool, requestId, sessionId string) (bool, error) {
+	bg := context.Background()
+	tx, err := dbpool.Begin(bg)
+	if err != nil {
+		return false, fmt.Errorf("%s while starting the post map pipeline of coordinator map %s: %v", sessionId, requestId, err)
+	}
+	defer tx.Rollback(bg)
+	tag, err := tx.Exec(bg,
+		`UPDATE jetsapi.pipeline_coordinator_map SET status = 'completed' WHERE request_id = $1 AND status = 'in_progress'`,
+		requestId)
+	if err != nil {
+		return false, fmt.Errorf("%s while updating pipeline_coordinator_map to completed for request_id %s: %v", sessionId, requestId, err)
+	}
+	if tag.RowsAffected() == 0 {
+		log.Printf("%s Coordinator map %s is no longer in_progress; its post map pipeline is not started here\n", sessionId, requestId)
+		return false, nil
+	}
+	if _, err := tx.Exec(bg, `INSERT INTO jetsapi.pipeline_coordinator_lock (request_id, session_id) VALUES ($1, $2)`,
+		requestId, sessionId); err != nil {
+		// Held already, by an image before release 4.1.26 that started it.
+		log.Printf("%s Coordinator map %s: its lock is held already (%v); its post map pipeline is not started here\n",
+			sessionId, requestId, err)
+		return false, nil
+	}
+	if err := tx.Commit(bg); err != nil {
+		return false, fmt.Errorf("%s while updating pipeline_coordinator_map to completed for request_id %s: %v", sessionId, requestId, err)
+	}
+	log.Printf("%s Updated pipeline_coordinator_map to completed and inserted lock for request_id %s\n", sessionId, requestId)
+	return true, nil
+}
+
 // failPipelineCoordinatorMap sets the map of requestId failed and, when this
 // call is the one that failed it, takes the map's lock and sends the failure
 // notice, so a map announces its failure once however many of its tasks fail.
 // postMapEventJson is the map's schema_provider_json, read for the notification
-// overrides; notice is the failure to announce, with Status "failed". sessionId
-// names who takes the lock.
+// overrides; failed is the schema provider of what failed the map (the failed
+// run's main input, or the step that failed to register), read for them instead
+// when the map has no post map event; notice is the failure to announce, with
+// Status "failed". sessionId names who takes the lock.
 //
 // **The notice goes with the map's change to failed, since release 4.1.26.**
 // It went with the lock until then: a failing task sent it when it took the
@@ -234,10 +307,23 @@ func startPostMapWhenDone(dbpool *pgxpool.Pool, requestId, sessionId string) err
 // makes it: the others wait on the row and find it failed. The lock is still
 // taken, and a map whose lock is held already, by the start of its post map
 // pipeline, announces no failure, as before.
+//
+// **A completed map is not failed, since release 4.1.26**: its post map pipeline
+// has started (claimPostMapStart), so a later run of it that fails, a rerun on
+// one of its inputs, leaves it completed and announces nothing. Until then the
+// map was set failed, and when the session that started the post map pipeline
+// had been deleted, the failure took the lock again and was announced.
+//
+// **A map with no post map event announces its failure too, since release
+// 4.1.26.** Its schema_provider_json is empty, which did not decode, so the call
+// returned an error and sent nothing. The notice now goes with the notification
+// overrides of failed, and the deployment's templates and routing where it names
+// none, as a run's own notice does.
 func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, postMapEventJson string,
-	notice *StatusUpdate) error {
+	failed *SchemaProviderShort, notice *StatusUpdate) error {
 	tag, err := dbpool.Exec(context.Background(),
-		`UPDATE jetsapi.pipeline_coordinator_map SET status = 'failed' WHERE request_id = $1 AND status <> 'failed'`,
+		`UPDATE jetsapi.pipeline_coordinator_map SET status = 'failed'
+		 WHERE request_id = $1 AND status NOT IN ('failed', 'completed')`,
 		requestId)
 	if err != nil {
 		err = fmt.Errorf("%s while updating pipeline_coordinator_map to failed for request_id %s: %v\n", sessionId, requestId, err)
@@ -245,7 +331,7 @@ func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, post
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		log.Printf("%s Coordinator map %s is failed already, or has no map row; its failure is not announced again\n",
+		log.Printf("%s Coordinator map %s is failed already, or completed, or has no map row; its failure is not announced\n",
 			sessionId, requestId)
 		return nil
 	}
@@ -256,13 +342,27 @@ func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, post
 	}
 	// Lock successful, perform notification using postMapEventJson as the schema provider for the notification
 	log.Printf("%s Inserted lock for request_id %s, performing failure notification\n", sessionId, requestId)
-	sp := &SchemaProviderShort{}
-	if err := json.Unmarshal([]byte(postMapEventJson), sp); err != nil {
-		log.Printf("%s while unmarshalling schema_provider_json for request_id %s: %v\n", sessionId, requestId, err)
-		return err
+	sp := failed
+	if len(postMapEventJson) > 0 {
+		postMap := &SchemaProviderShort{}
+		if err := json.Unmarshal([]byte(postMapEventJson), postMap); err != nil {
+			log.Printf("%s while unmarshalling schema_provider_json for request_id %s: %v; notifying with the overrides of what failed the map\n",
+				sessionId, requestId, err)
+		} else {
+			sp = postMap
+		}
+	} else {
+		log.Printf("%s Coordinator map %s has no post map event; notifying with the overrides of what failed the map\n",
+			sessionId, requestId)
 	}
 	notice.notifyApiGateway(sp)
 	return nil
+}
+
+// uploadPostMapEvent writes the post map event to the schema events trigger key,
+// which starts the post map pipeline; a test replaces it to count the starts.
+var uploadPostMapEvent = func(key string, buf []byte) error {
+	return awsi.UploadBufToS3("", key, buf)
 }
 
 func insertPipelineCoordinatorLock(dbpool *pgxpool.Pool, requestId, sessionId string) error {
