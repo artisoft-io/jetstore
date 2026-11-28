@@ -15,8 +15,19 @@ var datetimeRe *regexp.Regexp
 func init() {
 	dateRe = regexp.MustCompile(`(\d{1,4})-?\/?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d{1,2})-?\/?(\d{1,4})`)
 	dateStrictRe = regexp.MustCompile(`^(\d{1,4})-?\/?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d{1,2})-?\/?(\d{1,4})$`)
-	datetimeRe = regexp.MustCompile(`(\d{1,4})-?\/?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d{1,2})-?\/?(\d{1,4})[T-]?\s?(\d{1,2})?[:.]?(\d{1,2})?[:.]?(\d{1,2})?[.,]?(\d+)?\s?([+-])?(\d{1,2})?[:.]?(\d{1,2})?`)
+	// A time follows the date after a T (20170101T000000, 2017-01-01T12:34) or a space
+	// (2017-01-01 12:34:00), and is optional. Until 2026-11-28 the separator was
+	// [T-]?\s?, optional, so digits after the date were read as a time: 20250301-20250331
+	// (a range) was 20:25:03 and D20020324-01 was 01:00. The capture groups are
+	// unchanged. Same expression as date_time_regex in jets/rdf/rdf_date_time.cc.
+	datetimeRe = regexp.MustCompile(`(\d{1,4})-?\/?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d{1,2})-?\/?(\d{1,4})(?:(?:T\s?|\s)(\d{1,2})[:.]?(\d{1,2})?[:.]?(\d{1,2})?[.,]?(\d+)?\s?([+-])?(\d{1,2})?[:.]?(\d{1,2})?)?`)
 }
+
+// The years a date may have: the range of the C++ engine's boost::gregorian dates.
+const (
+	minDateYear = 1400
+	maxDateYear = 9999
+)
 
 // digitsDate reads a value made only of digits. An all-digit value is a date
 // only as YYYYMMDD, eight digits; any other length (an identifier, a compact
@@ -91,47 +102,71 @@ func ParseDateStrictComponents(date string) (int, int, int, error) {
 	return y, m, d, validateYMD(y, m, d)
 }
 
+// getDateComponents reads the three tokens of a date. A first token of four digits is
+// the year (YYYY-MM-DD, YYYY-MON-DD); otherwise the year is last, and the first token
+// is the day when the second is a month name (DD-MON-YYYY, DDMONYYYY) and the month
+// when it is not (MM-DD-YYYY). Until 2026-11-28 the first was always read as the
+// month, so 07-MAR-2025 was never a date. Same rule as date_from_tokens in
+// jets/rdf/rdf_date_time.cc.
 func getDateComponents(token1, token2, token3 string) (int, int, int, error) {
-	var y, m, d int
-	var err error
-	if len(token1) == 4 {
-		if y, err = strconv.Atoi(token1); err != nil {
-			return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the year %s: %v", token1, err)
-		}
-		if m, err = month2Int(token2); err != nil {
-			return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the month %s: %v", token2, err)
-		}
-		if d, err = strconv.Atoi(token3); err != nil {
-			return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the day %s: %v", token3, err)
-		}
-	} else {
-		if y, err = strconv.Atoi(token3); err != nil {
-			return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the year %s: %v", token3, err)
-		}
-		if m, err = month2Int(token1); err != nil {
-			return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the month %s: %v", token1, err)
-		}
-		if d, err = strconv.Atoi(token2); err != nil {
-			return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the day %s: %v", token2, err)
-		}
+	yearTok, monthTok, dayTok := token3, token1, token2
+	switch {
+	case len(token1) == 4:
+		yearTok, monthTok, dayTok = token1, token2, token3
+	case isMonthName(token2):
+		yearTok, monthTok, dayTok = token3, token2, token1
+	}
+	y, err := strconv.Atoi(yearTok)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the year %s: %v", yearTok, err)
+	}
+	m, err := month2Int(monthTok)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the month %s: %v", monthTok, err)
+	}
+	d, err := strconv.Atoi(dayTok)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("ParseDate: error parsing the day %s: %v", dayTok, err)
 	}
 	return y, m, d, validateYMD(y, m, d)
 }
 
-func validateYMD(y, m, d int) error {
-	// Expecting year to be between 1900 and 2100, or 2099
-	// if y < 1900 || (y > 2100 && y != 2099) {
-	// relaxing the requirement
-	if y < 0 || y > 9999 {
-		return fmt.Errorf("ParseDate: error, invalid year %d", y)
+// isMonthName reports whether a date token is a month's three-letter name rather than
+// its number; the regular expressions give only those two forms.
+func isMonthName(tok string) bool {
+	return len(tok) == 3 && tok[0] >= 'A' && tok[0] <= 'Z'
+}
+
+// daysIn is the number of days of month m of year y, February 29 in a leap year of the
+// Gregorian calendar.
+func daysIn(y, m int) int {
+	switch m {
+	case 2:
+		if y%4 == 0 && (y%100 != 0 || y%400 == 0) {
+			return 29
+		}
+		return 28
+	case 4, 6, 9, 11:
+		return 30
 	}
-	// Expecting month to be between 1 and 12
+	return 31
+}
+
+// validateYMD accepts a date the engines hold: year 1400 to 9999, month 1 to 12, and a
+// day the month has, leap years included. The C++ engine applies the same rule
+// (valid_ymd in jets/rdf/rdf_date_time.cc). Until 2026-11-28 the year could be 0 to
+// 9999 and the day up to 31 in any month, and time.Date then normalised what it was
+// given: 2025-02-30 became 2025-03-02 and 03/07/25 the year 25, where the C++ engine
+// had neither.
+func validateYMD(y, m, d int) error {
+	if y < minDateYear || y > maxDateYear {
+		return fmt.Errorf("ParseDate: error, invalid year %d (want %d to %d)", y, minDateYear, maxDateYear)
+	}
 	if m < 1 || m > 12 {
 		return fmt.Errorf("ParseDate: error, invalid month %d", m)
 	}
-	// Expecting day to be between 1 and 31
-	if d < 1 || d > 31 {
-		return fmt.Errorf("ParseDate: error, invalid day %d", d)
+	if d < 1 || d > daysIn(y, m) {
+		return fmt.Errorf("ParseDate: error, invalid day %d of %04d-%02d", d, y, m)
 	}
 	return nil
 }
@@ -167,36 +202,9 @@ func ParseDatetime(datetime string) (*time.Time, error) {
 		return nil, fmt.Errorf("ParseDatetime: Argument is not a datetime: %s", datetime)
 	}
 	// Get the date portion
-	token1 := ntok[1]
-	token2 := ntok[2]
-	token3 := ntok[3]
-	var y, m, d int
-	var err error
-	if len(token1) == 4 {
-		if y, err = strconv.Atoi(token1); err != nil {
-			return nil, fmt.Errorf("ParseDatetime: error parsing the year %s: %v", token1, err)
-		}
-		if m, err = month2Int(token2); err != nil {
-			return nil, fmt.Errorf("ParseDatetime: error parsing the month %s: %v", token2, err)
-		}
-		if d, err = strconv.Atoi(token3); err != nil {
-			return nil, fmt.Errorf("ParseDatetime: error parsing the day %s: %v", token3, err)
-		}
-	} else {
-		if y, err = strconv.Atoi(token3); err != nil {
-			return nil, fmt.Errorf("ParseDatetime: error parsing the year %s: %v", token3, err)
-		}
-		if m, err = month2Int(token1); err != nil {
-			return nil, fmt.Errorf("ParseDatetime: error parsing the month %s: %v", token1, err)
-		}
-		if d, err = strconv.Atoi(token2); err != nil {
-			return nil, fmt.Errorf("ParseDatetime: error parsing the day %s: %v", token2, err)
-		}
-	}
-
-	err = validateYMD(y, m, d)
+	y, m, d, err := getDateComponents(ntok[1], ntok[2], ntok[3])
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ParseDatetime: %v", err)
 	}
 
 	if len(ntok) < 5 || len(ntok[4]) == 0 {

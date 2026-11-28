@@ -57,6 +57,8 @@ const BINARY_PHRASE = {
 	range: (a, b) => `a range of ${b} values starting at ${a}`,
 	age_as_of: (a, b) => `the age in years of ${a} as of ${b}`,
 	age_in_months_as_of: (a, b) => `the age in months of ${a} as of ${b}`,
+	cast_to: (a, b) => `${a} converted to ${b}`,
+	to_type_of: (a, b) => `${a} converted to the type of ${b}`,
 	lookup: (a, b) => `the row of ${a} for ${b}`,
 	multi_lookup: (a, b) => `the rows of ${a} for ${b}`,
 };

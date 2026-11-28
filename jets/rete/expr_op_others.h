@@ -265,8 +265,12 @@ struct AgeInMonthsAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public No
 // A date that is not a date (not-a-date, or an infinity) is null since 2026-11-27, as date
 // arithmetic on one is: to_timestamp, week_period_of and day_period_of of it gave a
 // meaningless number (to_timestamp 9223372036854 for not-a-date), and month_period_of
-// threw from boost, which failed the session. Anything but a date still throws in a
-// session's rule; until 2026-11-27 three of the four named month_period_of in the message.
+// threw from boost, which failed the session.
+//
+// Anything but a date is null since 2026-11-28, in a session's rule as with no row, as it
+// is for age_as_of and to_text: a datetime, text, a number, a resource, a blank node or
+// null. Until then it threw in a session's rule, which failed the session, and was null
+// only with no beta row. A datetime is turned into its date with cast_to (ToTypeOfVisitor).
 
 // ToTimestampVisitor
 // --------------------------------------------------------------------------------------
@@ -274,7 +278,7 @@ struct ToTimestampVisitor: public boost::static_visitor<RDFTTYPE>, public NoCall
 {
   ToTimestampVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   ToTimestampVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for to_timestamp: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T)const{return rdf::Null();}   // not a date
   RDFTTYPE operator()(rdf::LDate lhs)const
   {
     if(lhs.data.is_special()) return rdf::Null();
@@ -290,7 +294,7 @@ struct MonthPeriodVisitor: public boost::static_visitor<RDFTTYPE>, public NoCall
 {
   MonthPeriodVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   MonthPeriodVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for month_period_of: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T)const{return rdf::Null();}   // not a date
   RDFTTYPE operator()(rdf::LDate lhs)const
   {
     // monthPeriod = (year-1970)*12 + month
@@ -311,7 +315,7 @@ struct WeekPeriodVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallb
 {
   WeekPeriodVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   WeekPeriodVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for week_period_of: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T)const{return rdf::Null();}   // not a date
   RDFTTYPE operator()(rdf::LDate lhs)const
   {
     // secPerDay = 24 * 60 * 60 = 86400
@@ -331,7 +335,7 @@ struct DayPeriodVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallba
 {
   DayPeriodVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   DayPeriodVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for day_period_of: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T)const{return rdf::Null();}   // not a date
   RDFTTYPE operator()(rdf::LDate lhs)const
   {
     // secPerDay = 24 * 60 * 60 = 86400
@@ -344,19 +348,48 @@ struct DayPeriodVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallba
   BetaRow const* br;
 };
 
-// ToTypeOfOperator
+// to_type_of and cast_to: ToTypeOfVisitor
 // --------------------------------------------------------------------------------------
-// Visitor used by ToTypeOfOperator to determine the rhs data type (return -1 if not valid type)
+//   value cast_to type        type is a type name as text ("date", "datetime", "text",
+//                             "int", "uint", "long", "ulong", "double", "resource"; "bool"
+//                             is "int") or its number (rdf::rdf_literal_date_t, ...)
+//   value to_type_of property property is a data property: the value is converted to the
+//                             type the workspace declares for it (data_properties.type)
+// Both convert the value with CastVisitor: a datetime to its date, text to a date or a
+// datetime as a literal of that type is read (rdf::parse_date, rdf::parse_datetime), a
+// date to a datetime at midnight, numbers to one another and anything to text. What does
+// not convert is null, in a session's rule as with no row: text that is not a date or a
+// number, a number out of the type's range, a conversion CastVisitor has no case for, and
+// a type that is not a type (an unknown name or property). Enabled 2026-11-28. They were
+// commented out of create_binary_expr in 2022, when the binary operators became visitors
+// of values and ToTypeOfOperator, a struct over r_index, was not ported.
+
+// DataTypeVisitor: the type the right operand names, or -1 when it names none.
 struct DataTypeVisitor: public boost::static_visitor<int>, public NoCallbackNeeded
 {
   DataTypeVisitor(ReteSession * rs, BetaRow const* ): rs(rs){}
   int operator()(rdf::RDFNull       const& )const{return rdf::rdf_null_t;}
   int operator()(rdf::BlankNode     const&v)const{return rdf::rdf_blank_node_t;}
-  int operator()(rdf::NamedResource const&v)const{return this->rs->rule_ms()->get_lookup_sql_helper()->type_of(this->rs, v.name);}
-  int operator()(rdf::LInt32        const&v)const{return v.data;}
-  int operator()(rdf::LUInt32       const&v)const{return v.data;}
-  int operator()(rdf::LInt64        const&v)const{return v.data;}
-  int operator()(rdf::LUInt64       const&v)const{return v.data;}
+  int operator()(rdf::NamedResource const&v)const
+  {
+    if(not this->rs or not this->rs->rule_ms()) return -1;
+    auto helper = this->rs->rule_ms()->get_lookup_sql_helper();
+    if(not helper) return -1;
+    return helper->type_of(this->rs, v.name);
+  }
+  // a type's number, rdf::rdf_null_t to rdf::rdf_literal_datetime_t; any other is no type
+  template<class N> static int type_number(N n)
+  {
+    if constexpr (std::is_signed_v<N>) {
+      if(n < 0) return -1;
+    }
+    if(n > static_cast<N>(rdf::rdf_literal_datetime_t)) return -1;
+    return static_cast<int>(n);
+  }
+  int operator()(rdf::LInt32        const&v)const{return type_number(v.data);}
+  int operator()(rdf::LUInt32       const&v)const{return type_number(v.data);}
+  int operator()(rdf::LInt64        const&v)const{return type_number(v.data);}
+  int operator()(rdf::LUInt64       const&v)const{return type_number(v.data);}
   int operator()(rdf::LDouble       const& )const{return rdf::rdf_literal_double_t;}
   int operator()(rdf::LString       const&v)const{return rdf::type_name2which(v.data);}
   int operator()(rdf::LDate         const& )const{return rdf::rdf_literal_date_t;}
@@ -440,8 +473,16 @@ struct CastVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNee
   {
     switch (this->type) {
     case rdf::rdf_literal_string_t   : return v;
-    case rdf::rdf_literal_date_t     : return rdf::LDate(rdf::parse_date(v.data));
-    case rdf::rdf_literal_datetime_t : return rdf::LDatetime(rdf::parse_datetime(v.data));
+    case rdf::rdf_literal_date_t     : {
+      auto d = rdf::parse_date(v.data);
+      if(d.is_special()) return rdf::Null();   // text that is not a date
+      return rdf::LDate(d);
+    }
+    case rdf::rdf_literal_datetime_t : {
+      auto dt = rdf::parse_datetime(v.data);
+      if(dt.is_special()) return rdf::Null();   // text that is not a datetime
+      return rdf::LDatetime(dt);
+    }
     }
 
     auto view = rdf::trim_view(v.data);
@@ -458,6 +499,7 @@ struct CastVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNee
   }
   RDFTTYPE operator()(rdf::LDate         const&v)const
   {
+    if(v.data.is_special()) return this->type == rdf::rdf_literal_date_t ? RDFTTYPE(v) : rdf::Null();
     switch (this->type) {
     case rdf::rdf_literal_string_t   : return rdf::LString(rdf::to_string(v.data));
     case rdf::rdf_literal_date_t     : return v;
@@ -467,6 +509,7 @@ struct CastVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNee
   }
   RDFTTYPE operator()(rdf::LDatetime     const&v)const
   {
+    if(v.data.is_special()) return this->type == rdf::rdf_literal_datetime_t ? RDFTTYPE(v) : rdf::Null();
     switch (this->type) {
     case rdf::rdf_literal_string_t   : return rdf::LString(rdf::to_string(v.data));
     case rdf::rdf_literal_date_t     : return rdf::LDate(v.data.date());
@@ -477,27 +520,24 @@ struct CastVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNee
   ReteSession * rs;
   int type;
 };
-struct ToTypeOfOperator
+struct ToTypeOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
-  // This operator is used as: value to_type_of predicate where predicate is a data_property as a resource
-  // This operator is used as: value cast_to type where type is a rdf data type as a text or int literal corresponding to the data type
-  ToTypeOfOperator(ReteSession * rs, BetaRow const* br, rdf::r_index lhs, rdf::r_index rhs): rs(rs), br(br), lhs_(lhs), rhs_(rhs) 
+  ToTypeOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
+  ToTypeOfVisitor(): rs(nullptr), br(nullptr) {}
+  template<class T, class U> RDFTTYPE operator()(T const& lhs, U const& rhs)const
   {
-    DataTypeVisitor visitor(this->rs, br);
-    this->type_ = boost::apply_visitor(visitor, *rhs);
+    int const type = DataTypeVisitor(this->rs, this->br)(rhs);
+    if(type < 0) return rdf::Null();
+    try {
+      return CastVisitor(this->rs, type)(lhs);
+    } catch(...) {
+      // boost::bad_lexical_cast of text that is not a number, boost::bad_numeric_cast of
+      // a number out of the type's range
+      return rdf::Null();
+    }
   }
-
-  RDFTTYPE operator()()
-  {
-    CastVisitor visitor(this->rs, this->type_);
-    return boost::apply_visitor(visitor, *this->lhs_);
-  }
-
   ReteSession * rs;
   BetaRow const* br;
-  rdf::r_index lhs_;  
-  rdf::r_index rhs_;  
-  int type_;
 };
 
 // RangeVisitor

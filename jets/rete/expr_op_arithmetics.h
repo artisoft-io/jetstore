@@ -376,6 +376,10 @@ struct AddVisitorImpl: public boost::static_visitor<RDFTTYPE>, public NoCallback
 // as plus a double moves it on (date - 2.9 is two days back), with the same limits
 // (date_plus_days). Until 2026-11-27 it was not an operation and was null, while minus an
 // integer and plus a double both computed.
+//
+// A number minus a date or a datetime is not an operation, and null. Until 2026-11-28 an
+// integer minus a datetime moved the datetime back (1 - dt was dt - 1), while an integer
+// minus a date and a double minus either were already null.
 struct SubsVisitorImpl: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
   SubsVisitorImpl(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
@@ -411,11 +415,6 @@ struct SubsVisitorImpl: public boost::static_visitor<RDFTTYPE>, public NoCallbac
   RDFTTYPE operator()(rdf::LDouble lhs, rdf::LUInt64 rhs)const{return rdf::LDouble{lhs.data-boost::numeric_cast<double>(rhs.data)};}
   RDFTTYPE operator()(rdf::LDouble lhs, rdf::LDouble rhs)const{return rdf::LDouble{lhs.data-boost::numeric_cast<double>(rhs.data)};}
 
-  // -------------------------------------------------------------------------------------------
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LDatetime   rhs)const{return datetime_plus_days(rhs.data, lhs.data, true);}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LDatetime   rhs)const{return datetime_plus_days(rhs.data, lhs.data, true);}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LDatetime   rhs)const{return datetime_plus_days(rhs.data, lhs.data, true);}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LDatetime   rhs)const{return datetime_plus_days(rhs.data, lhs.data, true);}
   // -------------------------------------------------------------------------------------------
   RDFTTYPE operator()(rdf::LDate       lhs, rdf::LInt32        rhs)const{return date_plus_days(lhs.data, rhs.data, true);}
   RDFTTYPE operator()(rdf::LDate       lhs, rdf::LUInt32       rhs)const{return date_plus_days(lhs.data, rhs.data, true);}
