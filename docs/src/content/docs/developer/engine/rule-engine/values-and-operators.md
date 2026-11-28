@@ -58,8 +58,9 @@ What changed on 2026-11-28, in Go and C++ together (`TestParseDateRules` and
 | a time a day does not have, read as a datetime: `2025-03-07 25:00`, `2025-03-07 10:75`, `2025-03-07 10:30:75`, `2025-03-07 23:59:60`, an offset `+01:75` | in both, the time normalised into the next hour or day: 2025-03-08T01:00, 11:15, 10:31:15, 2025-03-08T00:00, the offset as 2:15 | not a datetime in either |
 
 **What a deployment sees.** Text that read as a wrong date in Go is now refused, as text that is
-not a date always was: `validate_date` gives its default, `format_date` writes nothing (and a domain
-key that uses it is an error), a session's input value fails its cast, and a typed file read fails.
+not a date always was: `validate_date` gives its default, `format_date` writes an empty part of its
+key and is not an error (see [Key pre-processing functions](/docs/developer/compute-pipes/notes/key-preprocessing-functions/)),
+a session's input value fails its cast, and a typed file read fails.
 A `DD-MON-YYYY` value reads where it was refused. A value read as a datetime keeps only its date
 when what followed the date was not a time. A value whose time a day does not have is refused as a
 datetime, in both engines, where it read as a later time; as a date it still reads as its date.

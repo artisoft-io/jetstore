@@ -192,6 +192,21 @@ class MapRecord(Transformation):
     token = "map_record"
     owed_by = "the expression and column evaluator work"
     summary = "map the input record onto the output channel's columns"
+    #: What this node does with `map_record_config`. `comment` and
+    #: `file_mapping_table_name` are read by nothing in the Go node either, and
+    #: `is_debug` only adds log lines there. **`retain_window` and
+    #: `calculate_span_of` are not here**: Go drops the records outside the
+    #: window and records the input span, and this node would keep every record
+    #: and record nothing, so a document setting either is refused at the gate.
+    config_honoured = (
+        "comment",
+        "error_channel",
+        "fail_on_error",
+        "file_mapping_table_name",
+        "is_debug",
+        "max_error_count",
+        "on_error",
+    )
 
     @classmethod
     def build(cls, env: Any, args: Any) -> Any:

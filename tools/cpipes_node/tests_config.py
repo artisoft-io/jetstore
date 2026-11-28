@@ -42,7 +42,7 @@ from cpipes_node.config import (
     check_scope,
     parse_config,
 )
-from cpipes_node.errors import ConfigInvalid, ConfigNotFound
+from cpipes_node.errors import ConfigInvalid, ConfigNotFound, OperatorOutOfScope
 from cpipes_node.scope import TokenKind
 from cpipes_node.site import Registry
 
@@ -419,3 +419,79 @@ def test_a_document_that_is_not_json_is_refused():
 def test_a_document_that_is_not_a_pipeline_is_refused():
     with pytest.raises(ConfigInvalid, match="not valid"):
         parse_config(json.dumps({"channels": [{"no_name": 1}]}))
+
+
+# --- the config block of a token in scope (JM-434) ---------------------------
+
+
+def _map_record_with(config: dict) -> dict:
+    step = map_record_step()
+    step["map_record_config"] = config
+    return document([step])
+
+
+def test_a_map_record_with_a_retain_window_is_refused_by_name():
+    # Go drops the records outside the window and this node's map_record would
+    # keep them: the same document, two results. So the gate refuses it before
+    # a record moves, and names the property rather than the token, which is in
+    # scope.
+    doc = _map_record_with(
+        {"retain_window": {"column": "a", "days_before_file_date": 30}}
+    )
+    report = check_scope(contract.PipesConfig.model_validate(doc))
+    assert [f.token for f in report.out_of_scope] == ["map_record"]
+    finding = report.out_of_scope[0]
+    assert finding.where.endswith("apply[0].map_record_config.retain_window")
+    assert "map_record_config.retain_window" in finding.reason
+    with pytest.raises(OperatorOutOfScope, match="map_record_config.retain_window"):
+        report.raise_if_out_of_scope()
+
+
+def test_a_map_record_with_a_span_column_is_refused_by_name():
+    doc = _map_record_with({"calculate_span_of": "a"})
+    report = check_scope(contract.PipesConfig.model_validate(doc))
+    assert [f.where.rsplit(".", 1)[-1] for f in report.out_of_scope] == [
+        "calculate_span_of"
+    ]
+
+
+def test_an_unset_property_is_not_a_finding():
+    # An empty string is what Go reads an absent `calculate_span_of` as, so a
+    # document carrying one asks for nothing this node does not do.
+    doc = _map_record_with(
+        {"calculate_span_of": "", "on_error": "drop", "max_error_count": 3}
+    )
+    report = check_scope(contract.PipesConfig.model_validate(doc))
+    assert report.out_of_scope == []
+    assert ("transformation", "map_record") in {(k, t) for k, t, _ in report.accepted}
+
+
+def test_what_map_record_honours_is_named_off_the_contract():
+    # Every honoured name is a property of the contract's block, so a typo in
+    # the list cannot quietly honour nothing; and the two Go-only properties
+    # are properties of the block and are not honoured.
+    from cpipes_node.scope import declaration
+
+    fields = set(contract.model.MapRecordSpec.model_fields)
+    honoured = set(declaration(TokenKind.TRANSFORMATION, "map_record").config_honoured)
+    assert honoured <= fields, honoured - fields
+    assert {"retain_window", "calculate_span_of"} <= fields - honoured
+
+
+def test_the_corpus_documents_naming_either_property_are_refused():
+    # Measured over the corpus rather than asserted on a fixture: the documents
+    # whose map_record steps set either property are exactly those the gate
+    # refuses on a config property, and none is refused on another.
+    named = set()
+    refused = set()
+    for path in pipes_config_corpus():
+        text = path.read_text()
+        if '"retain_window"' in text or '"calculate_span_of"' in text:
+            named.add(path.name)
+        report = check_scope(contract.PipesConfig.model_validate(json.loads(text)))
+        for f in report.out_of_scope:
+            if ".map_record_config." in f.where:
+                assert f.where.rsplit(".", 1)[-1] in {"retain_window", "calculate_span_of"}
+                refused.add(path.name)
+    assert named, "no corpus document names either property; the check examined nothing"
+    assert refused == named
