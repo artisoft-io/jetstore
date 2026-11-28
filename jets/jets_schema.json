@@ -1566,7 +1566,7 @@
         "columnName": "status",
         "dataType": "text",
         "default": "'registering'",
-        "description": "registering while the map's steps register, then in_progress, or failed (jets/datatable, ProcessCoordinatorMapRegisterSchemaEvent). Every writer names it; until release 4.1.25 the default was 'in-progress', a value no code writes or reads, and a database created before then keeps that default, which nothing relies on",
+        "description": "registering while the map's steps register, then in_progress, then completed when its post map pipeline starts (since release 4.1.26), or failed (jets/datatable, ProcessCoordinatorMapRegisterSchemaEvent, claimPostMapStart). Every writer names it; until release 4.1.25 the default was 'in-progress', a value no code writes or reads, and a database created before then keeps that default, which nothing relies on",
         "isNotNull": true
       },
       {
