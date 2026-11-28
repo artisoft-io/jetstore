@@ -233,13 +233,11 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 		}
 		toUpper := true
 		if spec.ComputeDomainKey {
+			// With hashing override none (a domain_table, or the sources of a merge),
+			// a one-part key is not upper-cased: see domainKeyToUpper.
+			toUpper = domainKeyToUpper(source.DomainKeySpec, keys)
 			if source.DomainKeySpec != nil && len(source.DomainKeySpec.HashingOverride) > 0 {
 				hashingAlgo = source.DomainKeySpec.HashingOverride
-				if hashingAlgo == "none" {
-					// This is the case of domain_table or performing a merge with ordered sources.
-					// don't do toUpper if the domain key is already computed since it may be a hash
-					toUpper = len(keys) > 1
-				}
 			}
 			switch hashingAlgo {
 			case "sha1":

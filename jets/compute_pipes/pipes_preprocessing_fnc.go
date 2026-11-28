@@ -21,9 +21,10 @@ import (
 //     domain_keys, which compute_domain_key then hashes as a domain key);
 //   - the map_reduce column evaluator (BuildMapReduceTCEvaluator,
 //     column_evaluators_map_reduce.go): its alternate_map_on;
-//   - the sort and group_by operators, through newDomainKeyValue (below), when
-//     their domain_key names a domain key whose key_expr wraps a column in a
-//     function.
+//   - the sort operator, through newDomainKeyValue (below), when its domain_key
+//     names a domain key whose key_expr wraps a column in a function, and the
+//     group_by operator, through newDomainKeyValue, whenever it groups on a
+//     domain_key.
 //
 // format_date writes a date as YYYYMMDD. A value that is not a date (anything
 // rdf.ParseDateComponents refuses, which since 2026-11-28 includes an impossible
@@ -183,7 +184,8 @@ func (pf *RemoveMiPF) String() string {
 // keyExprHasFunction reports whether a domain key's key_expr wraps a column in a
 // pre-processing function: an entry that is not a column of the source and reads
 // as fnc(column). An entry that is a column is a column, even when its name has
-// parentheses in it, so a key_expr of columns only is read as it always was.
+// parentheses in it, so the sort operator reads a key_expr of columns only as it
+// always has, column by column.
 func keyExprHasFunction(keyExpr []string, columns *map[string]int) bool {
 	for _, expr := range keyExpr {
 		if _, ok := (*columns)[expr]; ok {
@@ -208,14 +210,22 @@ type domainKeyValue struct {
 	delimit string
 }
 
-// newDomainKeyValue builds the domainKeyValue of keyExpr on source. Its upper-case
-// rule is NewHashEvaluator's for compute_domain_key: every part is upper-cased,
-// except a one-part key when the domain keys' hashing override is none.
-func newDomainKeyValue(source *InputChannel, keyExpr []string) (*domainKeyValue, error) {
-	toUpper := true
-	if source.DomainKeySpec != nil && source.DomainKeySpec.HashingOverride == "none" {
-		toUpper = len(keyExpr) > 1
+// domainKeyToUpper is the upper-case rule of a domain key computed as a domain
+// key, the one rule NewHashEvaluator (compute_domain_key) and newDomainKeyValue
+// share: every part is upper-cased, except a one-part key when the domain keys'
+// hashing override is none, whose one column is used as it is (it may hold a
+// domain key already computed, which may be a hash).
+func domainKeyToUpper(spec *DomainKeysSpec, keyExpr []string) bool {
+	if spec != nil && spec.HashingOverride == "none" {
+		return len(keyExpr) > 1
 	}
+	return true
+}
+
+// newDomainKeyValue builds the domainKeyValue of keyExpr on source, upper-cased
+// by domainKeyToUpper as NewHashEvaluator does for compute_domain_key.
+func newDomainKeyValue(source *InputChannel, keyExpr []string) (*domainKeyValue, error) {
+	toUpper := domainKeyToUpper(source.DomainKeySpec, keyExpr)
 	parts, err := ParsePreprocessingExpressions(keyExpr, toUpper, source.Columns)
 	if err != nil {
 		return nil, err

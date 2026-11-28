@@ -274,8 +274,8 @@ func TestGroupByDomainKeyWithFunctions(t *testing.T) {
 	}
 }
 
-// A key_expr of columns only is read as it always was: the same column
-// positions, the same order and the same bundles as naming the columns.
+// A key_expr of columns only is read by sort as it always was: the same column
+// positions and the same order as naming the columns.
 func TestDomainKeyOfColumnsUnchanged(t *testing.T) {
 	keyExpr := []string{"last", "seq"}
 	source := dkTestSource("none", map[string][]string{"Cols": keyExpr})
@@ -288,15 +288,17 @@ func TestDomainKeyOfColumnsUnchanged(t *testing.T) {
 		t.Errorf("sort order %v, by name %v", dkSeqs(outDK), dkSeqs(outName))
 	}
 
-	// group_by: case is not folded and the parts are joined without a separator,
-	// as before (so "smith"/"Smith" are different bundles).
+	// group_by groups on the domain key value whatever the key_expr (since
+	// 2026-11-28, see pipe_transformation_group_by_value_test.go). A one-part key
+	// under hashing override none is the column as it is, case kept, so here it
+	// groups as naming the column does ("smith"/"Smith" are different bundles).
 	gkExpr := []string{"last"}
 	gsource := dkTestSource("none", map[string][]string{"Last": gkExpr})
 	input := dkTestRecords()
 	gDK, bDK := runGroupBy(t, gsource, &GroupBySpec{DomainKey: "Last"}, input)
-	gName, bName := runGroupBy(t, gsource, &GroupBySpec{GroupByName: gkExpr}, dkTestRecords())
-	if gDK.domainKey != nil || !slices.Equal(gDK.groupByPos, gName.groupByPos) {
-		t.Errorf("group_by positions %v, by name %v", gDK.groupByPos, gName.groupByPos)
+	_, bName := runGroupBy(t, gsource, &GroupBySpec{GroupByName: gkExpr}, dkTestRecords())
+	if gDK.domainKey == nil {
+		t.Errorf("group_by on a domain key of columns: expected the group on the domain key value")
 	}
 	if fmt.Sprint(bundleSeqs(bDK)) != fmt.Sprint(bundleSeqs(bName)) {
 		t.Errorf("bundles %v, by name %v", bundleSeqs(bDK), bundleSeqs(bName))

@@ -228,11 +228,12 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 	spec *TransformationSpec) (PipeTransformationEvaluator, error) {
 
 	// Make sure the hash keys are actually the raw text value since the sources are ordered by column values
+	mainKeySource := mainSource
 	if len(spec.MergeConfig.MainGroupBy.DomainKey) > 0 {
 		if mainSource.DomainKeySpec == nil {
 			return nil, fmt.Errorf("error: MergeTransformationPipe main source does not have DomainKeySpec")
 		}
-		mainSource.DomainKeySpec.HashingOverride = "none"
+		mainKeySource = withHashingOverrideNone(mainSource)
 	}
 	mainHashExpression, err := MakeHashExpressionFromGroupByConfig(*mainSource.Columns, &spec.MergeConfig.MainGroupBy)
 	if err != nil {
@@ -242,7 +243,7 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		log.Printf("**MergeTransformationPipe: main HashExpression: %s", mainHashExpression.String())
 	}
 
-	mainHashEvaluator, err := ctx.NewHashEvaluator(mainSource, mainHashExpression)
+	mainHashEvaluator, err := ctx.NewHashEvaluator(mainKeySource, mainHashExpression)
 	if err != nil {
 		return nil, fmt.Errorf("while creating main HashEvaluator for MergeTransformationPipe: %v", err)
 	}
@@ -257,15 +258,15 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		if mergeSource.DomainKeySpec == nil {
 			return nil, fmt.Errorf("error: MergeTransformationPipe merge source %d does not have DomainKeySpec", i)
 		}
-		mergeSource.DomainKeySpec.HashingOverride = "none"
+		mergeKeySource := withHashingOverrideNone(mergeSource)
 		if len(spec.MergeConfig.MergeGroupBy) < l {
-			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeSource, mainHashExpression)
+			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeKeySource, mainHashExpression)
 		} else {
 			mergeHashExpression, err2 := MakeHashExpressionFromGroupByConfig(*mergeSource.Columns, spec.MergeConfig.MergeGroupBy[i])
 			if err2 != nil {
 				return nil, fmt.Errorf("while creating merge HashExpression for MergeTransformationPipe: %v", err2)
 			}
-			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeSource, mergeHashExpression)
+			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeKeySource, mergeHashExpression)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("while creating merge HashEvaluator for MergeTransformationPipe: %v", err)
@@ -294,6 +295,21 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		mainMergeDoneCh:     ctx.mainMergeDone,
 	}
 	return mergePipe, nil
+}
+
+// withHashingOverrideNone returns source as the merge computes its keys on it:
+// the same channel with its own copy of the domain keys spec, whose hashing
+// override is none, so the key is the domain key's text rather than its hash.
+// The spec itself is not changed: every channel of the same channel spec holds
+// it, and an operator built on one of them after the merge (a hash computing the
+// domain key, a sort or a group_by on it) keeps the spec's own hashing override.
+// Until 2026-11-28 the merge set the override on the shared spec.
+func withHashingOverrideNone(source *InputChannel) *InputChannel {
+	keySource := *source
+	dk := *source.DomainKeySpec
+	dk.HashingOverride = "none"
+	keySource.DomainKeySpec = &dk
+	return &keySource
 }
 
 func MakeHashExpressionFromGroupByConfig(column map[string]int, config *GroupBySpec) (*HashExpression, error) {

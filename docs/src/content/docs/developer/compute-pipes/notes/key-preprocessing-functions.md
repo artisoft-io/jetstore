@@ -1,6 +1,6 @@
 ---
 title: "Key pre-processing functions: format_date and remove_mi"
-description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), and why a value format_date cannot read as a date writes an empty part of the key rather than an error."
+description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, and what value a group_by compares."
 kind: explanation
 sidebar:
   order: 18
@@ -17,7 +17,7 @@ call it:
 |---|---|
 | the `hash` column evaluator (`NewHashEvaluator`, `jets/compute_pipes/column_evaluators_hash.go`) | `hash_expr.composite_expr` and `hash_expr.alternate_composite_expr`; and, when `hash_expr.domain_key` names an object type, the columns of that object type's domain key from the source's domain keys, which `compute_domain_key` then hashes as a domain key |
 | the `map_reduce` column evaluator (`BuildMapReduceTCEvaluator`, `jets/compute_pipes/column_evaluators_map_reduce.go`) | `map_reduce.alternate_map_on` |
-| the `sort` and `group_by` operators (`NewSortTransformationPipe`, `NewGroupByTransformationPipe`, through `newDomainKeyValue`), since 2026-11-28 | the domain key that `sort_config.domain_key` or `group_by_config.domain_key` names, when its expressions wrap a column in a function (see below) |
+| the `sort` and `group_by` operators (`NewSortTransformationPipe`, `NewGroupByTransformationPipe`, through `newDomainKeyValue`), since 2026-11-28 | the domain key that `sort_config.domain_key` names, when its expressions wrap a column in a function, and the domain key that `group_by_config.domain_key` names, whatever its expressions (see below) |
 
 So a function in a domain key definition (`source_config.domain_keys_json`, or a class's entry in
 `domain_keys_registry`) is applied wherever that domain key is computed or used, and a function in a
@@ -26,7 +26,7 @@ column the input does not have, refuses the step when it is built.
 
 | Function | What it writes |
 |---|---|
-| none | the value, upper-cased, except in a one-column domain key computed with `compute_domain_key` when the domain keys' `jets:hashing_override` is `none` |
+| none | the value, upper-cased, except in a one-column domain key computed as a domain key (`compute_domain_key`, or a `sort` or `group_by` on the domain key) when the domain keys' `jets:hashing_override` is `none`, where it is the value as it is |
 | `format_date(col)` | the date as `YYYYMMDD`. A string is read as a date as the rule engine reads one (`rdf.ParseDateComponents`, see [Values and operators](/docs/developer/engine/rule-engine/values-and-operators/)); a date-time value gives its date |
 | `remove_mi(col)` | the value without a trailing middle initial: the last two characters are dropped when the second to last is a space (`"martin f"` gives `"martin"`) |
 
@@ -47,34 +47,70 @@ found among a table's columns; it no longer applies them.
 
 **Until 2026-11-28 a `sort` or a `group_by` that named a `domain_key` took the domain key's
 expressions as column names**, so a domain key wrapping a column in a function named a column that
-does not exist and refused the step (*sort key 'format_date(dob)' is not an input column*). They now
-read the domain key two ways:
+does not exist and refused the step (*sort key 'format_date(dob)' is not an input column*).
+
+Call the **domain key value** the string the `hash` operator computes a domain key from for
+`compute_domain_key`: every part through its function, upper-cased (except a one-part key when the
+domain keys' `jets:hashing_override` is `none`, which is the value as it is), joined by
+`JETS_DOMAIN_KEY_SEPARATOR`. With `jets:hashing_override` `none` it is the domain key; otherwise the
+domain key is its hash. Two records have the same domain key exactly when they have the same domain
+key value.
+
+**`group_by` on a domain key groups on the domain key value, whatever the domain key's
+expressions.** Consecutive records with the same value are one bundle, so records group together
+exactly when they have the same domain key, which is when they partition together. The value is
+computed once per record. It compares the whole value, not the parts one by one, because the domain
+key is made from the whole value: with no separator, two records whose parts differ but run together
+the same (`ab`,`c` and `a`,`bc`) have one domain key, and are one entity to the rules.
+
+**Until 2026-11-28 a domain key whose expressions are all columns was grouped as `group_by_name`
+groups**, on the raw values, not upper-cased and, for several columns, written one after the other
+with no separator. That split records that share a domain key and differ in case (`smith`, `Smith`),
+and, with a separator configured, merged records whose parts run together the same, so the bundles
+did not agree with the domain key the records are partitioned on. A one-part domain key under
+`jets:hashing_override` `none` groups as before, on the column as it is, except that a null value
+now groups with an empty one: both write an empty domain key value, as they give the same domain key.
+
+**`sort` on a domain key** reads the domain key two ways:
 
 - **A domain key whose expressions are all columns of the input** is read as it always was: the
-  sort compares those columns in order, each in its own type, and the group compares their values
-  (one column as it is; several written one after the other). The same positions, the same order,
-  the same groups. A column whose name has parentheses in it is still a column.
-- **A domain key with a function in it** is evaluated as the `hash` operator evaluates it for
-  `compute_domain_key`: every part through its function, upper-cased (except a one-part key when the
-  domain keys' `jets:hashing_override` is `none`), joined by `JETS_DOMAIN_KEY_SEPARATOR`. Call that
-  string the domain key value: with `jets:hashing_override` `none` it is the domain key, otherwise
-  the domain key is its hash. The value is computed once per record.
-  - `group_by` puts consecutive records with the same value in one bundle, so records group
-    together exactly when they have the same domain key. It compares the whole value, not the
-    parts one by one, because the domain key is made from the whole value: with no separator, two
-    records whose parts differ but run together the same (`ab`,`c` and `a`,`bc`) have one domain
-    key, and are one entity to the rules.
-  - `sort` orders records by the value as a string, and keeps the arrival order of records with the
-    same value. A `format_date` part therefore sorts as its `YYYYMMDD` date, and records whose
-    dates are written differently but are the same date are together. It sorts by the whole value
-    rather than part by part because that is the order the `merge` operator walks a domain key in
-    (it compares the same value, unhashed, as text), and a sort that feeds a `merge` or a `group_by`
-    has to agree with it: part by part, a short part followed by the separator can sort on the
-    other side of a longer part that starts the same way.
+  sort compares those columns in order, each in its own type. A column whose name has parentheses
+  in it is still a column.
+- **A domain key with a function in it** is sorted on the domain key value as a string, keeping the
+  arrival order of records with the same value. A `format_date` part therefore sorts as its
+  `YYYYMMDD` date, and records whose dates are written differently but are the same date are
+  together. It sorts by the whole value rather than part by part because that is the order the
+  `merge` operator walks a domain key in (it compares the same value, unhashed, as text), and a sort
+  that feeds a `merge` or a `group_by` has to agree with it: part by part, a short part followed by
+  the separator can sort on the other side of a longer part that starts the same way.
 
 `sort_config.sort_by` and `group_by_config.group_by_name` still name columns only: a function
 there is refused at build as a column that does not exist. A key with functions in it is written
 as a domain key.
+
+## What group_by_name and group_by_pos compare
+
+**A `group_by` on `group_by_name` or `group_by_pos` compares the columns' values part by part**,
+each in its own type, case kept: a string to a string, a byte string by its bytes, a date-time by
+its instant. Since 2026-11-28:
+
+- **The parts are not run together.** Until then several columns were written one after the other
+  as text and the text compared, so `ab`,`c` and `a`,`bc` were one group, and a null part was the
+  same as an empty one. They are now two groups each.
+- **A null value is a value.** Records whose value is null are a bundle of their own, consecutive
+  nulls together as equal values are. Until then a record whose one-column value was null was taken
+  as the start of the next bundle, so it joined the records that followed it.
+- **A byte string value no longer stops the step.** Until then two byte string values in one
+  column were compared with `==`, which panics in Go.
+
+## The merge and the hashing override
+
+**The `merge` operator keys its sources through its own copy of their domain keys spec, with
+`jets:hashing_override` set to `none` so that it compares a domain key unhashed.** Until 2026-11-28 it
+set the override on the spec itself, which every channel of the same channel spec holds, so an
+operator built after the merge on one of them (a `hash` computing the domain key, the rules
+operator's grouping key, a `sort` or a `group_by` on the domain key) read the override as `none`
+whatever the spec said.
 
 **One thing this note does not change.** An alternate key (`alternate_composite_expr`,
 `alternate_map_on`) is used only when the main key is null, which for a composite key means that
