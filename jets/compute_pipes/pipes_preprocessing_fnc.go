@@ -13,14 +13,17 @@ import (
 
 // This file contains the pre-processing functions a key expression may wrap a
 // column in, e.g. format_date(dob) or remove_mi(name). ParsePreprocessingExpressions
-// is their one parser and has two callers:
+// is their one parser and has three callers:
 //
 //   - the hash column evaluator (NewHashEvaluator, column_evaluators_hash.go):
 //     its composite_expr and alternate_composite_expr, and, when it names a
 //     domain_key, the columns of that object type's domain key (the source's
 //     domain_keys, which compute_domain_key then hashes as a domain key);
 //   - the map_reduce column evaluator (BuildMapReduceTCEvaluator,
-//     column_evaluators_map_reduce.go): its alternate_map_on.
+//     column_evaluators_map_reduce.go): its alternate_map_on;
+//   - the sort and group_by operators, through newDomainKeyValue (below), when
+//     their domain_key names a domain key whose key_expr wraps a column in a
+//     function.
 //
 // format_date writes a date as YYYYMMDD. A value that is not a date (anything
 // rdf.ParseDateComponents refuses, which since 2026-11-28 includes an impossible
@@ -175,4 +178,56 @@ func (pf *RemoveMiPF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
 }
 func (pf *RemoveMiPF) String() string {
 	return fmt.Sprintf("RemoveMiPF(inputPos=%d,toUpper=%v)", pf.inputPos, pf.toUpper)
+}
+
+// keyExprHasFunction reports whether a domain key's key_expr wraps a column in a
+// pre-processing function: an entry that is not a column of the source and reads
+// as fnc(column). An entry that is a column is a column, even when its name has
+// parentheses in it, so a key_expr of columns only is read as it always was.
+func keyExprHasFunction(keyExpr []string, columns *map[string]int) bool {
+	for _, expr := range keyExpr {
+		if _, ok := (*columns)[expr]; ok {
+			continue
+		}
+		if preprocessingFncRe.MatchString(expr) {
+			return true
+		}
+	}
+	return false
+}
+
+// domainKeyValue computes, for one record, the value a domain key is made of:
+// each key_expr entry through its pre-processing function, upper-cased and joined
+// by the domain key separator exactly as NewHashEvaluator does when a hash column
+// computes that domain key (compute_domain_key). With jets:hashing_override none
+// this string is the domain key itself; otherwise the domain key is its sha1 or md5
+// hash, so two records have the same domain key when, and only when, they have the
+// same domainKeyValue.
+type domainKeyValue struct {
+	parts   []PreprocessingFunction
+	delimit string
+}
+
+// newDomainKeyValue builds the domainKeyValue of keyExpr on source. Its upper-case
+// rule is NewHashEvaluator's for compute_domain_key: every part is upper-cased,
+// except a one-part key when the domain keys' hashing override is none.
+func newDomainKeyValue(source *InputChannel, keyExpr []string) (*domainKeyValue, error) {
+	toUpper := true
+	if source.DomainKeySpec != nil && source.DomainKeySpec.HashingOverride == "none" {
+		toUpper = len(keyExpr) > 1
+	}
+	parts, err := ParsePreprocessingExpressions(keyExpr, toUpper, source.Columns)
+	if err != nil {
+		return nil, err
+	}
+	return &domainKeyValue{parts: parts, delimit: DomainKeyDelimit}, nil
+}
+
+// value returns the record's domain key value; see domainKeyValue.
+func (dkv *domainKeyValue) value(input *[]any) (string, error) {
+	var buf bytes.Buffer
+	if err := makeAlternateKey(&buf, &dkv.parts, dkv.delimit, input); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
 }
