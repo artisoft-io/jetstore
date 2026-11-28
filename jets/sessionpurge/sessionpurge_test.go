@@ -1,7 +1,7 @@
 package sessionpurge
 
 // Tests against a real PostgreSQL, skipped unless JETS_TEST_DSN names one; each
-// rebuilds the database srg_sessionpurge. See jets/sessionpurge/purgetest for how
+// rebuilds the database sessionpurge_test. See jets/sessionpurge/purgetest for how
 // to run them.
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const testDB = "srg_sessionpurge"
+const testDB = "sessionpurge_test"
 
 var ctx = context.Background()
 

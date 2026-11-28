@@ -2,9 +2,9 @@ package datatable
 
 // The start guard and the two Delete actions, against a real PostgreSQL. Needs
 // JETS_TEST_DSN; skipped otherwise. Each
-// test rebuilds the database srg_session_delete. Locally:
+// test rebuilds the database session_delete_test. Locally:
 //
-//	docker run -d --rm --name srg-e-pg -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:16
+//	docker run -d --rm --name session-delete-pg -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:55432/postgres \
 //	  go test -count=1 ./jets/datatable/ -run 'Start|Resubmission|SessionDeletion|DeleteSessions'
 
@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const sessionDeleteDB = "srg_session_delete"
+const sessionDeleteDB = "session_delete_test"
 
 // startFixture is a database with a registered file session f1, its
 // input_registry row, and a process_config row for the runs started on it.

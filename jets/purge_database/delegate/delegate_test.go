@@ -2,10 +2,10 @@ package delegate
 
 // The rules unit test purge against a real PostgreSQL. Skipped unless
 // JETS_TEST_DSN names one; it creates the two tables in a database of its own,
-// the package's test database's name and _rut_ac_purge, dropped when the test
+// the package's test database's name and _delegate_test, dropped when the test
 // ends (jets/dbtest). Locally:
 //
-//	docker run -d --rm --name rut-ac-pg -e POSTGRES_PASSWORD=pw -p 5471:5432 postgres:16
+//	docker run -d --rm --name jets-5471-pg -e POSTGRES_PASSWORD=pw -p 5471:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5471/postgres \
 //	  go test -count=1 ./jets/purge_database/delegate/
 
@@ -29,7 +29,7 @@ func purgeTestDB(t *testing.T) *pgxpool.Pool {
 		t.Skip("JETS_TEST_DSN is not set; see the header of this file")
 	}
 	ctx := context.Background()
-	name := dbtest.CreateDatabase(t, "rut_ac_purge")
+	name := dbtest.CreateDatabase(t, "delegate_test")
 	u, _ := url.Parse(dsn)
 	u.Path = "/" + name
 	pool, err := pgxpool.New(ctx, u.String())

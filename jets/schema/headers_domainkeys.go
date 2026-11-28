@@ -22,7 +22,7 @@ import (
 // pipes, ParsePreprocessingExpressions in jets/compute_pipes, which is where
 // their behaviour is described. Keep the two lists in step.
 //
-// This package computed a grouping key itself until 2026-11-28 (JM-432), with a
+// This package computed a grouping key itself until 2026-11-28, with a
 // format_date that refused an unparsable date where compute pipes writes an
 // empty part. It had no caller, and was deleted so that one behaviour remains.
 var preprocessingFunctions map[string]bool

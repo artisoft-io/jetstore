@@ -254,7 +254,7 @@ def test_every_citation_is_where_its_history_says():
     matrix = Matrix.load(HERE / "matrix")
     moves = relocate(matrix, REPO, HERE / "matrix", all_citations=True)
     misplaced = [f"{m.where}: {m.old} -> {m.new}" for m in moves if m.new is not None]
-    # And none `--code` accepts whose history cannot be followed: since JM-442 a
+    # And none `--code` accepts whose history cannot be followed: since 2026-11-28 a
     # line the code corrected is followed from the code commit that corrected it.
     misplaced += [
         f"{m.where}: {m.old}: unverified, {m.reason}" for m in moves if m.new is None and not m.rejected
@@ -473,7 +473,7 @@ def test_relocate_leaves_a_prose_reference_whose_line_went(repo: Path):
     assert move.new is None and "changed block" in move.reason
 
 
-# --- a citation whose line the code corrected (JM-442) ---------------------------
+# --- a citation whose line the code corrected ----------------------------------
 
 # Line 5 is the struct's closing brace: a citation of `Name` there was wrong when
 # written. A comment added above the struct then moves `Name` onto line 5.

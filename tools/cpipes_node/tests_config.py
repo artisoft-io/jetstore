@@ -421,7 +421,7 @@ def test_a_document_that_is_not_a_pipeline_is_refused():
         parse_config(json.dumps({"channels": [{"no_name": 1}]}))
 
 
-# --- the config block of a token in scope (JM-434) ---------------------------
+# --- the config block of a token in scope -----------------------------------
 
 
 def _map_record_with(config: dict) -> dict:

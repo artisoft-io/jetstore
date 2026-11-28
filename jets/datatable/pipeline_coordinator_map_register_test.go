@@ -76,16 +76,16 @@ func TestAFailedMapStepFailsTheMap(t *testing.T) {
 	ctx, posted := coordinatorMapFixture(t)
 	bg := context.Background()
 	for _, stmt := range []string{
-		`CREATE FUNCTION jetsapi.jm096_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+		`CREATE FUNCTION jetsapi.refuse_step2_insert() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'refused for the test'; END $$`,
-		`CREATE TRIGGER jm096_refuse BEFORE INSERT ON jetsapi.input_registry
-			FOR EACH ROW WHEN (NEW.file_key = 'in/step2.csv') EXECUTE FUNCTION jetsapi.jm096_refuse()`,
+		`CREATE TRIGGER refuse_step2_insert BEFORE INSERT ON jetsapi.input_registry
+			FOR EACH ROW WHEN (NEW.file_key = 'in/step2.csv') EXECUTE FUNCTION jetsapi.refuse_step2_insert()`,
 	} {
 		if _, err := ctx.Dbpool.Exec(bg, stmt); err != nil {
 			t.Fatalf("%v\n%s", err, stmt)
 		}
 	}
-	t.Cleanup(func() { _, _ = ctx.Dbpool.Exec(bg, `DROP FUNCTION IF EXISTS jetsapi.jm096_refuse() CASCADE`) })
+	t.Cleanup(func() { _, _ = ctx.Dbpool.Exec(bg, `DROP FUNCTION IF EXISTS jetsapi.refuse_step2_insert() CASCADE`) })
 
 	m := coordinatorMap("req-step2", mapStep("Claims", "in/step1.csv"), mapStep("Claims", "in/step2.csv"),
 		mapStep("Claims", "in/step3.csv"))

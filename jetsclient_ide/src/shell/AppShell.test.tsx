@@ -82,7 +82,7 @@ function ClaimsRunbooks() {
 
 /**
  * A screen with a dialog that can open a second over it, as a run's Process
- * Errors pop-up opens *View Rule Session* (JM-421). Each raises into the banner
+ * Errors pop-up opens *View Rule Session*. Each raises into the banner
  * from inside.
  */
 function DialogScreen() {
@@ -286,8 +286,9 @@ describe("AppShell", () => {
   });
 
   it("draws the banner in the topmost open dialog, where it can be read and dismissed", async () => {
-    // JM-421: a modal dialog leaves the shell's banner region behind its
-    // backdrop and inert, so an error raised from inside one was out of reach.
+    // A modal dialog leaves the shell's banner region behind its
+    // backdrop and inert, so an error raised from inside one was out of reach
+    // until 2026-11-28.
     renderShell(await signedIn(), nav, { initial: "/dialogs" });
     await screen.findByText("screen: dialogs");
 

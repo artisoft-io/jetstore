@@ -160,7 +160,7 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 		uploadId = *createOutput.UploadId
 	}
 	// A creation sent more than once may have created an upload whose answer
-	// was lost (JM-435): abort it now, whether or not this copy goes on.
+	// was lost: abort it now, whether or not this copy goes on.
 	if createSends > 1 || sdkAttempts(createOutput) > 1 {
 		abortOrphanedUploads(svc, destBucket, destKey, uploadId, createStart, createElapsed)
 	}

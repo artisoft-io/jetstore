@@ -69,7 +69,7 @@ also holds its rows. C++'s `BetaRelation::holds` asks for the same row instance,
 rows by equality. The engines still converged, because a re-inserted equal row's own pending visit
 makes the same candidate.
 
-Tests: `CandidateRowReentryTest` (C++, `jets/rete/rete_session_test.cc`); on Go, `TestRegression_I91_*` in `defects_rbm_i91_test.go` at `go-engine-final`.
+Tests: `CandidateRowReentryTest` (C++, `jets/rete/rete_session_test.cc`); on Go, the re-entry regression tests in `jets/jetrules/rete/` at the tag `go-engine-final`.
 End to end, the `jets_ws` rule `[(jets:iState exist_not jets:exception) and ((not ?v) != 1)]` runs
 through the rules unit-test harness (`reentry_error_path`). It failed on both engines before these
 fixes and passed on both after them (`compare_engines`), and it runs on C++ alone since the

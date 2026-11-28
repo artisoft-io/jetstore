@@ -163,7 +163,7 @@ func runReading(t *testing.T, pool *pgxpool.Pool, id, status, input string) {
 // A map of two steps: the first step's run completed, the second's is still
 // submitted. Deleting the session of the run that completed, the map's only
 // item, keeps the map row: the running run needs it to start the post map
-// pipeline (JM-408; until release 4.1.26 the map row went with its last item).
+// pipeline (until release 4.1.26 the map row went with its last item).
 // The map row stays too when the running run's registration is marked deleted,
 // which a deletion refuses while the run is submitted: the run alone keeps it.
 func TestMapRowKeptWhileARunOfTheMapRuns(t *testing.T) {
@@ -221,7 +221,7 @@ func insertMap(t *testing.T, pool *pgxpool.Pool, requestId, status string, ageDa
 		VALUES ($1, $2, now() - make_interval(days => $3))`, requestId, status, ageDays)
 }
 
-// The requests no session refers to (JM-407), and the ones it keeps. A map
+// The requests no session refers to, and the ones it keeps. A map
 // whose first step failed to register, having registered nothing, keeps its map
 // row and its register_step_1 lock, and no deletion reaches them; nor a map whose
 // registration stopped before its first step, which stays registering. They go

@@ -26,20 +26,20 @@ import (
 	"github.com/artisoft-io/jetstore/jets/workspace"
 )
 
-// rbmMainRuleFile is the rule file the tests add to their scratch copy of test_ws.
-const rbmMainRuleFile = "jet_rules/rbm_defects_main.jr"
+// defectsMainRuleFile is the rule file the tests add to their scratch copy of test_ws.
+const defectsMainRuleFile = "jet_rules/engine_defects_main.jr"
 
-const rbmModel = `# Data model for the rule engine defect tests (defects_rbm_test.go).
-class rbm:Item {
+const defectsModel = `# Data model for the rule engine defect tests (rule_defects_test.go).
+class ex:Item {
   $base_classes = [jets:Entity],
   $data_properties = [
-    rbm:zip                   as text,
-    rbm:zip3                  as text,
-    rbm:fullName              as text,
-    rbm:firstName             as text,
-    rbm:lastName              as text,
-    rbm:i6Flag                as text,
-    rbm:i6Out                 as int
+    ex:zip                    as text,
+    ex:zip3                   as text,
+    ex:fullName               as text,
+    ex:firstName              as text,
+    ex:lastName               as text,
+    ex:retractFlag            as text,
+    ex:retractOut             as int
   ],
   $as_table = true
 };
@@ -48,33 +48,33 @@ class rbm:Item {
 // The patterns are the five production rules' that use literal_regex: one client
 // workspace's zip-code prefix rule, used in three of its processes, and another's
 // two name splitters.
-const rbmRules = `# Main rule file for the rule engine defect tests (defects_rbm_test.go).
+const defectsRules = `# Main rule file for the rule engine defect tests (rule_defects_test.go).
 import "data_model/jets_model.jr"
-import "data_model/rbm_defects_model.jr"
+import "data_model/engine_defects_model.jr"
 
-[RBM_Zip3]:
-  (?x rdf:type rbm:Item).(?x rbm:zip ?z)
+[EX_Zip3]:
+  (?x rdf:type ex:Item).(?x ex:zip ?z)
   ->
-  (?x rbm:zip3 (?z literal_regex "^(\d\d\d)"))
+  (?x ex:zip3 (?z literal_regex "^(\d\d\d)"))
 ;
 
-[RBM_I6]:
-  (?x rbm:i6Flag "on")
+[EX_Retract]:
+  (?x ex:retractFlag "on")
   ->
-  (?x rbm:i6Out 1)
+  (?x ex:retractOut 1)
 ;
 
-[RBM_FirstName]:
-  (?x rdf:type rbm:Item).(?x rbm:fullName ?n)
+[EX_FirstName]:
+  (?x rdf:type ex:Item).(?x ex:fullName ?n)
   ->
-  (?x rbm:firstName (?n literal_regex ",\s+(\w+)")).
-  (?x rbm:lastName (?n literal_regex "(.*?),"))
+  (?x ex:firstName (?n literal_regex ",\s+(\w+)")).
+  (?x ex:lastName (?n literal_regex "(.*?),"))
 ;
 `
 
-// rbmScratchWorkspace adds the defect tests' rule file to the scratch test_ws of
+// defectsScratchWorkspace adds the defect tests' rule file to the scratch test_ws of
 // the child process and compiles it.
-func rbmScratchWorkspace(t *testing.T) {
+func defectsScratchWorkspace(t *testing.T) {
 	t.Helper()
 	wsDir := filepath.Join(os.Getenv("WORKSPACES_HOME"), "test_ws")
 	write := func(rel, content string) {
@@ -82,8 +82,8 @@ func rbmScratchWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("data_model/rbm_defects_model.jr", rbmModel)
-	write(rbmMainRuleFile, rbmRules)
+	write("data_model/engine_defects_model.jr", defectsModel)
+	write(defectsMainRuleFile, defectsRules)
 	ctlPath := filepath.Join(wsDir, "workspace_control.json")
 	raw, err := os.ReadFile(ctlPath)
 	if err != nil {
@@ -94,8 +94,8 @@ func rbmScratchWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	ruleSets, _ := ctl["rule_sets"].([]any)
-	if !slices.Contains(ruleSets, any(rbmMainRuleFile)) {
-		ctl["rule_sets"] = append(ruleSets, rbmMainRuleFile)
+	if !slices.Contains(ruleSets, any(defectsMainRuleFile)) {
+		ctl["rule_sets"] = append(ruleSets, defectsMainRuleFile)
 	}
 	if raw, err = json.MarshalIndent(ctl, "", "  "); err != nil {
 		t.Fatal(err)
@@ -103,16 +103,16 @@ func rbmScratchWorkspace(t *testing.T) {
 	if err := os.WriteFile(ctlPath, raw, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := workspace.CompileWorkspace(nil, "test_ws", "rbm",
+	if out, err := workspace.CompileWorkspace(nil, "test_ws", "test",
 		workspace.SkipAssetValidation("rule engine defect tests: test_ws has no user flows")); err != nil {
 		t.Fatalf("compiling the scratch test_ws: %v\n%s", err, out)
 	}
 }
 
-// rbmEngine builds the C++ engine on rbmMainRuleFile, with the vertex visit cap.
-func rbmEngine(t *testing.T) compute_pipes.JetRuleEngine {
+// defectsEngine builds the C++ engine on defectsMainRuleFile, with the vertex visit cap.
+func defectsEngine(t *testing.T) compute_pipes.JetRuleEngine {
 	t.Helper()
-	native, err := NewJetRulesFactory().NewJetRuleEngine(nil, rbmMainRuleFile, false)
+	native, err := NewJetRulesFactory().NewJetRuleEngine(nil, defectsMainRuleFile, false)
 	if err != nil {
 		t.Fatalf("building the C++ engine: %v", err)
 	}
@@ -121,7 +121,7 @@ func rbmEngine(t *testing.T) compute_pipes.JetRuleEngine {
 	return native
 }
 
-// TestRegression_I6_RetractDeletes was TestDefect_I6_NativeRetractErases, which
+// TestRegression_RetractDeletes was TestDefect_NativeRetractErases, which
 // reproduced a defect: the adaptors' Retract disagreed. The native
 // adaptor's erased every support of the triple without telling the rete; the
 // Go adaptor's called the session's inferred-only retraction, so it never removed a
@@ -134,23 +134,23 @@ func rbmEngine(t *testing.T) compute_pipes.JetRuleEngine {
 // erase, which now tells the rete), and the rete withdraws what
 // depended on the fact at the next ExecuteRules.
 //
-// The rule [RBM_I6] (?x rbm:i6Flag "on") -> (?x rbm:i6Out 1): assert the flag
+// The rule [EX_Retract] (?x ex:retractFlag "on") -> (?x ex:retractOut 1): assert the flag
 // twice, run the rules, Retract the flag once, run them again. The flag is gone at
 // once, whatever the count, and its consequent after the second run (both engines
 // agreed from then until the Go engine's retirement).
 //
 // Reachability: nothing outside tests calls the adaptor's Retract (searched
 // 2026-10-20 across jets/ and the four workspaces).
-func TestRegression_I6_RetractDeletes(t *testing.T) {
+func TestRegression_RetractDeletes(t *testing.T) {
 	if os.Getenv(engineModeChildEnv) == "" {
 		runInCompiledTestWs(t)
 		return
 	}
-	rbmScratchWorkspace(t)
+	defectsScratchWorkspace(t)
 	type outcome struct {
 		inferred, retracted, flagAfterRetract, inferredAfterRun bool
 	}
-	engine := rbmEngine(t)
+	engine := defectsEngine(t)
 	const name = "native"
 	{
 		ses, err := engine.NewRdfSession()
@@ -158,14 +158,14 @@ func TestRegression_I6_RetractDeletes(t *testing.T) {
 			t.Fatalf("%s: NewRdfSession: %v", name, err)
 		}
 		rm := ses.GetResourceManager()
-		s, flag, on := rm.NewResource("i6_s"), rm.NewResource("rbm:i6Flag"), rm.NewTextLiteral("on")
-		out, one := rm.NewResource("rbm:i6Out"), rm.NewIntLiteral(1)
+		s, flag, on := rm.NewResource("retract_s"), rm.NewResource("ex:retractFlag"), rm.NewTextLiteral("on")
+		out, one := rm.NewResource("ex:retractOut"), rm.NewIntLiteral(1)
 		for i := 0; i < 2; i++ { // asserted twice
 			if err := ses.Insert(s, flag, on); err != nil {
 				t.Fatalf("%s: Insert: %v", name, err)
 			}
 		}
-		rete, err := ses.NewReteSession(rbmMainRuleFile)
+		rete, err := ses.NewReteSession(defectsMainRuleFile)
 		if err != nil {
 			t.Fatalf("%s: NewReteSession: %v", name, err)
 		}
@@ -203,7 +203,7 @@ func describe(n compute_pipes.RdfNode) string {
 	}
 }
 
-// TestDefect_I12_LiteralRegexEngines holds a defect fixed
+// TestDefect_LiteralRegexEngines holds a defect fixed
 // through a compiled rule: literal_regex returns capture group 1, or null on no
 // match, C++'s meaning (RegexVisitor, jets/rete/expr_op_strings.h). Until
 // the fix the Go engine, since retired, returned the whole match, or an empty
@@ -211,20 +211,20 @@ func describe(n compute_pipes.RdfNode) string {
 //
 // Inputs: the zip-code rule's "^(\d\d\d)" on "12345" and "N/A", and the name splitters' ",\s+(\w+)"
 // and "(.*?)," on "DOE, JOHN".
-func TestDefect_I12_LiteralRegexEngines(t *testing.T) {
+func TestDefect_LiteralRegexEngines(t *testing.T) {
 	if os.Getenv(engineModeChildEnv) == "" {
 		runInCompiledTestWs(t)
 		return
 	}
-	rbmScratchWorkspace(t)
+	defectsScratchWorkspace(t)
 	type probe struct{ subject, inProp, in, outProp string }
 	probes := []probe{
-		{"zip_digits", "rbm:zip", "12345", "rbm:zip3"},
-		{"zip_na", "rbm:zip", "N/A", "rbm:zip3"},
-		{"name", "rbm:fullName", "DOE, JOHN", "rbm:firstName"},
-		{"name", "rbm:fullName", "DOE, JOHN", "rbm:lastName"},
+		{"zip_digits", "ex:zip", "12345", "ex:zip3"},
+		{"zip_na", "ex:zip", "N/A", "ex:zip3"},
+		{"name", "ex:fullName", "DOE, JOHN", "ex:firstName"},
+		{"name", "ex:fullName", "DOE, JOHN", "ex:lastName"},
 	}
-	engine := rbmEngine(t)
+	engine := defectsEngine(t)
 	const name = "native"
 	var got []string
 	{
@@ -233,7 +233,7 @@ func TestDefect_I12_LiteralRegexEngines(t *testing.T) {
 			t.Fatalf("%s: NewRdfSession: %v", name, err)
 		}
 		rm := ses.GetResourceManager()
-		rdfType, item := rm.NewResource("rdf:type"), rm.NewResource("rbm:Item")
+		rdfType, item := rm.NewResource("rdf:type"), rm.NewResource("ex:Item")
 		for _, p := range probes {
 			s := rm.NewResource(p.subject)
 			if err := ses.Insert(s, rdfType, item); err != nil {
@@ -243,7 +243,7 @@ func TestDefect_I12_LiteralRegexEngines(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		rete, err := ses.NewReteSession(rbmMainRuleFile)
+		rete, err := ses.NewReteSession(defectsMainRuleFile)
 		if err != nil {
 			t.Fatalf("%s: NewReteSession: %v", name, err)
 		}

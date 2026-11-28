@@ -4,7 +4,7 @@
 // The database is real PostgreSQL, named by JETS_TEST_DSN; a test calling DB is
 // skipped when the variable is unset. Locally:
 //
-//	docker run -d --rm --name srg-pg -e POSTGRES_PASSWORD=pw -p 5483:5432 postgres:16
+//	docker run -d --rm --name purge-test-pg -e POSTGRES_PASSWORD=pw -p 5483:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5483/postgres \
 //	  go test -count=1 ./jets/sessionpurge/... ./jets/purge_database/...
 //

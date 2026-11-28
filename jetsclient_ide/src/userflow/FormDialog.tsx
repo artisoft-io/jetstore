@@ -183,7 +183,7 @@ export function ModalDialog({
     };
   }, []);
 
-  // The shell's banners, while this is the topmost dialog (JM-421): behind the
+  // The shell's banners, while this is the topmost dialog: behind the
   // backdrop they could be neither read nor dismissed. Registered after the
   // effect above calls `showModal`, so the shell's order of slots is the top
   // layer's. See `shell/notifications.tsx`.
@@ -285,7 +285,7 @@ export interface OpenDialog {
  * is a viewer. A stack would be machinery with no consumer, which is the
  * argument made about this whole component.
  *
- * **Corrected 2026-11-28 (JM-422): this read as though no dialog ever opens
+ * **Corrected 2026-11-28: this read as though no dialog ever opens
  * over another, and two can now be open at once, from two hooks.** Since the pipeline execution
  * pop-ups (`screens/ExecutionPopup.tsx`), a screen that has dialogs of its own
  * can sit inside a `ModalDialog`: Home opens the Process Errors pop-up from its

@@ -611,7 +611,7 @@ class LookupSqlHelper {
   // The type the workspace declares for a data property, or -1 when it declares none.
   // type_of_ is set only when initialize succeeds, so on a helper whose initialize failed
   // or never ran this is -1, as the lookups above are on a table they cannot find; it
-  // was a null dereference until 2026-11-28 (JM-431). to_type_of is then null.
+  // was a null dereference until 2026-11-28. to_type_of is then null.
   inline
   int type_of(ReteSession * rete_session, std::string const& data_property)
   {

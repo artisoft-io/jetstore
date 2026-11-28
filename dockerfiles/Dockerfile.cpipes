@@ -1,6 +1,6 @@
 # The builder stage this image copies its binaries out of.
 #
-# **The default is the stock builder, and that default is exit criterion 98.** A
+# **The default is the stock builder, and that default is what keeps it reproducible.** A
 # build that passes no --build-arg resolves to `cpipes_builder:latest`, which is
 # the literal this line carried before the ARG existed, so a deployment with no
 # site operators builds from the same stage, with the same inputs, and the

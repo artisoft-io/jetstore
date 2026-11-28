@@ -59,7 +59,7 @@ type InstalledFile struct {
 // that the next install of JetStore's assets writes over, by
 // workspace-relative path (`user_flows/flow.uf.json`): every name a group's
 // manifest records, as InstalledHash reads it, and every group's manifest.
-// The workspace IDE marks them as installed by JetStore (JM-389, 2026-11-27,
+// The workspace IDE marks them as installed by JetStore (since 2026-11-27,
 // wsfile.markInstalledAssets). They stay editable: a save is a local override,
 // as for any other file.
 //

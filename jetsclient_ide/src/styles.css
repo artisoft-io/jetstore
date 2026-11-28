@@ -729,7 +729,7 @@ body {
   box-shadow: 0 8px 28px rgb(0 0 0 / 25%);
 }
 .uf-dialog::backdrop { background: rgb(0 0 0 / 35%); }
-/* The shell's banners while a dialog is open (JM-421, 2026-11-28; see
+/* The shell's banners while a dialog is open (2026-11-28; see
    `shell/notifications.tsx`): portalled into the topmost dialog, so they are in
    the top layer with it and not inert behind its backdrop. Fixed to the top of
    the viewport, where the banners are without a dialog: a fixed box's

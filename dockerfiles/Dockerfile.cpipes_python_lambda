@@ -29,9 +29,9 @@
 # rise is pyarrow.** The install layer goes 46.2 MB -> 208 MB and no other layer
 # moves; the image is 7.35% of the 10 GB limit where it was 5.7%. pyarrow is
 # `cpipes_node`'s parquet device writer and is a dependency rather than an extra,
-# because X3 asks for every table in CSV *and* Parquet by changing
+# because a pipeline asks for every table in CSV *and* Parquet by changing
 # `device_writer_type` alone, and a format that works only where somebody
-# remembered an extra makes an exit criterion a function of the install. The
+# remembered an extra makes a pipeline's output a function of the install. The
 # runtime check below was re-run on that image and is unchanged: INIT success, the
 # event accepted, and the first thing missing still the AWS account.
 #
@@ -86,7 +86,7 @@
 # on a machine that has no AWS. That is the whole chain from the runtime interface into the
 # package, and the first thing missing is the account rather than anything in the image.
 #
-# **What this image is not: reproducible.** Criterion 98's instrument for the Go
+# **What this image is not: reproducible.** The reproducibility check for the Go
 # images is a rebuild that is a total cache hit writing the same image id, and
 # that claim rests on `go.sum`. There is no lock file for these two Python
 # distributions, so `pip install` resolves pydantic, jsonschema, boto3 and

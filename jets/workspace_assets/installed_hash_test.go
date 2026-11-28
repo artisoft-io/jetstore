@@ -47,7 +47,7 @@ func TestInstalledHashReadsTheManifest(t *testing.T) {
 
 // The files the next install writes over are the names a group's manifest
 // records, directly in that group's directory, and every group's manifest,
-// recorded or not (JM-389). A file of the workspace's own beside the assets,
+// recorded or not. A file of the workspace's own beside the assets,
 // a nested file, and a workspace never installed into are not among them.
 func TestInstalledFilesAreTheManifestsNames(t *testing.T) {
 	ws := t.TempDir()

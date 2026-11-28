@@ -353,7 +353,7 @@ describe("the command", () => {
     return { out, err, o: (l: string) => out.push(l), e: (l: string) => err.push(l) };
   };
   const copyOfAssets = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), "jm2-ag-"));
+    const dir = mkdtempSync(join(tmpdir(), "validate-ws-"));
     dirs.push(dir);
     cpSync(join(assetsDir, "user_flows"), join(dir, "user_flows"), { recursive: true });
     cpSync(join(assetsDir, "table_configs"), join(dir, "table_configs"), { recursive: true });
@@ -391,7 +391,7 @@ describe("the command", () => {
   it("exits 2, never 0, when it cannot see a workspace", () => {
     const c = capture();
     expect(main([], {}, c.o, c.e)).toBe(2);
-    expect(main([join(tmpdir(), "jm2-ag-does-not-exist")], {}, c.o, c.e)).toBe(2);
+    expect(main([join(tmpdir(), "validate-ws-does-not-exist")], {}, c.o, c.e)).toBe(2);
     expect(c.err).toHaveLength(2);
   });
 
@@ -409,7 +409,7 @@ describe("the command", () => {
   it("a workspace with neither directory has nothing to refuse", () => {
     // A workspace that never had assets installed is not invalid, it is empty —
     // which is different from a directory that is not there, refused above.
-    const dir = mkdtempSync(join(tmpdir(), "jm2-ag-"));
+    const dir = mkdtempSync(join(tmpdir(), "validate-ws-"));
     dirs.push(dir);
     const c = capture();
     expect(main([dir], {}, c.o, c.e)).toBe(0);

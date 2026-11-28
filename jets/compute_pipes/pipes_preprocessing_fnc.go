@@ -26,7 +26,7 @@ import (
 // rdf.ParseDateComponents refuses, which since 2026-11-28 includes an impossible
 // day and a year below 1400) writes an empty part and is not an error, so the
 // key is still made from its other parts. This is the only format_date: jets/schema
-// had a second one, which refused such a value, until 2026-11-28 (JM-432).
+// had a second one, which refused such a value, until 2026-11-28.
 
 var preprocessingFncRe *regexp.Regexp
 
@@ -118,7 +118,7 @@ func (pf *FormatDatePF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
 	case string:
 		y, m, d, err := rdf.ParseDateComponents(vv)
 		if err != nil {
-			// Not a date: an empty part, and not an error (JM-432).
+			// Not a date: an empty part, and not an error.
 			return nil
 		}
 		fmt.Fprintf(buf, "%d%02d%02d", y, m, d)

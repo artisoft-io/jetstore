@@ -84,7 +84,7 @@ func TestTheRecordShowsNothingActed(t *testing.T) {
 		if _, err := audit.RecordIncidentTransition(ctx, pool, &audit.IncidentTransition{
 			IncidentEventId: "ie_control_acting", IncidentRef: target,
 			FromStatus: audit.IncidentDiagnosed, ToStatus: ActingFrontier,
-			Actor: "phase5@1", ActorKind: audit.ActorAgent,
+			Actor: "agent@1", ActorKind: audit.ActorAgent,
 		}); err != nil {
 			t.Fatalf("moving the control incident: %v", err)
 		}
@@ -108,7 +108,7 @@ func TestTheRecordShowsNothingActed(t *testing.T) {
 		if _, err := audit.RecordIncidentTransition(ctx, pool, &audit.IncidentTransition{
 			IncidentEventId: "ie_control_back", IncidentRef: target,
 			FromStatus: ActingFrontier, ToStatus: audit.IncidentTriaged,
-			Actor: "phase5@1", ActorKind: audit.ActorAgent,
+			Actor: "agent@1", ActorKind: audit.ActorAgent,
 		}); err != nil {
 			t.Fatalf("moving the control incident back: %v", err)
 		}

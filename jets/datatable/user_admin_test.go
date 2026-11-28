@@ -7,11 +7,11 @@ package datatable
 //
 // The first tests are pure. The ones named TestUserAdminDB* need a PostgreSQL and
 // are skipped unless JETS_TEST_DSN names one. They create a database of their own,
-// srg_user_admin, build users, roles and role_capability from jets_schema.json, and
+// user_admin_test, build users, roles and role_capability from jets_schema.json, and
 // seed the two role tables from the shipped jets_init_db.sql rather than from rows
 // written here, so they test the roles a deployment gets. Locally:
 //
-//	docker run -d --rm --name srg-b-pg -e POSTGRES_PASSWORD=pw -p 5482:5432 postgres:16
+//	docker run -d --rm --name user-admin-pg -e POSTGRES_PASSWORD=pw -p 5482:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5482/postgres \
 //	  go test -count=1 -run 'UserAdmin|WritesAdminRow|AdminRow' ./jets/datatable/
 
@@ -178,7 +178,7 @@ type uaFixture struct {
 
 func uaDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return scratchDatabase(t, "srg_user_admin")
+	return scratchDatabase(t, "user_admin_test")
 }
 
 // seededRoleBlock returns the part of the shipped jets_init_db.sql that fills
@@ -229,7 +229,7 @@ func newUAFixture(t *testing.T) *uaFixture {
 	}
 
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = uaAdmin, "srg-user-admin-test"
+	user.AdminEmail, user.ApiSecret = uaAdmin, "user-admin-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 
 	seed := []struct {
