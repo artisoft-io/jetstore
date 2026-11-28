@@ -215,7 +215,9 @@ func Seed(t testing.TB, pool *pgxpool.Pool, s Session) []int {
 			VALUES ($1, 'p', 0, 'c', 'n', 1, 'u')`,
 		`INSERT INTO jetsapi.session_reservation (session_id) VALUES ($1)`,
 		`INSERT INTO jetsapi.pipeline_lock (state_machine_name, session_id) VALUES ('sm-' || $1, $1)`,
-		`INSERT INTO jetsapi.pipeline_coordinator_map (request_id) VALUES ('req-' || $1)`,
+		// A map past its registration: one still registering is kept by a
+		// deletion whatever is left of it.
+		`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status) VALUES ('req-' || $1, 'in_progress')`,
 		`INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-' || $1, $1)`,
 		`INSERT INTO jetsapi.pipeline_coordinator_lock (request_id, session_id) VALUES ('req-' || $1, $1)`,
 	} {

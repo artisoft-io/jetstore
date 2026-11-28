@@ -156,15 +156,25 @@ too. Until release 4.1.25 a run counted as finished once its status was written,
 were registered, so when it was the map's last run, or a sibling finished in between, the post map
 event started before the chained run existed.
 
-**A map's rows go with the last of its sessions.** Its item rows go with their runs' sessions and
-its map row with the last of its items. The map's lock, taken once where the post map event starts
-or the failure is announced, goes with the session that took it; when that is the map's registration
-(`register_map`, a map whose steps started no run) or a step that failed to register
-(`register_step_N`), and for the map row of a map that recorded no item, they go when the deletion
-of a session the map touched leaves no item and no live registration naming the map's `request_id`
-(`finishedRequestsStmt`, `jets/sessionpurge/coordinator.go`). A map still `registering` is kept.
-Until release 4.1.25 those rows were never deleted. A map whose first step fails to register, having
-registered nothing, has no session to go with and is still kept.
+**A map's rows go with the last of its sessions.** Its item rows go with their runs' sessions. The
+map's lock, taken once where the post map event starts or the failure is announced, goes with the
+session that took it. The map row, and a lock taken by the map's registration (`register_map`, a map
+whose steps started no run) or by a step that failed to register (`register_step_N`), go when the
+deletion of a session the map touched leaves nothing of it: no item, no live registration naming the
+map's `request_id`, and no pending or submitted run of the map (`finishedRequestsStmt`,
+`jets/sessionpurge/coordinator.go`). A map still `registering` is kept. Until release 4.1.26 the map
+row went with its last item, so deleting the session of the only run that had finished deleted it
+while another run of the map was still running, and when that run finished the post map event never
+started. Until release 4.1.25 the lock and the map row of a map that recorded no item were never
+deleted.
+
+**A map no session refers to goes after `RETENTION_DAYS`.** A map whose first step fails to
+register, having registered nothing, or whose registration stops before its first step, is never
+touched by a session. The purge deletes such a map, and its lock, once it was registered more than
+`RETENTION_DAYS` ago (the map's `created_at`), whatever its status, and deletes at any age a lock
+whose map row is gone; it never deletes one with an item, a live registration or a run still pending
+or submitted (`PurgeUnreferencedRequests`, `jets/sessionpurge/coordinator.go`). A map registered
+before release 4.1.26 counts its age from the database's migration.
 
 **4 — Every row is read before any is written.** `RegisterFileKeys`
 (`jets/datatable/register_file_key_action.go`) first passes every row of the request through
