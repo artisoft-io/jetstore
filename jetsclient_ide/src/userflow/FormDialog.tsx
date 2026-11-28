@@ -64,6 +64,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { useBannerSlotRegistration } from "../shell/notifications";
 import { FormRenderer, type FormHost } from "./FormRenderer";
 import type { Form, FormAction } from "./form";
 import type { FieldError } from "./validateForm";
@@ -182,6 +183,18 @@ export function ModalDialog({
     };
   }, []);
 
+  // The shell's banners, while this is the topmost dialog (JM-421): behind the
+  // backdrop they could be neither read nor dismissed. Registered after the
+  // effect above calls `showModal`, so the shell's order of slots is the top
+  // layer's. See `shell/notifications.tsx`.
+  const registerBannerSlot = useBannerSlotRegistration();
+  const bannerSlot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const slot = bannerSlot.current;
+    if (registerBannerSlot === null || slot === null) return;
+    return registerBannerSlot(slot);
+  }, [registerBannerSlot]);
+
   /**
    * A press or click on the backdrop is reported on the `<dialog>` itself, at a
    * point outside its box; one on the dialog's own padding is on the element
@@ -240,6 +253,7 @@ export function ModalDialog({
           }
         : {})}
     >
+      {registerBannerSlot !== null && <div ref={bannerSlot} className="uf-dialog__banners" />}
       {children}
     </dialog>
   );
@@ -265,11 +279,20 @@ export interface OpenDialog {
 /**
  * Open/close state for one dialog at a time, and the promise that resolves.
  *
- * **One at a time is the corpus, not a simplification.** No `configForm` in
- * either corpus opens a second dialog: the seven of `workspaceRegistryTable` are
- * all terminal, and `pipelineExecStatusTable`'s one is a viewer. A stack would be
- * machinery with no consumer, which is the argument made about this whole
- * component.
+ * **One at a time per hook, which is the corpus, not a simplification.** No
+ * `configForm` in either corpus opens a second dialog from its own: the seven of
+ * `workspaceRegistryTable` are all terminal, and `pipelineExecStatusTable`'s one
+ * is a viewer. A stack would be machinery with no consumer, which is the
+ * argument made about this whole component.
+ *
+ * **Corrected 2026-11-28 (JM-422): this read as though no dialog ever opens
+ * over another, and two can now be open at once, from two hooks.** Since the pipeline execution
+ * pop-ups (`screens/ExecutionPopup.tsx`), a screen that has dialogs of its own
+ * can sit inside a `ModalDialog`: Home opens the Process Errors pop-up from its
+ * own state, and Process Errors' hook opens *View Input Records* or *View Rule
+ * Session* over it. Each hook still holds one; what nesting needs is in
+ * `ModalDialog` (its own `cancel` and `close` only, and the shell's banners in
+ * the topmost dialog), not here.
  *
  * The resolver is held in a ref rather than in state because settling a promise
  * is not a render: putting it in state would re-render on open *and* on the

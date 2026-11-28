@@ -127,6 +127,14 @@
       "isNumeric": true
     },
     {
+      "name": "skipped_steps",
+      "table": "pipeline_execution_status_archive",
+      "label": "Skipped Steps",
+      "tooltip": "Steps the run passed over, each as step index, step name and step id, with the reason: empty stage (its input had no data) or when false (its when condition was not met); empty when no step was skipped",
+      "maxLines": 3,
+      "columnWidth": 400
+    },
+    {
       "name": "user_email",
       "label": "User",
       "tooltip": "Who submitted the pipeline"
