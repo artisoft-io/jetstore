@@ -13,7 +13,8 @@ package datatable
 //
 // A map with no post map event stores an empty schema_provider_json, and its
 // failure notice read that as JSON, failed, and returned an error: no notice was
-// sent. It is now sent with the schema provider of what failed the map.
+// sent. It is now sent with the schema provider of what failed the map, unless
+// that is a run that ended failed, whose own notice went to the same place.
 //
 // Uses the fixtures of pipeline_coordinator_count_test.go,
 // pipeline_coordinator_purge_test.go and
@@ -21,6 +22,7 @@ package datatable
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -276,12 +278,42 @@ func TestCoordinatorMapLockedByAnOlderImageIsNotStartedAgain(t *testing.T) {
 	}
 }
 
-// A map with no post map event announces its failure once, with the failed
-// run's notification templates.
-func TestCoordinatorMapWithNoPostMapEventAnnouncesItsFailure(t *testing.T) {
+// A map with no post map event whose runs end failed sends no failure notice of
+// its own: each failed run's status update has sent its own, to the same place
+// with the same overrides (failRun calls updatePipelineCoordinator directly, so
+// those are not posted here). The map is failed and locked all the same.
+func TestCoordinatorMapWithNoPostMapEventLeavesAFailedRunToItsOwnNotice(t *testing.T) {
 	ctx, runs := coordinatorCountFixture(t, map[string]int{"in/bare-a.csv": 1, "in/bare-b.csv": 1})
 	failures := postedFailures(t)
-	m := countedMap("req-bare", "in/bare-a.csv", "in/bare-b.csv")
+	if err := ctx.RegisterSchemaEvent(ctx.Dbpool, countedMap("req-bare", "in/bare-a.csv", "in/bare-b.csv"), ""); err != nil {
+		t.Fatal(err)
+	}
+	r := runs()
+	fail(t, ctx, r[0])
+	fail(t, ctx, r[1])
+	if got := failures(); len(got) != 0 {
+		t.Fatalf("the map sent %d failure notices besides its failed runs' own, want 0: %v", len(got), got)
+	}
+	if s := mapStatusOf(t, ctx, "req-bare"); s != "failed" {
+		t.Errorf("the map is %q, want failed", s)
+	}
+	var locks int
+	if err := ctx.Dbpool.QueryRow(context.Background(),
+		`SELECT count(*) FROM jetsapi.pipeline_coordinator_lock WHERE request_id = 'req-bare'`).Scan(&locks); err != nil {
+		t.Fatal(err)
+	}
+	if locks != 1 {
+		t.Errorf("%d locks on the failed map, want 1", locks)
+	}
+}
+
+// A map with no post map event whose run ends interrupted announces its failure
+// once, with the run's notification templates: an interrupted run sends no
+// failure notice of its own.
+func TestCoordinatorMapWithNoPostMapEventAnnouncesAnInterruptedRun(t *testing.T) {
+	ctx, runs := coordinatorCountFixture(t, map[string]int{"in/bare-i.csv": 1, "in/bare-j.csv": 1})
+	failures := postedFailures(t)
+	m := countedMap("req-bare-int", "in/bare-i.csv", "in/bare-j.csv")
 	for _, s := range m.CoordinatedPipesMap {
 		s.NotificationTemplatesOverrides = map[string]string{
 			"CPIPES_FAILED_NOTIFICATION_JSON": `{"outcome": "failed", "template": "step", "error": "{{error}}"}`}
@@ -290,16 +322,30 @@ func TestCoordinatorMapWithNoPostMapEventAnnouncesItsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := runs()
-	fail(t, ctx, r[0])
+	if err := updateStatus(ctx.Dbpool, r[0], "interrupted", nil); err != nil {
+		t.Fatal(err)
+	}
+	spJson, sessionId, err := GetSchemaProviderJsonFromPipelineKey(ctx.Dbpool, r[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := &SchemaProviderShort{}
+	if err := json.Unmarshal([]byte(spJson), sp); err != nil {
+		t.Fatal(err)
+	}
+	ca := &StatusUpdate{Dbpool: ctx.Dbpool, Status: "interrupted", PeKey: r[0], SessionId: sessionId}
+	if err := ca.updatePipelineCoordinator(sessionId, sp); err != nil {
+		t.Fatal(err)
+	}
 	fail(t, ctx, r[1])
 	got := failures()
 	if len(got) != 1 {
 		t.Fatalf("the map sent %d failure notices, want 1: %v", len(got), got)
 	}
-	if !strings.Contains(got[0], `"template": "step"`) || !strings.Contains(got[0], "in/bare-a.csv#1 failed") {
-		t.Errorf("the failure notice is %s; want the step's template and the failed run's error", got[0])
+	if !strings.Contains(got[0], `"template": "step"`) || !strings.Contains(got[0], "ended interrupted") {
+		t.Errorf("the failure notice is %s; want the step's template and the interrupted run", got[0])
 	}
-	if s := mapStatusOf(t, ctx, "req-bare"); s != "failed" {
+	if s := mapStatusOf(t, ctx, "req-bare-int"); s != "failed" {
 		t.Errorf("the map is %q, want failed", s)
 	}
 }

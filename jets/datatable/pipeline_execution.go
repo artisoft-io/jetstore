@@ -1286,7 +1286,7 @@ func (ctx *DataTableContext) ProcessCoordinatorMapRegisterSchemaEvent(dbpool *pg
 				NotificationRoutingOverridesJson: step.NotificationRoutingOverridesJson,
 			}
 			if ferr := failPipelineCoordinatorMap(dbpool, requestId, notice.SessionId,
-				postMapEventJson, failed, notice); ferr != nil {
+				postMapEventJson, failed, notice, false); ferr != nil {
 				log.Printf("while failing coordinator map %s: %v", requestId, ferr)
 			}
 			return err

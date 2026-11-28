@@ -67,8 +67,10 @@ func (ca *StatusUpdate) updatePipelineCoordinator(sessionId string, schemaProvid
 		if len(notice.FailureDetails) == 0 && ca.Status != "failed" {
 			notice.FailureDetails = fmt.Sprintf("task %s of the map ended %s", sessionId, ca.Status)
 		}
+		// A run that ended failed has sent its own failure notice already
+		// (UpdateStatus, before this), with the same schema provider.
 		return failPipelineCoordinatorMap(ca.Dbpool, schemaProvider.RequestID, sessionId, schemaEventJson,
-			schemaProvider, &notice)
+			schemaProvider, &notice, ca.Status == "failed")
 	default:
 		// Record the task, then start the post map pipeline if this was the
 		// map's last run to finish. Whether it was is read from the runs'
@@ -295,7 +297,9 @@ func claimPostMapStart(dbpool *pgxpool.Pool, requestId, sessionId string) (bool,
 // overrides; failed is the schema provider of what failed the map (the failed
 // run's main input, or the step that failed to register), read for them instead
 // when the map has no post map event; notice is the failure to announce, with
-// Status "failed". sessionId names who takes the lock.
+// Status "failed"; runNoticeSent says the failure is a run that ended failed,
+// whose own status update has sent its failure notice already. sessionId names
+// who takes the lock.
 //
 // **The notice goes with the map's change to failed, since release 4.1.26.**
 // It went with the lock until then: a failing task sent it when it took the
@@ -318,9 +322,15 @@ func claimPostMapStart(dbpool *pgxpool.Pool, requestId, sessionId string) (bool,
 // 4.1.26.** Its schema_provider_json is empty, which did not decode, so the call
 // returned an error and sent nothing. The notice now goes with the notification
 // overrides of failed, and the deployment's templates and routing where it names
-// none, as a run's own notice does.
+// none, as a run's own notice does. **Unless that notice was sent already**:
+// with no post map event, the map's notice goes where the failed run's own does,
+// with the same overrides, so when the failure is a run that ended failed
+// (runNoticeSent) the requester has had it and the map sends nothing more. An
+// interrupted run sends no failure notice of its own, nor does a step that fails
+// to register, so those are announced by the map. The map is failed and its lock
+// taken either way, so its later failures are not announced.
 func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, postMapEventJson string,
-	failed *SchemaProviderShort, notice *StatusUpdate) error {
+	failed *SchemaProviderShort, notice *StatusUpdate, runNoticeSent bool) error {
 	tag, err := dbpool.Exec(context.Background(),
 		`UPDATE jetsapi.pipeline_coordinator_map SET status = 'failed'
 		 WHERE request_id = $1 AND status NOT IN ('failed', 'completed')`,
@@ -354,6 +364,11 @@ func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, post
 	} else {
 		log.Printf("%s Coordinator map %s has no post map event; notifying with the overrides of what failed the map\n",
 			sessionId, requestId)
+	}
+	if sp == failed && runNoticeSent {
+		log.Printf("%s Coordinator map %s: the failed run's own notice announced the failure; the map sends none\n",
+			sessionId, requestId)
+		return nil
 	}
 	notice.notifyApiGateway(sp)
 	return nil
