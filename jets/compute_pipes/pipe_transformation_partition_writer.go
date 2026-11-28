@@ -442,8 +442,8 @@ func (ctx *BuilderContext) NewPartitionWriterTransformationPipe(source *InputCha
 		// 	baseOutputPath structure is: <JETS_s3_STAGE_PREFIX>%s/jets_partition=22p/
 		switch {
 		case len(spec.OutputChannel.WriteStepId) > 0:
-			baseOutputPath = fmt.Sprintf("%s/process_name=%s/session_id=%s/step_id=%s/jets_partition=%s",
-				awsi.JetStoreStagePrefix(), ctx.processName, ctx.sessionId, writeStepId, jetsPartitionLabel)
+			baseOutputPath = fmt.Sprintf("%s/%s/jets_partition=%s",
+				awsi.JetStoreStagePrefix(), stageStepFolder(ctx.processName, ctx.sessionId, writeStepId), jetsPartitionLabel)
 
 		case len(spec.OutputChannel.FileKey) > 0:
 			fileKey := utils.ReplaceEnvVars(spec.OutputChannel.FileKey, ctx.env)

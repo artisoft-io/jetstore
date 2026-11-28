@@ -1,6 +1,6 @@
 ---
 title: "Sending to S3: what is retried, and what cannot be"
-description: "How compute pipes and the reports send objects to S3 under throttling: a bounded, jittered retry on throttling and transient errors, a body re-read from its start on each attempt, a streamed body sent once, and one S3 client per process."
+description: "How compute pipes and the reports send objects to S3 under throttling: a bounded, jittered retry on throttling and transient errors, a body re-read from its start on each attempt, a streamed body sent once, one S3 client per process, and a stage written to but found empty failing the run instead of being skipped."
 kind: explanation
 sidebar:
   order: 17
@@ -73,3 +73,27 @@ quota, which a burst of throttling empties faster. So the shared client's retrye
 (`ratelimit.None`): the SDK retries each request with its usual backoff and attempt limit, and
 `RetrySend` bounds the rest. The partition writers' S3 worker pool still has its own client, made
 once per node (`NewS3DeviceManager`).
+
+## A lost stage fails the run
+
+**Added 2026-11-28.** A reducing step lists the partitions of its input stage, under
+`process_name=<p>/session_id=<s>/step_id=<read_step_id>/`, and ignores empty objects. When it finds
+none, the step is skipped and the run moves on to its next step (`StartReducingComputePipes`). That
+is right when the step before it wrote nothing, for example an input file with no rows or a filter
+that kept none. It was also what happened to a partition lost as described above: the run completed
+with its remaining steps unrun, and nothing said so. In one deployment, six runs started within 42
+seconds of each other ended this way, each with a few hundred rows written to a stage that the next
+step then found empty.
+
+**Now, before skipping, the start checks what the writers recorded.** Every partition writer records
+the rows it sent to each output channel, and where, in `jetsapi.pipeline_execution_channel_details`.
+A stage channel's recorded destination ends in the same folder the reading step lists
+(`stageStepFolder`, `jets/compute_pipes/stage_lost_guard.go`, which the writer and the listing also
+use). If the session's writers recorded rows to that folder, the step is not skipped. Instead the
+start fails the run with an error naming the step, the stage and the row count
+(`checkEmptyStageNotLost`). A stage that was written zero rows is still skipped as before, as is a
+step that reads a stage by `file_key`.
+
+If the record cannot be read, the start logs a warning and skips the step as before. That covers a
+database where `update_db` has not yet created the table, so the check never stops a run for want of
+its own record.

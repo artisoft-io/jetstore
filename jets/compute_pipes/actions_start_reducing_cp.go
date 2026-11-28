@@ -193,8 +193,15 @@ startStepId:
 		}
 	}
 
-	// Check if there are no partitions for the step, then move to next step
+	// Check if there are no partitions for the step, then move to next step,
+	// unless the stage was written to and lost (stage_lost_guard.go)
 	if len(partitions) == 0 {
+		err = checkEmptyStageNotLost(ctx, dbpool, cpipesStartup.ProcessName, args.SessionId,
+			inputChannelConfig, stepId, stepName)
+		if err != nil {
+			log.Println(args.SessionId, err)
+			return result, err
+		}
 		log.Println("WARNING: no partitions found during start reducing for step", stepId, "moving on to next step")
 		stepId += 1
 		goto startStepId
