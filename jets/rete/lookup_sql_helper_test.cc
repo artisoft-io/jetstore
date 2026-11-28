@@ -2,6 +2,7 @@
 #include <iostream>
 #include <string>
 #include <memory>
+#include <set>
 
 #include <gtest/gtest.h>
 
@@ -13,6 +14,14 @@
 
 namespace jets::rete {
 namespace {
+// What a lookup row of acme:ProcedureLookup carries: its four columns, and jets:row_id,
+// which every lookup row has carried since 2026-10-11. LookupTest1 and LookupTest2
+// predate it, so they failed on it, unseen: this file was left out of jets_test from
+// 2023-06-09 to 2026-11-28 (JM-429).
+std::set<std::string> const kRowPredicates = {
+  "PROC_RID", "FROM_DATE", "EXCL", "EVENT_DURATION", "jets:row_id",
+};
+
 class LookupSqlHelperTest : public ::testing::Test {
  protected:
   LookupSqlHelperTest() : factory(), rdf_session(), rete_session() 
@@ -51,6 +60,7 @@ TEST_F(LookupSqlHelperTest, LookupTest1) {
 
   // Verifying we pull stuff correctly from lookup table
   rdf::r_index s = rdf_session->rmgr()->create_resource("jets:acme:ProcedureLookup:100");
+  std::set<std::string> predicates;
   auto itor = rdf_session->find(s, rdf::make_any(), rdf::make_any());
   while(not itor.is_end()) {
     auto predicate = rdf::get_name(itor.get_predicate());
@@ -63,11 +73,15 @@ TEST_F(LookupSqlHelperTest, LookupTest1) {
       EXPECT_EQ(std::string(rdf::get_type_name(itor.get_object())), std::string("int"));
     } else if(predicate == "EVENT_DURATION") {
       EXPECT_EQ(std::string(rdf::get_type_name(itor.get_object())), std::string("int"));
+    } else if(predicate == "jets:row_id") {
+      EXPECT_EQ(std::string(rdf::get_type_name(itor.get_object())), std::string("int"));
     } else {
-      FAIL();
+      FAIL() << "unexpected predicate " << predicate;
     }
+    predicates.insert(predicate);
     itor.next();
   }
+  EXPECT_EQ(predicates, kRowPredicates);
   EXPECT_EQ(helper->terminate(), 0);
 }
 
@@ -83,6 +97,7 @@ TEST_F(LookupSqlHelperTest, LookupTest2) {
 
   // Verifying we pull stuff correctly from lookup table
   rdf::r_index s = rdf_session->rmgr()->create_resource("jets:acme:ProcedureLookup:100");
+  std::set<std::string> predicates;
   auto itor = rdf_session->find(s, rdf::make_any(), rdf::make_any());
   while(not itor.is_end()) {
     auto predicate = rdf::get_name(itor.get_predicate());
@@ -98,11 +113,17 @@ TEST_F(LookupSqlHelperTest, LookupTest2) {
     } else if(predicate == "EVENT_DURATION") {
       EXPECT_EQ(std::string(rdf::get_type_name(itor.get_object())), std::string("int"));
       EXPECT_EQ(boost::get<rdf::LInt32>(*itor.get_object()).data, 100);
+    } else if(predicate == "jets:row_id") {
+      // the first row of lookup_helper_test_data.csv
+      EXPECT_EQ(std::string(rdf::get_type_name(itor.get_object())), std::string("int"));
+      EXPECT_EQ(boost::get<rdf::LInt32>(*itor.get_object()).data, 1);
     } else {
-      FAIL();
+      FAIL() << "unexpected predicate " << predicate;
     }
+    predicates.insert(predicate);
     itor.next();
   }
+  EXPECT_EQ(predicates, kRowPredicates);
   EXPECT_EQ(helper->terminate(), 0);
 }
 
@@ -276,6 +297,23 @@ TEST_F(LookupSqlHelperTest, ToTypeOfADateProperty) {
   rdf::RdfAstType const unknown(rdf::NamedResource("no_such_property"));
   out = boost::apply_visitor(to_type_of, dt, unknown);
   EXPECT_EQ(rdf::get_type(&out), rdf::rdf_null_t);
+}
+
+// type_of on a helper whose initialize failed or never ran (JM-431): no type, -1, as a
+// lookup on a table it cannot find is, where it dereferenced a null TypeOf until
+// 2026-11-28. to_type_of reads -1 as no type, so null.
+TEST(LookupSqlHelperNotInitialized, TypeOfIsNoType) {
+  auto never = create_lookup_sql_helper("test_data/lookup_helper_test_workspace.db", "test_data/lookup_helper_test_data.db");
+  EXPECT_EQ(never->type_of(nullptr, "date_of_service"), -1);
+  rdf::RdfAstType out;
+  EXPECT_EQ(never->lookup(nullptr, "acme:ProcedureLookup", "100", &out), -1);
+  EXPECT_EQ(never->terminate(), 0);
+
+  // a directory that does not exist, so sqlite3_open fails rather than create the file
+  auto failed = create_lookup_sql_helper("test_data/no_such_dir/workspace.db", "test_data/no_such_dir/lookup.db");
+  auto rmgr = rdf::create_rmanager();
+  EXPECT_NE(failed->initialize(rmgr.get()), 0);
+  EXPECT_EQ(failed->type_of(nullptr, "date_of_service"), -1);
 }
 
 }   // namespace

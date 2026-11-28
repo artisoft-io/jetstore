@@ -143,7 +143,7 @@ add_executable(jets_test
   rdf/rdf_graph_test.cc
   rdf/rdf_session_test.cc
   rete/expr_test.cc
-  # rete/lookup_sql_helper_test.cc
+  rete/lookup_sql_helper_test.cc
   rete/lookup_rand_test.cc
   rete/lookup_row_id_test.cc
   rete/lookup_sql_ident_test.cc

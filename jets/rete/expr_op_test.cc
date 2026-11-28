@@ -2064,6 +2064,34 @@ TEST(CastToADate, ToTypeOfVisitor) {
   EXPECT_TRUE(null(or_threw(cast_no_row, dt, RDFTTYPE(rdf::NamedResource("ex:some_date")))));
 }
 
+// Text cast_to an unsigned type (JM-430): a negative number is out of range, so null, as a
+// negative int is. uint read the text as int32_t until 2026-11-28, so "-1" was a uint
+// holding -1 (4294967295) and a uint above 2147483647 was null; ulong read "-1" as
+// 18446744073709551615, which boost::lexical_cast to an unsigned type gives.
+TEST(CastToAnUnsigned, ToTypeOfVisitor) {
+  SessionRow sr;
+  ToTypeOfVisitor cast(nullptr, sr.row.get());
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  RDFTTYPE const uint_t = rdf::LString("uint");
+  RDFTTYPE const ulong_t = rdf::LString("ulong");
+  auto text = [](char const* t) { return RDFTTYPE(rdf::LString(t)); };
+  EXPECT_EQ(or_threw(cast, text("42"), uint_t), RDFTTYPE(rdf::LUInt32(42)));
+  EXPECT_EQ(or_threw(cast, text(" 42 "), uint_t), RDFTTYPE(rdf::LUInt32(42)));
+  EXPECT_EQ(or_threw(cast, text("4294967295"), uint_t), RDFTTYPE(rdf::LUInt32(4294967295u)));
+  EXPECT_EQ(or_threw(cast, text("-0"), uint_t), RDFTTYPE(rdf::LUInt32(0)));
+  EXPECT_EQ(or_threw(cast, text("18446744073709551615"), ulong_t), RDFTTYPE(rdf::LUInt64(18446744073709551615ull)));
+  EXPECT_EQ(or_threw(cast, text("-0"), ulong_t), RDFTTYPE(rdf::LUInt64(0)));
+  for(char const* t: {"-1", " -1", "-4294967295", "4294967296", "-99999999999999999999", "1.5", "x"}) {
+    EXPECT_TRUE(null(or_threw(cast, text(t), uint_t))) << "\"" << t << "\" cast_to uint";
+  }
+  for(char const* t: {"-1", "-9223372036854775808", "18446744073709551616", "x"}) {
+    EXPECT_TRUE(null(or_threw(cast, text(t), ulong_t))) << "\"" << t << "\" cast_to ulong";
+  }
+  // and a negative number, as before
+  EXPECT_TRUE(null(or_threw(cast, RDFTTYPE(rdf::LInt64(-1)), uint_t)));
+  EXPECT_TRUE(null(or_threw(cast, RDFTTYPE(rdf::LInt32(-1)), ulong_t)));
+}
+
 
 }   // namespace
 }   // namespace jets::rdf

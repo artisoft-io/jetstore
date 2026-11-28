@@ -150,6 +150,20 @@ date parse_date(std::string&& str) {
 std::regex const internal::date_time_regex(
     R"X((\d{1,4})-?\/?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d{1,2})-?\/?(\d{1,4})(?:(?:T\s?|\s)(\d{1,2})[:.]?(\d{1,2})?[:.]?(\d{1,2})?[.,]?(\d+)?\s?([+-])?(\d{1,2})?[:.]?(\d{1,2})?)?)X");
 
+// A time of day as it is written, before a time zone offset moves it: hour 0 to 23,
+// minute and second 0 to 59. There is no leap second (:60): neither engine's time type
+// holds one. The Go engine applies the same rule (validateHMS in
+// jets/jetrules/rdf/datetime_parser.go). Until 2026-11-28 time_duration normalised what
+// it was given, so 25:00 was 01:00 the next day and 10:75 was 11:15, as time.Date did
+// in the Go engine.
+static bool valid_hms(std::string const& text, int h, int m, int s) {
+  if(h > 23 or m > 59 or s > 59) {
+    LOG(ERROR) <<"parse_datetime: Argument datetime has not a valid time of day: " << text;
+    return false;
+  }
+  return true;
+}
+
 datetime parse_time_internal(std::string&& text) {
   try {
     std::smatch what;
@@ -208,6 +222,8 @@ datetime parse_time_internal(std::string&& text) {
             }
           }
 
+          if (not valid_hms(text, hours, mins, secs)) return datetime();
+
           // timezone
           if (ntok > 9) {
             int hrs = 0, mns = 0;
@@ -217,6 +233,10 @@ datetime parse_time_internal(std::string&& text) {
             if (ntok > 10) {
               std::string mn_str = what[10];
               if (not mn_str.empty()) mns = boost::lexical_cast<int>(mn_str);
+            }
+            if (hrs > 23 or mns > 59) {
+              LOG(ERROR) <<"parse_datetime: Argument datetime has not a valid time zone offset: " << text;
+              return datetime();
             }
             if (sign_str[0] == '-') {
               hours += hrs;
