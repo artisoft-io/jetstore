@@ -4,10 +4,13 @@ package datatable
 // add refuses of the name: a file the IDE shows read-only, a file it does not
 // list, and a file where the workspace guide's generated pages go. Until
 // release 4.1.26 a direct request could delete any file in the workspace.
-// These tests delete through a recorder in place of wsfile.SaveContent, so
-// they need no database.
+// Since the same release a name with no file is refused too, before anything is
+// deleted. These tests delete through a recorder in place of
+// wsfile.DeleteContent, so they need no database, except the last, which
+// deletes through it (JETS_TEST_DSN, scratch_postgres_test.go).
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +18,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 )
 
 // deleteRow is one data row of a delete request, its name escaped as the IDE
@@ -58,8 +63,8 @@ func TestDeleteWorkspaceFilesRefusesWhatASaveRefuses(t *testing.T) {
 	}
 }
 
-// What the IDE lists and saves is deleted: recorded empty and removed from
-// disk, the root README and a page under docs/ included.
+// What the IDE lists and saves is deleted, the root README and a page under
+// docs/ included: each is handed to the delete, in order.
 func TestDeleteWorkspaceFilesDeletesWhatTheIdeSaves(t *testing.T) {
 	files := []string{"jet_rules/main.jr", "README.md", "docs/guide/intro.md", "pipes_config/a.pc.json"}
 	content := map[string]string{}
@@ -68,7 +73,7 @@ func TestDeleteWorkspaceFilesDeletesWhatTheIdeSaves(t *testing.T) {
 		content[f] = "content"
 		rows = append(rows, deleteRow(f))
 	}
-	root := addWorkspace(t, content)
+	addWorkspace(t, content)
 	var rec recorder
 	status, err := deleteWorkspaceFiles(addTestWorkspace, rows,
 		func(name string) error { return rec.write(name, "") })
@@ -76,12 +81,73 @@ func TestDeleteWorkspaceFilesDeletesWhatTheIdeSaves(t *testing.T) {
 		t.Fatalf("answered %d, %v; want 200", status, err)
 	}
 	if !reflect.DeepEqual(rec.written, files) {
-		t.Errorf("recorded %v, want %v", rec.written, files)
+		t.Errorf("deleted %v, want %v", rec.written, files)
 	}
-	for _, f := range files {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(f))); !os.IsNotExist(err) {
-			t.Errorf("%s: %v, want it removed", f, err)
-		}
+}
+
+// A name with no file, or naming a folder, is refused before any file is
+// deleted. Until release 4.1.26 the delete recorded an empty override for it
+// and answered success, and the next start made the file, empty.
+func TestDeleteWorkspaceFilesRefusesAFileThatIsNotThere(t *testing.T) {
+	for _, missing := range []string{"jet_rules/missing.jr", "jet_rules/folder.jr"} {
+		t.Run(missing, func(t *testing.T) {
+			// jet_rules/folder.jr is a folder, of a name the IDE would list.
+			root := addWorkspace(t, map[string]string{"jet_rules/main.jr": "rules", "jet_rules/folder.jr/x.jr": "x"})
+			var rec recorder
+			status, err := deleteWorkspaceFiles(addTestWorkspace,
+				[]map[string]any{deleteRow("jet_rules/main.jr"), deleteRow(missing)},
+				func(name string) error { return rec.write(name, "") })
+			if status != http.StatusBadRequest || err == nil || !strings.Contains(err.Error(), "no such file") {
+				t.Fatalf("answered %d, %v; want 400 and no such file", status, err)
+			}
+			if len(rec.written) != 0 {
+				t.Errorf("deleted %v, want nothing", rec.written)
+			}
+			if _, err := os.Stat(filepath.Join(root, "jet_rules", "main.jr")); err != nil {
+				t.Errorf("main.jr: %v, want it still there", err)
+			}
+		})
+	}
+}
+
+// Through wsfile.DeleteContent, against PostgreSQL: the file is removed and
+// its row says deleted, with the file's last content; a missing file records
+// nothing. What a start then does with the row is jets/workspace's test
+// (TestSyncRemovesAFileDeletedInTheIde).
+func TestDeleteWorkspaceFileRecordsADeletion(t *testing.T) {
+	pool := createTablesFromSchema(t, "workspace_changes")
+	root := addWorkspace(t, map[string]string{"jet_rules/main.jr": "rules"})
+	if err := wsfile.StashFiles(addTestWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	del := func(name string) error { return wsfile.DeleteContent(pool, addTestWorkspace, name, "ke@example.com") }
+	if status, err := deleteWorkspaceFiles(addTestWorkspace,
+		[]map[string]any{deleteRow("jet_rules/main.jr")}, del); status != http.StatusOK || err != nil {
+		t.Fatalf("answered %d, %v; want 200", status, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "jet_rules", "main.jr")); !os.IsNotExist(err) {
+		t.Errorf("main.jr: %v, want it removed", err)
+	}
+	var status, data, email string
+	if err := pool.QueryRow(context.Background(), `SELECT status, convert_from(data, 'UTF8'), user_email
+		FROM jetsapi.workspace_changes WHERE workspace_name = $1 AND file_name = 'jet_rules/main.jr'`,
+		addTestWorkspace).Scan(&status, &data, &email); err != nil {
+		t.Fatal(err)
+	}
+	if status != wsfile.DeletedStatus || data != "rules" || email != "ke@example.com" {
+		t.Errorf("row (%q, %q, %q), want (%q, %q, %q)", status, data, email, wsfile.DeletedStatus, "rules", "ke@example.com")
+	}
+	if status, err := deleteWorkspaceFiles(addTestWorkspace,
+		[]map[string]any{deleteRow("jet_rules/missing.jr")}, del); status != http.StatusBadRequest || err == nil {
+		t.Fatalf("a missing file answered %d, %v; want 400", status, err)
+	}
+	var n int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM jetsapi.workspace_changes WHERE file_name = 'jet_rules/missing.jr'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a missing file recorded %d rows (%v), want none", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "jet_rules", "missing.jr")); !os.IsNotExist(err) {
+		t.Errorf("missing.jr: %v, want no file", err)
 	}
 }
 

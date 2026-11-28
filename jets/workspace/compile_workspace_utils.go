@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -115,7 +116,8 @@ func overrideRequiresCompile(fileName string) bool {
 var uncompiledDirs = []string{wsfile.WritableMarkdownDir, runbook.Dir}
 
 // Function to pull override workspace files from databse to the
-// container workspace (local copy).
+// container workspace (local copy). A row recording a file deleted in the IDE
+// (wsfile.IsDeletion) removes the file instead, since release 4.1.26.
 // Need this when:
 //   - starting a task requiring local workspace (e.g. run_report to get latest report definition)
 //   - starting apiserver to get latest override files (e.g. lookup csv files) to compile workspace
@@ -164,6 +166,23 @@ func SyncWorkspaceFiles(dbpool *pgxpool.Pool, workspaceName, contentType string,
 			localFileName, err := resolveWorkspacePath(baseDir, fo.FileName)
 			if err != nil {
 				return false, err
+			}
+			// A file deleted in the IDE is removed, not written (since release
+			// 4.1.26, wsfile.DeletedStatus): the image may carry it, and the row's
+			// content is only there for an older image to put the file back as it
+			// was. Until then a delete was an empty override, written back here
+			// as an empty file at every start.
+			if wsfile.IsDeletion(fo.Status) {
+				if err = os.Remove(localFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return false, fmt.Errorf("while removing %s, deleted in the workspace IDE: %v", fo.FileName, err)
+				}
+				if overrideRequiresCompile(fo.FileName) {
+					log.Printf("*** compilation required due to the deletion of file %s", fo.FileName)
+					compilationRequired = true
+				} else {
+					log.Printf("deletion of file %s requires no compilation", fo.FileName)
+				}
+				continue
 			}
 			// create workspace.tgz file and dir structure
 			fileDir := filepath.Dir(localFileName)
