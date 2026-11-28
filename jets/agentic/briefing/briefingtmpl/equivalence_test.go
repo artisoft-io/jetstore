@@ -49,7 +49,7 @@ func d(y, m, day int) time.Time {
 // hand-written fixture gets wrong: a date is a `time.Time`, a count is an
 // `int`, and a multi-valued property holding one value is a bare scalar rather
 // than a one-element list (`addToEntityObj`,
-// `jets/compute_pipes/jetrules_extract_entity.go:112`). `Diagnosis` is a string
+// `jets/compute_pipes/jetrules_extract_entity.go`). `Diagnosis` is a string
 // on the second medical event and a `[]any` on the first for exactly that
 // reason, and `Fill_Date` likewise.
 func section1106Entity() map[string]any {

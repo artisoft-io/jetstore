@@ -119,7 +119,7 @@ type RunHeader struct {
 func (h *RunHeader) Deleted() bool { return h.ArchivedAt != nil }
 
 // The run header's terminal statuses. The list is WorkerRow.Stalled's
-// (observe/extract.go:204), which is the only other place in the tree that
+// (observe/extract.go), which is the only other place in the tree that
 // asks this question; TestTerminalRunStatusesAgreeWithObserve pins the two
 // together so a change to either fails the suite rather than silently making
 // the two disagree about what a finished run is.
@@ -255,7 +255,7 @@ type Edge struct {
 	OutputChan   string
 	OutputType   string
 	// OutputEntity is blank when SinksCount > 1, because the row folds several
-	// sinks and names none of them (compute_pipes_results.go:193).
+	// sinks and names none of them (AggregateChannelResults, compute_pipes_results.go).
 	OutputEntity   string
 	OutputLocation string
 	SinksCount     int64
@@ -310,7 +310,7 @@ func ReadEdges(ctx context.Context, db observe.DB, sessionId string) ([]Edge, er
 }
 
 // The five operator types whose failures can reach process_errors, from
-// errorChannelConfig (jets/compute_pipes/actions_start_common.go:1092). Any
+// errorChannelConfig (jets/compute_pipes/actions_start_common.go). Any
 // other operator's row-level failure has nowhere to go by construction and is
 // not this locus.
 //
@@ -487,7 +487,7 @@ func isErrorChannelOperator(t string) bool {
 
 // hasNamedErrorChannel looks for an error_channel with a non-empty name
 // anywhere below node. validateErrorChannels
-// (actions_start_common.go:1251) treats a channel with an empty name as no
+// (actions_start_common.go) treats a channel with an empty name as no
 // channel at all, and so does this.
 func hasNamedErrorChannel(node any) bool {
 	found := false

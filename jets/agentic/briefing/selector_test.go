@@ -88,7 +88,7 @@ func TestResolve(t *testing.T) {
 }
 
 // A multi-valued property with one value is serialised as a bare scalar by
-// addToEntityObj (jets/compute_pipes/jetrules_extract_entity.go:99), so `[]`
+// addToEntityObj (jets/compute_pipes/jetrules_extract_entity.go), so `[]`
 // over a scalar has to yield that scalar. Without this, every membership check
 // fails for a patient with one event.
 func TestResolveEachOverScalar(t *testing.T) {

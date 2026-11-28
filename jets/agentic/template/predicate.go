@@ -22,7 +22,7 @@ import (
 // with the empty literal is *the property is there and is not blank*, and
 // `Event_Count > 0` is *it is there and reads as a number greater than zero*,
 // which is what the accessors of the package this generalises do (`AsInt`,
-// `jets/agentic/briefing/value.go:90`, which this package and
+// `jets/agentic/briefing/value.go`, which this package and
 // `jets/agentic/briefing/prose` both read through since the three copies of it
 // were merged).
 //

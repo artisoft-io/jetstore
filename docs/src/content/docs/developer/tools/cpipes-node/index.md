@@ -50,6 +50,14 @@ records the run's input span, and this node would keep every record and record n
 startup, out of scope, naming the property (`map_record_config.retain_window`). The list is of what
 is honoured (`Operator.config_honoured`), so a property JetStore adds later is refused until this
 node takes it on.
+**Since 2026-11-28 every implemented token declares one.** `filter` honours every property of
+`filter_config`, `partition_writer` every property of `partition_writer_config`, and `merge_files`
+both of `merge_file_config`, so none of them refuses a document today; what changes is that a
+property JetStore adds to any of those blocks is refused until this node honours it. `fan_out`,
+`generator` and `memory` have no block of their own and declare an empty list, so a block the
+contract gives them later is refused the same way. **A step's `conditional_config` is checked too**:
+a `then` that replaces the block (`conditional_config[0].then.map_record_config.retain_window`) is
+refused like the step's own, because the override is applied after the check.
 **Implemented is derived and not declared**: a token is implemented exactly when its class defines
 `build`, so a stub cannot claim to be finished and a finished operator cannot be left marked as a
 stub.

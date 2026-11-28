@@ -19,13 +19,13 @@ import (
 // # Two required tiers exist and only one is reachable from here
 //
 // The remediation tier is `Remediation.autonomy_tier_required`
-// (`autonomy_tier_required`, tools/jets_agentic/jets_agentic/model.py:1009).
+// (`autonomy_tier_required`, tools/jets_agentic/jets_agentic/model.py).
 // There is no remediation executor, deliberately,
 // so there is no call site for it. What *is* reachable at the loop's enforcement
 // point is the other one: `Signature.MinTier`
-// (`MinTier`, jets/agentic/tools/registry.go:30), carried from the start and
+// (`MinTier`, jets/agentic/tools/registry.go), carried from the start and
 // surfaced to MCP clients as `jetstore.min_tier`
-// (`jetstore.min_tier`, jets/agentic/mcp/adapter.go:56), and likewise never
+// (`jetstore.min_tier`, jets/agentic/mcp/adapter.go), and likewise never
 // compared — its only reader outside this file asserts that all three tools are
 // T0.
 //

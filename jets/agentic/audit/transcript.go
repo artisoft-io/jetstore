@@ -50,7 +50,7 @@ import (
 //
 //   - the trigger assigns `seq` as `max(seq) + 1` over the run's existing rows,
 //     so an append that never lands leaves the sequence contiguous; and
-//   - `Loop.event` discards the append error (`jets/agentic/agent/loop.go:440`),
+//   - `Loop.event` discards the append error (`jets/agentic/agent/loop.go`),
 //     by an argument this package agrees with — killing a healthy run because
 //     its transcript hiccuped is the worse trade — but the loop's Result carries
 //     no field recording that it happened.

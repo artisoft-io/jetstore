@@ -21,12 +21,13 @@
 // argument is sound: "a mistyped filter name, a filter applied to the wrong
 // arity, an unclosed `each`" are failures of the renderer rather than of the
 // data, and an arm that can fail for reasons of its own is not a control
-// (`prose.go:17`). This package's subject is a product operator with no experiment
-// to keep clean, so the premise is gone - but the property it protected is not,
+// (the package documentation of `prose.go`, *A Go function rather than a
+// template engine*). This package's subject is a product operator with no
+// experiment to keep clean, so the premise is gone - but the property it protected is not,
 // and it is restated here: every failure is a compile failure.
 //
 // The mechanism is `compileInferPromptTemplate`'s
-// (`compileInferPromptTemplate`, `jets/compute_pipes/pipe_transformation_infer.go:529`):
+// (`compileInferPromptTemplate`, `jets/compute_pipes/pipe_transformation_infer.go`):
 // a template is a constant of the pipeline configuration, so every question
 // about how it is spelled is answerable before a record arrives, and the answer
 // fails the *build*. Twelve such failures are enumerated in the notation and every one
@@ -45,7 +46,7 @@
 //
 // Paths are [briefing.Selector], unchanged. The rule a second traversal would
 // get wrong is that a `[]` segment over a scalar yields the scalar
-// (`Resolve`, `jets/agentic/briefing/selector.go:104`), because
+// (`Resolve`, `jets/agentic/briefing/selector.go`), because
 // `addToEntityObj` promotes a property to a slice only when a second value
 // arrives - so a multi-valued property holding one value is a bare scalar, and
 // a traversal insisting on an array is wrong about exactly the record a

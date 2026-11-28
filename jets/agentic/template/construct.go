@@ -24,7 +24,7 @@ import (
 // The functions are `jets/agentic/briefing/prose/filters.go`'s, and nine of the
 // ten are transcribed. `join` is the exception: `elementConditions`
 // filters empty values before calling `join` and `join` itself does not skip
-// them (`elementConditions`, `jets/agentic/briefing/prose/prose.go:256`), so
+// them (`elementConditions`, `jets/agentic/briefing/prose/prose.go`), so
 // folding the filter into `join` is what lets a conditions element be one chain
 // rather than a chain plus a rule about what precedes it.
 
@@ -35,7 +35,7 @@ type shape int
 const (
 	// shapeFirst takes the first value the chain yields and discards the rest,
 	// which is `text`'s behaviour in the package this one generalises (`text`,
-	// `jets/agentic/briefing/prose/entity.go:81`). A substitution is not a list
+	// `jets/agentic/briefing/prose/entity.go`). A substitution is not a list
 	// operation.
 	shapeFirst shape = iota
 	// shapeMap applies to every value and yields a list of the same length.
@@ -247,7 +247,7 @@ var constructs = map[string]*construct{
 // constructNames is what an unknown name is reported against, sorted so that
 // the message is stable. `compileInferPromptTemplate` lists the columns when it
 // refuses a placeholder (`compileInferPromptTemplate`,
-// `jets/compute_pipes/pipe_transformation_infer.go:529`) and this is the same
+// `jets/compute_pipes/pipe_transformation_infer.go`) and this is the same
 // courtesy: the author of a template with `wordz` in it wants the ten names,
 // not a lecture.
 func constructNames() string {

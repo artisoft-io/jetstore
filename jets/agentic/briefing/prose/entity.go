@@ -13,12 +13,12 @@ import (
 // **The selector language is reused rather than re-implemented**, and the reason
 // is one rule that is easy to get wrong twice. `addToEntityObj` promotes a
 // property to a slice only when a second value arrives
-// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go:112`), so a
+// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go`), so a
 // multi-valued property holding one value is a bare scalar and not a
 // one-element list - a member with one medical event and a member with two do
 // not have the same shape of map. `Selector.Resolve` already treats a `[]`
 // segment over a scalar as that scalar (`Resolve`,
-// `jets/agentic/briefing/selector.go:104`) and says in its own comment why: a
+// `jets/agentic/briefing/selector.go`) and says in its own comment why: a
 // traversal that insisted on an array would be wrong about exactly the patient a
 // guardrail is least entitled to be wrong about. A second traversal here would
 // be a second place to hold that rule.

@@ -196,7 +196,7 @@ const insertAnomalySQL = `INSERT INTO jetsapi.anomaly (
 // read the evidence.
 //
 // jetsapi.anomaly is created by `update_db -migrateDb`, which calls
-// audit.InstallSchema (jets/update_db/main.go:71) — the same command that
+// audit.InstallSchema (MigrateSystemTables, jets/migratedb/migrate.go) — the same command that
 // creates jetsapi.pipeline_execution_channel_details, and which no production
 // environment measured on 2026-08-25 had run. ReadExtent reports whether it is
 // there.

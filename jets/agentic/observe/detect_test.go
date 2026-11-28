@@ -11,12 +11,12 @@
 //   - The execution tables are installed from jets/jets_schema.json by the same
 //     jets/schema code `update_db -migrateDb` runs.
 //   - jetsapi.anomaly is installed by audit.InstallSchema, the same call
-//     update_db makes (jets/update_db/main.go:71).
+//     update_db makes (MigrateSystemTables, jets/migratedb/migrate.go).
 //   - The worker rows are written by ComputePipesContext.InsertPipelineExecutionStatus
-//     and UpdatePipelineExecutionStatus (jets/compute_pipes/actions_process_file.go:302,
-//     :320), called with the arguments ProcessFilesAndReportStatus passes them
-//     (:281) — so the columns every detector reads were produced by the code
-//     that produces them in production, rather than by SQL this file composed.
+//     and UpdatePipelineExecutionStatus (jets/compute_pipes/actions_process_file.go),
+//     called with the arguments ProcessFilesAndReportStatus passes them — so
+//     the columns every detector reads were produced by the code that
+//     produces them in production, rather than by SQL this file composed.
 //   - The configurations the confounder scan reads are JetStore's own shipped
 //     pipeline assets, jets/workspace_assets/pipes_config/*.pc.json, unmodified.
 //   - The run headers are composed here, because their writer is the apiserver
@@ -99,7 +99,7 @@ func workerRow(t *testing.T, pool *pgxpool.Pool, execKey int, client, process, s
 	}
 	if terminal != "" {
 		// The argument order is ProcessFilesAndReportStatus's own
-		// (actions_process_file.go:281): loaded, bad, size mb, files, rete
+		// (actions_process_file.go): loaded, bad, size mb, files, rete
 		// sessions, output.
 		if err := cpCtx.UpdatePipelineExecutionStatus(pool, key,
 			in, 0, 1, 1, 0, out, stepId, terminal, ""); err != nil {

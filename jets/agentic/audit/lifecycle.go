@@ -35,7 +35,7 @@ import "sort"
 // one place that has to notice.** The design draws `drafted -> validated`, and
 // continues past `deployed` to `verified -> closed`, with `deployed ->
 // rolled_back -> drafted`. The model's ApprovalState vocabulary — the nine values in
-// the CHECK, generated from `model.py:102` — contains `draft`, and contains
+// the CHECK, generated from `ApprovalState` in `model.py` — contains `draft`, and contains
 // none of `verified`, `closed` or `rolled_back`. So:
 //
 //   - `drafted` is read as `draft`, a spelling difference and nothing more;
@@ -48,7 +48,7 @@ import "sort"
 // controlled vocabulary is a model change and belongs with whoever owns the
 // post-deployment phase, not with an approval screen.
 
-// The nine ApprovalState values, mirroring model.py:102 and the CHECK
+// The nine ApprovalState values, mirroring ApprovalState in model.py and the CHECK
 // constraint the DDL generates from it. Named constants because a transition
 // table written in string literals is a typo away from a state that silently
 // never matches.

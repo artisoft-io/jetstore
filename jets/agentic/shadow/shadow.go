@@ -185,7 +185,7 @@ const ModelVersion = "0.1.0"
 // and the two go wrong independently: jetsapi.incident and jetsapi.anomaly
 // arrived at different times, so a deployment migrated between them has one and not
 // the other. Both ride audit.InstallSchema on `update_db -migrateDb`
-// (jets/update_db/main.go:71), which is the precondition recorded earlier for one
+// (MigrateSystemTables, jets/migratedb/migrate.go), which is the precondition recorded earlier for one
 // table and which now covers four.
 type Targets struct {
 	Incident      bool

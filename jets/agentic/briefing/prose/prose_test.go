@@ -26,9 +26,9 @@ func d(y, m, day int) time.Time {
 // **The types are the ones `extractAsEntity` produces, not the ones the plan's
 // listing shows.** A date is a `time.Time` because `GetRdfNodeValue` unwraps an
 // `rdf.LDate` to one (`GetRdfNodeValue`,
-// `jets/compute_pipes/jetrules_interface.go:100`), a count is an `int`, and a
+// `jets/compute_pipes/jetrules_interface.go`), a count is an `int`, and a
 // multi-valued property is a bare scalar until a second value arrives
-// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go:112`) - which
+// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go`) - which
 // is why `Diagnosis` is a string on the second medical event and a `[]any` on
 // the first. `TestPipelineEntityShape` in the external test file demonstrates
 // that this transcription is what the real encoder writes.

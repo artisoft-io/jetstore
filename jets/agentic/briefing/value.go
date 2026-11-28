@@ -40,7 +40,7 @@ import (
 // # What this does not unify
 //
 // `jets/agentic/briefing/score` has its own `scalar` and `asInt` and they are
-// **not** delegated here (`scalar`, `jets/agentic/briefing/score/text.go:611`).
+// **not** delegated here (`scalar`, `jets/agentic/briefing/score/text.go`).
 // Its default arm returns `""` where [ValueText] returns `fmt.Sprintf("%v", x)`,
 // so a non-scalar reaches a scorer's word count as nothing rather than as
 // `map[...]`; that is a difference a scoring change should be measured against
@@ -55,7 +55,7 @@ import (
 // The shapes it must accept are the shapes a value can arrive in. From
 // `extractAsEntity` a value is what `GetRdfNodeValue` returns - a string, an
 // int, a uint, a float64 or a `time.Time` (`GetRdfNodeValue`,
-// `jets/compute_pipes/jetrules_interface.go:161`). From a decoded json or toon
+// `jets/compute_pipes/jetrules_interface.go`). From a decoded json or toon
 // document every number is a float64 and every date is text. Both render the
 // same way here, which is what makes a template's output independent of how its
 // input was encoded - and is what `TestDecodedDocumentTypesRenderTheSame`

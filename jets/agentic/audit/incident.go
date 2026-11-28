@@ -150,7 +150,7 @@ func inVocabulary(vocab []string, v string) bool {
 //
 // **`Statement` is the only property in the whole domain model carrying
 // `data_classification = "PHI"`** (`statement`,
-// `tools/jets_agentic/jets_agentic/model.py:661`), and the marker reaches the
+// `tools/jets_agentic/jets_agentic/model.py`), and the marker reaches the
 // workspace as a rule-visible triple.
 //
 // **~~Nothing in Go or in the browser reads that marker.~~ It was given a

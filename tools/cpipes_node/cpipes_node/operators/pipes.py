@@ -64,6 +64,9 @@ class FanOut(Pipe):
     token = "fan_out"
     owed_by = "the channel and fan-out work"
     summary = "apply each transformation to every record of one input channel"
+    #: The contract gives `fan_out` no config block of its own; declaring an
+    #: empty list means one it gains later is refused until this node honours it.
+    config_honoured = ()
 
     @classmethod
     def build(cls, env: object, spec: object) -> object:
@@ -106,6 +109,11 @@ class MergeFiles(Pipe):
     summary = "concatenate partition files into a single output file"
     drives_channel_graph = False
     fixed_input_channel_type = "stage"
+    #: Both properties of `merge_file_config` (the contract's spelling, without
+    #: the token's `s`): `merge.run_merge` reads `first_partition_has_headers`,
+    #: and `comment` changes nothing in Go either.
+    config_block = "merge_file_config"
+    config_honoured = ("comment", "first_partition_has_headers")
 
     @classmethod
     def build(cls, env: object, spec: object) -> object:

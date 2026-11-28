@@ -42,7 +42,7 @@
     {
       "name": "last_update",
       "label": "Last Update",
-      "tooltip": "Last time the workspace was compiled"
+      "tooltip": "When the change was last saved"
     }
   ],
   "sortColumn": "last_update",
