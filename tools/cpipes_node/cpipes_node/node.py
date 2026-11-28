@@ -360,13 +360,14 @@ def _refuse_a_partition_this_node_cannot_be_reading(
 
     # Where this refusal belongs, and why it is here rather than at build time
 
-    Go refuses the first of the two states, and it refuses it in the **starter**:
-    `actions_start_reducing_cp.go:190-197` lists the previous step's stage prefix,
-    counts the `jets_partition=` labels under it, and returns *last step of type
-    'merge_files' requires a single partition, currently has N partitons*. This
-    node is not a starter and **nothing in either repository is**, so
-    a refusal that lives only in a starter is a refusal this node's deployments
-    do not have. A build-time refusal is not available either: a partition
+    Go refuses the first of the two states, and it refuses it in the
+    **starter**: `StartReducingComputePipes` (`actions_start_reducing_cp.go`)
+    lists the previous step's stage prefix, counts the `jets_partition=` labels
+    under it, and returns *last step of type 'merge_files' requires a single
+    partition, currently has N partitons*. This node is not a starter and
+    **nothing in either repository is**, so a refusal that lives only in a
+    starter is a refusal this node's deployments do not have. A build-time
+    refusal is not available either: a partition
     writer cannot know how many partitions the step after it will see, and by
     the time a merge could ask, the writing has happened.
 
@@ -407,7 +408,7 @@ def _refuse_a_partition_this_node_cannot_be_reading(
             f"{step_id or 'the table'} with nothing in the output saying so. "
             "The step's partition writers must all write under one label: "
             "author partition_writer_config.jets_partition_key on each of them "
-            "(actions_start_reducing_cp.go:190)."
+            "(StartReducingComputePipes, actions_start_reducing_cp.go)."
         )
     raise StartupError(
         f"error: this merge_files node was told to read 'jets_partition={label}' "

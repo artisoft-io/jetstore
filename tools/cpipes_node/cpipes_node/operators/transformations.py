@@ -484,7 +484,7 @@ class PartitionWriterPipe:
 
         **`stream_data_out` decides where the encoder's bytes land** and nothing
         else. `S3DeviceWriter.WritePartition` branches on the same flag
-        at `s3_device_writter.go:40`, and the two arms there produce the same
+        in `s3_device_writter.go`, and the two arms there produce the same
         object at the same key in the same bucket — which is why the assertion
         that matters is not about bytes: it is that the streaming arm never
         materialises the whole part. Both arms call `writers.write_partition_to`
@@ -720,10 +720,11 @@ def partition_path_prefix(base_path: str, jets_partition_label: str) -> str:
 def headers_on_this_node(output_channel: Any, node_id: int) -> bool:
     """`put_headers_on_first_partition` resolved against the node id.
 
-    Go's condition is one line — `Format == "csv" && (!PutHeadersOnFirstPartition
-    || nodeId == 0)` (`s3_device_writter.go:148`) — and the second half of it is
-    what this returns: with the flag set, only node 0 writes a header; with it
-    unset, every part carries one, which is what a partition-aware reader wants.
+    Go's condition is one line — `Format == "csv" &&
+    (!PutHeadersOnFirstPartition || nodeId == 0)` (`WriteCsvPartition`,
+    `s3_device_writter.go`) — and the second half of it is what this returns:
+    with the flag set, only node 0 writes a header; with it unset, every part
+    carries one, which is what a partition-aware reader wants.
 
     **The flag had zero references in this package**, which is the
     same shape as `jets_partition_key` in the same operator and was
@@ -745,7 +746,7 @@ def headers_on_this_node(output_channel: Any, node_id: int) -> bool:
 
 
 #: `MakeJetsPartitionLabel`'s `%04dP` format, which the integer arms of its
-#: switch share (`pipe_transformation_partition_writer.go:66`). It is the
+#: switch share (`pipe_transformation_partition_writer.go`). It is the
 #: `jets_partition=NNNNP` path segment a partitioned output is written under, so
 #: it is a destination and not a display format.
 PARTITION_LABEL_FORMAT = "{:04d}P"
@@ -757,7 +758,7 @@ NIL_PARTITION_LABEL = "<nil>P"
 
 
 def make_jets_partition_label(jets_partition_key: Any) -> str:
-    """`MakeJetsPartitionLabel` (`pipe_transformation_partition_writer.go:66`).
+    """`MakeJetsPartitionLabel` (`pipe_transformation_partition_writer.go`).
 
     Six integer kinds format `%04dP`, a string is itself, and anything else —
     `nil` included — is `%vP`. Python has one integer type, so the six arms are
@@ -801,13 +802,13 @@ def partition_label(builder: Any, config: Any) -> str:
 
     **The incoming key is always `nil` here, and that is derived rather than
     assumed.** It is an argument of `BuildPipeTransformationEvaluator`, and of
-    its two callers `pipe_executor_fan_out.go:117` passes `nil` literally while
-    `pipe_executor_splitter.go:330` passes the split key. This node declares
-    `fan_out` and `merge_files` and **no splitter** (`declared_scope()[PIPE]`),
-    so the splitter arm is unauthorable here; the guard below says so against
-    the registry rather than against a comment, so the day a `Splitter(Pipe)`
-    class is written this fails loudly instead of quietly writing every branch
-    under one label.
+    its two callers `StartFanOutPipe` (`pipe_executor_fan_out.go`) passes `nil`
+    literally while `startSplitterChannelHandler` (`pipe_executor_splitter.go`)
+    passes the split key. This node declares `fan_out` and `merge_files` and
+    **no splitter** (`declared_scope()[PIPE]`), so the splitter arm is
+    unauthorable here; the guard below says so against the registry rather than
+    against a comment, so the day a `Splitter(Pipe)` class is written this fails
+    loudly instead of quietly writing every branch under one label.
 
     # `<nil>P`, and why it is mirrored rather than refused
 
@@ -863,9 +864,10 @@ def _refuse_a_splitter_supplied_partition_key() -> None:
         f"this node now declares the '{SPLITTER_PIPE_TOKEN}' pipe kind, and "
         "`partition_label` resolves a partition_writer's label as though the "
         "incoming jetsPartitionKey were always nil — which is true of a fan_out "
-        "(pipe_executor_fan_out.go:117) and false of a splitter, which passes "
-        "the split key and whose key *wins* over the authored default "
-        "(pipe_transformation_partition_writer.go:334). Left as is, every branch "
+        "(StartFanOutPipe, pipe_executor_fan_out.go) and false of a splitter, "
+        "which passes the split key and whose key *wins* over the authored "
+        "default (NewPartitionWriterTransformationPipe, "
+        "pipe_transformation_partition_writer.go). Left as is, every branch "
         "of a splitter would be written under one label and collapse into one "
         "partition. Thread the split key through to `partition_label`."
     )
@@ -886,16 +888,18 @@ def _partition_destination(
 
     Go resolves the bucket in **one** place, and it is not the top of this
     switch: it is inside `case "output":`, inside that case's `default:` arm
-    (`pipe_transformation_partition_writer.go:485`). So
+    (`NewPartitionWriterTransformationPipe`, `pipe_transformation_partition_writer.go`,
+    where it calls `outputBucket`). So
 
     * a `stage` channel,
     * an `output` channel whose location is `jetstore_s3_schema_events`,
 
     reach the upload with `externalBucket` empty **however the document spells
     `bucket`** — and the upload then substitutes the node's own
-    (`awsi.go:598`, `s3_device_worker.go:63`). An authored bucket on either is
-    accepted, ignored, and lands the file in the wrong account's bucket with
-    every row correct.
+    (`awsi.IsJetStoreBucket`, tested in `uploadToS3` in `awsi.go` and in
+    `S3DeviceWorker.processTask` in `s3_device_worker.go`). An authored bucket
+    on either is accepted, ignored, and lands the file in the wrong account's
+    bucket with every row correct.
 
     **This node refuses that rather than reproducing the silence.** The refusal
     is narrower than Go and is the same judgement the merge-pipe decision made one
@@ -1005,7 +1009,8 @@ def _partition_destination(
 def _external_bucket(output_channel: Any, location: str, env: Any) -> str:
     """Go's two-case bucket switch, and the arm this node cannot take.
 
-    `pipe_transformation_partition_writer.go:485`:
+    As `NewPartitionWriterTransformationPipe` spelled it in
+    `pipe_transformation_partition_writer.go` when this function was written:
 
         switch {
         case len(spec.OutputChannel.Bucket) > 0:
@@ -1025,6 +1030,16 @@ def _external_bucket(output_channel: Any, location: str, env: Any) -> str:
     guard and matters because `ReplaceEnvVars` over `""` is `""` either way —
     the guard is kept so the two read the same rather than because it changes
     anything.
+
+    **Go no longer spells the switch this way (2026-11-28).** Since 2026-11-10
+    the partition writer and the merge call `outputBucket`
+    (`bucket_resolution.go`), which keeps both cases and the guard but
+    substitutes *before* testing for the sentinel, and refuses a name still
+    carrying a `$` (`ClassifyBucket`; at startup, `ValidateResolvedBuckets`).
+    This function still tests first. The two orders differ only for `${X}` with
+    `X` set to `jetstore_bucket`, which the store's `is_own_bucket` resolves to
+    the node's own bucket as Go does, and for a bucket substitution did not
+    resolve, which Go refuses and this node passes to the store.
     """
     authored = str(getattr(output_channel, "bucket", None) or "")
     if authored:
@@ -1038,7 +1053,7 @@ def _external_bucket(output_channel: Any, location: str, env: Any) -> str:
             f"{provider!r} with output_location "
             "'jetstore_s3_input' and no 'bucket'. The Go builder takes the "
             "destination bucket from the schema provider there "
-            "(`sp.Bucket()`, pipe_transformation_partition_writer.go:488) and "
+            "(`sp.Bucket()`, outputBucket in bucket_resolution.go) and "
             "this node reads no schema provider, so it would write to its own "
             "bucket instead — the same file, the wrong account. Name the bucket "
             "on the output channel, which is the arm this node does implement."
@@ -1102,7 +1117,8 @@ def _refuse_an_unreachable_bucket(output_channel: Any, where: str) -> None:
         f"this partition writer authors bucket {authored!r} on {where}. The Go "
         'builder resolves an external bucket only under `case "output":` and '
         "only when the output location is not 'jetstore_s3_schema_events' "
-        "(pipe_transformation_partition_writer.go:485), so the file would be "
+        "(NewPartitionWriterTransformationPipe, "
+        "pipe_transformation_partition_writer.go), so the file would be "
         "written to the node's own bucket and nothing would report it. Refused "
         "rather than ignored: use an output channel of type 'output' with a "
         "custom output_location if the destination is another bucket."

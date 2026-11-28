@@ -508,7 +508,7 @@ def test_the_environment_substitutes_and_the_partition_label_is_empty():
 
     `doSubstitution(outputFileConfig.KeyPrefix, "", …)` and
     `doSubstitution("$PATH_FILE_KEY", "", …)` — where the partition writer
-    passes its own label (`pipe_transformation_partition_writer.go:495`). So
+    passes its own label (`NewPartitionWriterTransformationPipe`). So
     `$CURRENT_PARTITION_LABEL` in a merge's `key_prefix` resolves to nothing in
     Go, and this node was resolving it to the merge node's `jp`: a destination
     divergence on a key no authored document reaches today.
@@ -1199,12 +1199,14 @@ def test_the_two_readings_of_gos_bucket_switch_agree_on_every_input():
     """One Go switch, two models, and an instrument that holds them together.
 
     `merge.external_bucket` reads an `OutputFileSpec` and
-    `transformations._external_bucket` reads an `OutputChannelConfig`; they are
-    the same six lines of `pipe_transformation_partition_writer.go:485` and
-    `pipe_executor_merge_files.go:128`. Two transcriptions are two chances to
-    disagree, so this drives both over the same table and asserts they answer
-    the same thing — including that both *refuse* the schema-provider arm rather
-    than one refusing and one resolving.
+    `transformations._external_bucket` reads an `OutputChannelConfig`; they
+    transcribe one switch, which Go spelled out in both writers
+    (`pipe_transformation_partition_writer.go`, `pipe_executor_merge_files.go`)
+    until 2026-11-10 and now has once, in `outputBucket`
+    (`bucket_resolution.go`). Two transcriptions are two chances to disagree, so
+    this drives both over the same table and asserts they answer the same thing
+    — including that both *refuse* the schema-provider arm rather than one
+    refusing and one resolving.
     """
     from cpipes_node.operators.transformations import _external_bucket
 
@@ -1254,7 +1256,7 @@ def test_the_two_readings_of_gos_bucket_switch_agree_on_every_input():
 def test_a_merge_over_more_than_one_partition_is_refused_with_gos_message(
     tmp_path: Path,
 ):
-    """`actions_start_reducing_cp.go:190-197`, made where the evidence is.
+    """`StartReducingComputePipes`' single-partition rule, made where the evidence is.
 
     Four partitions under the step's prefix and this node reading one of them is
     the state an earlier defect produced at four nodes: it merged 1/4 of every table, said

@@ -1149,7 +1149,7 @@ def test_an_authored_jets_partition_key_is_the_label_every_node_writes_under(
     """The defect, from the direction that loses data.
 
     A key naming a fixed label makes **every** node write one partition, which
-    is what the step after it needs: `actions_start_reducing_cp.go:190` refuses
+    is what the step after it needs: `StartReducingComputePipes` refuses
     a merge whose input resolves to more than one. Two nodes, two roots, and the
     assertion is that the two roots are the **same literal** — asserting only
     that each contains `member_parts` would pass over a node that appended its
@@ -1184,7 +1184,7 @@ def test_without_a_key_two_nodes_write_two_partitions_and_the_label_is_gos(
 
 
 def test_make_jets_partition_label_is_gos_switch_arm_for_arm():
-    """`MakeJetsPartitionLabel` (`pipe_transformation_partition_writer.go:66`).
+    """`MakeJetsPartitionLabel` (`pipe_transformation_partition_writer.go`).
 
     The six integer arms collapse to one in Python and are asserted through the
     format rather than through a literal, so a change to the `%04dP` width fails
@@ -1349,7 +1349,7 @@ def test_a_document_naming_no_bucket_writes_to_the_nodes_own(tmp_path: Path):
 
 
 def test_a_document_naming_a_bucket_writes_to_that_bucket(tmp_path: Path):
-    """`pipe_transformation_partition_writer.go:486`, end to end.
+    """The external-bucket arm of `NewPartitionWriterTransformationPipe`, end to end.
 
     The positive half is the literal key in the *other* directory; the negative
     half is that the node's own root is empty, which is the assertion that would

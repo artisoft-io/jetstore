@@ -12,6 +12,51 @@ counts here are as of that regeneration. **What made the gap possible is fixed
 rather than noted** — see *Regenerating*, below, which is where the instruction
 that was not followed lives.
 
+## What the two files are now (2026-11-28)
+
+**Neither can be regenerated.** Retiring the Flutter app on 2026-08-26
+(jetstore#2046) deleted `jetsclient/`, and with it both Dart corpus tests,
+`test/screen_config_corpus_test.dart` and
+`test/screen_reachability_corpus_test.dart`, and
+`jetsclient_ide/src/corpusFixtures.test.ts`, the checksum check the two
+*Regenerating* sections below name. Those sections are kept because they say how
+the files were made; read them as history, not as a procedure. Neither file has
+changed since that day, and every count in this README is the Flutter
+measurement as of 2026-08-25.
+
+**They are maintained by not being edited.** Each is the record of what the
+Dart held, and an edit would turn that record into a record of what we wish it
+had held. Where the shipped app departs from the record, the departure is
+written beside the reader, not here:
+
+- a non-flow table whose committed `.tc.json` was changed by hand is listed in
+  `HAND_MAINTAINED_KEYS` in `src/datatable/table.test.ts`, with its reason, and
+  its entry here stays as the Flutter record;
+- a label the Dart had wrong is corrected in `CORPUS_CORRECTIONS`
+  (`src/datatable/tableTranslate.ts`), so the record keeps saying what the Dart
+  said.
+
+**What reads them.** `screen_configs.json` is read by five tests:
+
+- `src/datatable/table.test.ts` translates the tables in `NON_FLOW_KEYS` out of
+  it and asserts that each committed document still equals its translation, which
+  is why a hand-edited table must move to `HAND_MAINTAINED_KEYS`;
+- `src/buttonFidelity.test.ts` holds every button the ported flows draw against
+  the Dart form it was transcribed from, reading this file with the flows'
+  `form_fields.json`;
+- `src/screens/routes.test.ts` collects every `configScreenPath` in it and
+  asserts the app serves each one;
+- `src/screens/compiledView.test.ts` and `src/datatable/actionBar.test.tsx` read
+  its forms and tables as material.
+
+`screen_reachability.json` is read by no test. It is cited in comments (`App.tsx`,
+`screens/FlowRunner.tsx`, `screens/GitProfile.tsx`, `userflow/translate.ts`,
+`datatable/table.test.ts`) as the measurement behind a decision about which
+screens to serve and to whom.
+
+The Dart citations below (`screens/base_screen.dart`, `corpus_support.dart` and
+the rest) are into the deleted `jetsclient/` and are history too.
+
 ---
 
 # `screen_configs.json` — the non-flow screens' configuration, as data
@@ -127,6 +172,10 @@ the third time on this surface.
 
 ## Regenerating
 
+**This cannot be done any more** (see *What the two files are now*, above): the
+test it runs was deleted with `jetsclient/` on 2026-08-26. The procedure is kept
+as the record of how the file was made.
+
 ```bash
 cd jetsclient
 CHROME_EXECUTABLE=/usr/bin/google-chrome \
@@ -146,12 +195,15 @@ is in neither operand, so regenerating the app and bumping the constant while
 leaving this file alone was green on both sides of the repository. *Both,
 together* was a convention with no enforcement behind it.
 
-**It has one now**, and it is on this side rather than that one:
-`jetsclient_ide/src/corpusFixtures.test.ts` hashes each of the five fixtures and
-asserts it against the `expectedChecksum` its corpus test declares. It runs under
-`npm test`, needs no Flutter and no browser, and covers all five corpora rather
-than these two. Restoring the fixtures from before the regeneration makes it fail
-on both, naming the checksums jetstore#2018 replaced.
+~~**It has one now**, and it is on this side rather than that one.~~ **It had
+one from 2026-08-25 to 2026-08-26**, on this side rather than that one:
+`jetsclient_ide/src/corpusFixtures.test.ts` hashed each of the five fixtures and
+asserted it against the `expectedChecksum` its corpus test declared. It ran under
+`npm test`, needed no Flutter and no browser, and covered all five corpora rather
+than these two. It was deleted with `jetsclient/`, because the constants it
+compared against were in the Dart tests deleted with it; with no generator left,
+nothing can make the fixture stale, and what guards it now is the rule above
+that it is not edited.
 
 ---
 
@@ -257,6 +309,9 @@ corpus. It is kept because the distinction is what stops the next reader treatin
 
 ## Regenerating
 
+**This cannot be done any more either**: the test below was deleted with
+`jetsclient/` on 2026-08-26, and the procedure is kept as the record.
+
 ```bash
 cd jetsclient
 CHROME_EXECUTABLE=/usr/bin/google-chrome \
@@ -266,6 +321,6 @@ CHROME_EXECUTABLE=/usr/bin/google-chrome \
 Same procedure as above: copy the JSON printed between
 `===BEGIN SCREEN REACHABILITY CORPUS===` and
 `===END SCREEN REACHABILITY CORPUS===` into this file, and put the printed
-checksum into `expectedChecksum` in that test. **Both, together** — and here too
-that is now enforced by `jetsclient_ide/src/corpusFixtures.test.ts` rather than
-asked for.
+checksum into `expectedChecksum` in that test. **Both, together** — enforced,
+from 2026-08-25 until it was deleted the next day, by
+`jetsclient_ide/src/corpusFixtures.test.ts`.

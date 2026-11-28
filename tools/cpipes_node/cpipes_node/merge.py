@@ -4,7 +4,7 @@
 shape Go has rather than a simplification.** `ProcessFilesAndReportStatus`
 branches on `ComputePipesArgs.MergeFiles` *before* `StartComputePipes` is
 reached and calls `StartMergeFiles` instead of `LoadFiles`
-(`actions_process_file.go:33-39`); the merge never registers a channel, never
+(`actions_process_file.go`); the merge never registers a channel, never
 builds an evaluator and never sees a record. So `graph.run` asks the first
 pipe's declaration whether it drives the channel graph and comes here when it
 does not, and nothing in this module touches `ChannelRegistry`.
@@ -15,7 +15,7 @@ declares — and declaring it would be a real over-claim, because a `fan_out`
 reading a `stage` channel needs an S3 reader and a record parser this node does
 not have. What settles it is that the type is not a choice an author makes:
 `ValidatePipeSpecConfig` refuses a `merge_files` pipe reading anything but
-`stage` (`actions_start_common.go:973-980`), so for this pipe kind the channel
+`stage` (`actions_start_common.go`), so for this pipe kind the channel
 type is fixed by the engine rather than dispatched on. `config.check_scope`
 therefore asserts the fixed type — in the engine's own words — instead of
 judging a token, which is strictly *narrower* than judging it: `stage` is
@@ -54,11 +54,11 @@ for the other answer.** It is not an opinion about tidiness; it is a property of
 the engine, measured from its own source, and it is recorded as an issue.
 
 **A merge step runs on exactly one partition, by validation.**
-`actions_start_reducing_cp.go:190-196` refuses a `merge_files` step whose
-partition set is not of size one, and that set is *derived* — for a `stage`
-channel `GetComputePipesPartitions` lists the previous step's stage prefix and
-extracts the `jets_partition=` labels (`s3_utils.go:145-170`). The merge's own
-listing is partition-scoped too: `GetS3FileKeys` includes
+`StartReducingComputePipes` (`actions_start_reducing_cp.go`) refuses a
+`merge_files` step whose partition set is not of size one, and that set is
+*derived* — for a `stage` channel `GetComputePipesPartitions` lists the previous
+step's stage prefix and extracts the `jets_partition=` labels (`s3_utils.go`).
+The merge's own listing is partition-scoped too: `GetS3FileKeys` includes
 `/jets_partition=<the merge node's label>`. Put together: **a merge can only see
 part files the step before it wrote under one partition label.**
 
@@ -86,12 +86,12 @@ The file keys a merge reads are resolved twice in Go, and the two do not agree.
 `CoordinateComputePipes` fills `InputFileKeys` through `GetS3FileKeys`, whose
 prefix is
 `<stage>/process_name=P/session_id=S/step_id=<CommonRuntimeArgs.MainInputStepId>/jets_partition=<label>`
-(`actions_s3_utils.go:170-173`); the multipart-copy path inside
+(`actions_s3_utils.go`); the multipart-copy path inside
 `StartMergeFiles` re-derives its own source prefix as
 `<stage>/process_name=P/session_id=S/step_id=<inputChannel.ReadStepId>`
 (`pipe_executor_merge_files.go`, the `default:` arm) — a different step id and
 **no partition segment**. They coincide today because a merge step is validated
-to have exactly one partition (`actions_start_reducing_cp.go:190-196`), so the
+to have exactly one partition (`StartReducingComputePipes`), so the
 partition-scoped prefix and the step-scoped one hold the same objects. This
 node takes `GetS3FileKeys`, because that is the list the node itself computes
 and the one the reader path consumes. Reported rather than repaired: a Go change
@@ -349,7 +349,7 @@ def _schema_provider(config: Any, key: str | None) -> Any:
 
 
 def output_file_name(out_spec: Any) -> str:
-    """`OutputFileSpec.Name()` (`pipes_model.go:518`): `name`, then `file_name`.
+    """`OutputFileSpec.Name()` (`pipes_model.go`): `name`, then `file_name`.
 
     **Two JSON names for one concept, and the accessor is the only place that
     says which wins** — `FileName2` is tagged `name`, and `FileName`, inherited
@@ -378,7 +378,7 @@ def output_file_name(out_spec: Any) -> str:
 
 
 def output_file_location(out_spec: Any) -> str:
-    """`OutputFileSpec.OutputLocation()` (`pipes_model.go:507`).
+    """`OutputFileSpec.OutputLocation()` (`pipes_model.go`).
 
     `output_location` (`FileKey2`) when set, else `file_key` (`FileConfig.FileKey`),
     whose own contract description says *on output configs this is the output
@@ -469,11 +469,11 @@ def stage_parent_prefix(
 
     `stage_prefix_for` without its `/jets_partition=<label>` segment, which is
     exactly the folder the starter enumerates to decide how many partitions a
-    reducing step has (`s3_utils.go:178`). `None` for the `file_key` arm, and
-    that is not a gap: in that arm `stage_prefix_for` **already returns the
-    parent**, so the merge reads every partition under it and none can be lost.
-    A caller that got `None` and refused anyway would refuse a document that
-    cannot exhibit the defect.
+    reducing step has (`s3_utils.go`, the arm with no `file_key`). `None` for
+    the `file_key` arm, and that is not a gap: in that arm `stage_prefix_for`
+    **already returns the parent**, so the merge reads every partition under it
+    and none can be lost. A caller that got `None` and refused anyway would
+    refuse a document that cannot exhibit the defect.
     """
     if getattr(input_channel, "file_key", None):
         return None
@@ -483,7 +483,7 @@ def stage_parent_prefix(
     )
 
 
-#: `jetPartitionRe` (`s3_utils.go:21`), transcribed with its non-greedy body and
+#: `jetPartitionRe` (`s3_utils.go`), transcribed with its non-greedy body and
 #: its trailing `/`. The label is whatever lies between them, so a label
 #: containing a `/` is truncated in Go and is truncated here — the point is to
 #: read the same set of partitions the starter reads, not a better one.
@@ -875,7 +875,9 @@ def external_bucket(out_spec: Any, env: Mapping[str, Any]) -> str:
 
     Empty means *the node's own bucket*, which is what Go's own variable means
     and what `awsi.UploadToS3FromReader` substitutes for at the write
-    (`awsi.go:598`). The two cases, at `pipe_executor_merge_files.go:128`:
+    (`awsi.IsJetStoreBucket`, tested in `uploadToS3`, `awsi.go`). The two cases,
+    as `StartMergeFiles` spelled them in `pipe_executor_merge_files.go` when
+    this function was written:
 
         switch {
         case len(outputFileConfig.Bucket) > 0:
@@ -894,6 +896,18 @@ def external_bucket(out_spec: Any, env: Mapping[str, Any]) -> str:
     node reads no schema provider and would resolve to its own bucket where Go
     resolves to somebody else's — the same file, the wrong account, and nothing
     reporting it. That is the partition writer's bucket judgement one pipe kind over.
+
+    **Go no longer spells the switch this way (2026-11-28).** Since 2026-11-10
+    both writers call `outputBucket` (`bucket_resolution.go`), which keeps the
+    two cases, and the first still wins when it assigns nothing, but substitutes
+    environment variables *before* testing for the sentinel and refuses a name
+    still carrying a `$` (`ClassifyBucket`; at startup,
+    `ValidateResolvedBuckets`). This function still tests first and substitutes
+    second. The orders agree except in two cases: `${X}` with `X` set to
+    `jetstore_bucket`, returned here as that name and read by
+    `store.is_own_bucket` as the node's own bucket, the same destination Go
+    reaches; and a bucket that substitution did not resolve, which Go refuses
+    and this node passes to the store.
     """
     declared = str(getattr(out_spec, "bucket", None) or "")
     if declared:
@@ -906,8 +920,8 @@ def external_bucket(out_spec: Any, env: Mapping[str, Any]) -> str:
             f"this output_files entry names schema provider {provider!r} with "
             "output_location 'jetstore_s3_input' and no 'bucket'. "
             "StartMergeFiles takes the destination bucket from the *input* "
-            "schema provider there (`inputSp.Bucket()`, "
-            "pipe_executor_merge_files.go:131) and this node reads no schema "
+            "schema provider there (`inputSp.Bucket()`, outputBucket in "
+            "bucket_resolution.go) and this node reads no schema "
             "provider, so it would write to its own bucket instead — the same "
             "file, the wrong account. Name the bucket on the output_files "
             "entry, which is the arm this node does implement."

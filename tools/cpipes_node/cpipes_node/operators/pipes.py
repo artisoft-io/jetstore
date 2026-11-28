@@ -25,7 +25,7 @@ class Pipe(Operator):
     #: `ProcessFilesAndReportStatus` branches on `ComputePipesArgs.MergeFiles`
     #: before `StartComputePipes` is reached, so a merge step never registers a
     #: channel, never builds an evaluator and never sees a record
-    #: (`actions_process_file.go:33-39`). `graph.run` reads this off the first
+    #: (`actions_process_file.go`). `graph.run` reads this off the first
     #: pipe's declaration, which is what keeps that module free of an
     #: `if spec.type == "merge_files"` — the dispatch is the declaration, one
     #: level up from `build`.
@@ -43,7 +43,7 @@ class Pipe(Operator):
     #:
     #: The second limb of the stage-channel decision. A `merge_files` pipe's input channel is typed
     #: `stage` by `ValidatePipeSpecConfig` rather than chosen by an author
-    #: (`actions_start_common.go:973-980`), and `stage` is not a channel type
+    #: (`actions_start_common.go`), and `stage` is not a channel type
     #: this node declares — a `fan_out` reading one needs an S3 reader and a
     #: record parser this node does not have. So for this pipe kind the scope
     #: gate asserts the fixed type instead of classifying a token, which is
