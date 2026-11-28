@@ -356,7 +356,7 @@ func TestQueryOutputs(t *testing.T) {
 
 // --- the result --------------------------------------------------------------
 
-// The JSON names of §3.5 of the plan, exactly.
+// The result's JSON names, exactly.
 func TestResultJsonNames(t *testing.T) {
 	keys := func(v any) []string {
 		b, _ := json.Marshal(v)

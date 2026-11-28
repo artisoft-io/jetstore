@@ -10,7 +10,7 @@ import (
 )
 
 // The result file is the whole contract between the harness process and the
-// apiserver that launched it (definition §5.4): the harness writes one, opens no
+// apiserver that launched it: the harness writes one, opens no
 // database connection, and the apiserver reads it into
 // jetsapi.rules_unit_test_execution and jetsapi.rules_unit_test_check.
 //
@@ -55,7 +55,7 @@ type Result struct {
 	Engine string `json:"engine"`
 	// LegacyMode is fixed, the one retraction behaviour since the LEGACY mode was
 	// deleted (October 2026); results written before may record legacy, fixed-1
-	// or fixed-2 (definition §8.5.6).
+	// or fixed-2.
 	LegacyMode string `json:"legacy_mode"`
 	// LoadMs is building the engine,
 	// RunMs running the sessions and evaluating the checks, and DurationMs the

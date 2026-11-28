@@ -13,7 +13,7 @@ import (
 //	{{each chain sep: 'a' last: 'b'}} ... {{end}} the span once per node, the results joined
 //	{{ chain require 'message' }}                a substitution that asserts
 //
-// **`if`, `with` and `each` are block forms and not constructs**, on §10.4's
+// **`if`, `with` and `each` are block forms and not constructs**, on the notation's
 // working definition: a construct is a total function from a value to a value,
 // and a block form decides whether and how often a span is emitted. `require`
 // is a modifier on the same definition - it changes no value and produces none.

@@ -19,9 +19,15 @@ from pathlib import Path
 
 import pytest
 
-from cpipes_contract.check import check_citations
-from cpipes_contract.matrix_schema import FieldRow, Matrix, TypeRow
-from cpipes_contract.relocate import apply, relocate
+from cpipes_contract.check import (
+    check_citations,
+    check_prose_citations,
+    cites,
+    evidence_problem,
+    is_declaration,
+)
+from cpipes_contract.matrix_schema import ConstraintRow, Evidence, FieldRow, Matrix, TypeRow
+from cpipes_contract.relocate import apply, apply_prose, relocate, relocate_prose
 
 HERE = Path(__file__).parent
 REPO = HERE.parent.parent
@@ -40,6 +46,13 @@ def test_every_citation_into_jetstore_names_what_it_cites():
     )
     # The set-aside citations are the generator evidence, and only that.
     assert all(u.split(": ", 1)[1].startswith("workspaces/") for u in unchecked)
+
+
+def test_every_line_reference_in_the_prose_resolves():
+    """The `file:line` references in `notes` and `description` name a file
+    that exists and a line inside it."""
+    problems = check_prose_citations(Matrix.load(HERE / "matrix"), REPO)
+    assert problems == [], "\n".join(problems[:20])
 
 
 # --- relocate -------------------------------------------------------------------
@@ -61,7 +74,14 @@ def _type_row(go_struct: str, doc_ref: str) -> TypeRow:
     return REAL.types[0].model_copy(update={"go_struct": go_struct, "doc_ref": doc_ref})
 
 
-def _field_row(go_struct: str, field_name: str, json_key: str, ref: str) -> FieldRow:
+def _field_row(
+    go_struct: str,
+    field_name: str,
+    json_key: str,
+    ref: str,
+    evidence: Evidence = Evidence.COMMENT,
+    notes: str = "-",
+) -> FieldRow:
     return REAL.fields_[0].model_copy(
         update={
             "go_struct": go_struct,
@@ -69,7 +89,9 @@ def _field_row(go_struct: str, field_name: str, json_key: str, ref: str) -> Fiel
             "field_name": field_name,
             "json_key": json_key,
             "declared_in": go_struct,
+            "evidence": evidence,
             "evidence_ref": ref,
+            "notes": notes,
         }
     )
 
@@ -229,10 +251,218 @@ def test_every_citation_is_where_its_history_says():
     )
     if shallow.returncode != 0 or shallow.stdout.strip() != "false":
         pytest.skip("needs the repository's full history")
-    moves = relocate(Matrix.load(HERE / "matrix"), REPO, HERE / "matrix", all_citations=True)
+    matrix = Matrix.load(HERE / "matrix")
+    moves = relocate(matrix, REPO, HERE / "matrix", all_citations=True)
     misplaced = [f"{m.where}: {m.old} -> {m.new}" for m in moves if m.new is not None]
+    # The prose's line references too: carried, or left for a reader.
+    misplaced += [
+        f"{m.where} {m.column}: {m.old} -> {m.new or m.reason}"
+        for m in relocate_prose(matrix, REPO, HERE / "matrix")
+    ]
     assert misplaced == [], (
         f"{len(misplaced)} citation(s) on a line they were not written for; "
         "`cpipes-contract relocate --code ../.. --all --apply` carries them:\n"
         + "\n".join(misplaced[:20])
     )
+
+
+# --- the identifier rule ---------------------------------------------------------
+
+
+def test_a_name_counts_only_as_a_whole_identifier():
+    """A review's cases: a helper or a local named after the field
+    passed the substring rule, and passes no longer."""
+    error_channel = _field_row("InferSpec", "ErrorChannel", "error_channel", "x.go:1")
+    distinct_on = _field_row("DistinctSpec", "DistinctOn", "distinct_on", "x.go:1")
+    assert not cites(error_channel, "if errorChannel := errorChannelConfig(t); errorChannel != nil {")
+    assert not cites(distinct_on, "if hostIsDistinct && !hasDistinctOn(spec.DistinctConfig) {")
+    # What it rightly accepted it still does: the field read, its key, a message.
+    assert cites(distinct_on, "return config != nil && len(config.DistinctOn) > 0")
+    assert cites(distinct_on, '\tDistinctOn []string `json:"distinct_on"`')
+    assert cites(error_channel, 'return fmt.Errorf("error_channel must name a channel")')
+
+
+def test_a_key_that_is_a_go_keyword_names_the_field_only_in_a_literal():
+    """`type PipeSpec struct {` is the struct, not its `type` field."""
+    row = _field_row("PipeSpec", "Type", "type", "x.go:1")
+    assert not cites(row, "type PipeSpec struct {")
+    assert cites(row, '\tType string `json:"type"`')
+    assert cites(row, "switch spec.Type {")
+    assert cites(row, 'return fmt.Errorf("unknown type %q", t)')
+
+
+def test_a_constraint_member_counts_by_its_key_or_its_go_name():
+    row = ConstraintRow(
+        go_struct="HashExpression", type_token="*", kind="precedence",
+        members="nbr_jets_partitions|max_nbr_jets_partitions", enforce="prompt",
+        evidence="comment", evidence_ref="x.go:1", review="unreviewed", reviewed_hash="-",
+        notes="-",
+    )
+    # The key respelled in Go...
+    assert cites(row, "// NbrJetsPartitions takes precedence over MaxNbrJetsPartitions.")
+    # ...and, given the matrix, the field's actual Go name.
+    assert not cites(row, "n := spec.NbrJetsPartitionsAny")
+    assert cites(row, "n := spec.NbrJetsPartitionsAny", REAL)
+    assert not cites(row, "func nbrJetsPartitionsOf(spec *HashExpression) int {", REAL)
+
+
+# --- the evidence kind -------------------------------------------------------------
+
+DECLARED = (
+    "package m\n\n"
+    "type Spec struct {\n"
+    "\t// Size is the size.\n"
+    "\tSize int `json:\"size\"`\n"
+    "\tInner struct {\n"
+    "\t\tSize int\n"
+    "\t}\n"
+    "}\n\n"
+    "func build(s *Spec) int {\n"
+    "\tfor _, c := range []struct {\n"
+    "\t\tsize int\n"
+    "\t}{\n"
+    "\t\t{s.Size},\n"
+    "\t} {\n"
+    "\t\t_ = c\n"
+    "\t}\n"
+    "\t// the Size default\n"
+    "\treturn s.Size\n"
+    "}\n"
+)
+
+
+def test_is_declaration_reads_the_block_the_line_is_in():
+    lines = DECLARED.splitlines()
+    declared = {i + 1 for i in range(len(lines)) if is_declaration(lines, i)}
+    # The tagged field, the nested struct's field, and the comment in the struct;
+    # not the composite literal of an anonymous struct type, nor the function body.
+    assert {5, 7} <= declared
+    assert not declared & {15, 19, 20}
+
+
+def test_a_builder_citation_must_be_code(tmp_path: Path):
+    (tmp_path / "model.go").write_text(DECLARED)
+    lines = DECLARED.splitlines()
+
+    def problems(line: int, evidence: Evidence) -> list[str]:
+        row = _field_row("Spec", "Size", "size", f"model.go:{line}", evidence)
+        return check_citations(Matrix(types=[], fields_=[row], constraints=[]), tmp_path)
+
+    # The declaration is evidence for a comment row, and for nothing else.
+    assert problems(5, Evidence.COMMENT) == []
+    assert "declaration" in problems(5, Evidence.BUILDER)[0]
+    assert "declaration" in problems(5, Evidence.VALIDATOR)[0]
+    # A comment naming the field is not what the code does.
+    assert "comment" in problems(19, Evidence.BUILDER)[0]
+    # The read is.
+    assert problems(20, Evidence.BUILDER) == []
+    assert problems(15, Evidence.BUILDER) == []
+    assert evidence_problem(_field_row("Spec", "Size", "size", "x", Evidence.BUILDER), lines, 18)
+
+
+# --- relocate and the stricter rule ----------------------------------------------
+
+BEFORE_MOVE = (
+    "package m\n\n"
+    "type Spec struct {\n"
+    "\tSize int `json:\"size\"`\n"
+    "}\n\n"
+    "func build(s *Spec) int {\n"
+    "\tif s.Size == 0 {\n"
+    "\t\treturn 10\n"
+    "\t}\n"
+    "\treturn 1\n"
+    "}\n"
+)
+# The check moves into a new function and changes on the way, an import is
+# added above, and build keeps a comment that mentions the field.
+AFTER_MOVE = (
+    "package m\n\n"
+    'import "fmt"\n\n'
+    "var _ = fmt.Sprint\n\n"
+    "type Spec struct {\n"
+    "\tSize int `json:\"size\"`\n"
+    "}\n\n"
+    "func build(s *Spec) int {\n"
+    "\t// the Size default is applied by withDefault\n"
+    "\treturn withDefault(s)\n"
+    "}\n\n"
+    "func withDefault(s *Spec) int {\n"
+    "\tif s.Size <= 0 {\n"
+    "\t\treturn 10\n"
+    "\t}\n"
+    "\treturn 1\n"
+    "}\n"
+)
+
+
+def test_relocate_leaves_a_builder_citation_whose_code_moved_for_a_reader(repo: Path):
+    """The line changed, so relocate searched `build` as it is now for the field,
+    and the one line still naming it there was the comment: until 2026-11-28 it
+    carried the citation onto model.go:12 and reported it carried. A comment is not
+    a candidate for builder evidence, so nothing is carried and a reader decides."""
+    row = _field_row("Spec", "Size", "size", "model.go:8", Evidence.BUILDER)
+    matrix = Matrix(types=[], fields_=[row], constraints=[])
+    _commit(repo, "the citation is written", BEFORE_MOVE, matrix)
+    _commit(repo, "the check moves into withDefault", AFTER_MOVE)
+    [move] = relocate(matrix, repo, repo / "matrix")
+    assert move.new is None and move.rejected
+
+
+def test_relocate_still_carries_a_comment_citation_onto_a_declaration(repo: Path):
+    """For a comment row the declaration is the evidence, and is still searched."""
+    row = _field_row("Spec", "Size", "size", "model.go:4")
+    matrix = Matrix(types=[], fields_=[row], constraints=[])
+    _commit(repo, "the citation is written", BEFORE_MOVE, matrix)
+    _commit(
+        repo, "the field is retyped below an added line",
+        BEFORE_MOVE.replace("\tSize int `json:\"size\"`\n", "\tName string\n\tSize int64 `json:\"size\"`\n"),
+    )
+    assert [(m.old, m.new) for m in relocate(matrix, repo, repo / "matrix")] == [
+        ("model.go:4", "model.go:5")
+    ]
+
+
+# --- line references in the prose ------------------------------------------------
+
+
+def test_check_resolves_the_prose_references(tmp_path: Path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "model.go").write_text(BEFORE_MOVE)
+
+    def problems(notes: str) -> list[str]:
+        row = _field_row("Spec", "Size", "size", "pkg/model.go:4", notes=notes)
+        return check_prose_citations(Matrix(types=[], fields_=[row], constraints=[]), tmp_path)
+
+    assert problems("read in build (model.go:8) and pkg/model.go:9-10") == []
+    assert "past the end" in problems("see model.go:80")[0]
+    assert "not found" in problems("see other.go:1")[0]
+    assert "no file" in problems("read in build (:8)")[0]
+    # A line of a named commit is a snapshot, and is not resolved here.
+    assert problems("was 1a2b3c4d:pkg/model.go:80 when written") == []
+
+
+def test_relocate_carries_the_prose_references(repo: Path):
+    notes = "checked in build (model.go:8), returned at model.go:11-12, kept at 1a2b3c4d:model.go:3"
+    row = _field_row("Spec", "Size", "size", "model.go:4", notes=notes)
+    matrix = Matrix(types=[], fields_=[row], constraints=[])
+    _commit(repo, "the notes are written", BEFORE_MOVE, matrix)
+    _commit(repo, "two lines added above", BEFORE_MOVE.replace("package m\n", "package m\n\n// one\n// two\n", 1))
+    moves = relocate_prose(matrix, repo, repo / "matrix")
+    assert sorted((m.old, m.new) for m in moves) == [
+        ("model.go:11-12", "model.go:14-15"),
+        ("model.go:8", "model.go:11"),
+    ]
+    assert apply_prose(moves) == 2
+    assert matrix.fields_[0].notes == (
+        "checked in build (model.go:11), returned at model.go:14-15, kept at 1a2b3c4d:model.go:3"
+    )
+
+
+def test_relocate_leaves_a_prose_reference_whose_line_went(repo: Path):
+    row = _field_row("Spec", "Size", "size", "model.go:4", notes="checked at model.go:8")
+    matrix = Matrix(types=[], fields_=[row], constraints=[])
+    _commit(repo, "the notes are written", BEFORE_MOVE, matrix)
+    _commit(repo, "the check moves into withDefault", AFTER_MOVE)
+    [move] = relocate_prose(matrix, repo, repo / "matrix")
+    assert move.new is None and "changed block" in move.reason

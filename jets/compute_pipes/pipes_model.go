@@ -689,7 +689,7 @@ type SiteOperatorSpec struct {
 	// Lookups names the document's own `lookup_tables` entries this operator
 	// reads, by their `key`. The builder resolves each one to the loaded table
 	// and hands them over on OperatorArgs.Lookups, which is OutputChannels' move
-	// on the other field §12.6 withholds: `lookupTableManager` stays out of
+	// on the other field operators are denied: `lookupTableManager` stays out of
 	// OperatorEnv and the operator names no table its own step did not.
 	//
 	// **Declaring one is what makes it load, and that is this field's first

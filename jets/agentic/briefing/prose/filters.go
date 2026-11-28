@@ -1,8 +1,8 @@
 package prose
 
-// The ten constructs of plan §1.10.6, one function each: `words`, `sentence`,
+// The ten constructs of the prose notation, one function each: `words`, `sentence`,
 // `plural`, `d_MMMM`, `d_MMMM_yyyy`, `latest_by`, `strip_code`, `join`, `count`
-// and `max`. §1.10.6's `count` is `len` of what an accessor returned and its
+// and `max`. The notation's `count` is `len` of what an accessor returned and its
 // `each` is a `for` loop, so neither takes a function here.
 //
 // **Every one is total and none needs a lookup**, which is the property that
@@ -63,7 +63,7 @@ func words(n int) string {
 
 // plural is the `plural: "visit"` filter: the word as written for one, and with
 // an "s" otherwise. The two words it is ever applied to are "visit" and "fill",
-// both regular, and an irregular plural would be a lookup - which §1.10.6's
+// both regular, and an irregular plural would be a lookup - which the notation's
 // "none needs a lookup" rules out.
 func plural(n int, word string) string {
 	if n == 1 {
@@ -148,7 +148,7 @@ func stripCode(s string) string {
 
 // join is the `join: ", ", " and "` filter: a separator between all but the last
 // pair and a different one before the last. One item joins to itself, and no
-// items to "". There is no serial comma, which is what §1.10.6 prints.
+// items to "". There is no serial comma, which is what the notation prints.
 func join(items []string, sep, last string) string {
 	switch len(items) {
 	case 0:

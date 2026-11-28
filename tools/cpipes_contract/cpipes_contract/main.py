@@ -9,7 +9,13 @@ from pathlib import Path
 from . import aliases
 from . import corpus as corpus_mod
 from . import harness as harness_mod
-from .check import check, check_citations, check_exemplars, unfilled_report
+from .check import (
+    check,
+    check_citations,
+    check_exemplars,
+    check_prose_citations,
+    unfilled_report,
+)
 from .matrix_schema import Matrix
 
 DEFAULT_MATRIX = Path(__file__).resolve().parent.parent / "matrix"
@@ -46,9 +52,9 @@ def main(argv: list[str] | None = None) -> int:
 
     relocate_cmd = sub.add_parser(
         "relocate",
-        help="carry each citation --code rejects to where its line went, followed "
-        "through the cited file's git history from the commit that wrote the "
-        "citation; never touches a review stamp",
+        help="carry each citation --code rejects, and every file:line in notes and "
+        "description, to where its line went, followed through the cited file's git "
+        "history from the commit that wrote it; never touches a review stamp",
     )
     relocate_cmd.add_argument("--matrix", type=Path, default=DEFAULT_MATRIX)
     relocate_cmd.add_argument(
@@ -704,6 +710,7 @@ def main(argv: list[str] | None = None) -> int:
     unchecked: list[str] = []
     if args.code is not None:
         problems += check_citations(matrix, args.code, args.corpus, unchecked)
+        problems += check_prose_citations(matrix, args.code)
     if unchecked:
         print(
             f"note: {len(unchecked)} citation(s) into workspaces/ not checked: "
@@ -799,15 +806,22 @@ def _relocate(args, matrix: Matrix) -> int:
     from . import relocate as relocate_mod
 
     moves = relocate_mod.relocate(matrix, args.code, args.matrix, all_citations=args.all)
+    prose = relocate_mod.relocate_prose(matrix, args.code, args.matrix)
     carried = [m for m in moves if m.new is not None]
     stuck = [m for m in moves if m.new is None and m.rejected]
     unverified = [m for m in moves if m.new is None and not m.rejected]
     misplaced = [m for m in carried if not m.rejected]
+    prose_carried = [m for m in prose if m.new is not None]
+    prose_stuck = [m for m in prose if m.new is None]
     for m in carried:
         label = "MISPLACED " if not m.rejected else "  "
         print(f"{label}{m.where}: {m.old} -> {m.new} (written at {m.reason})")
+    for m in prose_carried:
+        print(f"  {m.where} {m.column}: {m.old} -> {m.new} (written at {m.reason})")
     for m in stuck:
         print(f"STUCK {m.where}: {m.old}: {m.reason}", file=sys.stderr)
+    for m in prose_stuck:
+        print(f"STUCK {m.where} {m.column}: {m.old}: {m.reason}", file=sys.stderr)
     for m in unverified:
         print(f"  unverified {m.where}: {m.old}: {m.reason}")
     lapsed = sum(1 for m in carried if m.reviewed)
@@ -818,14 +832,19 @@ def _relocate(args, matrix: Matrix) -> int:
         + (f"; {len(unverified)} accepted citation(s) whose history could not be followed"
            if args.all else "")
     )
-    if args.apply and carried:
+    print(
+        f"{len(prose_carried)} line reference(s) in notes or description carried, "
+        f"{len(prose_stuck)} left for a reader; prose is outside the review stamp"
+    )
+    if args.apply and (carried or prose_carried):
         relocate_mod.apply(moves)
+        relocate_mod.apply_prose(prose)
         matrix.save(args.matrix)
         print(
             f"applied to {args.matrix}; the {lapsed} reviewed row(s) now read "
             "\"changed since it was reviewed\" until re-approved with `stamp --restamp`"
         )
-    return 1 if stuck or misplaced else 0
+    return 1 if stuck or misplaced or prose_stuck or prose_carried else 0
 
 
 def _harness(args, matrix: Matrix) -> int:

@@ -122,11 +122,11 @@ def test_the_contract_model_accepts_a_site_operator():
     because a widening retired on an untested premise is a widening that comes
     back.
     """
-    doc = authored_document([site_step("healthcare_corpus")])
+    doc = authored_document([site_step("example_site_op")])
     config = contract.ComputePipesConfig.model_validate(doc)
     step = config.conditional_pipes_config[0].pipes_config[0].apply[0]
     assert isinstance(step, contract.TransformationSpecSite)
-    assert step.type == "healthcare_corpus"
+    assert step.type == "example_site_op"
 
 
 def test_a_site_operator_validates_through_the_widened_model():

@@ -57,14 +57,14 @@ def test_the_difference_is_where_the_baseline_says_it_is():
     ]
 
 
-def test_the_transformation_baseline_is_the_one_the_plan_declares():
+def test_the_transformation_baseline_is_the_one_declared():
     """17 / 0 / 3, re-derived rather than copied: 16 until 2026-11-27, when
     claim_set_summary joined the Go worker's side.
 
     This was measured on 2026-09-22 against a tree that has since moved, so
-    this asserts the plan's declared number against the checkout rather than
+    this asserts the declared number against the checkout rather than
     restating it. The other two kinds are asserted by the baseline file; this
-    one is spelled out because it is the number three documents carry.
+    one is spelled out because it is the number most often quoted.
     """
     entry = token_diff.compute().by_kind("transformation")
     assert (len(entry.go_only), len(entry.node_only), len(entry.both)) == (17, 0, 3)

@@ -270,7 +270,7 @@ type Options struct {
 // DefaultWindow is the attribution window in words, inside a clause.
 //
 // **It was swept rather than chosen**, and the sweep says something about the
-// design as well as about the number. Over `at5_run_B` the drug-level
+// design as well as about the number. Over one side-by-side run the drug-level
 // maintenance count runs 9, 14, 15, 17, 17, 18 at windows 4, 8, 12, 16, 20, 24
 // and is **flat at 18 from 24 to 80**; the count of members flagged does not
 // move at all after 4. The **template arm is 0 at every value tested**.
