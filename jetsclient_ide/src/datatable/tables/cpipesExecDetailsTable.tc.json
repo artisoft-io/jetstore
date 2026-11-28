@@ -8,6 +8,12 @@
       "tooltip": "Process executed"
     },
     {
+      "name": "cpipes_step_index",
+      "label": "Step Index",
+      "tooltip": "Position of the step in the pipeline's list of steps, the sharding step being 0",
+      "isNumeric": true
+    },
+    {
       "name": "cpipes_step_id",
       "label": "CPIPES Step Id",
       "tooltip": "Compute Pipes Step Id"

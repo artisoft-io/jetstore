@@ -147,10 +147,11 @@ func recordSkippedSteps(ctx context.Context, dbpool *pgxpool.Pool, peKey int, se
 	return true
 }
 
-// setStepIndexStmt writes a worker row's step index. A statement of its own
-// rather than a column of UpdatePipelineExecutionStatus's: a database whose
-// update_db has not added the column refuses it, and the worker's status update
-// must not fail for it.
+// setStepIndexStmt writes a worker row's step index, right after the row's
+// insert (InsertPipelineExecutionStatus) since release 4.1.26, after its status
+// update before. A statement of its own rather than a column of the insert: a
+// database whose update_db has not added the column refuses it, and the
+// worker's own record must not fail for it.
 const setStepIndexStmt = `UPDATE jetsapi.pipeline_execution_details SET cpipes_step_index = $1 WHERE key = $2`
 
 // recordStepIndex writes the step index of the worker row key, when the node's

@@ -536,19 +536,21 @@ func (ca *StatusUpdate) registerRunOutputs(sessionId, schemaProviderJson string)
 
 // cpipesStatusDetailsStmt inserts a run's rows of cpipes_execution_status_details,
 // one per step, from the run's worker rows that are no longer in progress.
-// %[1]s is the step's grouping, %[2]s the order the rows are inserted in, so
-// that their keys follow the steps.
+// %[1]s is the inserted step index column, %[2]s its value, %[3]s the step's
+// grouping and %[4]s the order the rows are inserted in, so that their keys
+// follow the steps (cpipesStatusDetailsShapes).
 //
 // **A step is its cpipes_step_index and its cpipes_step_id, since release
 // 4.1.26.** cpipes_step_id is the step a worker read from, so two steps that
 // read the same step were one row, their nodes and counts summed. A worker row
 // written before the step index was recorded has none, and the rows of a run
 // with none group by cpipes_step_id alone, as before (GROUP BY puts NULLs
-// together).
+// together). The row carries the step index too, so two steps that read the
+// same step are told apart in the table, not only by the order of their keys.
 const cpipesStatusDetailsStmt = `
 		INSERT INTO jetsapi.cpipes_execution_status_details (
 				session_id,
-				process_name,
+				process_name,%[1]s
 				cpipes_step_id,
 				nbr_nodes,
 				total_input_files_size_mb,
@@ -558,7 +560,7 @@ const cpipesStatusDetailsStmt = `
 			) (
 				SELECT 
 					ped.session_id,
-					pe.process_name,
+					pe.process_name,%[2]s
 					ped.cpipes_step_id,
 					count(*) AS nbr_nodes,
 					sum(ped.input_files_size_mb) AS total_input_files_size_mb,
@@ -570,27 +572,48 @@ const cpipesStatusDetailsStmt = `
 				WHERE ped.pipeline_execution_status_key = $1
 					AND ped.status != 'in progress'
 					AND ped.pipeline_execution_status_key = pe.key
-				GROUP BY %[1]s
+				GROUP BY %[3]s
 					ped.session_id,
 					pe.process_name
-				ORDER BY %[2]s
+				ORDER BY %[4]s
 			)`
+
+// cpipesStatusDetailsShapes are the statements insertCpipesStatusDetails tries,
+// in order, each when the one before refers to a column the database lacks:
+// the step index recorded and grouped by; grouped by but not recorded, on a
+// database whose update_db has added pipeline_execution_details.cpipes_step_index
+// (release 4.1.26) and not cpipes_execution_status_details.cpipes_step_index;
+// and grouped by cpipes_step_id alone, as before release 4.1.26.
+var cpipesStatusDetailsShapes = []struct {
+	stmt, warning string
+}{
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "\n\t\t\t\tcpipes_step_index,", "\n\t\t\t\t\tped.cpipes_step_index,",
+		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id"), ""},
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "",
+		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id"),
+		"cpipes_execution_status_details has no column cpipes_step_index (update_db has not run), " +
+			"its rows are written without the step index"},
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "", "ped.cpipes_step_id,", "ped.cpipes_step_id"),
+		"pipeline_execution_details has no column cpipes_step_index (update_db has not run), " +
+			"cpipes_execution_status_details groups the steps by cpipes_step_id alone"},
+}
 
 // insertCpipesStatusDetails writes the run peKey's rows of
 // cpipes_execution_status_details (cpipesStatusDetailsStmt). On a database
-// whose update_db has not added pipeline_execution_details.cpipes_step_index,
-// the rows are grouped by cpipes_step_id alone, as before release 4.1.26, and
-// a warning is logged: a status update must not fail for it.
+// whose update_db has not added the step index columns it falls back to the
+// statements of cpipesStatusDetailsShapes and logs a warning: a status update
+// must not fail for it.
 func insertCpipesStatusDetails(ctx context.Context, dbpool *pgxpool.Pool, sessionId string, peKey int) error {
-	stmt := fmt.Sprintf(cpipesStatusDetailsStmt, "ped.cpipes_step_index, ped.cpipes_step_id,",
-		"ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id")
-	_, err := dbpool.Exec(ctx, stmt, peKey)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "42703" { // undefined_column
-		log.Printf("%s WARNING: pipeline_execution_details has no column cpipes_step_index (update_db has not run), "+
-			"cpipes_execution_status_details groups the steps by cpipes_step_id alone: %v", sessionId, err)
-		stmt = fmt.Sprintf(cpipesStatusDetailsStmt, "ped.cpipes_step_id,", "ped.cpipes_step_id")
-		_, err = dbpool.Exec(ctx, stmt, peKey)
+	var err error
+	for i, shape := range cpipesStatusDetailsShapes {
+		if i > 0 {
+			log.Printf("%s WARNING: %s: %v", sessionId, shape.warning, err)
+		}
+		_, err = dbpool.Exec(ctx, shape.stmt, peKey)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42703" { // undefined_column
+			break
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("while inserting in jetsapi.cpipes_execution_status_details: %v", err)

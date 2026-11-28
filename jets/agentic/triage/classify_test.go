@@ -394,17 +394,16 @@ func TestPredicatesOnAMigratedDeployment(t *testing.T) {
 		if f.ShardRef == nil || *f.ShardRef != 1 {
 			t.Errorf("shard_ref is %v, want 1", f.ShardRef)
 		}
-		// And to no step, ever. cpipes_step_id is written only by
-		// UpdatePipelineExecutionStatus, and a worker that never terminated is
-		// exactly one the update never reached — so this locus cannot localise
-		// to a step by construction, whatever the configuration says.
-		// The worker was created with MainInputStepId "reducing01" and the row
-		// still carries an empty label.
-		if f.StepRef != "" {
-			t.Errorf("step_ref is %q; a stalled worker has no cpipes_step_id to name", f.StepRef)
+		// And to its step. Until release 4.1.26 cpipes_step_id was written only
+		// by UpdatePipelineExecutionStatus, which a worker that never
+		// terminated never reached, so this locus could not localise to a step;
+		// the insert writes it now. The worker was created with MainInputStepId
+		// "reducing01".
+		if f.StepRef != "reducing01" {
+			t.Errorf("step_ref is %q; a stalled worker names its step since its insert, want reducing01", f.StepRef)
 		}
-		if !strings.Contains(f.Basis, "none of them can say which step it is") {
-			t.Errorf("basis does not say the step is unknowable here: %s", f.Basis)
+		if !strings.Contains(f.Basis, "1 of the 1 carry one") {
+			t.Errorf("basis does not count the stalled worker's step label: %s", f.Basis)
 		}
 		wantVerdict(t, r, LocusWorkerFailed, Absent)
 	})

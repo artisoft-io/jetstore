@@ -288,7 +288,6 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 	if err2 != nil {
 		return fmt.Errorf("error while registering the load (cpipesSM): %v", err2)
 	}
-	cpCtx.recordStepIndex(dbpool, key)
 	// The node's input span, when a map_record step names a span column.
 	// Additive, as the channel detail below: logged rather than returned.
 	if err2 = RecordInputSpan(context.Background(), dbpool, key, cpCtx.ChResults.InputSpan); err2 != nil {
@@ -330,27 +329,33 @@ func (args *ComputePipesNodeArgs) RegisterNodeError(dbpool *pgxpool.Pool, cpConf
 	if err != nil {
 		return fmt.Errorf("while registering node error: %v", err)
 	}
-	cpCtx.recordStepIndex(dbpool, key)
 	return nil
 }
 
-// Register the CPIPES execution status details to pipeline_execution_details
+// InsertPipelineExecutionStatus inserts the worker's row of
+// pipeline_execution_details, 'in progress', and returns its key. The row
+// names its step from the start, since release 4.1.26: cpipes_step_id
+// (RecordedStepId) in the insert, and the step index with a statement of its
+// own right after it (recordStepIndex), so that a database without the column
+// loses only the index. Until then both were written when the worker's status
+// was, so a worker that never reached its update had no step.
 func (cpCtx *ComputePipesContext) InsertPipelineExecutionStatus(dbpool *pgxpool.Pool) (int, error) {
 	// log.Printf("Inserting status 'in progress' to pipeline_execution_details table")
 	stmt := `INSERT INTO jetsapi.pipeline_execution_details (
 							status, pipeline_config_key, pipeline_execution_status_key, 
 							client, process_name, main_input_session_id, session_id, source_period_key,
-							shard_id, jets_partition, user_email) 
-							VALUES ('in progress', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) 
+							shard_id, jets_partition, user_email, cpipes_step_id) 
+							VALUES ('in progress', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) 
 							RETURNING key`
 	var key int
 	err := dbpool.QueryRow(context.Background(), stmt,
 		cpCtx.PipelineConfigKey, cpCtx.PipelineExecKey, cpCtx.Client, cpCtx.ProcessName,
 		cpCtx.InputSessionId, cpCtx.SessionId, cpCtx.SourcePeriodKey,
-		cpCtx.NodeId, cpCtx.JetsPartitionLabel, cpCtx.UserEmail).Scan(&key)
+		cpCtx.NodeId, cpCtx.JetsPartitionLabel, cpCtx.UserEmail, cpCtx.recordedStepId()).Scan(&key)
 	if err != nil {
 		return 0, fmt.Errorf("error inserting in jetsapi.pipeline_execution_details table: %v", err)
 	}
+	cpCtx.recordStepIndex(dbpool, key)
 	return key, nil
 }
 func (cpCtx *ComputePipesContext) UpdatePipelineExecutionStatus(

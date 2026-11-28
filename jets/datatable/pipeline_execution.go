@@ -23,6 +23,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -1254,6 +1255,10 @@ func (ctx *DataTableContext) ProcessCoordinatorMapRegisterSchemaEvent(dbpool *pg
 	stmt := `INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status, nbr_tasks, schema_provider_json) VALUES ($1, 'registering', 0, $2)`
 	_, err := dbpool.Exec(context.Background(), stmt, requestId, postMapEventJson)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation, on request_id
+			return requestIdInUseError(dbpool, requestId)
+		}
 		return fmt.Errorf("while inserting into pipeline_coordinator_map: %v", err)
 	}
 
@@ -1274,7 +1279,7 @@ func (ctx *DataTableContext) ProcessCoordinatorMapRegisterSchemaEvent(dbpool *pg
 				CpipesEnv:                step.Env,
 				NotifyApiGatewayOverride: step.NotifyApiGatewayOverride,
 			}
-			if ferr := failPipelineCoordinatorMap(dbpool, requestId, notice.SessionId, "registering",
+			if ferr := failPipelineCoordinatorMap(dbpool, requestId, notice.SessionId,
 				postMapEventJson, notice); ferr != nil {
 				log.Printf("while failing coordinator map %s: %v", requestId, ferr)
 			}
@@ -1298,6 +1303,40 @@ func (ctx *DataTableContext) ProcessCoordinatorMapRegisterSchemaEvent(dbpool *pg
 	}
 	log.Printf("coordinator map %s: %d steps registered, starting %d runs", requestId, len(coordinatedPipesMap), len(runs))
 	return startPostMapWhenDone(dbpool, requestId, "")
+}
+
+// requestIdInUseError is the error of a coordinator map registered with the
+// request id of a map whose row is still there: pipeline_coordinator_map is
+// keyed on request_id, and the runs of a map are found by it, so one request id
+// names one map. Its row stays while anything of the map is left (an item, a
+// live registration naming the request id, a run pending or submitted), and a
+// map nothing refers to any more stays until the session purge deletes it,
+// RETENTION_DAYS after it was registered (sessionpurge, PurgeUnreferencedRequests).
+// The error names the request id, the existing map's status and, when the
+// schema has it, when it was registered.
+func requestIdInUseError(dbpool *pgxpool.Pool, requestId string) error {
+	var status string
+	var createdAt *time.Time
+	err := dbpool.QueryRow(context.Background(),
+		`SELECT status, created_at FROM jetsapi.pipeline_coordinator_map WHERE request_id = $1`,
+		requestId).Scan(&status, &createdAt)
+	if err != nil {
+		// A schema before release 4.1.26 has no created_at.
+		err = dbpool.QueryRow(context.Background(),
+			`SELECT status FROM jetsapi.pipeline_coordinator_map WHERE request_id = $1`, requestId).Scan(&status)
+	}
+	existing := "a coordinator map with this request_id is already registered"
+	if err == nil {
+		existing = fmt.Sprintf("a coordinator map with this request_id is already registered (status %s", status)
+		if createdAt != nil {
+			existing += ", registered " + createdAt.UTC().Format(time.RFC3339)
+		}
+		existing += ")"
+	}
+	return fmt.Errorf("coordinator map request_id %q cannot be used: %s. A request_id names one map: "+
+		"its row is kept while a run, an item or a live registration of the map is left, and a map nothing "+
+		"refers to any more is deleted by the session purge RETENTION_DAYS after it was registered. "+
+		"Register the map with a new request_id", requestId, existing)
 }
 
 // checkCoordinatedStep is what a coordinator map's step needs to register, checked

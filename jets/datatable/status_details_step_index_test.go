@@ -5,6 +5,8 @@ package datatable
 // that read the same step share a cpipes_step_id, and were one row, their
 // nodes and counts summed. Worker rows with no step index group by
 // cpipes_step_id alone, as before, and so does a database without the column.
+// The row carries the step index in a column of its own, NULL when its worker
+// rows carry none or the database has no such column.
 //
 // Needs JETS_TEST_DSN; skipped otherwise.
 
@@ -58,6 +60,7 @@ type stepWorker struct {
 
 // stepRow is a row of cpipes_execution_status_details, as the test reads it.
 type stepRow struct {
+	Index   *int
 	StepId  string
 	Nodes   int
 	Records int64
@@ -65,8 +68,11 @@ type stepRow struct {
 
 func readStepRows(t *testing.T, pool *pgxpool.Pool, sessionId string) []stepRow {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), `SELECT cpipes_step_id, nbr_nodes, total_input_records_count
-		FROM jetsapi.cpipes_execution_status_details WHERE session_id = $1 ORDER BY key`, sessionId)
+	// The step index through to_jsonb, so that a table without the column reads
+	// as NULL rather than failing.
+	rows, err := pool.Query(context.Background(), `SELECT (to_jsonb(d) ->> 'cpipes_step_index')::int,
+		cpipes_step_id, nbr_nodes, total_input_records_count
+		FROM jetsapi.cpipes_execution_status_details d WHERE session_id = $1 ORDER BY key`, sessionId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +80,7 @@ func readStepRows(t *testing.T, pool *pgxpool.Pool, sessionId string) []stepRow 
 	var out []stepRow
 	for rows.Next() {
 		var r stepRow
-		if err := rows.Scan(&r.StepId, &r.Nodes, &r.Records); err != nil {
+		if err := rows.Scan(&r.Index, &r.StepId, &r.Nodes, &r.Records); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, r)
@@ -103,7 +109,8 @@ func TestCpipesStatusDetailsHasARowPerStep(t *testing.T) {
 	if err := insertCpipesStatusDetails(ctx, pool, "s-index", peKey); err != nil {
 		t.Fatal(err)
 	}
-	want := []stepRow{{"reducing00", 2, 200}, {"reducing00", 2, 10}, {"reducing00", 1, 7}, {"reducing01", 1, 9}}
+	want := []stepRow{{idx(0), "reducing00", 2, 200}, {idx(1), "reducing00", 2, 10}, {idx(2), "reducing00", 1, 7},
+		{idx(3), "reducing01", 1, 9}}
 	if got := readStepRows(t, pool, "s-index"); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -118,14 +125,15 @@ func TestCpipesStatusDetailsHasARowPerStep(t *testing.T) {
 	if err := insertCpipesStatusDetails(ctx, pool, "s-legacy", peKey); err != nil {
 		t.Fatal(err)
 	}
-	want = []stepRow{{"reducing00", 2, 105}, {"reducing01", 1, 9}}
+	want = []stepRow{{nil, "reducing00", 2, 105}, {nil, "reducing01", 1, 9}}
 	if got := readStepRows(t, pool, "s-legacy"); !reflect.DeepEqual(got, want) {
 		t.Errorf("legacy rows: got %+v, want %+v", got, want)
 	}
 }
 
-// On a database whose update_db has not added cpipes_step_index, the rows
-// group by cpipes_step_id alone, and the status update does not fail.
+// On a database whose update_db has not added cpipes_step_index, to either
+// table, the rows group by cpipes_step_id alone, and the status update does not
+// fail.
 func TestCpipesStatusDetailsWithoutTheStepIndexColumn(t *testing.T) {
 	pool := createTablesFromSchema(t, "pipeline_execution_status", "pipeline_execution_details",
 		"cpipes_execution_status_details")
@@ -134,14 +142,45 @@ func TestCpipesStatusDetailsWithoutTheStepIndexColumn(t *testing.T) {
 		{"reducing00", nil, "completed", 100},
 		{"reducing00", nil, "completed", 5},
 	})
-	if _, err := pool.Exec(ctx, `ALTER TABLE jetsapi.pipeline_execution_details DROP COLUMN cpipes_step_index`); err != nil {
-		t.Fatal(err)
+	for _, stmt := range []string{
+		`ALTER TABLE jetsapi.pipeline_execution_details DROP COLUMN cpipes_step_index`,
+		`ALTER TABLE jetsapi.cpipes_execution_status_details DROP COLUMN cpipes_step_index`,
+	} {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := insertCpipesStatusDetails(ctx, pool, "s-old-db", peKey); err != nil {
 		t.Fatal(err)
 	}
-	want := []stepRow{{"reducing00", 2, 105}}
+	want := []stepRow{{nil, "reducing00", 2, 105}}
 	if got := readStepRows(t, pool, "s-old-db"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// A database whose worker rows carry the step index and whose
+// cpipes_execution_status_details has no column for it (update_db run with a
+// schema of release 4.1.26 before the column): the rows group by both, as
+// they do with the column, and are written without the index.
+func TestCpipesStatusDetailsWithoutItsOwnStepIndexColumn(t *testing.T) {
+	pool := createTablesFromSchema(t, "pipeline_execution_status", "pipeline_execution_details",
+		"cpipes_execution_status_details")
+	ctx := context.Background()
+	idx := func(i int) *int { return &i }
+	peKey := seedStepRows(t, pool, "s-mid-db", []stepWorker{
+		{"reducing00", idx(1), "completed", 5},
+		{"reducing00", idx(0), "completed", 100},
+	})
+	if _, err := pool.Exec(ctx,
+		`ALTER TABLE jetsapi.cpipes_execution_status_details DROP COLUMN cpipes_step_index`); err != nil {
+		t.Fatal(err)
+	}
+	if err := insertCpipesStatusDetails(ctx, pool, "s-mid-db", peKey); err != nil {
+		t.Fatal(err)
+	}
+	want := []stepRow{{nil, "reducing00", 1, 100}, {nil, "reducing00", 1, 5}}
+	if got := readStepRows(t, pool, "s-mid-db"); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

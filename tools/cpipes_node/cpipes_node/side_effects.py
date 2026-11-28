@@ -18,9 +18,9 @@ numbers without saying which is a known defect. It was four statements until
 
 | table | op | where | when |
 |---|---|---|---|
-| `pipeline_execution_details` | INSERT … RETURNING key | `actions_process_file.go:304` | every node, first act |
-| `pipeline_execution_details` | UPDATE | `actions_process_file.go:325` | every node, last act |
-| `pipeline_execution_details` | UPDATE `cpipes_step_index` | `step_record.go`, `setStepIndexStmt` | after the UPDATE, when the config carries a step index; best effort |
+| `pipeline_execution_details` | INSERT … RETURNING key | `actions_process_file.go`, `InsertPipelineExecutionStatus` | every node, first act; names the step (`cpipes_step_id`) since 2026-11-28 |
+| `pipeline_execution_details` | UPDATE `cpipes_step_index` | `step_record.go`, `setStepIndexStmt` | right after the INSERT, when the config carries a step index; best effort |
+| `pipeline_execution_details` | UPDATE | `actions_process_file.go`, `UpdatePipelineExecutionStatus` | every node, last act |
 | `pipeline_execution_channel_details` | INSERT ×N | `compute_pipes_results.go:271` | every node, after the UPDATE |
 | `cpipes_metrics` | INSERT ×N | `runtime_metrics.go:10` | only with a `metrics_config` interval |
 | `process_errors` | — | not a direct write | through a `sql` **output channel** |
@@ -112,8 +112,8 @@ INSERT_EXECUTION_DETAILS = (
     "INSERT INTO jetsapi.pipeline_execution_details ("
     "status, pipeline_config_key, pipeline_execution_status_key, "
     "client, process_name, main_input_session_id, session_id, source_period_key, "
-    "shard_id, jets_partition, user_email) "
-    "VALUES ('in progress', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "shard_id, jets_partition, user_email, cpipes_step_id) "
+    "VALUES ('in progress', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
     "RETURNING key"
 )
 
@@ -126,7 +126,8 @@ UPDATE_EXECUTION_DETAILS = (
 )
 
 #: `setStepIndexStmt` (`jets/compute_pipes/step_record.go`): the worker row's
-#: step index, a statement of its own rather than a column of the UPDATE above,
+#: step index, right after the INSERT, a statement of its own rather than a
+#: column of it,
 #: because a database whose `update_db` has not added `cpipes_step_index`
 #: refuses it and the worker's own record must not fail for it.
 UPDATE_STEP_INDEX = (
@@ -483,6 +484,11 @@ class SideEffects:
     #: list of steps, the sharding step 0. None in a config an earlier starter
     #: wrote, and then no step index is recorded, as on the Go node.
     step_index: int | None = None
+    #: The step id the worker row records (`recorded_step_id`, Go's
+    #: `RecordedStepId`), written by the INSERT since 2026-11-28 (JM-439) so
+    #: that a worker that never reaches its UPDATE still names its step, and by
+    #: the UPDATE as before.
+    cpipes_step_id: str = ""
     #: The key the INSERT returned, which the UPDATE and every child row need.
     #: None until `begin()` has run, and every later method refuses without it —
     #: because a child row inserted against no parent is an orphan no query
@@ -490,13 +496,16 @@ class SideEffects:
     details_key: int | None = None
 
     def begin(self) -> int:
-        """`InsertPipelineExecutionStatus`: the `in progress` row, RETURNING key.
+        """`InsertPipelineExecutionStatus`: the `in progress` row, RETURNING key,
+        then `recordStepIndex`.
 
         The node's **first** act, before any work: `ProcessFilesAndReportStatus`
         inserts it and returns the error rather than proceeding, so a node that
         cannot record itself does not run. Mirrored, including that the failure
         is fatal — the alternative is a worker whose completion nothing can be
-        joined to.
+        joined to. The row names its step from the start, `cpipes_step_id` in
+        the INSERT and the step index right after it, as the Go node does since
+        2026-11-28 (JM-439); until then both waited for `finish`.
         """
         with self.connection.cursor() as cur:
             cur.execute(
@@ -512,6 +521,7 @@ class SideEffects:
                     self.node_id,
                     self.jets_partition_label,
                     self.user_email,
+                    self.cpipes_step_id,
                 ),
             )
             row = cur.fetchone()
@@ -522,6 +532,7 @@ class SideEffects:
             )
         self.details_key = int(row[0])
         self.connection.commit()
+        self.record_step_index()
         return self.details_key
 
     def finish(
@@ -538,8 +549,7 @@ class SideEffects:
         output_records_count: int = 0,
         channel_results: Sequence[WriterResult] = (),
     ) -> None:
-        """`UpdatePipelineExecutionStatus`, `recordStepIndex`, then
-        `InsertChannelExecutionDetails`.
+        """`UpdatePipelineExecutionStatus`, then `InsertChannelExecutionDetails`.
 
         In that order and in one method, because the order is a property of the
         record rather than of the caller: the child rows carry the parent's key
@@ -573,18 +583,18 @@ class SideEffects:
                 ),
             )
         self.connection.commit()
-        self.record_step_index()
         self.record_channels(channel_results)
 
     def record_step_index(self) -> bool:
         """`recordStepIndex`: the worker row's `cpipes_step_index`, best effort.
 
-        Written when the config carries a step index, after the row's UPDATE, as
-        the Go node writes it. **A failure is logged and not raised**: a
-        database whose `update_db` has not added the column refuses the
-        statement, and the node's record must not fail for it. The transaction
-        the refusal aborted is rolled back, when the connection can, so the
-        child rows that follow are not refused with it. Returns whether the
+        Written when the config carries a step index, right after the row's
+        INSERT, as the Go node writes it since 2026-11-28 (after the UPDATE
+        until then). **A failure is logged and not raised**: a database whose
+        `update_db` has not added the column refuses the statement, and the
+        node's record must not fail for it. The transaction the refusal aborted
+        is rolled back, when the connection can, so the statements that follow
+        are not refused with it. Returns whether the
         index was written. Until 2026-11-28 this node wrote none (JM-423), so
         its rows grouped by `cpipes_step_id` alone in
         `cpipes_execution_status_details`.
@@ -719,11 +729,12 @@ class SideEffects:
         node's own error, so the reason the node failed is never replaced by the
         reason its record could not be written.
         """
+        self.cpipes_step_id = cpipes_step_id or self.cpipes_step_id
         self.begin()
         self.finish(
             status=STATUS_FAILED,
             error_message=str(error),
-            cpipes_step_id=cpipes_step_id,
+            cpipes_step_id=self.cpipes_step_id,
         )
 
     def _require_key(self, what: str) -> int:

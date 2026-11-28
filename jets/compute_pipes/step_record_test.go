@@ -202,9 +202,11 @@ func workerContext(stepIndex *int, readStepId, channel string) *ComputePipesCont
 	}
 }
 
-// A worker row gets its step id and step index; a node handed a config without
-// a step index records none; and on a database without cpipes_step_index the
-// status update still succeeds, only the index is not written.
+// A worker row gets its step id and step index at its insert, so a worker that
+// never reaches its status update still names its step (since release 4.1.26);
+// a node handed a config without a step index records none; and on a database
+// without cpipes_step_index the insert and the status update still succeed,
+// only the index is not written.
 func TestWorkerRowStepIdAndIndex(t *testing.T) {
 	pool := manifestTestPool(t, "pipeline_execution_details")
 	ctx := context.Background()
@@ -217,19 +219,24 @@ func TestWorkerRowStepIdAndIndex(t *testing.T) {
 		}
 		return id, idx
 	}
-	write := func(cpCtx *ComputePipesContext) int {
+	// insert is the worker's insert alone, as a worker that never terminates
+	// leaves it.
+	insert := func(cpCtx *ComputePipesContext) int {
 		key, err := cpCtx.InsertPipelineExecutionStatus(pool)
 		if err != nil {
 			t.Fatal(err)
 		}
+		return key
+	}
+	write := func(cpCtx *ComputePipesContext) int {
+		key := insert(cpCtx)
 		if err := cpCtx.UpdatePipelineExecutionStatus(pool, key, 10, 0, 1, 1, 0, 10,
 			cpCtx.recordedStepId(), "completed", ""); err != nil {
 			t.Fatalf("the status update: %v", err)
 		}
-		cpCtx.recordStepIndex(pool, key)
 		return key
 	}
-	five, zero := 5, 0
+	five, zero, two := 5, 0, 2
 	// A merge_files step reading by file_key: no read_step_id.
 	if id, idx := read(write(workerContext(&five, "", "claims.sorted"))); id != "claims.sorted" || idx == nil || *idx != 5 {
 		t.Errorf("file_key merge step: got %q, %v; want claims.sorted, 5", id, idx)
@@ -240,6 +247,17 @@ func TestWorkerRowStepIdAndIndex(t *testing.T) {
 	if id, idx := read(write(workerContext(nil, "reducing01", "x"))); id != "reducing01" || idx != nil {
 		t.Errorf("no step index in the config: got %q, %v; want reducing01, NULL", id, idx)
 	}
+	// In progress, never updated: the step is named all the same.
+	key := insert(workerContext(&two, "reducing02", "x"))
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM jetsapi.pipeline_execution_details WHERE key = $1`,
+		key).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if id, idx := read(key); status != "in progress" || id != "reducing02" || idx == nil || *idx != 2 {
+		t.Errorf("a worker that never reached its update: got %s, %q, %v; want in progress, reducing02, 2",
+			status, id, idx)
+	}
 
 	if _, err := pool.Exec(ctx, `ALTER TABLE jetsapi.pipeline_execution_details DROP COLUMN cpipes_step_index`); err != nil {
 		t.Fatal(err)
@@ -247,7 +265,7 @@ func TestWorkerRowStepIdAndIndex(t *testing.T) {
 	cpCtx := workerContext(&five, "", "claims.sorted")
 	key, err := cpCtx.InsertPipelineExecutionStatus(pool)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the insert without the column: %v", err)
 	}
 	if err := cpCtx.UpdatePipelineExecutionStatus(pool, key, 10, 0, 1, 1, 0, 10,
 		cpCtx.recordedStepId(), "completed", ""); err != nil {
@@ -255,6 +273,11 @@ func TestWorkerRowStepIdAndIndex(t *testing.T) {
 	}
 	if cpCtx.recordStepIndex(pool, key) {
 		t.Error("expecting the index not written without the column")
+	}
+	var id string
+	if err := pool.QueryRow(ctx, `SELECT cpipes_step_id FROM jetsapi.pipeline_execution_details WHERE key = $1`,
+		key).Scan(&id); err != nil || id != "claims.sorted" {
+		t.Errorf("without the column: step id %q, %v; want claims.sorted", id, err)
 	}
 }
 

@@ -144,7 +144,11 @@ automated pipeline configuration on each of its source's domain keys, so two run
 waits for all of them, and a map whose steps start no run starts its post map event when its
 registration ends. The map row is `registering` until its last step is registered, then
 `in_progress`, with `nbr_tasks` the number of runs started; a run that fails, or ends interrupted,
-fails the map and the post map event does not start. Until release 4.1.25 the post map event started
+fails the map and the post map event does not start. **The failure is announced once**, by the call
+that changes the map to `failed` (`failPipelineCoordinatorMap`), however many runs fail, at once or
+later. Until release 4.1.26 it was announced by the call that took the map's lock, and the lock goes
+with that call's session, so deleting that session while another run of the map was still running
+let that run's failure announce it a second time. Until release 4.1.25 the post map event started
 when the number of finished runs reached the number of steps, so a step with two runs started it
 early and a step with none left it waiting for ever.
 
@@ -175,6 +179,13 @@ touched by a session. The purge deletes such a map, and its lock, once it was re
 whose map row is gone; it never deletes one with an item, a live registration or a run still pending
 or submitted (`PurgeUnreferencedRequests`, `jets/sessionpurge/coordinator.go`). A map registered
 before release 4.1.26 counts its age from the database's migration.
+
+**A `request_id` names one map, and cannot be reused while its map row is there.** The map row is
+keyed on it, so a second `pipeline_coordinator_map` event with the same `request_id` is refused before
+anything is written, with an error naming the `request_id`, the existing map's status and when it was
+registered (`ProcessCoordinatorMapRegisterSchemaEvent`). The row is there while anything of the map is
+left, as the two paragraphs above describe, and for a map nothing refers to any more, up to
+`RETENTION_DAYS` after its registration; give every map event a new `request_id`.
 
 **4 — Every row is read before any is written.** `RegisterFileKeys`
 (`jets/datatable/register_file_key_action.go`) first passes every row of the request through

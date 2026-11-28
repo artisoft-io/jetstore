@@ -401,9 +401,9 @@ func (c Classifier) workerNotTerminated(ev *Evidence) Finding {
 			"The record says nothing about why: this locus collapses a killed task, an out-of-memory kill, "+
 			"a lost node and a hung read into one observation. Their six counts are NULL rather than 0, "+
 			"because only UpdatePipelineExecutionStatus sets them, so no arithmetic over this run's "+
-			"volumes includes them. **And none of them can say which step it is**: cpipes_step_id is set "+
-			"by that same update and the insert names eleven columns without it, so a worker that never "+
-			"terminated has an empty step label by construction, whatever its configuration said — %d of "+
+			"volumes includes them. **Their step label is the one their insert wrote**: the insert writes "+
+			"cpipes_step_id since release 4.1.26, so a worker that never terminated names its step, and a "+
+			"row written before then has an empty label, which only that same update set — %d of "+
 			"the %d carry one. The step aggregate then does not merely omit these rows: "+
 			"cpipes_execution_status_details is a GROUP BY filtered `status <> 'in progress'`, so "+
 			"the step's totals describe the workers that finished and read as a clean step",

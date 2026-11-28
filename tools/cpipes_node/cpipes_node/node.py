@@ -467,6 +467,7 @@ def side_effects_for(
         jets_partition_label=args.jets_partition_label_or_default(),
         user_email=str(getattr(common, "user_email", "") or ""),
         step_index=_step_index(common),
+        cpipes_step_id=recorded_step_id(config),
     )
 
 

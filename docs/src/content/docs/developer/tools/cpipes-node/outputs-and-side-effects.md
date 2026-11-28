@@ -170,9 +170,9 @@ site**, which is the step that moved the answer:
 
 | table | when |
 |---|---|
-| `pipeline_execution_details` INSERT … RETURNING key | every node, before any work |
+| `pipeline_execution_details` INSERT … RETURNING key | every node, before any work, naming its step (`cpipes_step_id`) |
+| `pipeline_execution_details` UPDATE of `cpipes_step_index` | right after the INSERT, when the config carries `common_runtime_args.step_index`; best effort |
 | `pipeline_execution_details` UPDATE | every node, in a `finally` |
-| `pipeline_execution_details` UPDATE of `cpipes_step_index` | after the UPDATE, when the config carries `common_runtime_args.step_index`; best effort |
 | `pipeline_execution_details` INSERT, then UPDATE to `failed` | a node refused before the run's own row is opened |
 | `pipeline_execution_channel_details` INSERT ×N | after the UPDATE, additive |
 | `cpipes_metrics` INSERT ×N | only with a positive `report_interval_sec` |
@@ -180,12 +180,14 @@ site**, which is the step that moved the answer:
 `process_errors` is not a direct write: it is reached through a `sql` output channel, which is why
 `OperatorEnv.report_error` exists.
 
-**The step index is written as the Go node writes it, since release 4.1.26**
-(`SideEffects.record_step_index`, the mirror of `recordStepIndex` in
-`jets/compute_pipes/step_record.go`): a statement of its own after the row's UPDATE, on a node
-refused at the start too. A database whose `update_db` has not added the column refuses it, and the
-refusal is logged and rolled back rather than raised, so the node's record and its child rows still
-land. Until then the Python node wrote none, and its rows had no step index.
+**The row names its step from its INSERT, as the Go node's does, since release 4.1.26.** The INSERT
+writes `cpipes_step_id` (`recorded_step_id`, the mirror of `RecordedStepId`), and the step index
+follows it, a statement of its own (`SideEffects.record_step_index`, the mirror of `recordStepIndex`
+in `jets/compute_pipes/step_record.go`), on a node refused at the start too. So a node that never
+reaches its UPDATE still names its step. A database whose `update_db` has not added the column
+refuses the index, and the refusal is logged and rolled back rather than raised, so the node's record
+and its child rows still land. Until then the step id waited for the UPDATE, and the Python node wrote
+no step index.
 
 **`domain_keys_registry` is neither the node's nor the starter's.** A grep hit in
 `actions_start_common.go` reads as an INSERT and is a *commented example*. The real INSERT is in a
