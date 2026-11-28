@@ -183,12 +183,21 @@ class ReteMetaStoreFactory {
       }
       if(res != SQLITE_ROW) {
         LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: SQL error while load_workspace_control: " << res;
+        sqlite3_finalize( stmt );
         return res;
       }
       // Get the data out of the row and in the lookup map
       int key = sqlite3_column_int( stmt, 0 );
-      std::string rule_uri((char const*)sqlite3_column_text( stmt, 1 ));
-      this->jr_map_.insert({rule_uri, key});
+      // source_file_name may be NULL in the schema: a main rule file with no name
+      // is an error naming its key, rather than a std::string built from null
+      char const* name = (char const*)sqlite3_column_text( stmt, 1 );
+      if(not name) {
+        LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: workspace_control row with key " <<
+          key << " is a main rule file with no source_file_name";
+        sqlite3_finalize( stmt );
+        return -1;
+      }
+      this->jr_map_.insert({std::string(name), key});
     }
     sqlite3_finalize( stmt );
     return 0;
@@ -216,6 +225,7 @@ class ReteMetaStoreFactory {
     res = sqlite3_bind_text(stmt, 1, process_name.c_str(), process_name.size(), nullptr);
     if ( res != SQLITE_OK ) {
       LOG(ERROR) << "ReteMetaStoreFactory::load_meta_triples: SQL error while sqlite3_bind_text: " << res;
+      sqlite3_finalize( stmt );
       return res;
     }
 
@@ -228,6 +238,7 @@ class ReteMetaStoreFactory {
       }
       if(res != SQLITE_ROW) {
         LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: SQL error while load_meta_triples: " << res;
+        sqlite3_finalize( stmt );
         return res;
       }
       // Get the data out of the row and in the meta_graph
@@ -237,16 +248,19 @@ class ReteMetaStoreFactory {
       auto stor = this->r_map_.find(skey);
       if (stor == this->r_map_.end()) {
         LOG(ERROR) << "ReteMetaStoreFactory::load_meta_triples: subject key not found in resource map, key: " << skey;
+        sqlite3_finalize( stmt );
         return -1;
       }
       auto ptor = this->r_map_.find(pkey);
       if (ptor == this->r_map_.end()) {
         LOG(ERROR) << "ReteMetaStoreFactory::load_meta_triples: predicate key not found in resource map, key: " << pkey;
+        sqlite3_finalize( stmt );
         return -1;
       }
       auto otor = this->r_map_.find(okey);
       if (otor == this->r_map_.end()) {
         LOG(ERROR) << "ReteMetaStoreFactory::load_meta_triples: object key not found in resource map, key: " << okey;
+        sqlite3_finalize( stmt );
         return -1;
       }
       this->meta_graph_->insert(stor->second, ptor->second, otor->second);
@@ -335,12 +349,9 @@ class ReteMetaStoreFactory {
       return -1;
     }
 
+    // finalized on every path: a statement left open keeps its connection from closing
     res = sqlite3_step( stmt );
-    if ( res != SQLITE_ROW ) {
-      return -1;
-    }
-
-    int count = sqlite3_column_int( stmt, 0 );
+    int count = res == SQLITE_ROW ? sqlite3_column_int( stmt, 0 ) : -1;
     sqlite3_finalize( stmt );
     return count;
   }

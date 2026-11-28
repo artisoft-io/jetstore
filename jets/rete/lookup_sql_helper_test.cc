@@ -4,6 +4,7 @@
 #include <string>
 #include <memory>
 #include <set>
+#include <vector>
 
 #include <sqlite3.h>
 #include <unistd.h>
@@ -485,6 +486,113 @@ TEST(LookupSqlHelperInitialize, ALookupTablesErrorFinalizesItsStatement) {
   ASSERT_EQ(sqlite3_status64(SQLITE_STATUS_MEMORY_USED, &after, &peak, 0), SQLITE_OK);
   ASSERT_GT(peak, before) << "SQLite does not count its memory in this build";
   EXPECT_EQ(after, before) << "three helpers left " << (after - before) << " bytes of SQLite memory";
+}
+
+
+// run_count_statement finalizes its statement on every path. It did not when the step
+// gave no row or failed, so the connection kept an open statement: sqlite3_close
+// refuses such a connection, and sqlite3_close_v2 leaves it a zombie with its memory.
+TEST(RunCountStatement, FinalizesItsStatementOnEveryPath) {
+  sqlite3 * db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+  EXPECT_EQ(run_count_statement(db, "SELECT 7"), 7);
+  EXPECT_EQ(sqlite3_next_stmt(db, nullptr), nullptr) << "a row";
+  EXPECT_EQ(run_count_statement(db, "SELECT 1 WHERE 0"), -1);
+  EXPECT_EQ(sqlite3_next_stmt(db, nullptr), nullptr) << "no row";
+  // abs of the smallest integer overflows: the step fails
+  EXPECT_EQ(run_count_statement(db, "SELECT abs(-9223372036854775807 - 1)"), -1);
+  EXPECT_EQ(sqlite3_next_stmt(db, nullptr), nullptr) << "a failed step";
+  EXPECT_EQ(run_count_statement(db, "SELECT no_such_column"), -1);
+  EXPECT_EQ(sqlite3_close(db), SQLITE_OK);
+}
+
+// The same through the helper: a lookup table whose __key__ bounds cannot be read
+// fails the helper, and leaves none of SQLite's memory behind, as in
+// LookupSqlHelperInitialize.ALookupTablesErrorFinalizesItsStatement.
+TEST(LookupSqlHelperInitialize, ALookupKeyBoundErrorFinalizesItsStatement) {
+  ScratchCopy data("test_data/lookup_helper_test_data.db", "lookup_bound_error_data");
+  ASSERT_EQ(data.exec("ALTER TABLE \"acme:ProcedureLookup\" RENAME TO lookup_rows;"
+    "CREATE VIEW \"acme:ProcedureLookup\" AS SELECT abs(-9223372036854775807 - 1 + 0 * __key__) AS __key__, "
+    "\"jets:key\", \"EVENT_DURATION\", \"EXCL\", \"FROM_DATE\", \"PROC_RID\" FROM lookup_rows"), SQLITE_OK);
+  auto one = [&data]() {
+    auto helper = create_lookup_sql_helper("test_data/lookup_helper_test_workspace.db", data.path.string());
+    auto rmgr = rdf::create_rmanager();
+    EXPECT_NE(helper->initialize(rmgr.get()), 0);
+  };
+  one();   // SQLite's own first-use allocations
+  sqlite3_int64 before = 0, peak = 0;
+  ASSERT_EQ(sqlite3_status64(SQLITE_STATUS_MEMORY_USED, &before, &peak, 1), SQLITE_OK);
+  for(int i = 0; i < 3; i++) one();
+  sqlite3_int64 after = 0;
+  ASSERT_EQ(sqlite3_status64(SQLITE_STATUS_MEMORY_USED, &after, &peak, 0), SQLITE_OK);
+  ASSERT_GT(peak, before) << "SQLite does not count its memory in this build";
+  EXPECT_EQ(after, before) << "three helpers left " << (after - before) << " bytes of SQLite memory";
+}
+
+// A workspace db column read as text that is NULL makes the engine build fail with an
+// error naming the row: each was a std::string or a string_view built from a null
+// pointer, so the build threw or crashed. The compiler writes none of them NULL; the
+// copy below drops the table's NOT NULL (CREATE TABLE AS keeps no constraint) to make one.
+TEST(WorkspaceDbNullColumn, IsAnErrorNotAThrow) {
+  auto unconstrained = [](std::string const& table, std::string const& update) {
+    return "CREATE TABLE t_copy AS SELECT * FROM " + table + "; DROP TABLE " + table +
+      "; ALTER TABLE t_copy RENAME TO " + table + "; " + update;
+  };
+  struct Case { std::string name; std::string sql; };
+  std::vector<Case> const cases = {
+    {"lookup_tables.name", unconstrained("lookup_tables", "UPDATE lookup_tables SET name = NULL")},
+    {"lookup_columns.name", unconstrained("lookup_columns",
+      "UPDATE lookup_columns SET name = NULL WHERE name = 'EXCL'")},
+    {"lookup_columns.type", unconstrained("lookup_columns",
+      "UPDATE lookup_columns SET type = NULL WHERE name = 'EXCL'")},
+    {"workspace_control.source_file_name",
+      "UPDATE workspace_control SET source_file_name = NULL WHERE is_main = 1"},
+    {"resources.type", unconstrained("resources",
+      "UPDATE resources SET type = NULL WHERE key = (SELECT min(key) FROM resources WHERE type = 'resource')")},
+    {"resources.is_binded", "UPDATE resources SET is_binded = NULL WHERE type = 'var'"},
+    {"rete_nodes.type", unconstrained("rete_nodes",
+      "UPDATE rete_nodes SET type = NULL WHERE type = 'consequent'")},
+    {"beta_row_config.id", "UPDATE beta_row_config SET id = NULL"},
+  };
+  for(auto const& c: cases) {
+    SCOPED_TRACE(c.name);
+    ScratchCopy ws("test_data/lookup_helper_test_workspace.db", "ws_null_column");
+    ASSERT_EQ(ws.exec(c.sql), SQLITE_OK);
+    ReteMetaStoreFactory factory;
+    int res = 0;
+    EXPECT_NO_THROW(res = factory.load_database(ws.path.string(), "test_data/lookup_helper_test_data.db"));
+    EXPECT_NE(res, 0);
+  }
+}
+
+// A data property with no type has no type, -1, as an unknown one: it was a
+// string_view built from a null pointer, read when a rule asks a property's type.
+TEST(WorkspaceDbNullColumn, ADataPropertyWithNoTypeHasNoType) {
+  ScratchCopy ws("test_data/lookup_helper_test_workspace.db", "ws_null_dp_type");
+  ASSERT_EQ(ws.exec("CREATE TABLE t_copy AS SELECT * FROM data_properties; DROP TABLE data_properties; "
+    "ALTER TABLE t_copy RENAME TO data_properties; "
+    "UPDATE data_properties SET type = NULL WHERE name = 'claim_number'"), SQLITE_OK);
+  auto helper = create_lookup_sql_helper(ws.path.string(), "test_data/lookup_helper_test_data.db");
+  auto rmgr = rdf::create_rmanager();
+  ASSERT_EQ(helper->initialize(rmgr.get()), 0);
+  EXPECT_EQ(helper->type_of(nullptr, "claim_number"), -1);
+  EXPECT_EQ(helper->type_of(nullptr, "date_of_service"), rdf::rdf_literal_date_t);
+  EXPECT_EQ(helper->terminate(), 0);
+}
+
+// The factory opens the workspace db read-only, as the lookup helper does: a missing
+// file is an error that names it (the existence check before the open has always
+// refused it) and nothing is created.
+TEST(ReteMetaStoreFactoryLoad, AMissingWorkspaceDbIsAnErrorAndIsNotCreated) {
+  auto ws = std::filesystem::temp_directory_path() /
+    ("factory_missing_ws_" + std::to_string(getpid()) + ".db");
+  std::filesystem::remove(ws);
+  {
+    ReteMetaStoreFactory factory;
+    EXPECT_NE(factory.load_database(ws.string(), "test_data/lookup_helper_test_data.db"), 0);
+  }
+  EXPECT_FALSE(std::filesystem::exists(ws)) << ws << " was created";
+  std::filesystem::remove(ws);
 }
 
 }   // namespace
