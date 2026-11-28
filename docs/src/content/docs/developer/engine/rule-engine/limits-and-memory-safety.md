@@ -72,8 +72,14 @@ without a limit before.
   Every pooled connection is read-only too: their statements are all `SELECT`s. A missing
   `lookup.db` with a table declared is now an error that creates nothing. **The workspace db is
   opened read-only by the lookup helper too**, since 2026-11-28, so a missing one is an error that
-  creates nothing there (`LookupSqlHelperInitialize.AMissingWorkspaceDbIsAnErrorAndIsNotCreated`);
-  the factory's own connection to it, opened first, still uses the default flags.
+  creates nothing there (`LookupSqlHelperInitialize.AMissingWorkspaceDbIsAnErrorAndIsNotCreated`).
+  The factory's own connection to it, opened first, is read-only as well since 2026-11-28. It
+  never created a missing workspace db: `load_database` checks that the file exists before it
+  opens it, and refuses one that does not, naming the path. Read-only closes the gap between that
+  check and the open, and the factory only reads the file
+  (`ReteMetaStoreFactoryLoad.AMissingWorkspaceDbIsAnErrorAndIsNotCreated`). Through the Go bridge,
+  a missing workspace db is `LoadJetRules`'s *error loading workspace, see logs*, and the log
+  names the path.
 - **The lookup helper fails when its `TypeOf` does**, since 2026-11-28. The failure was ignored,
   so a `TypeOf` with no prepared statement was kept and `type_of` ran on it; now the engine build
   fails, and the helper keeps no `TypeOf` (`LookupSqlHelperInitialize.ATypeOfThatFailsFailsTheHelper`).

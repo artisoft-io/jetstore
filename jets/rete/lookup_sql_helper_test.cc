@@ -580,5 +580,20 @@ TEST(WorkspaceDbNullColumn, ADataPropertyWithNoTypeHasNoType) {
   EXPECT_EQ(helper->terminate(), 0);
 }
 
+// The factory opens the workspace db read-only, as the lookup helper does: a missing
+// file is an error that names it (the existence check before the open has always
+// refused it) and nothing is created.
+TEST(ReteMetaStoreFactoryLoad, AMissingWorkspaceDbIsAnErrorAndIsNotCreated) {
+  auto ws = std::filesystem::temp_directory_path() /
+    ("factory_missing_ws_" + std::to_string(getpid()) + ".db");
+  std::filesystem::remove(ws);
+  {
+    ReteMetaStoreFactory factory;
+    EXPECT_NE(factory.load_database(ws.string(), "test_data/lookup_helper_test_data.db"), 0);
+  }
+  EXPECT_FALSE(std::filesystem::exists(ws)) << ws << " was created";
+  std::filesystem::remove(ws);
+}
+
 }   // namespace
 }   // namespace jets::rete

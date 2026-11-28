@@ -45,8 +45,12 @@ ReteMetaStoreFactory::load_database(std::string const& jetrule_rete_db, std::str
     return -1;
   }
 
+  // Read-only, as the lookup helper opens the same file next: the factory only reads
+  // it. The check above already refuses a missing file; read-only also means a file
+  // removed between that check and this open is an error rather than an empty
+  // database created in its place, which sqlite3_open's default flags would do.
   int err = 0;
-  err = sqlite3_open(this->jetrule_rete_db_.c_str(), &this->db_);
+  err = sqlite3_open_v2(this->jetrule_rete_db_.c_str(), &this->db_, SQLITE_OPEN_READONLY, nullptr);
   if( err ) {
     LOG(ERROR) << "Load Workspace DB: ERROR: Can't open database: '" <<
       this->jetrule_rete_db_<<"', error:" << sqlite3_errmsg(this->db_);
