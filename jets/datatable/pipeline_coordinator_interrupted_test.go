@@ -60,8 +60,11 @@ func TestAnInterruptedTaskFailsItsCoordinatorMap(t *testing.T) {
 				WHERE session_id = $2`, `{"request_id": "`+requestId+`"}`, sessionId); err != nil {
 				t.Fatalf("input_registry: %v", err)
 			}
-			// Ten tasks, so one completed task never completes the map and
-			// nothing is submitted to s3.
+			// The status 'in-progress', which no writer uses, so the map is not
+			// open to its runs (startPostMapWhenDone starts the post map pipeline
+			// of an 'in_progress' map only) and nothing is submitted to s3. Until
+			// release 4.1.25 the ten tasks did that: the post map pipeline started
+			// when the completed tasks reached nbr_tasks, which it no longer reads.
 			if _, err := pool.Exec(ctx, `INSERT INTO jetsapi.pipeline_coordinator_map
 				(request_id, status, nbr_tasks, schema_provider_json) VALUES ($1, 'in-progress', 10, '{}')`,
 				requestId); err != nil {

@@ -317,8 +317,9 @@ func (c Classifier) stepNeverStarted(ev *Evidence) Finding {
 		len(missing), considered, of, c.MinPriorRuns, c.MinPriorRuns, ev.SessionId, strings.Join(names, "; "))
 	basis += retiredNote
 	if anyEmpty {
-		basis += ". One of the missing steps carries an empty cpipes_step_id, which ten reducing steps in " +
-			"the corpus do, so that row of the baseline may be two steps"
+		basis += ". One of the missing steps carries an empty cpipes_step_id, which rows written before " +
+			"release 4.1.26 do for every step that read the stage by file_key, so that row of the baseline " +
+			"may be two steps"
 	}
 	stepRef := missing[0].StepId
 	if len(missing) > 1 {

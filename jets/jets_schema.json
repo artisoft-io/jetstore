@@ -1581,6 +1581,13 @@
         "default": "''",
         "description": "This is the post process schema event",
         "isNotNull": true
+      },
+      {
+        "columnName": "created_at",
+        "dataType": "datetime",
+        "default": "now()",
+        "description": "When the map was registered; no writer names it. The purge deletes a map no session refers to once it is older than RETENTION_DAYS (jets/sessionpurge, PurgeUnreferencedRequests). Added in release 4.1.26: a map registered before then reads the time its database was migrated",
+        "isNotNull": true
       }
     ]
   },

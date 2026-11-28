@@ -157,7 +157,7 @@ func TestTwoExecutorsLeaveNoMapRow(t *testing.T) {
 	pool := purgetest.DB(t, testDB)
 	purgetest.Seed(t, pool, purgetest.Session{ID: "s1", Client: "c1", Registered: true})
 	purgetest.Seed(t, pool, purgetest.Session{ID: "s2", Client: "c1", Registered: true})
-	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_coordinator_map (request_id, nbr_tasks) VALUES ('req-shared', 2);
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status, nbr_tasks) VALUES ('req-shared', 'in_progress', 2);
 		INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-shared', 's1'), ('req-shared', 's2')`)
 	user := func(id string) Request {
 		return Request{SessionID: id, Client: "c1", Reason: ReasonUser, RequestedBy: "someone@example.com"}
@@ -268,7 +268,7 @@ func TestDryRunTakesNoSessionOrMapLock(t *testing.T) {
 	pool := purgetest.DB(t, testDB)
 	purgetest.Seed(t, pool, purgetest.Session{ID: "d1", Client: "c1", Registered: true})
 	purgetest.Seed(t, pool, purgetest.Session{ID: "live", Client: "c1", Registered: true})
-	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_coordinator_map (request_id, nbr_tasks) VALUES ('req-shared', 2);
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status, nbr_tasks) VALUES ('req-shared', 'in_progress', 2);
 		INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-shared', 'd1'), ('req-shared', 'live')`)
 	holder, err := pool.Begin(ctx)
 	if err != nil {

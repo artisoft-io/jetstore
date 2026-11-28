@@ -9,8 +9,12 @@ import (
 
 // Window bounds an extraction. Every field is optional except the time bounds,
 // and an empty string filter means "no filter" rather than "match the empty
-// string" — cpipes_step_id is legitimately empty for ten reducing steps in the
-// corpus, so a filter that could not be omitted would be a trap.
+// string" — cpipes_step_id is legitimately empty on some rows, so a filter that
+// could not be omitted would be a trap. Since release 4.1.26 every step records
+// a step id when its worker row is updated (its read_step_id, or its main input
+// channel's name when it has none; compute_pipes.RecordedStepId) and a step
+// index, so the empty ones are a worker that never reached the update and rows
+// written before then, when a step reading the stage by file_key recorded none.
 type Window struct {
 	// Since and Until bound pipeline_execution_details.start_time, which is
 	// set at the insert and left alone by the update
@@ -802,8 +806,10 @@ func readArchivedInWindow(ctx context.Context, db DB, w Window, extent *Extent) 
 func baselineConfounders(b *StepBaseline, set *BaselineSet) []string {
 	var out []string
 	if b.StepId == "" {
-		// cpipes_step_id is a stage location and ten reducing steps in
-		// the corpus carry an empty one, so this baseline may be two steps.
+		// cpipes_step_id is a stage location, and rows written before
+		// release 4.1.26 carry an empty one for every step that read the
+		// stage by file_key, so this baseline may be two steps. Since then
+		// every step records one (compute_pipes.RecordedStepId).
 		out = append(out, ConfounderStepLabelAmbiguous)
 	}
 	if set.Headerless > 0 || set.reachesPastRecord() || set.ArchivedFor(b) > 0 {
