@@ -6,7 +6,7 @@ loads them — and they preserve config shapes that have since been retired. Cou
 does not merely add noise, it manufactures contradictions: every apparent disagreement
 between the validator and the corpus in the initial seed came from that directory.
 
-The rule that follows is the one the plan already implies but never states: **the
+The rule that follows is one the design implies and nothing stated before: **the
 validator wins.** It runs on every execution, so a shape it rejects cannot be in service.
 A config that contradicts it is not evidence against it; it is evidence of its own age.
 Corpus evidence is therefore strong for presence and weak for absence, and worth nothing

@@ -10,7 +10,7 @@ level; a string cannot carry that declaration.** If an implementation ends up in
 the level, it has reintroduced the failure the experiment demonstrated - which is why
 `repeat_over` is a field here and not a convention.
 
-**Holes are declared beside the body, not embedded in it.** The plan's sketch shows a
+**Holes are declared beside the body, not embedded in it.** A first sketch shows a
 `Hole(...)` sitting where a node would be, and that is the right mental model; the file
 format separates them so that the body stays readable as the `.pc.json` it will become,
 and so that a hole's authored metadata - its prompt above all - is not buried inside a
@@ -54,7 +54,7 @@ class Hole(BaseModel):
     repeat_over: str | None = Field(
         default=None,
         description="Names the collection this hole iterates, or null when it fills exactly once. "
-        "**Declared, never inferred** - the metric marker of §5.3.9 occurs at two nesting levels "
+        "**Declared, never inferred** - a metric marker can occur at two nesting levels "
         "and no rule over the body can say which one repeats.",
     )
     prompt: str = Field(

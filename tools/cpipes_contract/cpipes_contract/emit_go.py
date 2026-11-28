@@ -1,6 +1,6 @@
 """Emit the applicability matrix as one generated Go data file.
 
-The plan's §5.2.2 staging: `pipes_model.go` stays hand-written (the Go struct
+Staged: `pipes_model.go` stays hand-written (the Go struct
 emitter is proven on the greenfield `jets_agentic` types first), but the cheap
 80% of the benefit ships now - a single generated file carrying the matrix as
 data, compiled into `compute_pipes`, for the validator and the schema overlay

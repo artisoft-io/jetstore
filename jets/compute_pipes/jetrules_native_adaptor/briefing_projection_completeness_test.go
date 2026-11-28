@@ -772,7 +772,7 @@ func TestTheMedicationComponentsAreOnTheNodeAndAgree(t *testing.T) {
 // - which has been observed to differ between runs over the same fixture.
 //
 // This test is what stops somebody "simplifying" the joined value into something
-// that reads the set directly, and it is what `AU` and `AV` rest on: an unsorted
+// that reads the set directly, and it is what the encoding test and the benchmark rest on: an unsorted
 // join would put noise into an experiment whose design is one variable.
 func TestTheJoinedFillDatesAreChronological(t *testing.T) {
 	s, rm := ruleSessionOverTheFixture(t)

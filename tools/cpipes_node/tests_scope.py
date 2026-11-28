@@ -250,12 +250,12 @@ def test_the_abort_message_names_the_whole_scope():
 
 
 def test_a_registered_site_operator_is_in_scope():
-    registry = site.Registry().with_operators({"healthcare_corpus": lambda e, s: None})
-    assert registry.tokens() == frozenset({"healthcare_corpus"})
+    registry = site.Registry().with_operators({"example_site_op": lambda e, s: None})
+    assert registry.tokens() == frozenset({"example_site_op"})
     assert (
         scope.classify(
             TokenKind.TRANSFORMATION,
-            "healthcare_corpus",
+            "example_site_op",
             "$",
             site_tokens=registry.tokens(),
         )
@@ -265,7 +265,7 @@ def test_a_registered_site_operator_is_in_scope():
     # kind or a channel type appear.
     assert (
         scope.classify(
-            TokenKind.PIPE, "healthcare_corpus", "$", site_tokens=registry.tokens()
+            TokenKind.PIPE, "example_site_op", "$", site_tokens=registry.tokens()
         )
         is not None
     )

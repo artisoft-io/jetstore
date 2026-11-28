@@ -61,7 +61,7 @@ def document(step: dict) -> dict:
 
 
 SITE_STEP = {
-    "type": "healthcare_corpus",
+    "type": "example_site_op",
     "output_channel": MEMORY_CHANNEL,
     "site_config": {"config": {"anything": True}},
 }
@@ -204,7 +204,7 @@ def test_both_readers_accept_a_site_operator():
             "an empty type, which is the ~override shape and reaches no registry",
         ),
         (
-            {"type": "healthcare_corpus"},
+            {"type": "example_site_op"},
             "a site operator with no output_channel, which validateOutputChConfig "
             "requires of every transformation",
         ),

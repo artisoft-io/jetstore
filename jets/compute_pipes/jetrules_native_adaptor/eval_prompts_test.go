@@ -1,6 +1,6 @@
 package jetrules_native_adaptor
 
-// Capture the evaluation population's prompts, so `AV` can benchmark a backend
+// Capture the evaluation population's prompts, so the infer benchmark can measure a backend
 // without running a rule session per record.
 //
 // # Why the prompts are captured rather than generated in the benchmark
@@ -17,7 +17,7 @@ package jetrules_native_adaptor
 // later run produced. The TOON is now byte-identical between runs, which is what
 // makes a file on disk as good as the session that wrote it.
 //
-// **What it captures is the model arm's prompt exactly**: `at5PromptExclusions`
+// **What it captures is the model arm's prompt exactly**: `evalPromptExclusions`
 // is the same constant the side-by-side test runs with, so a latency figure and an accuracy
 // figure are taken over the same bytes.
 
@@ -27,29 +27,29 @@ import (
 	"testing"
 )
 
-// avPrompt is one member's serialised claim summary.
-type avPrompt struct {
+// evalPrompt is one member's serialised claim summary.
+type evalPrompt struct {
 	MemberID string `json:"member_id"`
 	Toon     string `json:"toon"`
 }
 
-// TestCaptureTheEvaluationPromptsForAV writes the 22 prompts to the path in
-// JETS_AV_PROMPTS and skips when it is unset, so an ordinary run does nothing.
-func TestCaptureTheEvaluationPromptsForAV(t *testing.T) {
-	out := os.Getenv("JETS_AV_PROMPTS")
+// TestCaptureTheEvaluationPrompts writes the 22 prompts to the path in
+// JETS_EVAL_PROMPTS and skips when it is unset, so an ordinary run does nothing.
+func TestCaptureTheEvaluationPrompts(t *testing.T) {
+	out := os.Getenv("JETS_EVAL_PROMPTS")
 	if out == "" {
-		t.Skip("JETS_AV_PROMPTS is not set; see the header of this file")
+		t.Skip("JETS_EVAL_PROMPTS is not set; see the header of this file")
 	}
 	requireCompiledWorkspace(t)
-	p := at5LoadPopulation(t)
+	p := evalLoadPopulation(t)
 
-	prompts := make([]avPrompt, 0, len(p.memberIDs))
+	prompts := make([]evalPrompt, 0, len(p.memberIDs))
 	for _, id := range p.memberIDs {
-		s, rm := ruleSessionOver(t, at5Fixture(p, id))
+		s, rm := ruleSessionOver(t, evalFixture(p, id))
 		pr := readProjection(t, s, rm)
-		prompts = append(prompts, avPrompt{
+		prompts = append(prompts, evalPrompt{
 			MemberID: id,
-			Toon:     at5EncodeString(t, s, pr.briefing, "toon", at5PromptExclusions),
+			Toon:     evalEncodeString(t, s, pr.briefing, "toon", evalPromptExclusions),
 		})
 	}
 	b, err := json.MarshalIndent(prompts, "", "  ")

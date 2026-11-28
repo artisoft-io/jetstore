@@ -176,7 +176,7 @@ func validateSiteOperatorSpec(transformationConfig *TransformationSpec) error {
 // *BuilderContext, and that is load-bearing rather than tidiness. Were
 // *BuilderContext to satisfy OperatorEnv directly, a site operator could recover
 // it -- `env.(interface{ FileKey() string })` needs no exported type name -- and
-// reach every exported method the builder has. The withheld list of §12.6 would
+// reach every exported method the builder has. What OperatorEnv withholds would
 // then be a convention rather than a boundary. This type has exactly the seven
 // methods and nothing else to assert down to.
 //

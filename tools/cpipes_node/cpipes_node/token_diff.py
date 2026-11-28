@@ -77,7 +77,7 @@ class TokenDiffError(Exception):
 
 @dataclass(frozen=True)
 class KindDiff:
-    """One kind's three sets, in the order the plan names them."""
+    """One kind's three sets: Go only, node only, and both."""
 
     kind: str
     go_only: tuple[str, ...]

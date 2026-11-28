@@ -31,7 +31,7 @@ package jetrules_native_adaptor
 //
 // # Gate
 //
-// Needs a compiled workspace and JETS_AU_MODEL_URL. Skips otherwise, so an
+// Needs a compiled workspace and JETS_ENCODING_MODEL_URL. Skips otherwise, so an
 // ordinary run makes no network call.
 
 import (
@@ -64,22 +64,22 @@ type auMember struct {
 	arms    map[string]*auArm
 }
 
-func TestAU1EncodingAgainstAccuracy(t *testing.T) {
+func TestTheEncodingAgainstAccuracy(t *testing.T) {
 	requireCompiledWorkspace(t)
-	if os.Getenv("JETS_AU_MODEL_URL") == "" {
-		t.Skip("JETS_AU_MODEL_URL is not set; see the header of this file")
+	if os.Getenv("JETS_ENCODING_MODEL_URL") == "" {
+		t.Skip("JETS_ENCODING_MODEL_URL is not set; see the header of this file")
 	}
-	// The model arm reads JETS_AT5_MODEL_URL; this test uses its own name so a stray
+	// The model arm reads JETS_EVAL_MODEL_URL; this test uses its own name so a stray
 	// side-by-side environment cannot start a 44-call run by accident.
-	t.Setenv("JETS_AT5_MODEL_URL", os.Getenv("JETS_AU_MODEL_URL"))
-	if v := os.Getenv("JETS_AU_MODEL"); v != "" {
-		t.Setenv("JETS_AT5_MODEL", v)
+	t.Setenv("JETS_EVAL_MODEL_URL", os.Getenv("JETS_ENCODING_MODEL_URL"))
+	if v := os.Getenv("JETS_ENCODING_MODEL"); v != "" {
+		t.Setenv("JETS_EVAL_MODEL", v)
 	}
-	arm := at5Model(t)
+	arm := evalModel(t)
 	if arm == nil {
 		t.Fatal("the model arm did not build")
 	}
-	p := at5LoadPopulation(t)
+	p := evalLoadPopulation(t)
 
 	var doc strings.Builder
 	fmt.Fprintf(&doc, "# TOON against JSON over one fact set\n\n")
@@ -92,14 +92,14 @@ func TestAU1EncodingAgainstAccuracy(t *testing.T) {
 
 	members := make([]*auMember, 0, len(p.memberIDs))
 	for _, id := range p.memberIDs {
-		s, rm := ruleSessionOver(t, at5Fixture(p, id))
+		s, rm := ruleSessionOver(t, evalFixture(p, id))
 		pr := readProjection(t, s, rm)
 
 		// One extraction, one fact set, two encodings.
-		entity := at5ExtractMap(t, s, pr.briefing, at5PromptExclusions)
+		entity := evalExtractMap(t, s, pr.briefing, evalPromptExclusions)
 		facts := score.ReadFactSet(entity)
-		toon := at5EncodeString(t, s, pr.briefing, "toon", at5PromptExclusions)
-		jsonEnc := at5EncodeString(t, s, pr.briefing, "json", at5PromptExclusions)
+		toon := evalEncodeString(t, s, pr.briefing, "toon", evalPromptExclusions)
+		jsonEnc := evalEncodeString(t, s, pr.briefing, "json", evalPromptExclusions)
 
 		m := &auMember{id: id, tabular: auTabularHeader.MatchString(toon), arms: map[string]*auArm{}}
 		for _, e := range []struct {
@@ -126,7 +126,7 @@ func TestAU1EncodingAgainstAccuracy(t *testing.T) {
 
 	auReport(t, &doc, members)
 
-	if out := os.Getenv("JETS_AU_ARTEFACT"); out != "" {
+	if out := os.Getenv("JETS_ENCODING_ARTEFACT"); out != "" {
 		if err := os.WriteFile(out, []byte(doc.String()), 0o644); err != nil {
 			t.Fatalf("writing %s: %v", out, err)
 		}

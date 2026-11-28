@@ -37,6 +37,18 @@ tells them apart.
 whose line is not where its history says it went: a citation that passes `--code`
 on a namesake.
 
+Since 2026-11-28 `--code`'s rule, which every step above applies, is an identifier
+match rather than a substring, and a `builder` or `validator` citation must be a
+line of code. That closes a carry found on 2026-11-27: when the cited code moved into a
+new function, step 3 searched the old function, found the one line still naming the
+field, a comment or a declaration, and reported the citation carried. Such a line is
+no longer a candidate, so the citation is left for a reader.
+
+`relocate_prose` follows the `file:line` references written in `notes` and
+`description` the same way, from the commit that wrote each one. A line of
+prose names no identifier, so the carry is the diff's alone, and a reference whose
+line a diff deletes is left for a reader.
+
 What it never does is touch `review` or `reviewed_hash`. A citation is part of what a
 review certifies, so a reviewed row whose `evidence_ref` moves reads "changed since it
 was reviewed" until a reviewer re-approves it with `stamp --restamp`. `types.csv`
@@ -53,7 +65,17 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .check import WORKSPACES_PREFIX, _key, cites
+from .check import (
+    CODE_EVIDENCE,
+    PROSE_REF,
+    WORKSPACES_PREFIX,
+    RepoFiles,
+    _key,
+    _own_citation,
+    cites,
+    evidence_problem,
+    prose_refs,
+)
 from .matrix_schema import (
     CONSTRAINTS_CSV,
     FIELDS_CSV,
@@ -136,7 +158,8 @@ class _MatrixHistory:
         self.root = Path(top.strip())
         self.rel = matrix_dir.resolve().relative_to(self.root.resolve())
         self.revisions: dict[str, list[str]] = {}
-        self.versions: dict[tuple[str, str], dict[tuple[str, ...], str] | None] = {}
+        self.versions: dict[tuple[str, str], dict[tuple[str, ...], dict[str, str]] | None] = {}
+        self.cited: dict[tuple[str, str], dict[tuple[str, ...], str] | None] = {}
 
     def _revisions(self, name: str) -> list[str]:
         if name not in self.revisions:
@@ -144,23 +167,52 @@ class _MatrixHistory:
             self.revisions[name] = out.split()
         return self.revisions[name]
 
-    def _version(self, commit: str, name: str) -> dict[tuple[str, ...], str] | None:
+    def _records(self, commit: str, name: str) -> dict[tuple[str, ...], dict[str, str]] | None:
+        """Every row of the matrix file at `commit`, by its identity; None when the
+        file is not there or its rows cannot be identified."""
         key = (commit, name)
         if key not in self.versions:
             text = _git_or_none(self.root, "show", f"{commit}:{self.rel / name}")
-            cited: dict[tuple[str, ...], str] | None = None
+            records: dict[tuple[str, ...], dict[str, str]] | None = None
             if text is not None:
-                cited = {}
-                column = "doc_ref" if name == TYPES_CSV else "evidence_ref"
+                records = {}
                 for record in csv.DictReader(io.StringIO(text)):
                     try:
-                        ident = tuple(record[c] for c in _IDENTITY_COLUMNS[name])
-                        cited[ident] = record[column]
+                        records[tuple(record[c] for c in _IDENTITY_COLUMNS[name])] = record
                     except KeyError:
-                        cited = None
+                        records = None
                         break
-            self.versions[key] = cited
+            self.versions[key] = records
         return self.versions[key]
+
+    def _version(self, commit: str, name: str) -> dict[tuple[str, ...], str] | None:
+        key = (commit, name)
+        if key not in self.cited:
+            records = self._records(commit, name)
+            column = "doc_ref" if name == TYPES_CSV else "evidence_ref"
+            self.cited[key] = (
+                None
+                if records is None
+                else {ident: record.get(column) for ident, record in records.items()}
+            )
+        return self.cited[key]
+
+    def prose_since(self, row: Row, column: str, ref: str) -> str | None:
+        """The commit that wrote `ref` into the row's `column`: the oldest of the
+        newest unbroken run of commits whose version of the row carries it there.
+        WORKTREE when no commit carries it yet; None outside a git repository."""
+        if self.root is None:
+            return None
+        name, ident, _ = _row_identity(row)
+        since = WORKTREE
+        for commit in self._revisions(name):
+            records = self._records(commit, name)
+            record = None if records is None else records.get(ident)
+            text = "" if record is None else record.get(column) or ""
+            if ref not in {m.group(0) for m in PROSE_REF.finditer(text)}:
+                break
+            since = commit
+        return since
 
     def citations(self, row: Row, ref: str) -> list[tuple[str, str]] | None:
         """The row's citations as its history wrote them, newest first: the current
@@ -293,30 +345,46 @@ class _FileHistory:
             self.chains[start] = versions
         return self.chains[start]
 
-    def carry(self, old: list[str], new: list[str], index: int) -> int | None:
+    def carry(
+        self, old: list[str], new: list[str], index: int, in_place: bool = False
+    ) -> int | None:
         """lines old[index] as an index into new, or None when the line is inside a
-        changed block."""
+        changed block. With `in_place`, a line inside a block replaced by one of the
+        same length keeps its offset in it: a line edited where it stands."""
         key = (id(old), id(new))
         if key not in self.opcodes:
             self.opcodes[key] = difflib.SequenceMatcher(
                 None, _normalised(old), _normalised(new), autojunk=False
             ).get_opcodes()
-        for tag, i1, i2, j1, _ in self.opcodes[key]:
+        for tag, i1, i2, j1, j2 in self.opcodes[key]:
             if i1 <= index < i2:
-                return j1 + (index - i1) if tag == "equal" else None
+                if tag == "equal" or (in_place and tag == "replace" and i2 - i1 == j2 - j1):
+                    return j1 + (index - i1)
+                return None
         return None
 
 
-def _search_declaration(row: Row, old: list[str], new: list[str], index: int) -> int | None:
+def _search_declaration(
+    row: Row, old: list[str], new: list[str], index: int, matrix: Matrix | None = None
+) -> int | None:
     """Where the line old[index] went when it changed: the one line of the same
     enclosing declaration, as it reads in `new`, that declares the cited name, or
-    failing that the one that names it."""
+    failing that the one that names it.
+
+    For a `builder` or `validator` row only a line of code is a candidate: a
+    declaration or a comment that names the field is what the carry landed on
+    before 2026-11-28, when the cited code had moved into a new function
+    and the old one kept only a mention of it."""
     name, _ = _enclosing(old, index)
     scope = _scope(new, name)
     if scope is None:
         return None
-    for test in (_declares, cites):
-        found = [i for i in scope if test(row, new[i])]
+    candidates = [i for i in scope if evidence_problem(row, new, i) is None]
+    tests = [lambda r, line: cites(r, line, matrix)]
+    if getattr(row, "evidence", None) not in CODE_EVIDENCE:
+        tests.insert(0, _declares)
+    for test in tests:
+        found = [i for i in candidates if test(row, new[i])]
         if len(found) == 1:
             return found[0]
         if len(found) > 1:
@@ -324,13 +392,23 @@ def _search_declaration(row: Row, old: list[str], new: list[str], index: int) ->
     return None
 
 
-def _follow(row: Row, history: _FileHistory, start: str, current: list[str], n: int) -> tuple[int | None, str]:
+def _follow(
+    row: Row,
+    history: _FileHistory,
+    start: str,
+    current: list[str],
+    n: int,
+    matrix: Matrix | None = None,
+) -> tuple[int | None, str]:
     """Line n (1-based) of the file at `start`, followed to the working tree.
     Returns (line, "") or (None, why not)."""
     chain = history.chain(start, current)
     origin = chain[0]
-    if not (1 <= n <= len(origin)) or not cites(row, origin[n - 1]):
+    if not (1 <= n <= len(origin)) or not cites(row, origin[n - 1], matrix):
         return None, f"its line does not name it at {start[:8]}, which wrote it"
+    why = evidence_problem(row, origin, n - 1)
+    if why is not None:
+        return None, f"at {start[:8]}, which wrote it, {why}"
     anchor_name, anchor_start = _enclosing(origin, n - 1)
     if (
         isinstance(row, FieldRow)
@@ -348,15 +426,18 @@ def _follow(row: Row, history: _FileHistory, start: str, current: list[str], n: 
     for old, new in zip(chain, chain[1:]):
         carried = history.carry(old, new, index)
         if carried is None:
-            carried = _search_declaration(row, old, new, index)
+            carried = _search_declaration(row, old, new, index, matrix)
             if carried is None:
                 return None, (
                     f"the line changed after {start[:8]}, and no single line of "
                     f"{anchor_name or 'the file'} declares it after the change"
                 )
         index = carried
-    if not cites(row, current[index]):
+    if not cites(row, current[index], matrix):
         return None, f"carried from {start[:8]} to a line that does not name it"
+    why = evidence_problem(row, current, index)
+    if why is not None:
+        return None, f"carried from {start[:8]} to a line where {why}"
     if _enclosing(current, index)[0] != anchor_name:
         return None, (
             f"carried from {start[:8]} out of {anchor_name or 'the file top'} into "
@@ -416,7 +497,11 @@ def relocate(
         if lines is None:
             continue
         n = int(line_part)
-        rejected = not (1 <= n <= len(lines) and cites(row, lines[n - 1]))
+        rejected = not (
+            1 <= n <= len(lines)
+            and cites(row, lines[n - 1], matrix)
+            and evidence_problem(row, lines, n - 1) is None
+        )
         if not rejected and not all_citations:
             continue
         reviewed = not isinstance(row, TypeRow) and row.review is Review.REVIEWED
@@ -452,7 +537,7 @@ def relocate(
                     continue
             if file_part not in files:
                 files[file_part] = _FileHistory(code_root, file_part)
-            carried, why = _follow(row, files[file_part], start, lines, int(cited_line))
+            carried, why = _follow(row, files[file_part], start, lines, int(cited_line), matrix)
             if carried is None:
                 first_reason = first_reason or why
                 continue
@@ -481,4 +566,131 @@ def apply(moves: list[Move]) -> int:
         else:
             m.row.evidence_ref = m.new
         moved += 1
+    return moved
+
+
+# ---------------------------------------------------------------------------
+# Line references in the prose columns
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ProseMove:
+    where: str  # the row, as `check` names it
+    column: str  # `notes` or `description`
+    old: str  # the reference as the prose writes it
+    new: str | None  # the reference carried, or None when it could not be
+    reason: str  # the commit that wrote it, or why it could not be carried
+    row: Row = field(repr=False)
+
+
+def _start_commit(matrix_history: _MatrixHistory, code_root: Path, written: str, same_repo: bool) -> str | None:
+    if same_repo:
+        return written
+    when = _git(matrix_history.root, "log", "-1", "--format=%cI", written).strip()
+    return _git(code_root, "log", "-1", f"--before={when}", "--format=%H", "HEAD").strip() or None
+
+
+def relocate_prose(
+    matrix: Matrix,
+    code_root: Path,
+    matrix_dir: Path,
+    files: RepoFiles | None = None,
+) -> list[ProseMove]:
+    """Follow every `file:line` in the prose columns from the commit that wrote it
+    to the file as it is now, and return those that are not where their history
+    says they went, with those that could not be followed.
+
+    A line in prose names no identifier the carried line can be asked to hold, so
+    the carry is the diff's alone: a line that a diff step deletes or moves within
+    a changed block is left for a reader, and one edited where it stands keeps its
+    place. A range carries both of its ends. A reference not yet in any commit is
+    the file as it is now, and is left alone; `check --code` resolves it.
+    """
+    moves: list[ProseMove] = []
+    files = files or RepoFiles(code_root)
+    histories: dict[str, _FileHistory] = {}
+    current: dict[str, list[str]] = {}
+    matrix_history = _MatrixHistory(matrix_dir)
+    if matrix_history.root is None:
+        return moves
+    code_top = _git_or_none(code_root, "rev-parse", "--show-toplevel")
+    same_repo = (
+        code_top is not None
+        and Path(code_top.strip()).resolve() == matrix_history.root.resolve()
+    )
+    rows: list[tuple[str, Row]] = [
+        *((f"types {_key(t)}", t) for t in matrix.types),
+        *((_key(r), r) for r in [*matrix.fields_, *matrix.constraints]),
+    ]
+    for where, row in rows:
+        seen: set[tuple[str, str]] = set()
+        for column, m in prose_refs(row):
+            ref = m.group(0)
+            if (column, ref) in seen or m.group("file").startswith(WORKSPACES_PREFIX):
+                continue
+            seen.add((column, ref))
+            path, _ = files.resolve(m.group("file"), _own_citation(row))
+            if path is None:
+                continue  # `check --code` reports it
+            written = matrix_history.prose_since(row, column, ref)
+            if written in (None, WORKTREE):
+                continue
+            start = _start_commit(matrix_history, code_root, written, same_repo)
+
+            def stuck(reason: str) -> None:
+                moves.append(ProseMove(where, column, ref, None, reason, row))
+
+            if start is None:
+                stuck("no commit of the code predates the matrix commit that wrote it")
+                continue
+            if path not in current:
+                current[path] = (code_root / path).read_text(encoding="utf-8").splitlines()
+                histories[path] = _FileHistory(code_root, path)
+            chain = histories[path].chain(start, current[path])
+            ends = [int(m.group("line"))] + ([int(m.group("end"))] if m.group("end") else [])
+            carried: list[int] = []
+            for n in ends:
+                index: int | None = n - 1
+                if not 0 <= index < len(chain[0]):
+                    break
+                for old, new in zip(chain, chain[1:]):
+                    index = histories[path].carry(old, new, index, in_place=True)
+                    if index is None:
+                        break
+                if index is None:
+                    break
+                carried.append(index + 1)
+            if len(carried) != len(ends):
+                stuck(
+                    f"written at {written[:8]}; its line is past the end of the file there"
+                    if not all(1 <= n <= len(chain[0]) for n in ends)
+                    else f"written at {written[:8]}; its line was deleted or moved within a "
+                    "changed block since, and a line of prose names nothing to look for"
+                )
+                continue
+            new_ref = f"{m.group('file')}:{carried[0]}"
+            if len(carried) == 2:
+                new_ref += f"{m.group('sep')}{carried[1]}"
+            if new_ref != ref:
+                moves.append(ProseMove(where, column, ref, new_ref, written[:8], row))
+    return moves
+
+
+def apply_prose(moves: list[ProseMove]) -> int:
+    """Write every carried prose reference back into its row's text; returns how
+    many moved. The prose columns' other text is left as it is."""
+    by_cell: dict[tuple[int, str], dict[str, str]] = {}
+    rows: dict[int, Row] = {}
+    for m in moves:
+        if m.new is None:
+            continue
+        by_cell.setdefault((id(m.row), m.column), {})[m.old] = m.new
+        rows[id(m.row)] = m.row
+    moved = 0
+    for (row_id, column), mapping in by_cell.items():
+        row = rows[row_id]
+        text = getattr(row, column)
+        setattr(row, column, PROSE_REF.sub(lambda x: mapping.get(x.group(0), x.group(0)), text))
+        moved += len(mapping)
     return moved

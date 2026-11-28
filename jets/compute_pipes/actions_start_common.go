@@ -1083,7 +1083,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 					log.Println("WARNING: jetrules pool worker size is unset, setting to 1")
 					jrConfig.PoolSize = 1
 				}
-				outputChConfig = nil // The outputChannel is replaced by JetrulesConfig.JetrulesOutput channels
+				outputChConfig = nil // output_channel is replaced by jetrules_config.output_channels
 				// Validate the output channels in jetrules config
 				if len(jrConfig.OutputChannels) == 0 {
 					return fmt.Errorf("configuration error: jetrules operator must have at least one output channel defined in output_channels")

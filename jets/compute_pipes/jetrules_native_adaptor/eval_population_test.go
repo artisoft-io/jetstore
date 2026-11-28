@@ -10,7 +10,7 @@ package jetrules_native_adaptor
 // asserts the **population** - 22 members, 301 medical claims and 257 pharmacy
 // fills committed at `data/unit_test_data/cintel/22_Patients/` in `jets_ws` -
 // through the same `claimWriter`, so the two differ in their data rather than in
-// how it is written. `at5_side_by_side_test.go` is what then renders each
+// how it is written. `eval_side_by_side_test.go` is what then renders each
 // member's briefing twice.
 //
 // # The mapping is the part of this that fails silently, and it is derived
@@ -24,7 +24,7 @@ package jetrules_native_adaptor
 // miss rate and a briefing with almost no conditions in it, which reads as a
 // finding about the pipeline and is a defect in the harness.
 //
-// So `at5MedicalColumns` and `at5PharmacyColumns` below are transcribed from that
+// So `evalMedicalColumns` and `evalPharmacyColumns` below are transcribed from that
 // SQL, row by row, and the four properties of it that are not a rename are:
 //
 //   - `Diagnosis_Code1` to `Diagnosis_Code4` map to
@@ -78,31 +78,31 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 )
 
-// at5PopulationDir is the population's home in the workspace, relative to
+// evalPopulationDir is the population's home in the workspace, relative to
 // $WORKSPACES_HOME/$WORKSPACE.
-const at5PopulationDir = "data/unit_test_data/cintel/22_Patients"
+const evalPopulationDir = "data/unit_test_data/cintel/22_Patients"
 
 const (
-	at5EligibilityFile = "M021-M040_M007_M008_eligibility.csv"
-	at5MedicalFile     = "M021-M040_M007_M008_medical_claims.csv"
-	at5PharmacyFile    = "M021-M040_M007_M008_pharmacy_claims.csv"
+	evalEligibilityFile = "M021-M040_M007_M008_eligibility.csv"
+	evalMedicalFile     = "M021-M040_M007_M008_medical_claims.csv"
+	evalPharmacyFile    = "M021-M040_M007_M008_pharmacy_claims.csv"
 )
 
-// at5Members is the population's size, asserted rather than counted, so a file
+// evalMembers is the population's size, asserted rather than counted, so a file
 // that loses a member fails instead of measuring 21.
-const at5Members = 22
+const evalMembers = 22
 
 // The population's row counts, from the directory's own README, which measured
 // them with a CSV reader because neither file ends in a newline and `wc -l`
 // therefore reports one fewer.
 const (
-	at5MedicalRows  = 301
-	at5PharmacyRows = 257
+	evalMedicalRows  = 301
+	evalPharmacyRows = 257
 )
 
-// at5Column is one row of `process_mapping`: an input column, the data property
+// evalColumn is one row of `process_mapping`: an input column, the data property
 // it becomes, and the cleansing function applied on the way.
-type at5Column struct {
+type evalColumn struct {
 	input string
 	prop  string
 	// scrub is the `argument` of a `scrub_characters` row, or "" for a row with
@@ -110,18 +110,18 @@ type at5Column struct {
 	scrub string
 	// kind is how the literal is typed, from the class declaration in
 	// `data_model/hc_model.jr` rather than from the value's appearance.
-	kind at5Kind
+	kind evalKind
 }
 
-type at5Kind int
+type evalKind int
 
 const (
-	at5Text at5Kind = iota
-	at5Date
-	at5Double
+	evalText evalKind = iota
+	evalDate
+	evalDouble
 )
 
-// at5MedicalColumns is `CI_D1_hc:MedicalClaim`'s mapping, restricted to the
+// evalMedicalColumns is `CI_D1_hc:MedicalClaim`'s mapping, restricted to the
 // columns the population actually populates.
 //
 // **Restricted rather than complete, and that is a decision.** The SQL carries 53
@@ -131,11 +131,11 @@ const (
 // empty ones are skipped at assertion time anyway; listing only the populated
 // ones keeps this table readable and the skip below keeps it correct if a future
 // file populates one.
-var at5MedicalColumns = []at5Column{
+var evalMedicalColumns = []evalColumn{
 	{input: "Member_ID", prop: "hc:Member_ID"},
-	{input: "Service_Date_From", prop: "hc:Service_Date_From", kind: at5Date},
-	{input: "Service_Date_To", prop: "hc:Service_Date_To", kind: at5Date},
-	{input: "Member_DOB", prop: "hc:Member_DOB", kind: at5Date},
+	{input: "Service_Date_From", prop: "hc:Service_Date_From", kind: evalDate},
+	{input: "Service_Date_To", prop: "hc:Service_Date_To", kind: evalDate},
+	{input: "Member_DOB", prop: "hc:Member_DOB", kind: evalDate},
 	{input: "Member_Gender", prop: "hc:Member_Gender"},
 	{input: "Claim_ID", prop: "hc:Claim_ID"},
 	{input: "Place_Of_Service_Code", prop: "hc:Place_Of_Service_Code"},
@@ -152,42 +152,42 @@ var at5MedicalColumns = []at5Column{
 	{input: "Procedure_Code4", prop: "hc:Procedure_Code4"},
 }
 
-// at5PharmacyColumns is `CI_D1_hc:PharmacyClaim`'s mapping, on the same terms.
-var at5PharmacyColumns = []at5Column{
+// evalPharmacyColumns is `CI_D1_hc:PharmacyClaim`'s mapping, on the same terms.
+var evalPharmacyColumns = []evalColumn{
 	{input: "Member_ID", prop: "hc:Member_ID"},
-	{input: "Service_Date", prop: "hc:Service_Date", kind: at5Date},
-	{input: "Member_DOB", prop: "hc:Member_DOB", kind: at5Date},
+	{input: "Service_Date", prop: "hc:Service_Date", kind: evalDate},
+	{input: "Member_DOB", prop: "hc:Member_DOB", kind: evalDate},
 	{input: "Member_Gender", prop: "hc:Member_Gender"},
 	{input: "Claim_ID", prop: "hc:Claim_ID"},
 	{input: "DAW_Code", prop: "hc:DAW_Code"},
-	{input: "Days_Supply", prop: "hc:Days_Supply", kind: at5Double},
-	{input: "Quantity_Dispensed", prop: "hc:Quantity_Dispensed", kind: at5Double},
+	{input: "Days_Supply", prop: "hc:Days_Supply", kind: evalDouble},
+	{input: "Quantity_Dispensed", prop: "hc:Quantity_Dispensed", kind: evalDouble},
 	// The pharmacy file's only cleansed column.
 	{input: "NDC", prop: "hc:NDC", scrub: "-"},
 }
 
-// at5EligibilityColumns is `CI_D1_hc:Eligibility`'s mapping. The eligibility row
+// evalEligibilityColumns is `CI_D1_hc:Eligibility`'s mapping. The eligibility row
 // is asserted because `CI_CopyMemberProperties` copies `hc:Member_ID` onto the
 // profile and `BP_Briefing20` reads it off there - a session with claims and no
 // eligibility row produces a briefing with no `Briefing_Member_ID`, which is a
 // record that cannot be attributed to a member.
-var at5EligibilityColumns = []at5Column{
+var evalEligibilityColumns = []evalColumn{
 	{input: "Member_ID", prop: "hc:Member_ID"},
-	{input: "Member_DOB", prop: "hc:Member_DOB", kind: at5Date},
+	{input: "Member_DOB", prop: "hc:Member_DOB", kind: evalDate},
 	{input: "Member_First_Name", prop: "hc:Member_First_Name"},
 	{input: "Member_Last_Name", prop: "hc:Member_Last_Name"},
 	{input: "Member_Gender", prop: "hc:Member_Gender"},
 	{input: "Member_Relationship", prop: "hc:Member_Relationship"},
 	{input: "Member_Zip", prop: "hc:Member_Zip"},
 	{input: "Group_Number", prop: "hc:Group_Number"},
-	{input: "Effective_Date", prop: "hc:Effective_Date", kind: at5Date},
+	{input: "Effective_Date", prop: "hc:Effective_Date", kind: evalDate},
 }
 
 // --- reading the files ----------------------------------------------------
 
-// at5Row is one CSV row with its column positions already resolved, so nothing
+// evalRow is one CSV row with its column positions already resolved, so nothing
 // downstream sees a header again.
-type at5Row struct {
+type evalRow struct {
 	// at maps a mapped input column to its position, resolved once from the
 	// header. Shared by every row of a file.
 	at map[string]int
@@ -195,7 +195,7 @@ type at5Row struct {
 	fields []string
 }
 
-func (r at5Row) value(col string) string {
+func (r evalRow) value(col string) string {
 	i, ok := r.at[col]
 	if !ok || i >= len(r.fields) {
 		return ""
@@ -203,25 +203,25 @@ func (r at5Row) value(col string) string {
 	return strings.TrimSpace(r.fields[i])
 }
 
-// at5Population is the three files, grouped by member.
-type at5Population struct {
+// evalPopulation is the three files, grouped by member.
+type evalPopulation struct {
 	memberIDs   []string // sorted, so a run is ordered the same way twice
-	eligibility map[string]at5Row
-	medical     map[string][]at5Row
-	pharmacy    map[string][]at5Row
+	eligibility map[string]evalRow
+	medical     map[string][]evalRow
+	pharmacy    map[string][]evalRow
 	// The totals, kept so the non-vacuity test can assert against the files
 	// rather than against a constant somebody typed.
 	medicalRows, pharmacyRows int
 }
 
-// at5ReadFile reads one CSV positionally.
+// evalReadFile reads one CSV positionally.
 //
 // **The first occurrence of a duplicated name wins**, which is not a tie-break
 // but the mapping's own semantics: the loader resolves an input column to a
 // position and the second `Claim_Type` is blank in every row of both files.
 // A reader taking the last occurrence would map every one of the six to
 // an empty string and lose `Drug_Name` and `Days_Supply` silently.
-func at5ReadFile(t *testing.T, path string, cols []at5Column) ([]at5Row, error) {
+func evalReadFile(t *testing.T, path string, cols []evalColumn) ([]evalRow, error) {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
@@ -231,7 +231,7 @@ func at5ReadFile(t *testing.T, path string, cols []at5Column) ([]at5Row, error) 
 	r := csv.NewReader(f)
 	// The three files have 59, 55 and 27 columns and a row is not obliged to be
 	// ragged for this to matter; -1 makes a short row a short row rather than an
-	// error, and at5Row.value treats a missing position as empty.
+	// error, and evalRow.value treats a missing position as empty.
 	r.FieldsPerRecord = -1
 	records, err := r.ReadAll()
 	if err != nil {
@@ -259,33 +259,33 @@ func at5ReadFile(t *testing.T, path string, cols []at5Column) ([]at5Row, error) 
 				filepath.Base(path), c.input)
 		}
 	}
-	out := make([]at5Row, 0, len(records)-1)
+	out := make([]evalRow, 0, len(records)-1)
 	for _, rec := range records[1:] {
-		out = append(out, at5Row{at: at, fields: rec})
+		out = append(out, evalRow{at: at, fields: rec})
 	}
 	return out, nil
 }
 
-// at5LoadPopulation reads the three files and groups them by member.
-func at5LoadPopulation(t *testing.T) *at5Population {
+// evalLoadPopulation reads the three files and groups them by member.
+func evalLoadPopulation(t *testing.T) *evalPopulation {
 	t.Helper()
-	dir := filepath.Join(os.Getenv("WORKSPACES_HOME"), os.Getenv("WORKSPACE"), at5PopulationDir)
-	elig, err := at5ReadFile(t, filepath.Join(dir, at5EligibilityFile), at5EligibilityColumns)
+	dir := filepath.Join(os.Getenv("WORKSPACES_HOME"), os.Getenv("WORKSPACE"), evalPopulationDir)
+	elig, err := evalReadFile(t, filepath.Join(dir, evalEligibilityFile), evalEligibilityColumns)
 	if err != nil {
 		t.Fatalf("reading the eligibility file: %v", err)
 	}
-	med, err := at5ReadFile(t, filepath.Join(dir, at5MedicalFile), at5MedicalColumns)
+	med, err := evalReadFile(t, filepath.Join(dir, evalMedicalFile), evalMedicalColumns)
 	if err != nil {
 		t.Fatalf("reading the medical claim file: %v", err)
 	}
-	rx, err := at5ReadFile(t, filepath.Join(dir, at5PharmacyFile), at5PharmacyColumns)
+	rx, err := evalReadFile(t, filepath.Join(dir, evalPharmacyFile), evalPharmacyColumns)
 	if err != nil {
 		t.Fatalf("reading the pharmacy claim file: %v", err)
 	}
-	p := &at5Population{
-		eligibility:  map[string]at5Row{},
-		medical:      map[string][]at5Row{},
-		pharmacy:     map[string][]at5Row{},
+	p := &evalPopulation{
+		eligibility:  map[string]evalRow{},
+		medical:      map[string][]evalRow{},
+		pharmacy:     map[string][]evalRow{},
 		medicalRows:  len(med),
 		pharmacyRows: len(rx),
 	}
@@ -313,13 +313,13 @@ func at5LoadPopulation(t *testing.T) *at5Population {
 
 // --- asserting one member's records ---------------------------------------
 
-// at5AssertRow applies one mapping to one row and asserts what it produces.
+// evalAssertRow applies one mapping to one row and asserts what it produces.
 //
 // **An empty input yields no triple**, which is what the loader does and is why
 // the blank two-thirds of both claim files does not reach the session. An empty
 // string asserted as a text literal is a value, and a rule reading
 // `hc:Diagnosis_Codes` would then see one per blank secondary code.
-func (c *claimWriter) at5AssertRow(subject string, row at5Row, cols []at5Column) {
+func (c *claimWriter) evalAssertRow(subject string, row evalRow, cols []evalColumn) {
 	c.t.Helper()
 	for _, col := range cols {
 		raw := row.value(col.input)
@@ -335,13 +335,13 @@ func (c *claimWriter) at5AssertRow(subject string, row at5Row, cols []at5Column)
 			raw = s
 		}
 		switch col.kind {
-		case at5Date:
+		case evalDate:
 			d, err := time.Parse("2006-01-02", raw)
 			if err != nil {
 				c.t.Fatalf("%s: %s is %q, which is not an ISO date: %v", subject, col.input, raw, err)
 			}
 			c.ins(subject, col.prop, c.date(d.Year(), int(d.Month()), d.Day()))
-		case at5Double:
+		case evalDouble:
 			v, err := strconv.ParseFloat(raw, 64)
 			if err != nil {
 				c.t.Fatalf("%s: %s is %q, which is not a number: %v", subject, col.input, raw, err)
@@ -353,7 +353,7 @@ func (c *claimWriter) at5AssertRow(subject string, row at5Row, cols []at5Column)
 	}
 }
 
-// at5Fixture returns the fixture function for one member: their eligibility row
+// evalFixture returns the fixture function for one member: their eligibility row
 // and every claim of theirs, and nothing of anybody else's.
 //
 // **One rule session per member, which is what the pipeline does.**
@@ -361,7 +361,7 @@ func (c *claimWriter) at5AssertRow(subject string, row at5Row, cols []at5Column)
 // for a single member, therefore hc:Eligibility and cintel:Patient_Profile are
 // singletons"* - and `readProjection` reads one `am:AnalysisRoot`. A session
 // holding two members would produce one briefing over both.
-func at5Fixture(p *at5Population, memberID string) func(*testing.T, compute_pipes.JetRdfSession, compute_pipes.JetResourceManager) {
+func evalFixture(p *evalPopulation, memberID string) func(*testing.T, compute_pipes.JetRdfSession, compute_pipes.JetResourceManager) {
 	return func(t *testing.T, s compute_pipes.JetRdfSession, rm compute_pipes.JetResourceManager) {
 		t.Helper()
 		c := claims(t, s, rm)
@@ -369,27 +369,27 @@ func at5Fixture(p *at5Population, memberID string) func(*testing.T, compute_pipe
 			subject := "elig-" + memberID
 			c.ins(subject, "rdf:type", rm.NewResource("hc:Eligibility"))
 			c.ins(subject, "jets:key", rm.NewTextLiteral(subject))
-			c.at5AssertRow(subject, row, at5EligibilityColumns)
+			c.evalAssertRow(subject, row, evalEligibilityColumns)
 		}
 		for _, row := range p.medical[memberID] {
-			subject := at5ClaimSubject("med", row)
+			subject := evalClaimSubject("med", row)
 			c.ins(subject, "rdf:type", rm.NewResource("hc:MedicalClaim"))
 			c.ins(subject, "jets:key", rm.NewTextLiteral(subject))
-			c.at5AssertRow(subject, row, at5MedicalColumns)
+			c.evalAssertRow(subject, row, evalMedicalColumns)
 		}
 		for _, row := range p.pharmacy[memberID] {
-			subject := at5ClaimSubject("rx", row)
+			subject := evalClaimSubject("rx", row)
 			c.ins(subject, "rdf:type", rm.NewResource("hc:PharmacyClaim"))
 			c.ins(subject, "jets:key", rm.NewTextLiteral(subject))
-			c.at5AssertRow(subject, row, at5PharmacyColumns)
+			c.evalAssertRow(subject, row, evalPharmacyColumns)
 		}
 	}
 }
 
-// at5ClaimSubject namespaces the claim id by file. `Claim_ID` is unique within
+// evalClaimSubject namespaces the claim id by file. `Claim_ID` is unique within
 // each file and the two files' prefixes happen not to collide today; a prefix
 // here is one line and removes the dependence on that.
-func at5ClaimSubject(kind string, row at5Row) string {
+func evalClaimSubject(kind string, row evalRow) string {
 	return kind + "-" + row.value("Claim_ID")
 }
 
@@ -407,15 +407,15 @@ func at5ClaimSubject(kind string, row at5Row) string {
 // side-by-side test beside it.
 func TestTheEvaluationPopulationLoadsAsTheMappingSpecifiesIt(t *testing.T) {
 	requireCompiledWorkspace(t)
-	p := at5LoadPopulation(t)
+	p := evalLoadPopulation(t)
 
 	// The population as a whole, from the files rather than from a summary.
-	if got := len(p.memberIDs); got != at5Members {
-		t.Fatalf("the eligibility file holds %d members, expecting %d", got, at5Members)
+	if got := len(p.memberIDs); got != evalMembers {
+		t.Fatalf("the eligibility file holds %d members, expecting %d", got, evalMembers)
 	}
-	if p.medicalRows != at5MedicalRows || p.pharmacyRows != at5PharmacyRows {
+	if p.medicalRows != evalMedicalRows || p.pharmacyRows != evalPharmacyRows {
 		t.Errorf("the claim files hold %d medical and %d pharmacy rows, expecting %d and %d",
-			p.medicalRows, p.pharmacyRows, at5MedicalRows, at5PharmacyRows)
+			p.medicalRows, p.pharmacyRows, evalMedicalRows, evalPharmacyRows)
 	}
 	for _, id := range p.memberIDs {
 		if len(p.medical[id]) == 0 || len(p.pharmacy[id]) == 0 {
@@ -428,7 +428,7 @@ func TestTheEvaluationPopulationLoadsAsTheMappingSpecifiesIt(t *testing.T) {
 	membersWithConditions, membersWithMedications := 0, 0
 	for _, id := range p.memberIDs {
 		t.Run(id, func(t *testing.T) {
-			s, rm := ruleSessionOver(t, at5Fixture(p, id))
+			s, rm := ruleSessionOver(t, evalFixture(p, id))
 			pr := readProjection(t, s, rm)
 
 			// (1) The counts. The briefing's own `Medical_Event_Count` is the
@@ -519,12 +519,12 @@ func TestTheEvaluationPopulationLoadsAsTheMappingSpecifiesIt(t *testing.T) {
 
 	// Non-vacuity over the population, so a run in which every member produced
 	// an empty briefing fails rather than reporting 22 passes.
-	if membersWithConditions < at5Members/2 {
+	if membersWithConditions < evalMembers/2 {
 		t.Errorf("only %d of %d members have any condition at all; the diagnosis mapping is "+
-			"probably not scrubbing the dot", membersWithConditions, at5Members)
+			"probably not scrubbing the dot", membersWithConditions, evalMembers)
 	}
-	if membersWithMedications < at5Members {
+	if membersWithMedications < evalMembers {
 		t.Errorf("the population produced %d pharmacy events across %d members, which is fewer "+
-			"than one each", membersWithMedications, at5Members)
+			"than one each", membersWithMedications, evalMembers)
 	}
 }

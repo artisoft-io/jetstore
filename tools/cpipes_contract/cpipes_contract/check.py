@@ -13,6 +13,8 @@ once extraction is complete.
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -24,6 +26,7 @@ from .matrix_schema import (
     VIRTUAL_PREFIX,
     ConstraintKind,
     ConstraintRow,
+    Evidence,
     FieldRow,
     Matrix,
     Review,
@@ -255,30 +258,150 @@ def check(matrix: Matrix, strict: bool = False) -> list[str]:
 WORKSPACES_PREFIX = "workspaces/"
 
 
-def cites(row: TypeRow | FieldRow | ConstraintRow, line: str) -> bool:
-    """Whether `line` names what `row` cites it for: `--code`'s rule, in one place.
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# A Go string, raw string or rune literal, or a line comment.
+_STRING_OR_COMMENT = re.compile(r'"(?:[^"\\]|\\.)*"|`[^`]*`|\'(?:[^\'\\]|\\.)*\'|//.*$')
 
-    A type row's line must name the struct, exactly. A field row's line must name the
-    field by its Go name or its json key, and a constraint's one of its members; for
-    those, `spec.Path` is a citation for `path` and `OllamaConfig` for
-    `ollama_config`: the Go name and the json key are the same word in two spellings.
+
+def _go_spelling(json_key: str) -> str:
+    """`group_by_name` as Go spells the field: `GroupByName`."""
+    return "".join(part[:1].upper() + part[1:] for part in json_key.split("_"))
+
+
+def cited_names(
+    row: TypeRow | FieldRow | ConstraintRow, matrix: Matrix | None = None
+) -> tuple[str, ...]:
+    """The identifiers a line may name to be about what `row` cites.
+
+    A type row: the struct. A field row: its Go name and its json key, which are the
+    same word in two spellings (`spec.Path` and `"path"`). A constraint row: each
+    member's json key (the last step of a dotted path), the key as Go spells it, and,
+    given the matrix, the Go name of every field row carrying that key, on the
+    constraint's own type for a member of it and on any type for a dotted path,
+    because a field's Go name need not be its key respelled
+    (`NbrJetsPartitionsAny` for `nbr_jets_partitions`, `SortByColumn` for `sort_by`).
     """
     if isinstance(row, TypeRow):
-        return row.go_struct in line
+        return (row.go_struct,)
     if isinstance(row, FieldRow):
-        wanted: tuple[str, ...] = (row.field_name, row.json_key)
-    else:
-        wanted = tuple(m.rsplit(".", 1)[-1] for m in split_list(row.members))
-    flat = line.lower().replace("_", "")
-    return any(w.lower().replace("_", "") in flat for w in wanted)
+        return (row.field_name, row.json_key)
+    names: list[str] = []
+    for member in split_list(row.members):
+        key = member.rsplit(".", 1)[-1]
+        names += [key, _go_spelling(key)]
+        if matrix is not None:
+            own = (row.go_struct, row.type_token)
+            names += sorted(
+                {
+                    f.field_name
+                    for f in matrix.fields_
+                    if f.json_key == key
+                    and ("." in member or (f.go_struct, f.type_token) == own)
+                }
+            )
+    return tuple(dict.fromkeys(names))
 
 
-def _cited_names(row: TypeRow | FieldRow | ConstraintRow) -> list[str]:
-    if isinstance(row, TypeRow):
-        return [row.go_struct]
-    if isinstance(row, FieldRow):
-        return [row.field_name, row.json_key]
-    return [m.rsplit(".", 1)[-1] for m in split_list(row.members)]
+def cites(
+    row: TypeRow | FieldRow | ConstraintRow, line: str, matrix: Matrix | None = None
+) -> bool:
+    """Whether `line` names what `row` cites it for: `--code`'s rule, in one place.
+
+    **A name counts only as a whole identifier, spelt exactly**: `spec.DistinctOn`,
+    `DistinctOn:` and `"distinct_on"` name `DistinctOn`; `hasDistinctOn(` and a local
+    `distinctOn` do not, and nor does `errorChannelConfig` name `ErrorChannel`. Until
+    2026-11-28 the rule was a case-insensitive substring with underscores removed,
+    which accepted all three; a review of 369 relocated citations found 46
+    on such a line, a namesake, a helper's name or a comment, every one of them
+    passing. See `cited_names` for the spellings.
+    """
+    tokens = set(_IDENTIFIER.findall(line))
+    quoted: set[str] | None = None
+    for name in cited_names(row, matrix):
+        if name not in tokens:
+            continue
+        if name not in _GO_KEYWORDS:
+            return True
+        # A json key that is also a Go keyword (`type`, `default`, `select`) names
+        # the field only inside a string, a tag or a comment: `type PipeSpec struct {`
+        # is the struct, not its `type` field.
+        if quoted is None:
+            quoted = {
+                t
+                for literal in _STRING_OR_COMMENT.findall(line)
+                for t in _IDENTIFIER.findall(literal)
+            }
+        if name in quoted:
+            return True
+    return False
+
+
+_GO_KEYWORDS = frozenset(
+    "break case chan const continue default defer else fallthrough for func go goto "
+    "if import interface map package range return select struct switch type var".split()
+)
+
+
+# The evidence kinds whose claim is about what the code *does*: a citation for one of
+# them must be a line of code, not a comment and not a struct field's declaration. A
+# declaration says a field exists and a doc comment says what it is meant for, which
+# is evidence for a `comment` row and for nothing else.
+CODE_EVIDENCE = frozenset({Evidence.BUILDER, Evidence.VALIDATOR})
+
+_STRUCT_TAG = re.compile(r"`[^`]*\b(?:json|yaml):\"")
+_OPENS_STRUCT = re.compile(r"\bstruct\s*\{$")
+
+
+def is_comment(line: str) -> bool:
+    """A line holding only a comment."""
+    return line.lstrip().startswith(("//", "/*", "#"))
+
+
+def is_declaration(lines: list[str], index: int) -> bool:
+    """Whether lines[index] (0-based) declares a struct field: it carries a struct
+    tag, or the innermost block holding it is a `struct {`.
+
+    A composite literal is not a declaration (`PipesConfig: pipeConfig,` builds a
+    value), and neither is anything inside a function, so the test is the block that
+    opens above the line, not the top-level declaration it sits in.
+    """
+    if _STRUCT_TAG.search(lines[index]):
+        return True
+    depth = 0
+    for i in range(index - 1, -1, -1):
+        code = _STRING_OR_COMMENT.sub("", lines[i])
+        # Right to left, so that `}{` - an anonymous struct type closing and its
+        # composite literal opening - is read as the literal it opens.
+        for k in range(len(code) - 1, -1, -1):
+            if code[k] == "}":
+                depth += 1
+            elif code[k] == "{":
+                depth -= 1
+                if depth < 0:
+                    return bool(_OPENS_STRUCT.search(code[: k + 1]))
+    return False
+
+
+def evidence_problem(
+    row: TypeRow | FieldRow | ConstraintRow, lines: list[str], index: int
+) -> str | None:
+    """Why lines[index] cannot be the evidence `row` claims, or None.
+
+    A `builder` or `validator` row cites what the code does with the field, so its
+    line must be code: not a comment, and not the field's declaration (seven
+    builder rows once cited their declarations, and every check passed them).
+    """
+    evidence = getattr(row, "evidence", None)
+    if evidence not in CODE_EVIDENCE:
+        return None
+    if is_comment(lines[index]):
+        return f"{evidence} evidence cites a comment; cite the code that does it"
+    if is_declaration(lines, index):
+        return (
+            f"{evidence} evidence cites a struct field declaration, which is evidence "
+            "only for a comment row; cite the code that reads the field"
+        )
+    return None
 
 
 def check_citations(
@@ -295,7 +418,9 @@ def check_citations(
     of the members. Citing the `if` that decides a default rather than the assignment
     below it still passes, because the test is the line that mentions the field; citing a
     line number that was inferred rather than read does not, which is the failure this
-    exists for.
+    exists for. The name must be a whole identifier on the line (`cites`), and a
+    `builder` or `validator` citation must be a line of code, not a comment or the
+    field's declaration (`evidence_problem`).
 
     A citation into `workspaces/` resolves against `workspaces_root` (default: the
     folder holding `code_root`, where a checkout of the workspaces beside JetStore puts
@@ -352,12 +477,133 @@ def check_citations(
         if not 1 <= n <= len(lines):
             problems.append(f"{where}: {ref} is past the end of the file")
             continue
-        if not cites(row, lines[n - 1]):
-            cited = _cited_names(row)
+        if not cites(row, lines[n - 1], matrix):
+            cited = list(cited_names(row, matrix))
             named = cited[0] if isinstance(row, TypeRow) else f"any of {cited}"
             problems.append(
                 f"{where}: {ref} does not name {named}: {lines[n - 1].strip()!r}"
             )
+            continue
+        why = evidence_problem(row, lines, n - 1)
+        if why is not None:
+            problems.append(f"{where}: {ref}: {why}: {lines[n - 1].strip()!r}")
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Line references in the prose columns
+# ---------------------------------------------------------------------------
+
+# A `file:line` or `file:line-line` written in `notes` or `description`. The file may
+# be a path from the repository root or a bare file name, which is how most notes
+# write it (`eval_expression.go:285`). One written after a commit and a colon
+# (`62467b89:jets/x.go:92`) is a line of that commit, as `git show` reads it: a
+# snapshot kept on purpose, and not followed.
+PROSE_REF = re.compile(
+    r"(?<![\w./:-])(?P<file>(?:[\w.-]+/)*[\w-]+(?:\.[\w-]+)*"
+    r"\.(?:go|py|ts|tsx|js|mjs|cc|cpp|h|sql)):(?P<line>\d+)(?:(?P<sep>[-\u2013])(?P<end>\d+))?(?![\w])"
+)
+# A line number with no file in front of it (`(:258)`), which nothing can follow.
+BARE_PROSE_REF = re.compile(r"(?:(?<=\s)|(?<=\())(:\d+(?:[-\u2013]\d+)?)(?![\w])")
+PROSE_COLUMNS = ("description", "notes")
+
+
+def prose_refs(row: TypeRow | FieldRow | ConstraintRow) -> list[tuple[str, re.Match]]:
+    """Every `file:line` reference in the row's prose, with the column holding it."""
+    found: list[tuple[str, re.Match]] = []
+    for column in PROSE_COLUMNS:
+        text = getattr(row, column, None)
+        if text in (None, NONE):
+            continue
+        found += [(column, m) for m in PROSE_REF.finditer(text)]
+    return found
+
+
+def _own_citation(row: TypeRow | FieldRow | ConstraintRow) -> str | None:
+    ref = row.doc_ref if isinstance(row, TypeRow) else row.evidence_ref
+    return None if ref in (None, NONE) else ref
+
+
+class RepoFiles:
+    """The files of the repository at `code_root`, to resolve a bare file name."""
+
+    def __init__(self, code_root: Path) -> None:
+        self.code_root = code_root
+        out = subprocess.run(
+            ["git", "-C", str(code_root), "ls-files"], capture_output=True, text=True
+        )
+        if out.returncode == 0:
+            paths = out.stdout.split()
+        else:
+            paths = [
+                str(p.relative_to(code_root))
+                for p in code_root.rglob("*")
+                if p.is_file() and "node_modules" not in p.parts and ".git" not in p.parts
+            ]
+        self.by_name: dict[str, list[str]] = defaultdict(list)
+        for path in paths:
+            self.by_name[path.rsplit("/", 1)[-1]].append(path)
+
+    def resolve(self, name: str, near: str | None = None) -> tuple[str | None, str | None]:
+        """(repository path, None), or (None, why not). A bare name resolves to the
+        one file of that name, or failing that to the one beside the row's own
+        citation."""
+        if "/" in name:
+            return (name, None) if (self.code_root / name).is_file() else (None, "file not found")
+        paths = self.by_name.get(name, [])
+        if len(paths) == 1:
+            return paths[0], None
+        if near is not None:
+            beside = f"{near.rsplit('/', 1)[0]}/{name}" if "/" in near else name
+            if beside in paths:
+                return beside, None
+        if not paths:
+            return None, "file not found"
+        return None, f"names {len(paths)} files; give its path"
+
+
+def check_prose_citations(
+    matrix: Matrix,
+    code_root: Path,
+    unchecked: list[str] | None = None,
+    files: RepoFiles | None = None,
+) -> list[str]:
+    """Resolve every `file:line` in the prose columns: the file exists, and the line,
+    or both ends of a range, are in it. Until 2026-11-28 about 160 of them had been
+    written and none was checked, so many pointed at lines that had moved.
+
+    A range check is all a line in prose can get here: it names no identifier the
+    line can be asked to hold. `relocate` is the stronger check, following each one
+    from the commit that wrote it.
+    """
+    problems: list[str] = []
+    files = files or RepoFiles(code_root)
+    lengths: dict[str, int] = {}
+    rows = [
+        *((f"types {_key(t)}", t) for t in matrix.types),
+        *((_key(r), r) for r in [*matrix.fields_, *matrix.constraints]),
+    ]
+    for where, row in rows:
+        for column in PROSE_COLUMNS:
+            text = getattr(row, column, None) or ""
+            for m in BARE_PROSE_REF.finditer(PROSE_REF.sub("", text)):
+                problems.append(f"{where}: {column} has a line reference with no file: {m.group(1)}")
+        for column, m in prose_refs(row):
+            ref = m.group(0)
+            if m.group("file").startswith(WORKSPACES_PREFIX):
+                if unchecked is not None:
+                    unchecked.append(f"{where}: {ref}")
+                continue
+            path, why = files.resolve(m.group("file"), _own_citation(row))
+            if path is None:
+                problems.append(f"{where}: {column} {ref}: {why}")
+                continue
+            if path not in lengths:
+                lengths[path] = len((code_root / path).read_text(encoding="utf-8").splitlines())
+            first = int(m.group("line"))
+            last = int(m.group("end") or first)
+            if not 1 <= first <= last <= lengths[path]:
+                problems.append(f"{where}: {column} {ref} is past the end of {path} or not a range")
     return problems
 
 

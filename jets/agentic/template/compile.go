@@ -38,7 +38,7 @@ type element struct {
 // without changing a signature and every call site. That rendering cannot fail
 // is enforced by the compiler.
 //
-// The twelve failures it admits are §10.8's C1 to C12. Each names the construct
+// The twelve failures it admits are C1 to C12. Each names the construct
 // and its position, on `compileInferPromptTemplate`'s precedent
 // (`compileInferPromptTemplate`, `jets/compute_pipes/pipe_transformation_infer.go:529`):
 // the reader of the error is the author of the template.
