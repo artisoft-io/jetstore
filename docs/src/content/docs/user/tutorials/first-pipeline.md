@@ -105,7 +105,7 @@ is automated: it starts by itself once all three tables are registered for the p
 few minutes.
 
 On **Pipelines Status**, tick its completed run, session `1767608400301`, and press **View Execution
-Details**. Each step is a row: the run shards the eligibility and both claims, sorts each member's
+Details**; a pop-up opens over Home. Each step is a row: the run shards the eligibility and both claims, sorts each member's
 records together, and in its last step hands each member to the rule engine, which writes 22 profiles.
 
 ![Pipeline Execution Details of the completed Patient_Profile_Template run: seven steps, sharding and reducing00 to reducing05, each completed; the last read 22 records and wrote 44.](../../../../assets/screenshots/user/tutorials/first-pipeline/execution-details.png)

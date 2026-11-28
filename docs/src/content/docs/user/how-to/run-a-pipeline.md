@@ -38,8 +38,9 @@ page describes each step's columns.
 
    ![Pipelines Status: the CI runs of January 2026, Patient_Profile_Template in every status and the three Map_ runs completed.](../../../../assets/screenshots/user/how-to/run-a-pipeline/pipelines-status.png)
 
-2. To see its steps, tick the run and press **View Execution Details**. Each row is a step on a
-   node, with the records it read and wrote.
+2. To see its steps, tick the run and press **View Execution Details**. A pop-up opens over Home;
+   each row is a step on a node, with the records it read and wrote. Press **Close** to return to
+   the run, still ticked.
 
    ![Pipeline Execution Details of a completed Patient_Profile_Template run: seven steps, each completed, with their record counts and durations.](../../../../assets/screenshots/user/how-to/run-a-pipeline/execution-details.png)
 

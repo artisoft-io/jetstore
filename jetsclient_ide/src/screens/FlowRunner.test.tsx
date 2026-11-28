@@ -1302,6 +1302,30 @@ describe("home_filters in the app", () => {
     expect(screen.getByRole("button", { name: "View Failure Details" })).toBeTruthy();
   });
 
+  it("opens View Execution Details over the flow, which is still there when it closes", async () => {
+    // 2026-11-28: a pop-up, as on Home (`ExecutionPopup.tsx`). It navigated
+    // until then, and leaving lost the flow's answers with the selected run.
+    const { posts } = await walkToTheTable();
+    await screen.findByText("sess-1");
+    const box = screen.getAllByRole("checkbox", { name: ROW_BOX })[0]! as HTMLInputElement;
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "View Execution Details" }));
+    const dialog = await screen.findByRole("dialog", { name: "Pipeline Execution Details" });
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.body["action"] === "read" &&
+            (p.body["fromClauses"] as { table: string }[])[0]!.table === "pipeline_execution_details",
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getAllByText("Pipeline Execution Status")).toHaveLength(2);
+    expect(box.checked).toBe(true);
+  });
+
   it("unpacks session_id before the resubmit, or the server answers 400", async () => {
     const { posts } = await walkToTheTable();
     await screen.findByText("sess-1");

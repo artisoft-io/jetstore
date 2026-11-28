@@ -387,13 +387,13 @@ export default function App() {
             the leading slash that `basename` supplies, so handing a user over is
             a prefix change rather than a translation.
 
-            **No nav entry, and no user reaches either yet.** Both are entered
-            from the home screen's `pipelineExecStatusTable` — its
-            `viewStatusDetails` and `viewExecStatsDetails` buttons — and that
-            screen was ported separately; a table action in this app currently navigates by
-            `window.location.href = "/#" + path`, into the Flutter route. This is
-            the same state the flow runner was first left in and it is stated rather
-            than implied: the screens run, and nothing links to them.
+            ~~**No nav entry, and no user reaches either yet.**~~ **No nav entry,
+            and since 2026-11-28 no button navigates here.** The home screen's
+            `pipelineExecStatusTable` buttons that name these paths
+            (`viewStatusDetails`, `viewExecStatsDetails`) open the same tables in
+            a pop-up over Home (`screens/ExecutionPopup.tsx`), so going back no
+            longer loses the selected run. The routes are kept for an address
+            typed, bookmarked or pasted, and for any other table that names them.
           */}
           <Route
             path="executionStatusDetails/:session_id"
@@ -425,9 +425,11 @@ export default function App() {
             (`jetsclient/lib/routes/jets_routes_app.dart`, `processErrorsPath`)
             minus the leading slash that `basename` supplies.
 
-            **No nav entry and no user reaches it yet**, the same state the two
-            execution-detail routes are in: the only way in is the *View Process Errors*
-            button on the home screen's `pipelineExecStatusTable`, ported separately.
+            **No nav entry, and since 2026-11-28 no button navigates here**, the
+            same state the two execution-detail routes are in: *View Process
+            Errors* on the home screen's `pipelineExecStatusTable` opens this
+            screen in a pop-up over Home (`screens/ExecutionPopup.tsx`). The route
+            is kept for an address typed, bookmarked or pasted.
           */}
           <Route path="processErrors/:session_id" element={<ProcessErrors api={api} />} />
           {/*
