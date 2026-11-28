@@ -2912,6 +2912,19 @@
           "description": "The files the nodes of a reducing step read when its main input reads the stage area through file_key, each with its node and channel. Set by the reducing starter, which re-shards those files across the step's nodes.",
           "title": "Stage File Keys"
         },
+        "step_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The step's position in the pipeline's list of steps, the sharding step 0. Set by both starters; recorded on each worker row as pipeline_execution_details.cpipes_step_index.",
+          "title": "Step Index"
+        },
         "user_email": {
           "anyOf": [
             {

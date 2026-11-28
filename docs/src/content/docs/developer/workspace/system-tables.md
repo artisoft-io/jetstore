@@ -412,6 +412,14 @@ The `status` is one of eight values, written as follows:
 | `errors` | `CoordinateWork` | a shard is `errors` |
 | `completed` | `CoordinateWork` | otherwise |
 
+`skipped_steps` lists the steps a compute pipes run's starts passed over, in order, separated by
+` | `, each as `<step index> <step name> (<step id>): <reason>`. The reason is `empty stage`, a step
+whose input stage has no partitions (`StartReducingComputePipes`, after the lost-stage guard), or
+`when false`, a step whose `when` is not realised and which `GetComputePipes` passed over, in either
+starter; a run whose last steps all have a false `when` lists every one of them. The start appends
+each entry when it skips the step (`recordSkippedSteps`, `jets/compute_pipes/step_record.go`), and
+on a database without the column it logs a warning and the run goes on. NULL when no step was skipped.
+
 `CoordinateWork` takes the worst shard status in that order: `interrupted`, then `recovered`, then
 `errors`, then `completed`. The outputs of a `completed`, `recovered` or `errors` run are registered in
 `input_registry` (`outputsAreUsable`); those of any other run are not.
@@ -435,6 +443,16 @@ when it was stopped by the kill switch (`ProcessFilesAndReportStatus`,
 inserted and set to `failed` at once, with its error in `error_message` and every count zero
 (`RegisterNodeError`), on the Go and the Python compute pipes nodes alike. `CoordinateWork` also reads
 `errors`, meaning some session got a rule execution error, though no current worker writes it.
+
+Each row names its step twice. `cpipes_step_index` is the step's position in the pipeline's list of
+steps (`conditional_pipes_config`, or the deprecated `reducing_pipes_config`), the sharding step being
+0; the starters carry it to the nodes as `common_runtime_args.step_index`, and the node writes it with
+a statement of its own after the status update (`recordStepIndex`), so a database without the column
+loses only the index. It is NULL on rows written before it, and on the Python node's rows.
+`cpipes_step_id` is what the step reads: the `read_step_id` of its main input channel, `reducing00`
+for the sharding step, or, for a step reading the stage by `file_key` (a merge step among them), its
+input channel's name (`RecordedStepId`). `process_errors.cpipes_step_id` carries the same value, so the
+two still join. Two steps reading the same stage share a step id; the index tells them apart.
 
 Depend on `pipeline_config`, `pipeline_execution_status`
 

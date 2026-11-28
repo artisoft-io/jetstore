@@ -129,6 +129,7 @@ var statusColumns = []string{
 	"session_id", "source_period_key", "status", "failure_details", "user_email", "start_time", "last_update",
 	"failure_class", "failure_source", "workspace_name", "workspace_version",
 	"main_input_records_count", "input_span_days", "input_core_span_days", "dropped_records_count",
+	"skipped_steps",
 }
 
 var archiveStmt = func() string {

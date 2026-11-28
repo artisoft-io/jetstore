@@ -284,10 +284,11 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 	// Register the result of this shard with pipeline_execution_details
 	err2 := cpCtx.UpdatePipelineExecutionStatus(dbpool, key,
 		int(loadedRowCount), int(badRowCount), int(totalInputFileSize/1024/1024), totalInputFileCount,
-		int(reteSessionCount), int(outputRowCount), cpCtx.MainInputStepId, status, errMessage)
+		int(reteSessionCount), int(outputRowCount), cpCtx.recordedStepId(), status, errMessage)
 	if err2 != nil {
 		return fmt.Errorf("error while registering the load (cpipesSM): %v", err2)
 	}
+	cpCtx.recordStepIndex(dbpool, key)
 	// The node's input span, when a map_record step names a span column.
 	// Additive, as the channel detail below: logged rather than returned.
 	if err2 = RecordInputSpan(context.Background(), dbpool, key, cpCtx.ChResults.InputSpan); err2 != nil {
@@ -311,22 +312,25 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 
 // RegisterNodeError records in pipeline_execution_details a node that failed before
 // processing its files, i.e. before ProcessFilesAndReportStatus registers the node.
-func (args *ComputePipesNodeArgs) RegisterNodeError(dbpool *pgxpool.Pool, commonArgs *ComputePipesCommonArgs, nodeErr error) error {
+// cpConfig is the node's config, whose CommonRuntimeArgs must be set.
+func (args *ComputePipesNodeArgs) RegisterNodeError(dbpool *pgxpool.Pool, cpConfig *ComputePipesConfig, nodeErr error) error {
 	cpCtx := &ComputePipesContext{
 		ComputePipesArgs: ComputePipesArgs{
 			ComputePipesNodeArgs:   *args,
-			ComputePipesCommonArgs: *commonArgs,
+			ComputePipesCommonArgs: *cpConfig.CommonRuntimeArgs,
 		},
+		CpConfig: cpConfig,
 	}
 	key, err := cpCtx.InsertPipelineExecutionStatus(dbpool)
 	if err != nil {
 		return fmt.Errorf("while registering node error: %v", err)
 	}
 	err = cpCtx.UpdatePipelineExecutionStatus(dbpool, key, 0, 0, 0, 0, 0, 0,
-		cpCtx.MainInputStepId, "failed", nodeErr.Error())
+		cpCtx.recordedStepId(), "failed", nodeErr.Error())
 	if err != nil {
 		return fmt.Errorf("while registering node error: %v", err)
 	}
+	cpCtx.recordStepIndex(dbpool, key)
 	return nil
 }
 
