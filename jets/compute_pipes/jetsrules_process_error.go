@@ -47,7 +47,7 @@ func (ctx *BuilderContext) NewProcessError(operatorType string) ProcessError {
 		OperatorType:     operatorType,
 	}
 	if ctx.cpConfig != nil && ctx.cpConfig.CommonRuntimeArgs != nil {
-		peRow.CpipesStepId = ctx.cpConfig.CommonRuntimeArgs.MainInputStepId
+		peRow.CpipesStepId = RecordedStepId(ctx.cpConfig.CommonRuntimeArgs, ctx.cpConfig.PipesConfig)
 	}
 	return peRow
 }

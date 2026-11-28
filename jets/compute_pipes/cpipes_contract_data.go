@@ -198,6 +198,7 @@ var CpipesContract = map[string]map[string]ContractField{
 		"source_period_key":    {},
 		"sources_config":       {},
 		"stage_file_keys":      {},
+		"step_index":           {},
 		"user_email":           {},
 	},
 	"ComputePipesConfig/*": {

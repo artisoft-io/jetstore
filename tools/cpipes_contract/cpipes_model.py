@@ -282,6 +282,7 @@ class ComputePipesCommonArgs(_Base):
     source_period_key: int | None = Field(default=None, description="The key into table source_period identifying the period the main input file belongs to.")
     sources_config: SourcesConfigSpec | None = Field(default=None, description="Carry-over configuration from table source_config: the main input's columns and domain keys, plus any merged or injected input sources.")
     stage_file_keys: list[StageFileKey] | None = Field(default=None, description="The files the nodes of a reducing step read when its main input reads the stage area through file_key, each with its node and channel. Set by the reducing starter, which re-shards those files across the step's nodes.")
+    step_index: int | None = Field(default=None, description="The step's position in the pipeline's list of steps, the sharding step 0. Set by both starters; recorded on each worker row as pipeline_execution_details.cpipes_step_index.")
     user_email: str | None = Field(default=None, description="The email of the operator who started the pipeline; recorded in the execution-status tables.")
 
 

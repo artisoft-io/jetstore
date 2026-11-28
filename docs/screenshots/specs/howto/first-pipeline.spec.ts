@@ -77,10 +77,15 @@ test("Your first pipeline", async ({ page }) => {
   await openScreen(page, "Home");
   await waitForTable(page);
   await selectRow(page, "1767608400301");
+  // A pop-up over Home since 4.1.26: wait for its table, not Home's, and close it
+  // before leaving, since a modal dialog makes the top bar inert.
   await page.getByRole("button", { name: "View Execution Details" }).click();
-  await expect(page.getByRole("heading", { name: "Pipeline Execution Details" })).toBeVisible();
-  await waitForTable(page);
+  const details = page.getByRole("dialog", { name: "Pipeline Execution Details" });
+  await expect(details.getByRole("heading", { name: "Pipeline Execution Details" })).toBeVisible();
+  await waitForTable(page, details.locator(".jets-datatable"));
   await shot(page, "execution-details");
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(details).toBeHidden();
 
   // 7. Its output: the profiles, in the Query Tool.
   await openScreen(page, "Query Tool");

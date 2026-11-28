@@ -265,9 +265,14 @@ def test_the_side_effect_set_is_the_four_writes_and_no_others():
         "cpipes_metrics",
         "cpipes_results",
         "cpipes_execution_status",
+        "pipeline_execution_status",
     }, f"the write set moved: {sorted(found)}"
-    # The two that are not this node's, each with the file that decides it.
+    # The three that are not this node's, each with the file that decides it.
     assert found["cpipes_results"] == {"compute_pipes_results.go"}
+    # The run's skipped_steps, appended by the two starters when they pass over
+    # a step (recordSkippedSteps). Added 2026-11-28 when this assertion went red
+    # on that work: a starter's write, as cpipes_execution_status's are.
+    assert found["pipeline_execution_status"] == {"step_record.go"}
     assert found["cpipes_execution_status"] == {
         "actions_start_reducing_cp.go",
         "actions_start_sharding_cp.go",
@@ -418,7 +423,7 @@ def test_a_refusal_at_the_start_records_a_failed_row_as_the_go_error_path_does(
     )
     assert (
         "UpdatePipelineExecutionStatus(dbpool, key, 0, 0, 0, 0, 0, 0, "
-        'cpCtx.MainInputStepId, "failed", nodeErr.Error())'
+        'cpCtx.recordedStepId(), "failed", nodeErr.Error())'
     ) in update_call
     assert "InsertChannelExecutionDetails" not in register
 
@@ -1280,3 +1285,20 @@ def _config(metrics: Any) -> Any:
         metrics_config: Any
 
     return Config(metrics)
+
+
+def test_the_recorded_step_id_falls_back_to_the_input_channel_name_as_go_does():
+    """A step reading the stage by `file_key` has no `read_step_id`; its worker
+    row records its main input channel's name, as Go's `RecordedStepId`
+    (`jets/compute_pipes/step_record.go`) does, so the two nodes write one value."""
+    from types import SimpleNamespace as NS
+
+    from cpipes_node.node import recorded_step_id
+
+    pipes = [NS(input_channel=NS(name="claims.sorted"))]
+    assert recorded_step_id(NS(common_runtime_args=NS(read_step_id="reducing02"), pipes_config=pipes)) == "reducing02"
+    assert recorded_step_id(NS(common_runtime_args=NS(read_step_id=None), pipes_config=pipes)) == "claims.sorted"
+    assert recorded_step_id(NS(common_runtime_args=NS(read_step_id=" "), pipes_config=pipes)) == "claims.sorted"
+    assert recorded_step_id(NS(common_runtime_args=None, pipes_config=None)) == ""
+    go = go_source("jets/compute_pipes/step_record.go")
+    assert "func RecordedStepId(" in go and "pipes[0].InputChannel.Name" in go

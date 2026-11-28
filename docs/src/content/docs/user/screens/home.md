@@ -52,6 +52,7 @@ is listed once, however many times it is retried; a purge that goes wrong is lis
 | Dropped Count | the records the pipeline's mapping step dropped because they fell outside its `retain_window`, a window of days around the file's date, or had no date in the window's column (see [the operators](/docs/developer/compute-pipes/operators/)); filled in when the run ends, 0 when the window dropped nothing, and empty when the pipeline has no window |
 | Input Span | the days from the earliest to the latest date in one column of the mapped records, the column the pipeline's mapping step names in `calculate_span_of` (see [the operators](/docs/developer/compute-pipes/operators/)); filled in when the run ends, and empty when the pipeline names no such column or no record had a date in it |
 | Core Span | the days covered by the middle 98% of those dates, from the 1st percentile to the 99th: a feed that sends a few records far older than the rest has a long Input Span and a short Core Span. Like Input Span it is measured on the records as delivered, before the retain window drops any, so together they show how much more history a feed sent than the run kept; filled in when the run ends, and empty when Input Span is |
+| Skipped Steps | the steps the run passed over, in order, separated by ` \| `: each one's step index, name and step id, and why, `empty stage` when its input had no data, or `when false` when its `when` condition was not met. For example `3 Map and Sort Claims (claims.sharded): empty stage`. Empty when the run skipped no step |
 | User | who started the run |
 | Duration | from the run's start to its last update; for a run still going, so far |
 | Loaded At | when the run's row was last updated; the tab sorts on it |
@@ -69,14 +70,16 @@ The tab has three rows of buttons. The first row acts on the whole table and nee
 | **Put Schema Event** | Opens a dialog to paste a schema event, as JSON. *Save* stores it in the installation's schema triggers folder, which registers the file it describes, as if the file had just arrived. | `run_pipelines` |
 | **Check Pending** | Starts the runs waiting as `pending` that the installation's limit now has room for, such as runs inserted by SQL. | `run_pipelines` |
 
-The second and third rows act on the selected run:
+The second and third rows act on the selected run. The four *View* buttons other than *View Incident*
+open over Home rather than leaving it: close the pop-up with *Close* or Escape and the run is still
+selected, on the same page of the table and in the same order.
 
 | Button | What it does | Capability |
 |---|---|---|
-| **View Execution Details** | Opens [Pipeline Execution Details](/docs/user/screens/pipeline-execution-details/) for the run: each step and shard. | |
-| **View Process Errors** | Opens [Process Errors](/docs/user/screens/process-errors/) for the run: the errors its rules raised. | |
+| **View Execution Details** | Opens [Pipeline Execution Details](/docs/user/screens/pipeline-execution-details/) for the run in a pop-up: each step and shard. | |
+| **View Process Errors** | Opens [Process Errors](/docs/user/screens/process-errors/) for the run in a pop-up: the errors its rules raised. | |
 | **View Failure Details** | Opens the run's failure details, the error that stopped it, in a dialog. Empty for a run that did not fail. | |
-| **View Execution Stats** | Opens [CPIPES Execution Details](/docs/user/screens/cpipes-execution-details/) for the run: each step, totalled over its nodes. | |
+| **View Execution Stats** | Opens [CPIPES Execution Details](/docs/user/screens/cpipes-execution-details/) for the run in a pop-up: each step, totalled over its nodes. | |
 | **View Incident** | Opens the incidents the run belongs to on the [Incidents](/docs/user/screens/incidents/#finding-a-sessions-incidents) screen: those on its own session, and those of the input it read, including the incident of a feed's standing condition that the input's delivery joined without an incident of its own. | `agent_supervision` |
 | **Resubmit** | Runs the selected run again, on the same inputs, under a new session, with the workspace as it is compiled now. Refused when an input the run read has since been deleted, and for a job's failure, which has no pipeline to run again. | `run_pipelines` |
 | **Get Run Manifest** | Copies the run's manifest to the clipboard: the document a completed run writes, describing what it delivered (see [The run manifest](/docs/developer/compute-pipes/run-manifest/)). Enabled for a completed run only. | `jetstore_read` |

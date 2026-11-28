@@ -90,10 +90,16 @@ startStepId:
 		result.NoMoreTask = true
 		return result, nil
 	}
+	requestedStepId := stepId
 	pipeConfig, stepId, err := cpipesStartup.CpConfig.GetComputePipes(stepId, cpipesStartup.EnvSettings)
 	if err != nil {
 		return result, fmt.Errorf("while getting compute pipes steps: %v", err)
 	}
+	// The steps GetComputePipes passed over, for a when that is not realised,
+	// are recorded on the run (step_record.go); past the last step, every one
+	// from requestedStepId on.
+	recordSkippedSteps(ctx, dbpool, args.PipelineExecKey, args.SessionId,
+		cpipesStartup.CpConfig.whenFalseEntries(requestedStepId, stepId))
 	if pipeConfig == nil {
 		// Got past last step, nothing to do
 		// The last step must have a when that is not realized.
@@ -193,9 +199,18 @@ startStepId:
 		}
 	}
 
-	// Check if there are no partitions for the step, then move to next step
+	// Check if there are no partitions for the step, then move to next step,
+	// unless the stage was written to and lost (stage_lost_guard.go)
 	if len(partitions) == 0 {
+		err = checkEmptyStageNotLost(ctx, dbpool, cpipesStartup.ProcessName, args.SessionId,
+			inputChannelConfig, stepId, stepName)
+		if err != nil {
+			log.Println(args.SessionId, err)
+			return result, err
+		}
 		log.Println("WARNING: no partitions found during start reducing for step", stepId, "moving on to next step")
+		recordSkippedSteps(ctx, dbpool, args.PipelineExecKey, args.SessionId,
+			[]string{cpipesStartup.CpConfig.skippedStepEntry(stepId, SkipEmptyStage)})
 		stepId += 1
 		goto startStepId
 	}
@@ -314,6 +329,7 @@ startStepId:
 			PipelineConfigKey:     cpipesStartup.PipelineConfigKey,
 			UserEmail:             cpipesStartup.OperatorEmail,
 			StageFileKeys:         stageFileKeys,
+			StepIndex:             &stepId,
 		},
 		ClusterConfig: clusterSpec,
 		MetricsConfig: cpipesStartup.CpConfig.MetricsConfig,

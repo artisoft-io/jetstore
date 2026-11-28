@@ -120,6 +120,14 @@ export interface ModalDialogProps {
    * here — see the note on `onCancel` below.
    */
   dismissOnBackdrop?: boolean;
+  /**
+   * **`wide` for a dialog that holds a table**, since 2026-11-28 (the pipeline
+   * execution pop-ups, `screens/ExecutionPopup.tsx`): the viewport less the
+   * 16 px margin, up to 1800 px, where the default stops at 1200 px. An attribute
+   * rather than a second class, so `className` stays the one literal
+   * `dialogStyles.test.ts` asserts; the phone rule still makes it full screen.
+   */
+  size?: "wide";
   children: ReactNode;
 }
 
@@ -140,6 +148,7 @@ export function ModalDialog({
   label,
   onDismiss,
   dismissOnBackdrop = false,
+  size,
   children,
 }: ModalDialogProps): ReactNode {
   const ref = useRef<HTMLDialogElement>(null);
@@ -194,6 +203,7 @@ export function ModalDialog({
     <dialog
       ref={ref}
       className="uf-dialog"
+      data-size={size}
       aria-label={label}
       // Escape lands here. ~~Escape and a backdrop click both land here.~~
       // **Corrected 2026-10-01: a backdrop
@@ -202,11 +212,21 @@ export function ModalDialog({
       // dismissal, and a click on its backdrop does nothing at all. So form
       // dialogs have never closed on a backdrop click, whatever the Dart's
       // dismissible barrier did; `dismissOnBackdrop` is how a caller asks.
+      //
+      // **Only this dialog's own events, since 2026-11-28.** A dialog can now
+      // open inside another (a Process Errors pop-up opens *View Input
+      // Records*), and React delivers `cancel` and `close` to every ancestor's
+      // handler although the browser's events do not bubble. Without the target
+      // test, Escape on the inner dialog closed the outer one with it.
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onDismiss();
       }}
-      onClose={onDismiss}
+      onClose={(event) => {
+        if (event.target !== event.currentTarget) return;
+        onDismiss();
+      }}
       {...(dismissOnBackdrop
         ? {
             onMouseDown: (event: ReactMouseEvent<HTMLDialogElement>) => {

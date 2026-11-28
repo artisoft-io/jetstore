@@ -195,7 +195,7 @@ func (cpipesStartup *CpipesStartup) GetComputePipesPartitions(dbpool *pgxpool.Po
 			}
 
 		} else {
-			prefix = fmt.Sprintf("%s/process_name=%s/session_id=%s/step_id=%s/", awsi.JetStoreStagePrefix(), processName, sessionId, inputChannelConfig.ReadStepId)
+			prefix = fmt.Sprintf("%s/%s/", awsi.JetStoreStagePrefix(), stageStepFolder(processName, sessionId, inputChannelConfig.ReadStepId))
 			log.Printf("Downloading file keys from s3 stage folder: %s", prefix)
 			s3Objects, err := awsi.ListS3Objects("", &prefix)
 			if err != nil {

@@ -117,6 +117,7 @@ import { browserWriteClipboard, fetchStageFileThrough } from "../actions/stageCl
 import { TextDialog } from "../components/TextDialog";
 import { validateAllGroups, type FieldError } from "../userflow/validateForm";
 import { inAppPath, unservedScreenMessage, withReturnTo } from "./routes";
+import { ExecutionPopup, executionPopupFor, type ExecutionPopupRequest } from "./ExecutionPopup";
 
 import actionsJson from "./documents/homeScreen.ua.json";
 import formsJson from "./documents/homeScreen.form.json";
@@ -375,6 +376,12 @@ export function Home({ api }: { api: ApiClient }) {
    * clipboard buttons hand it to the host's `showText`; `TextDialog` shows it.
    */
   const [shownText, setShownText] = useState<{ title: string; text: string } | null>(null);
+  /**
+   * The run's execution details, process errors or stats on screen, or null.
+   * A pop-up since 2026-11-28 rather than a navigation, so the selected run,
+   * the page and the sort are still here when it closes (`ExecutionPopup.tsx`).
+   */
+  const [executionPopup, setExecutionPopup] = useState<ExecutionPopupRequest | null>(null);
   /** The deployment's custom buttons, from sign-in. */
   const customButtons = api.currentUser?.customButtons ?? [];
 
@@ -679,6 +686,15 @@ export function Home({ api }: { api: ApiClient }) {
                * left the execution details screens unreachable — they are entered from
                * this table and from nothing else.
                */
+              // *View Execution Details*, *View Process Errors* and *View
+              // Execution Stats* open over this screen rather than leaving it
+              // (2026-11-28): coming back with *Back* re-mounted Home and lost the
+              // selected run. See `ExecutionPopup.tsx`.
+              const popup = executionPopupFor(action.configScreenPath, request.params);
+              if (popup !== null) {
+                setExecutionPopup(popup);
+                return;
+              }
               const internal = inAppPath(action.configScreenPath, request.params);
               // A flow this button opens comes back here rather than to
               // the Workspace IDE. A no-op for the screens, which do not read it.
@@ -906,6 +922,10 @@ export function Home({ api }: { api: ApiClient }) {
 
       {shownText !== null && (
         <TextDialog title={shownText.title} text={shownText.text} onClose={() => setShownText(null)} />
+      )}
+
+      {executionPopup !== null && (
+        <ExecutionPopup api={api} request={executionPopup} onClose={() => setExecutionPopup(null)} />
       )}
 
       {currentForm !== null && (

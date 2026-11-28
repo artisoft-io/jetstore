@@ -729,6 +729,36 @@ body {
   box-shadow: 0 8px 28px rgb(0 0 0 / 25%);
 }
 .uf-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+/* A dialog that holds a table (`ModalDialog`'s `size="wide"`, 2026-11-28: the
+   pipeline execution pop-ups on Home). As wide as the viewport less the margin,
+   up to 1800 px; the table scrolls sideways inside it and the dialog scrolls
+   down inside itself, as every dialog does. Above the phone breakpoint only, so
+   the full-screen rule below still reaches it. */
+@media (min-width: 601px) {
+  .uf-dialog[data-size="wide"] { width: min(calc(100vw - 32px), 1800px); }
+}
+/* The pop-up's top bar: its title, the run's session and Close, kept in view
+   while a long table scrolls under it. The dialog's padding is 16px 20px, so
+   the bar's negative margins reach its edges and its background covers rows;
+   `top` is minus the padding because a sticky box keeps clear of its scroll
+   container's padding, which left a 16 px strip of rows above the bar
+   (measured in a browser, 2026-11-28). */
+.exec-popup__bar {
+  position: sticky;
+  top: -16px;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: -16px -20px 8px;
+  padding: 12px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule-2);
+}
+.exec-popup__bar h2 { margin: 0; }
+.exec-popup__session { color: var(--ink-2); }
+.exec-popup__bar .btn { margin-left: auto; }
 /* Text boxes use the width the dialog now has. The field is already a flex
    column, so this is the explicit form of what stretching gives a textarea, and
    the whole of it for an input. */

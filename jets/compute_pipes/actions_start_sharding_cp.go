@@ -116,6 +116,10 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	if err != nil {
 		return result, mainInputSchemaProvider, fmt.Errorf("while getting compute pipes steps: %v", err)
 	}
+	// The steps before the one selected were passed over for a when that is
+	// not realised: record them on the run (step_record.go).
+	recordSkippedSteps(ctx, dbpool, args.PipelineExecKey, args.SessionId,
+		cpipesStartup.CpConfig.whenFalseEntries(0, stepId))
 	if len(pipeConfig) == 0 {
 		return result, mainInputSchemaProvider, fmt.Errorf("error: compute pipes config contains no steps")
 	}
@@ -363,6 +367,7 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 			DomainKeysSpecByClass: cpipesStartup.DomainKeysSpecByClass,
 			PipelineConfigKey:     cpipesStartup.PipelineConfigKey,
 			UserEmail:             cpipesStartup.OperatorEmail,
+			StepIndex:             &stepId,
 		},
 		ClusterConfig: &ClusterSpec{
 			ShardingInfo:          shardResult.clusterShardingInfo,

@@ -289,7 +289,7 @@ gotError:
 
 	// Record the error in pipeline_execution_details, the status update reports it from there
 	// since it is not available to the state machine when the node runs as an ecs task
-	err = args.RegisterNodeError(dbpool, cpConfig.CommonRuntimeArgs, cpErr)
+	err = args.RegisterNodeError(dbpool, cpConfig, cpErr)
 	if err != nil {
 		log.Println(cpConfig.CommonRuntimeArgs.SessionId, "node", args.NodeId, "WARNING", err)
 	}

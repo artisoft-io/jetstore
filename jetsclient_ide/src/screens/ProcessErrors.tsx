@@ -55,7 +55,7 @@
  * tables are fed from that model and never touch the server.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 
 import { ApiError, type ApiClient } from "../api/client";
@@ -179,13 +179,31 @@ export function documentFindings(): string[] {
   return message === null ? [] : [message];
 }
 
-export function ProcessErrors({ api }: { api: ApiClient }) {
+/** The screen's heading, and the pop-up's title on Home (`ExecutionPopup.tsx`). */
+export const PROCESS_ERRORS_TITLE = "Pipeline Execution Errors";
+
+export interface ProcessErrorsProps {
+  api: ApiClient;
+  /**
+   * **The run's session, when it does not come from the route**, since
+   * 2026-11-28: Home's *View Process Errors* opens this screen in a pop-up
+   * (`ExecutionPopup.tsx`), so the selected run stays selected behind it and
+   * there is no `:session_id` in the url. Absent, the route's parameters stand,
+   * which is what `/processErrors/:session_id` still does.
+   */
+  params?: Readonly<Record<string, string | undefined>>;
+  /** Inside a pop-up: a `<div>` rather than `<main>`, and the pop-up carries the title. */
+  embedded?: boolean;
+}
+
+export function ProcessErrors({ api, params: given, embedded = false }: ProcessErrorsProps) {
   // A `navigate` request resolves in this app now that Flutter is retired.
   const navigate = useNavigate();
   /** Where a flow opened from this screen should return to. */
   const location = useLocation();
   const here = `${location.pathname}${location.search}`;
-  const routeParams = useParams();
+  const routed = useParams();
+  const routeParams = given ?? routed;
   const { setError, setStatus } = useNotifications();
   const prompts = usePrompts();
 
@@ -533,27 +551,34 @@ export function ProcessErrors({ api }: { api: ApiClient }) {
     [dialog, runNamedAction, setError],
   );
 
-  if (findings.length > 0) {
-    return (
+  /** The page, or the pop-up's body: the pop-up's own bar carries the title. */
+  const frame = (children: ReactNode) =>
+    embedded ? (
+      <div className="exec-popup__body">{children}</div>
+    ) : (
       <main className="screen">
-        <h1>Pipeline Execution Errors</h1>
-        <div className="banner banner-error" role="alert">
-          <div>
-            <p>This screen&apos;s documents cannot be loaded.</p>
-            <ul>
-              {findings.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
+        <h1>{PROCESS_ERRORS_TITLE}</h1>
+        {children}
       </main>
+    );
+
+  if (findings.length > 0) {
+    return frame(
+      <div className="banner banner-error" role="alert">
+        <div>
+          <p>This screen&apos;s documents cannot be loaded.</p>
+          <ul>
+            {findings.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      </div>,
     );
   }
 
-  return (
-    <main className="screen">
-      <h1>Pipeline Execution Errors</h1>
+  return frame(
+    <>
       <TableView
         config={configs[TABLE_KEY]!}
         field={{ group: GROUP, key: TABLE_KEY }}
@@ -592,6 +617,6 @@ export function ProcessErrors({ api }: { api: ApiClient }) {
           }}
         />
       )}
-    </main>
+    </>,
   );
 }

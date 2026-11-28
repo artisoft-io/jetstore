@@ -332,6 +332,24 @@ def _stage_file_keys(
     return keys
 
 
+def recorded_step_id(config: Any) -> str:
+    """The step id a worker row records, as Go's `RecordedStepId`
+    (`jets/compute_pipes/step_record.go`): the `read_step_id` the node reads by,
+    or, when it has none (a step reading the stage by `file_key`), the name of
+    the step's main input channel. `read_step_id` itself is unchanged, because
+    the node reads its input by it.
+    """
+    common = getattr(config, "common_runtime_args", None)
+    step_id = str(getattr(common, "read_step_id", "") or "") if common else ""
+    if step_id.strip():
+        return step_id
+    pipes = getattr(config, "pipes_config", None) or []
+    if pipes:
+        channel = getattr(pipes[0], "input_channel", None)
+        return str(getattr(channel, "name", "") or "") if channel else ""
+    return ""
+
+
 def _refuse_a_partition_this_node_cannot_be_reading(
     store: ObjectStore,
     parent: str | None,
@@ -523,9 +541,7 @@ def _register_node_error(
         return
     session_id = getattr(common, "session_id", "") or ""
     try:
-        effects.register_node_error(
-            error, cpipes_step_id=str(getattr(common, "read_step_id", "") or "")
-        )
+        effects.register_node_error(error, cpipes_step_id=recorded_step_id(config))
     except Exception as exc:
         log.warning(
             "%s node %d WARNING while registering node error: %s",
@@ -615,9 +631,7 @@ def coordinate(
         effects.finish(
             status=side_effects.status_for(error),
             error_message="" if error is None else str(error),
-            cpipes_step_id=str(
-                getattr(config.common_runtime_args, "read_step_id", "") or ""
-            ),
+            cpipes_step_id=recorded_step_id(config),
             # **The sum over the *writers* and not over the channels.** Go's
             # `outputRowCount` adds up `copy2DbResult.CopyRowCount` and
             # `partitionWriterResult.CopyRowCount` — rows that left the node —
