@@ -511,7 +511,10 @@ class LookupSqlHelper {
   inline int initialize(rdf::RManager * rmgr)
   {
     int err = 0;
-    err = sqlite3_open(this->workspace_db_path_.c_str(), &this->workspace_db_);
+    // Read-only, as the lookup db and every pool are: the helper only reads the
+    // workspace db, and a missing file is an error rather than an empty database
+    // created in its place, which sqlite3_open's default flags did until 2026-11-28
+    err = sqlite3_open_v2(this->workspace_db_path_.c_str(), &this->workspace_db_, SQLITE_OPEN_READONLY, nullptr);
     if( err ) {
       LOG(ERROR) << "LookupSqlHelper::initialize: ERROR: Can't open database: '" <<
         this->workspace_db_path_<<"' as workspace_db_path, error:" << sqlite3_errmsg(this->workspace_db_);
@@ -556,9 +559,18 @@ class LookupSqlHelper {
     if( err2 ) return err2;
     if( err ) return err;
 
-    // Prepare the type_of struct for casting
-    this->type_of_ = create_type_of(this->workspace_db_path_);
-    this->type_of_->initialize(this->workspace_db_);
+    // Prepare the type_of struct for casting. It is kept only when it initializes:
+    // its failure was ignored until 2026-11-28, so a TypeOf with no connection was
+    // kept and type_of ran on null statements. type_of_ stays null, which type_of reads
+    // as no type.
+    auto type_of = create_type_of(this->workspace_db_path_);
+    err = type_of->initialize(this->workspace_db_);
+    if( err ) {
+      LOG(ERROR) << "LookupSqlHelper::initialize: ERROR while initializing TypeOf on '" <<
+        this->workspace_db_path_ << "', code: " << err;
+      return err;
+    }
+    this->type_of_ = type_of;
 
     // All good!
     return 0;
@@ -673,6 +685,9 @@ class LookupSqlHelper {
       }
       if(err != SQLITE_ROW) {
         LOG(ERROR) << "ReteMetaStoreFactory::load_lookup_table_info: SQL error while load_workspace_control: " << err;
+        // finalized on this path too since 2026-11-28: a statement left open keeps
+        // its connection from closing, and its memory with it
+        sqlite3_finalize( stmt );
         return err;
       }
       // Get the data out of the row and in the lookup map
