@@ -80,6 +80,11 @@ type ComputePipesCommonArgs struct {
 	// input reads the stage area through file_key, each with its node and channel.
 	// Set by the starter (AssignStageFileKeys).
 	StageFileKeys []StageFileKey `json:"stage_file_keys,omitempty"`
+	// StepIndex is the step's position in the pipeline's list of steps, the
+	// sharding step 0, recorded in pipeline_execution_details.cpipes_step_index
+	// (step_record.go). Set by both starters; nil in a config an earlier starter
+	// wrote, and the node then records none.
+	StepIndex *int `json:"step_index,omitempty"`
 }
 
 // SourcesConfigSpec contains carry over configuration from

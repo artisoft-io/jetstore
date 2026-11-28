@@ -34,9 +34,15 @@
       "tooltip": "CPIPES partition"
     },
     {
+      "name": "cpipes_step_index",
+      "label": "Step Index",
+      "tooltip": "Position of the step in the pipeline's list of steps, the sharding step being 0",
+      "isNumeric": true
+    },
+    {
       "name": "cpipes_step_id",
       "label": "Step Id",
-      "tooltip": "CPIPES Step Id"
+      "tooltip": "The step's input: the read_step_id of its main input channel, or the channel's name when it reads the stage by file_key (reducing00 for the sharding step)"
     },
     {
       "name": "input_files_size_mb",
