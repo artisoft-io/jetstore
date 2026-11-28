@@ -1,24 +1,32 @@
 package compute_pipes
 
 import (
+	"bytes"
 	"fmt"
 	"log"
-	"strings"
+	"reflect"
+	"time"
 )
 
 // Group By operator. Group the input records into bundles, where each
 // record of the bundle is a rule session.
 //
-// The group value is either columns (group_by_name, group_by_pos, or a domain_key
-// whose key_expr names columns only, see groupByPos), or, for a domain_key whose
-// key_expr wraps a column in a function such as format_date or remove_mi, the
-// record's domain key value (domainKey, see domainKeyValue): consecutive records
-// with the same domain key are one bundle.
+// Consecutive records with the same group value are one bundle. The group value
+// is either:
+//   - for a domain_key, the record's domain key value (domainKey, see
+//     domainKeyValue), made as the hash operator makes the domain key
+//     (compute_domain_key), so records group together exactly when they have the
+//     same domain key; or
+//   - for group_by_name or group_by_pos, the values of those columns, compared
+//     part by part (groupValuesEqual), in their own type and case.
+//
+// A nil value is a value: records whose value is nil are a bundle of their own.
 type GroupByTransformationPipe struct {
 	cpConfig      *ComputePipesConfig
 	source        *InputChannel
 	outputCh      *OutputChannel
-	currentValue  any
+	currentValue  []any
+	hasCurrent    bool
 	currentBundle []any
 	groupByCount  int
 	groupByPos    []int
@@ -28,24 +36,55 @@ type GroupByTransformationPipe struct {
 	doneCh        chan struct{}
 }
 
-func (ctx *GroupByTransformationPipe) groupValueOf(input *[]any) (any, error) {
+// groupValueOf returns the record's group value as its parts: the domain key
+// value, one part, or the values of the group_by columns, one part each.
+func (ctx *GroupByTransformationPipe) groupValueOf(input *[]any) ([]any, error) {
 	if ctx.domainKey != nil {
-		return ctx.domainKey.value(input)
+		v, err := ctx.domainKey.value(input)
+		if err != nil {
+			return nil, err
+		}
+		return []any{v}, nil
 	}
-	return ctx.columnsValueOf(input), nil
+	parts := make([]any, len(ctx.groupByPos))
+	for i, pos := range ctx.groupByPos {
+		parts[i] = (*input)[pos]
+	}
+	return parts, nil
 }
 
-func (ctx *GroupByTransformationPipe) columnsValueOf(input *[]any) any {
-	if len(ctx.groupByPos) == 1 {
-		return (*input)[ctx.groupByPos[0]]
+// groupValuesEqual reports whether two group values are the same, part by part.
+func groupValuesEqual(lhs, rhs []any) bool {
+	if len(lhs) != len(rhs) {
+		return false
 	}
-	var buf strings.Builder
-	for _, i := range ctx.groupByPos {
-		if (*input)[i] != nil {
-			fmt.Fprintf(&buf, "%v", (*input)[i])
+	for i := range lhs {
+		if !groupPartEqual(lhs[i], rhs[i]) {
+			return false
 		}
 	}
-	return buf.String()
+	return true
+}
+
+// groupPartEqual compares two values of a group key without panicking: nil equals
+// nil only, a []byte compares by its bytes, a time.Time by its instant, and any
+// other value equals a value of the same type and value (reflect.DeepEqual, so a
+// value of a type == cannot compare is compared rather than panicking).
+func groupPartEqual(lhs, rhs any) bool {
+	switch lv := lhs.(type) {
+	case nil:
+		return rhs == nil
+	case string:
+		rv, ok := rhs.(string)
+		return ok && lv == rv
+	case []byte:
+		rv, ok := rhs.([]byte)
+		return ok && bytes.Equal(lv, rv)
+	case time.Time:
+		rv, ok := rhs.(time.Time)
+		return ok && lv.Equal(rv)
+	}
+	return reflect.DeepEqual(lhs, rhs)
 }
 
 // Implementing interface PipeTransformationEvaluator
@@ -75,12 +114,13 @@ func (ctx *GroupByTransformationPipe) Apply(input *[]any) error {
 		log.Printf("GroupByTransformationPipe input: groupByValue=%v, currentValue=%v", groupByValue, ctx.currentValue)
 	}
 	switch {
-	case ctx.currentValue == nil:
+	case !ctx.hasCurrent:
 		// First value of bundle
 		ctx.currentValue = groupByValue
+		ctx.hasCurrent = true
 		ctx.currentBundle = append(ctx.currentBundle, *input)
 
-	case ctx.currentValue != groupByValue:
+	case !groupValuesEqual(ctx.currentValue, groupByValue):
 		// Got value past end of bundle
 		if ctx.spec.GroupByConfig.IsDebug {
 			log.Printf("GroupByTransformationPipe output: sending bundle of size %d with currentValue=%v", len(ctx.currentBundle), ctx.currentValue)
@@ -142,20 +182,18 @@ func (ctx *BuilderContext) NewGroupByTransformationPipe(source *InputChannel, ou
 		if config.IsDebug {
 			log.Printf("GroupByTransformationPipe using domain key '%s' with key expr: %v", config.DomainKey, info.KeyExpr)
 		}
-		switch {
-		case groupByCount == 0 && keyExprHasFunction(info.KeyExpr, source.Columns):
-			// The key_expr wraps a column in a function: group on the domain key
-			// value, made as the hash operator makes it. (A non-zero
-			// group_by_count wins over the domain key, as it wins over the rest.)
+		if groupByCount == 0 {
+			// Group on the domain key value, made as the hash operator makes the
+			// domain key, whether its key_expr names columns or wraps them in
+			// functions, so records that have the same domain key (and so
+			// partition together) group together. (A non-zero group_by_count wins
+			// over the domain key, as it wins over the rest.)
 			var err error
 			domainKey, err = newDomainKeyValue(source, info.KeyExpr)
 			if err != nil {
 				return nil, fmt.Errorf("error: group_by operator domain key '%s' (key_expr %v) on input %s: %v",
 					config.DomainKey, info.KeyExpr, source.Name, err)
 			}
-		default:
-			// A key_expr of columns: use config.GroupByName to hold the source of the domain key
-			config.GroupByName = info.KeyExpr
 		}
 	}
 
