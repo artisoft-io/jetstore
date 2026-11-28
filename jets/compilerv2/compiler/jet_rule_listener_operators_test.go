@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// The list parses, has no repeat, and has the size of the C++ factory on 2026-10-22:
-// 33 binary and 25 unary operators. OperatorList in jets/rete/operator_list_test.cc is
+// The list parses, has no repeat, and has the size of the C++ factory: 33 binary and 25
+// unary operators on 2026-10-22, and 35 binary since to_type_of and cast_to were enabled
+// on 2026-11-28. OperatorList in jets/rete/operator_list_test.cc is
 // what proves the list equals the factory; this only stops a list that parsed as near
 // empty from making every other test here vacuous.
 func TestOperators_TheList(t *testing.T) {
@@ -20,8 +21,8 @@ func TestOperators_TheList(t *testing.T) {
 		seen[key] = true
 		count[op.exprType]++
 	}
-	if count["binary"] != 33 || count["unary"] != 25 {
-		t.Errorf("operators.txt lists %d binary and %d unary operators, want 33 and 25", count["binary"], count["unary"])
+	if count["binary"] != 35 || count["unary"] != 25 {
+		t.Errorf("operators.txt lists %d binary and %d unary operators, want 35 and 25", count["binary"], count["unary"])
 	}
 }
 
@@ -118,6 +119,17 @@ func TestOperators_EveryListedNameCompiles(t *testing.T) {
 			filter + " -> (?x ex:out " + expr + ");\n")
 	}
 	if errs := compileFilterWritesCase(t, b.String()); len(errs) != 0 {
+		t.Fatalf("expected no error, got %d: %v", len(errs), errs)
+	}
+}
+
+// cast_to and to_type_of compile in a consequent and in a filter, with a type named by
+// text, by its number or by a data property (2026-11-28).
+func TestOperators_CastsCompile(t *testing.T) {
+	rules := "[C1]: (?x rdfType ex:Item).(?x ex:when ?w) -> (?x ex:day (?w cast_to \"date\"));\n" +
+		"[C2]: (?x rdfType ex:Item).(?x ex:when ?w) -> (?x ex:day (?w cast_to 9));\n" +
+		"[C3]: (?x rdfType ex:Item).(?x ex:when ?w).[(?w to_type_of ex:day) == (?w cast_to \"date\")] -> (?x ex:ok true);\n"
+	if errs := compileFilterWritesCase(t, rules); len(errs) != 0 {
 		t.Fatalf("expected no error, got %d: %v", len(errs), errs)
 	}
 }
