@@ -114,12 +114,15 @@ const resubmitSessionsResponse: { status: number; body: unknown } = {
   body: { resubmitted: 1, sessions: ["9009"], no_run: [], already_pending: [] },
 };
 
-/** `pipeline_execution_status_archive` rows: the pipelines columns, then archived_at and archive_reason. */
+/**
+ * `pipeline_execution_status_archive` rows: the pipelines columns, then archived_at and archive_reason,
+ * in `pipelineArchiveTable.tc.json`'s order (26 since *Skipped Steps*, JM-425).
+ */
 const archiveRows: (string | null)[][] = [
   [
     "9", "pc1", "acme", "map_records", "claim", "2026", "8", "25", "completed",
-    "s3://in/old.csv", "sess-9", "req-9", null, null, "42", "{}", "u@x", "00:02:00", "then",
-    "2026-11-08 09:30", "user",
+    "s3://in/old.csv", "sess-9", "in-9", "req-9", null, "42", "{}", "4000", "0", null, null,
+    "2 merge_inputs (merge): empty stage", "u@x", "00:02:00", "then", "2026-11-08 09:30", "user",
   ],
 ];
 
@@ -1314,6 +1317,14 @@ describe("Session Registry and Archived Pipelines", () => {
     await openTab("Archived Pipelines", ARCHIVE_MARKER);
     expect(readsOf(posts, "pipeline_execution_status_archive")).toHaveLength(1);
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+  });
+
+  it("shows the archived run's Skipped Steps, as Pipelines Status does", async () => {
+    // JM-425: the archive keeps the column (jetstore#2688) and the tab did not show it.
+    await mount("/home?tab=pipelineArchiveTable", ARCHIVE_MARKER);
+    const panel = within(screen.getByRole("tabpanel"));
+    expect(panel.getByRole("columnheader", { name: /Skipped Steps/ })).toBeTruthy();
+    expect(panel.getByText("2 merge_inputs (merge): empty stage")).toBeTruthy();
   });
 
   it("opens on the tab the address names, which is where a flow returns to", async () => {

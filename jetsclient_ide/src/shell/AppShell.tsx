@@ -36,6 +36,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { Link, NavLink, Outlet, useLocation, useMatch, useResolvedPath } from "react-router-dom";
 
 import { ApiClient, type User } from "../api/client";
@@ -49,7 +50,7 @@ import { RouteTitle } from "./documentTitle";
 import { RouteFavicon } from "./favicon";
 import { openHelp } from "./helpTopics";
 import { NavEntryProvider, type NavEntrySlot } from "./navEntry";
-import { NotificationsProvider, useNotifications } from "./notifications";
+import { NotificationsProvider, useBannerSlot, useNotifications } from "./notifications";
 import { PromptsProvider } from "./prompts";
 import {
   CLIENT_LIST_QUERY,
@@ -434,6 +435,7 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
     () => (localStorage.getItem(THEME_KEY) as Theme | null) ?? "light",
   );
   const { error, status, statusTone, setError, setStatus } = useNotifications();
+  const bannerSlot = useBannerSlot();
   // Bumped when the nav entry of the current screen is pressed; it keys the
   // routed screen, so that press remounts it (`ShellNavItem`).
   const [screenNonce, setScreenNonce] = useState(0);
@@ -491,6 +493,27 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
   // router's tree, so it carries the prefix the router would otherwise add.
   if (!user) return <Login version="" onSubmit={signIn} registerHref={`${BASENAME}/register`} />;
 
+  const banners = (
+    <>
+      {error != null && (
+        <div className="banner banner-error" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+      {status != null && error == null && (
+        <div className={`banner banner-${statusTone}`} role="status">
+          <span>{status}</span>
+          <button type="button" onClick={() => setStatus(null)} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="app">
       <header className="topbar">
@@ -545,22 +568,10 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
         </button>
       </header>
 
-      {error != null && (
-        <div className="banner banner-error" role="alert">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
-            ×
-          </button>
-        </div>
-      )}
-      {status != null && error == null && (
-        <div className={`banner banner-${statusTone}`} role="status">
-          <span>{status}</span>
-          <button type="button" onClick={() => setStatus(null)} aria-label="Dismiss">
-            ×
-          </button>
-        </div>
-      )}
+      {/* Under the top bar, or in the topmost open dialog while one is open: a
+          modal dialog leaves everything outside it behind its backdrop and
+          inert (JM-421, `notifications.tsx`). */}
+      {bannerSlot === null ? banners : createPortal(banners, bannerSlot)}
 
       {/* The provider wraps only the routed screen: it is the screen that may
           claim the build information for a bar of its own. */}

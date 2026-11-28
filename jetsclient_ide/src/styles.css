@@ -729,6 +729,21 @@ body {
   box-shadow: 0 8px 28px rgb(0 0 0 / 25%);
 }
 .uf-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+/* The shell's banners while a dialog is open (JM-421, 2026-11-28; see
+   `shell/notifications.tsx`): portalled into the topmost dialog, so they are in
+   the top layer with it and not inert behind its backdrop. Fixed to the top of
+   the viewport, where the banners are without a dialog: a fixed box's
+   containing block is the viewport, so the dialog's own scrolling neither clips
+   nor moves it. Above the dialog's sticky bars. */
+.uf-dialog__banners {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+}
+.uf-dialog__banners:empty { display: none; }
 /* A dialog that holds a table (`ModalDialog`'s `size="wide"`, 2026-11-28: the
    pipeline execution pop-ups on Home). As wide as the viewport less the margin,
    up to 1800 px; the table scrolls sideways inside it and the dialog scrolls
