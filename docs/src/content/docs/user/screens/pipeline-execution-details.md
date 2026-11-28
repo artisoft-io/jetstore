@@ -19,7 +19,7 @@ opens in a pop-up over Home, headed with the run's session id; *Close* or Escape
 the run still selected. The screen also has an address of its own,
 `executionStatusDetails/<session id>`, for a link to one run's details.
 
-![Pipeline Execution Details of the failed run of Patient_Profile_Template: three steps completed on shard 0, sharding, reducing00 and reducing01, then reducing02 failed with the error that stopped the run.](../../../../assets/screenshots/user/screens/pipeline-execution-details/failed-run.png)
+![The Pipeline Execution Details pop-up of the failed run of Patient_Profile_Template, headed with its session id: three steps completed on shard 0, step index 0 to 2, sharding, reducing00 and reducing01, then step 3, reducing02, failed with the error that stopped the run.](../../../../assets/screenshots/user/screens/pipeline-execution-details/failed-run.png)
 
 The rows are sorted by shard. The table has no buttons.
 

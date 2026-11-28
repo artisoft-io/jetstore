@@ -42,7 +42,7 @@ page describes each step's columns.
    each row is a step on a node, with the records it read and wrote. Press **Close** to return to
    the run, still ticked.
 
-   ![Pipeline Execution Details of a completed Patient_Profile_Template run: seven steps, each completed, with their record counts and durations.](../../../../assets/screenshots/user/how-to/run-a-pipeline/execution-details.png)
+   ![The Pipeline Execution Details pop-up over Home, for a completed Patient_Profile_Template run: seven steps, step index 0 to 6, each completed, with the records each read and wrote.](../../../../assets/screenshots/user/how-to/run-a-pipeline/execution-details.png)
 
 **How to tell it worked**: the status is `completed`, or `errors` (see
 [Read a run's process errors](/docs/user/how-to/read-process-errors/)), and the tables it wrote are on
