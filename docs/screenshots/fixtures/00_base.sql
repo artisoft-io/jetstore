@@ -190,27 +190,27 @@ SELECT r.session_id, 'domain_table', 'CI', 103, sp.month_period, sp.week_period,
 -- Two steps each: sharding the file, then mapping it, on one node.
 INSERT INTO jetsapi.pipeline_execution_details
   (pipeline_config_key, pipeline_execution_status_key, client, process_name, main_input_session_id,
-   session_id, source_period_key, shard_id, cpipes_step_id, status, input_records_count,
+   session_id, source_period_key, shard_id, cpipes_step_id, cpipes_step_index, status, input_records_count,
    input_bad_records_count, input_files_size_mb, input_files_count, rete_sessions_count,
    output_records_count, user_email, start_time, last_update)
 SELECT r.pipeline_config_key, r.pes_key, 'CI', r.process_name, r.file_session, r.session_id, 103, 0,
-       s.step, 'completed', r.rows, 0, 1, 1, 0, r.rows, 'admin@localhost.test',
+       s.step, s.n, 'completed', r.rows, 0, 1, 1, 0, r.rows, 'admin@localhost.test',
        r.started + s.offs, r.started + s.offs + interval '40 seconds'
   FROM shots_map_run r,
-       (VALUES ('sharding', interval '5 seconds'), ('reducing00', interval '50 seconds')) AS s(step, offs)
+       (VALUES (0, 'sharding', interval '5 seconds'), (1, 'reducing00', interval '50 seconds')) AS s(n, step, offs)
  ORDER BY r.pes_key, s.offs;
 
 INSERT INTO jetsapi.cpipes_execution_status (pipeline_execution_status_key, session_id)
 SELECT r.pes_key, r.session_id FROM shots_map_run r ORDER BY r.pes_key;
 
 INSERT INTO jetsapi.cpipes_execution_status_details
-  (session_id, process_name, cpipes_step_id, nbr_nodes, total_input_files_size_mb,
+  (session_id, process_name, cpipes_step_index, cpipes_step_id, nbr_nodes, total_input_files_size_mb,
    total_input_records_count, total_input_bad_records_count, total_output_records_count)
-SELECT ped.session_id, ped.process_name, ped.cpipes_step_id, count(*), sum(ped.input_files_size_mb),
+SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_id, count(*), sum(ped.input_files_size_mb),
        sum(ped.input_records_count), sum(ped.input_bad_records_count), sum(ped.output_records_count)
   FROM jetsapi.pipeline_execution_details ped
  WHERE ped.pipeline_execution_status_key BETWEEN 101 AND 103
- GROUP BY ped.session_id, ped.process_name, ped.cpipes_step_id
+ GROUP BY ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_id
  ORDER BY ped.session_id, ped.cpipes_step_id;
 
 -- ---------------------------------------------------------------------------
@@ -264,10 +264,10 @@ INSERT INTO shots_ppt_step VALUES
 
 INSERT INTO jetsapi.pipeline_execution_details
   (pipeline_config_key, pipeline_execution_status_key, client, process_name, main_input_session_id,
-   session_id, source_period_key, shard_id, cpipes_step_id, status, error_message, input_records_count,
-   input_bad_records_count, input_files_size_mb, input_files_count, rete_sessions_count,
+   session_id, source_period_key, shard_id, cpipes_step_id, cpipes_step_index, status, error_message,
+   input_records_count, input_bad_records_count, input_files_size_mb, input_files_count, rete_sessions_count,
    output_records_count, user_email, start_time, last_update)
-SELECT 8, r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.session_id, 103, 0, s.step,
+SELECT 8, r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.session_id, 103, 0, s.step, s.n,
        CASE WHEN s.n < r.last_step OR r.status IN ('completed', 'errors') THEN 'completed'
             WHEN r.status = 'submitted' THEN 'in progress'
             ELSE r.status END,
@@ -285,14 +285,14 @@ INSERT INTO jetsapi.cpipes_execution_status (pipeline_execution_status_key, sess
 SELECT r.pes_key, r.session_id FROM shots_ppt_run r WHERE r.last_step >= 0 ORDER BY r.pes_key;
 
 INSERT INTO jetsapi.cpipes_execution_status_details
-  (session_id, process_name, cpipes_step_id, nbr_nodes, total_input_files_size_mb,
+  (session_id, process_name, cpipes_step_index, cpipes_step_id, nbr_nodes, total_input_files_size_mb,
    total_input_records_count, total_input_bad_records_count, total_output_records_count)
-SELECT ped.session_id, ped.process_name, ped.cpipes_step_id, count(*), sum(ped.input_files_size_mb),
+SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_id, count(*), sum(ped.input_files_size_mb),
        sum(ped.input_records_count), sum(ped.input_bad_records_count), sum(ped.output_records_count)
   FROM jetsapi.pipeline_execution_details ped
   JOIN shots_ppt_run r ON r.pes_key = ped.pipeline_execution_status_key
  WHERE r.status IN ('completed', 'errors', 'failed')
- GROUP BY ped.session_id, ped.process_name, ped.cpipes_step_id
+ GROUP BY ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_id
  ORDER BY ped.session_id, ped.cpipes_step_id;
 
 -- What the two finished runs wrote, edge by edge.

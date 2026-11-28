@@ -20,7 +20,7 @@ run still selected. Its two dialogs open over the pop-up, and Escape closes the 
 screen also has an address of its own, `processErrors/<session id>`, for a link to one run's errors.
 A run with no errors shows an empty table.
 
-![Process Errors of the run with errors, scrolled to its last columns: 27 errors raised on hc:Seconday_Diagnosis_Code1, each reading DiagnosisDescriptionLookup: no row for key M5450 or M5451, with the claim, and the first row selected.](../../../../assets/screenshots/user/screens/process-errors/process-errors.png)
+![The Process Errors pop-up of the run with errors, headed with its session id and scrolled to its last columns: errors raised on hc:Seconday_Diagnosis_Code1, each reading DiagnosisDescriptionLookup: no row for key M5450 or M5451, with the claim, and the first row selected.](../../../../assets/screenshots/user/screens/process-errors/process-errors.png)
 
 The rows are sorted by member, 20 to a page. Select one error to use the buttons.
 

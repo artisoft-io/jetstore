@@ -16,7 +16,7 @@ in a pop-up over Home, headed with the run's session id; *Close* or Escape retur
 run still selected. The screen also has an address of its own, `executionStatsDetails/<session id>`,
 for a link to one run's statistics.
 
-![CPIPES Execution Details of the completed run of Patient_Profile_Template: its seven steps, reducing00 to reducing05 and sharding, on one node each, reading 22, 257 or 301 records, and reducing05 writing 44 records from 22.](../../../../assets/screenshots/user/screens/cpipes-execution-details/completed-run.png)
+![The CPIPES Execution Details pop-up of the completed run of Patient_Profile_Template, headed with its session id: its seven steps, step index 0 to 6, sharding then reducing00 to reducing05, on one node each, reading 22, 257 or 301 records, and reducing05 writing 44 records from 22.](../../../../assets/screenshots/user/screens/cpipes-execution-details/completed-run.png)
 
 The rows are sorted by input size, the largest first. The table has no buttons.
 

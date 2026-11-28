@@ -16,7 +16,7 @@ errors for some members ends with the status `errors`; its output is registered 
 2. Press **View Process Errors**. A pop-up opens over Home; each row is one error: the member it
    concerns (the domain key), the input column, and the message.
 
-   ![Pipeline Execution Errors for the run: rows for member M007 and others, each on hc:Seconday_Diagnosis_Code1, saying DiagnosisDescriptionLookup has no row for key M5450 or M5451, with the claim.](../../../../assets/screenshots/user/how-to/read-process-errors/process-errors.png)
+   ![The Pipeline Execution Errors pop-up over Home, for the run: rows for member M007 and others, each on hc:Seconday_Diagnosis_Code1, saying DiagnosisDescriptionLookup has no row for key M5450 or M5451, with the claim.](../../../../assets/screenshots/user/how-to/read-process-errors/process-errors.png)
 
 3. Read the messages for a pattern. Here every error is the same: two diagnosis codes, `M5450` and
    `M5451`, are not in the workspace's diagnosis lookup, so the rules could not describe them. The fix
