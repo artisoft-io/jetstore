@@ -911,62 +911,104 @@ func (ctx *DataTableContext) AddWorkspaceFile(dataTableAction *DataTableAction, 
 	return ctx.WorkspaceQueryStructure(dataTableAction, token)
 }
 
-// DeleteWorkspaceFile
+// DeleteWorkspaceFile is the `delete_workspace_files` action: each row's
+// `source_file_name` deleted from the workspace, recorded as an empty override
+// and removed from disk.
+//
+// **It refuses what the IDE would not let you save or add, since release
+// 4.1.26** (deleteRefusal): a file the IDE shows read-only, a file the IDE does
+// not list, and a file where the workspace guide's generated pages go. Until
+// then a direct request could delete any file in the workspace, a README
+// outside docs/ included. The rows are checked before any is deleted, so a
+// refused row deletes nothing.
 func (ctx *DataTableContext) DeleteWorkspaceFile(dataTableAction *DataTableAction, token string) (rb *[]byte, httpStatus int, err error) {
 	signedIn, err2 := ctx.VerifyUserPermission(&SqlInsertDefinition{Capability: "workspace_ide"}, token)
 	if err2 != nil {
 		httpStatus, err = RefusalFor(err2)
 		return
 	}
-	httpStatus = http.StatusOK
 	workspaceName := dataTableAction.WorkspaceName
-	if workspaceName == "" {
-		err = fmt.Errorf("GetWorkspaceFileContent: missing workspace_name")
-		log.Println(err)
-		httpStatus = http.StatusBadRequest
+	httpStatus, err = deleteWorkspaceFiles(workspaceName, dataTableAction.Data, func(fileName string) error {
+		// Write empty file to local workspace & db
+		return wsfile.SaveContent(ctx.Dbpool, workspaceName, fileName, "", signedIn.Email)
+	})
+	if err != nil {
 		return
 	}
-	for ipos := range dataTableAction.Data {
-		request := dataTableAction.Data[ipos]
-		wsFileName := request["source_file_name"]
-		if wsFileName == nil {
-			err = fmt.Errorf("GetWorkspaceFileContent: missing file_name")
+	dataTableAction.Action = "workspace_query_structure"
+	dataTableAction.FromClauses = []FromClause{{Table: "workspace_file_structure"}}
+	return ctx.WorkspaceQueryStructure(dataTableAction, token)
+}
+
+// deleteWorkspaceFiles is DeleteWorkspaceFile once the user's capability is
+// established: every row is checked, then each file is recorded empty with
+// saveEmpty and removed from disk. It answers 200 or the refusal's status.
+func deleteWorkspaceFiles(workspaceName string, rows []map[string]any,
+	saveEmpty func(fileName string) error) (httpStatus int, err error) {
+	if workspaceName == "" {
+		err = fmt.Errorf("DeleteWorkspaceFile: missing workspace_name")
+		log.Println(err)
+		return http.StatusBadRequest, err
+	}
+	type target struct{ fileName, fullFileName string }
+	targets := make([]target, 0, len(rows))
+	for _, request := range rows {
+		wsFileName, ok := request["source_file_name"].(string)
+		if !ok {
+			err = fmt.Errorf("DeleteWorkspaceFile: missing source_file_name")
 			log.Println(err)
-			httpStatus = http.StatusBadRequest
-			return
+			return http.StatusBadRequest, err
 		}
 		var fileName string
-		if fileName, err = url.QueryUnescape(wsFileName.(string)); err != nil {
+		if fileName, err = url.QueryUnescape(wsFileName); err != nil {
 			log.Println(err)
-			httpStatus = http.StatusBadRequest
-			return
+			return http.StatusBadRequest, err
 		}
 		// Confine the file path within the workspace directory (CWE-73)
 		var fullFileName string
 		if fullFileName, err = wsfile.ResolveWorkspacePath(workspaceName, fileName); err != nil {
 			log.Println(err)
-			httpStatus = http.StatusBadRequest
-			return
+			return http.StatusBadRequest, err
 		}
-		// Write empty file to local workspace & db
-		if err = wsfile.SaveContent(ctx.Dbpool, workspaceName, fileName, "", signedIn.Email); err != nil {
+		if err = deleteRefusal(fileName); err != nil {
 			log.Println(err)
-			httpStatus = http.StatusBadRequest
-			return
+			return http.StatusBadRequest, err
 		}
-
+		targets = append(targets, target{fileName, fullFileName})
+	}
+	for _, t := range targets {
+		if err = saveEmpty(t.fileName); err != nil {
+			log.Println(err)
+			return http.StatusBadRequest, err
+		}
 		// Delete the local file
-		err = os.Remove(fullFileName)
-		if err != nil {
+		if err = os.Remove(t.fullFileName); err != nil {
 			err = fmt.Errorf("while removing workspace file: %v", err)
 			log.Println(err)
-			httpStatus = http.StatusBadRequest
-			return
+			return http.StatusBadRequest, err
 		}
 	}
-	dataTableAction.Action = "workspace_query_structure"
-	dataTableAction.FromClauses = []FromClause{{Table: "workspace_file_structure"}}
-	return ctx.WorkspaceQueryStructure(dataTableAction, token)
+	return http.StatusOK, nil
+}
+
+// deleteRefusal is why the file at the workspace-relative fileName may not be
+// deleted from the IDE, or nil: the checks a save and an add make of the name
+// (checkWorkspaceFileIn, checkAddedFiles), so that deleting is no wider than
+// saving. A file the IDE shows read-only (wsfile.IsReadOnly), a file the IDE
+// does not list (wsfile.ListedInIde), and a file where the workspace guide's
+// generated pages go (wsfile.IsGeneratedDocsPath), since the deletion records
+// an empty file there, on which the next UI image build would fail.
+func deleteRefusal(fileName string) error {
+	switch {
+	case wsfile.IsReadOnly(fileName):
+		return fmt.Errorf("%s is read-only in the workspace IDE; delete it in the workspace repository", fileName)
+	case !wsfile.ListedInIde(fileName):
+		return fmt.Errorf("%s cannot be deleted: the IDE lists no file there", fileName)
+	case wsfile.IsGeneratedDocsPath(fileName):
+		return fmt.Errorf("%s cannot be deleted: docs/reference/ is generated, the workspace guide's pages "+
+			"made from the compiled workspace", fileName)
+	}
+	return nil
 }
 
 // GetWorkspaceFileContent --------------------------------------------------------------------------

@@ -938,6 +938,17 @@ func (ctx *DataTableContext) InsertRawRows(dataTableAction *DataTableAction, tok
 	// first buffer's parsed rows (refused as missing raw_rows, or an index out of
 	// range when the first buffer had one row), and the process mapping's table
 	// was read from parsed row irow rather than from the buffer's first row.
+	//
+	// A request that is malformed (no table, a row without raw_rows or
+	// user_email, raw_rows that is not text) is the caller's error and is
+	// answered 400. Until release 4.1.26 the last two were answered 500, and a
+	// request with no table panicked the handler.
+	if len(dataTableAction.FromClauses) == 0 {
+		log.Printf("Error insert_raw_rows request has no table")
+		httpStatus = http.StatusBadRequest
+		err = errors.New("error, the request names no table")
+		return
+	}
 	requestTable := dataTableAction.FromClauses[0].Table
 	inData := dataTableAction.Data
 	for irow := range inData {
@@ -946,8 +957,8 @@ func (ctx *DataTableContext) InsertRawRows(dataTableAction *DataTableAction, tok
 		userEmail := inData[irow]["user_email"]
 		if buf == nil || userEmail == nil {
 			log.Printf("Error request is missing raw_rows or user_email from request with Table %s", requestTable)
-			httpStatus = http.StatusInternalServerError
-			err = errors.New("error while reading raw_rows from request")
+			httpStatus = http.StatusBadRequest
+			err = errors.New("error, the request is missing raw_rows or user_email")
 			return
 		}
 		var byteBuf []byte
@@ -958,9 +969,9 @@ func (ctx *DataTableContext) InsertRawRows(dataTableAction *DataTableAction, tok
 		case []byte:
 			byteBuf = bb
 		default:
-			log.Printf("Error raw_rows is invalid type")
-			httpStatus = http.StatusInternalServerError
-			err = errors.New("error while reading raw_rows from request")
+			log.Printf("Error raw_rows is invalid type %T", buf)
+			httpStatus = http.StatusBadRequest
+			err = errors.New("error, raw_rows in the request is not text")
 			return
 		}
 		// byteBuf as the raw_rows

@@ -466,7 +466,18 @@ def side_effects_for(
         node_id=args.node_id,
         jets_partition_label=args.jets_partition_label_or_default(),
         user_email=str(getattr(common, "user_email", "") or ""),
+        step_index=_step_index(common),
     )
+
+
+def _step_index(common: Any) -> int | None:
+    """`common_runtime_args.step_index`, or None when the config has none.
+
+    None rather than 0: 0 is the sharding step, and a config an earlier starter
+    wrote carries no index, which the Go node records as none.
+    """
+    value = getattr(common, "step_index", None)
+    return None if value is None else int(value)
 
 
 def _writer_results(result: Any) -> tuple[Any, ...]:

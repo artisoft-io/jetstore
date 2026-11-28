@@ -172,12 +172,6 @@ func main() {
 	// fmt.Println(string(b))
 
 	// Perform Sharding
-	// // CASE DISTRIBUTED MAP
-	// // Get the cpipes args from s3
-	// cpipesCommands, err := compute_pipes.ReadCpipesArgsFromS3(cpShardingRun.CpipesCommandsS3Key)
-	// if err != nil {
-	// 	log.Fatalf("while calling ReadCpipesArgsFromS3 from %s: %v", cpShardingRun.CpipesCommandsS3Key, err)
-	// }
 	var iter int
 	var cpRun *compute_pipes.ComputePipesRun
 	cpipesCommands := cpShardingRun.CpipesCommands.([]compute_pipes.ComputePipesNodeArgs)
@@ -210,11 +204,6 @@ func main() {
 			// fmt.Println(string(b))
 
 			// Perform Reducing
-			// // CASE DISTRIBUTED MAP
-			// cpipesCommands, err = compute_pipes.ReadCpipesArgsFromS3(cpReducingRun.CpipesCommandsS3Key)
-			// if err != nil {
-			// 	log.Fatalf("while calling ReadCpipesArgsFromS3 from %s: %v", cpShardingRun.CpipesCommandsS3Key, err)
-			// }
 			cpipesCommands = cpReducingRun.CpipesCommands.([]compute_pipes.ComputePipesNodeArgs)
 			// The state machine's choice, made the same way: the reducing starter
 			// sets UsePythonReducingTask from the step's use_python_node, and the

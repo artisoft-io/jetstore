@@ -17,9 +17,10 @@ later worked.
 Every send of an object body or an S3-to-S3 copy goes through `awsi.RetrySend`
 (`jets/awsi/s3_send_retry.go`). This covers the partition writers' S3 worker (`S3DeviceWorker`), the
 `awsi.UploadToS3`, `UploadToS3FromReader` and `UploadBufToS3` uploads, and the single-part copy and
-each part copy of `awsi.MultiPartCopy`. Until 2026-11-27 the part copy kept a retry of its own, four
-more attempts on any error, an access denied included. A failed send is tried again only when the
-error is one that may change:
+each part copy of `awsi.MultiPartCopy`, and since release 4.1.26 the creation, the completion and the
+abort of its multipart upload too. Until 2026-11-27 the part copy kept a retry of its own, four more
+attempts on any error, an access denied included. A failed send is tried again only when the error is
+one that may change:
 
 - S3 throttled it (`SlowDown` and the other throttling codes the SDK knows);
 - the SDK classes it as transient (a 500, 502, 503 or 504, a request timeout, a connection reset);
@@ -36,6 +37,21 @@ S3 send s3://<bucket>/<key>: attempt 2 of 8 failed, retrying in 1.852s: ... api 
 ```
 
 The SDK still retries each request on its own underneath this, as it always has.
+
+## A failed part aborts the multipart copy, and nothing completes it
+
+**Until release 4.1.26 `awsi.MultiPartCopy` still completed an upload after aborting it.** When a
+part copy failed, the worker aborted the upload, and the collector then sent the completion anyway,
+with the parts copied so far, which failed on the aborted upload and was logged as a second error.
+The copy also returned at the first error, while the other part copies and that completion were still
+under way. Now the first error cancels the part copies in flight, the upload is aborted once, it is
+not completed, and the copy returns only when nothing more is sent for it. The abort is sent with a
+context of its own, so that an upload is aborted even when the run's context is done: an upload that
+is neither completed nor aborted keeps its parts in the bucket.
+
+A retried creation can leave an upload behind: when S3 created the upload and the answer was lost, the
+retry creates a second one, and the first is neither completed nor aborted. That is the one case
+`RetrySend` does not make safe here; it needs both a throttled creation and a lost answer.
 
 ## A body is re-read from its start, and a stream is sent once
 

@@ -13,6 +13,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -374,38 +375,7 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	if ca.CpipesMode {
 		// Put cpipes run stats in cpipes_execution_status_details table
 		// this is to track file size and help set the thresholds for nbr_nodes (nbr_nodes_lookup)
-		stmt := `
-		INSERT INTO jetsapi.cpipes_execution_status_details (
-				session_id,
-				process_name,
-				cpipes_step_id,
-				nbr_nodes,
-				total_input_files_size_mb,
-				total_input_records_count,
-				total_input_bad_records_count,
-				total_output_records_count
-			) (
-				SELECT 
-					ped.session_id,
-					pe.process_name,
-					ped.cpipes_step_id,
-					count(*) AS nbr_nodes,
-					sum(ped.input_files_size_mb) AS total_input_files_size_mb,
-					sum(ped.input_records_count) AS total_input_records_count,
-					sum(ped.input_bad_records_count) AS total_input_bad_records_count,
-					sum(ped.output_records_count) AS total_output_records_count
-				FROM jetsapi.pipeline_execution_details ped,
-					jetsapi.pipeline_execution_status pe
-				WHERE ped.pipeline_execution_status_key = $1
-					AND ped.status != 'in progress'
-					AND ped.pipeline_execution_status_key = pe.key
-				GROUP BY ped.cpipes_step_id,
-					ped.session_id,
-					pe.process_name
-			)`
-		_, err = ca.Dbpool.Exec(context.Background(), stmt, ca.PeKey)
-		if err != nil {
-			err = fmt.Errorf("while inserting in jetsapi.cpipes_execution_status_details: %v", err)
+		if err = insertCpipesStatusDetails(context.Background(), ca.Dbpool, sessionId, ca.PeKey); err != nil {
 			log.Printf("%s %s\n", sessionId, err)
 			return err
 		}
@@ -560,6 +530,70 @@ func (ca *StatusUpdate) registerRunOutputs(sessionId, schemaProviderJson string)
 		} else {
 			log.Printf("%s Skipping registering db_table to input_registry since ${REGISTER_DB_TABLE} is set to %v which is not a non zero int", sessionId, registerDbTable)
 		}
+	}
+	return nil
+}
+
+// cpipesStatusDetailsStmt inserts a run's rows of cpipes_execution_status_details,
+// one per step, from the run's worker rows that are no longer in progress.
+// %[1]s is the step's grouping, %[2]s the order the rows are inserted in, so
+// that their keys follow the steps.
+//
+// **A step is its cpipes_step_index and its cpipes_step_id, since release
+// 4.1.26.** cpipes_step_id is the step a worker read from, so two steps that
+// read the same step were one row, their nodes and counts summed. A worker row
+// written before the step index was recorded has none, and the rows of a run
+// with none group by cpipes_step_id alone, as before (GROUP BY puts NULLs
+// together).
+const cpipesStatusDetailsStmt = `
+		INSERT INTO jetsapi.cpipes_execution_status_details (
+				session_id,
+				process_name,
+				cpipes_step_id,
+				nbr_nodes,
+				total_input_files_size_mb,
+				total_input_records_count,
+				total_input_bad_records_count,
+				total_output_records_count
+			) (
+				SELECT 
+					ped.session_id,
+					pe.process_name,
+					ped.cpipes_step_id,
+					count(*) AS nbr_nodes,
+					sum(ped.input_files_size_mb) AS total_input_files_size_mb,
+					sum(ped.input_records_count) AS total_input_records_count,
+					sum(ped.input_bad_records_count) AS total_input_bad_records_count,
+					sum(ped.output_records_count) AS total_output_records_count
+				FROM jetsapi.pipeline_execution_details ped,
+					jetsapi.pipeline_execution_status pe
+				WHERE ped.pipeline_execution_status_key = $1
+					AND ped.status != 'in progress'
+					AND ped.pipeline_execution_status_key = pe.key
+				GROUP BY %[1]s
+					ped.session_id,
+					pe.process_name
+				ORDER BY %[2]s
+			)`
+
+// insertCpipesStatusDetails writes the run peKey's rows of
+// cpipes_execution_status_details (cpipesStatusDetailsStmt). On a database
+// whose update_db has not added pipeline_execution_details.cpipes_step_index,
+// the rows are grouped by cpipes_step_id alone, as before release 4.1.26, and
+// a warning is logged: a status update must not fail for it.
+func insertCpipesStatusDetails(ctx context.Context, dbpool *pgxpool.Pool, sessionId string, peKey int) error {
+	stmt := fmt.Sprintf(cpipesStatusDetailsStmt, "ped.cpipes_step_index, ped.cpipes_step_id,",
+		"ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id")
+	_, err := dbpool.Exec(ctx, stmt, peKey)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42703" { // undefined_column
+		log.Printf("%s WARNING: pipeline_execution_details has no column cpipes_step_index (update_db has not run), "+
+			"cpipes_execution_status_details groups the steps by cpipes_step_id alone: %v", sessionId, err)
+		stmt = fmt.Sprintf(cpipesStatusDetailsStmt, "ped.cpipes_step_id,", "ped.cpipes_step_id")
+		_, err = dbpool.Exec(ctx, stmt, peKey)
+	}
+	if err != nil {
+		return fmt.Errorf("while inserting in jetsapi.cpipes_execution_status_details: %v", err)
 	}
 	return nil
 }

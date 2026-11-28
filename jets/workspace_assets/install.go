@@ -370,11 +370,29 @@ func (e *ConflictError) Error() string {
 			b.WriteString("\n" + g.Doc + "\n")
 		}
 	}
-	b.WriteString(
-		"\nIf the difference is not yours — a copy predating this mechanism — install\n" +
-			"once with -force to adopt the JetStore version and commit the result.")
+	b.WriteString(conflictForceAdvice)
 	return b.String()
 }
+
+// conflictForceAdvice closes the ConflictError message: what the conflict is,
+// and when -force is the answer. **Reworded in release 4.1.26.** It said to
+// install once with -force for any difference, and -force replaces every file
+// listed with JetStore's version, so a change committed to the repository on
+// purpose was lost by following it. Since release 4.1.25 the IDE marks the
+// files JetStore installs and a save of one is an override, applied over the
+// installed file at every start and never seen by the install
+// (wsfile.InstalledNote, jets/datatable/wsfile/installed_assets.go), so the
+// message says that an override is not what conflicts, and that -force
+// leaves overrides alone.
+const conflictForceAdvice = "\nWhat conflicts is the copy in the workspace repository, not a change saved in the\n" +
+	"workspace IDE: an IDE save is an override in jetsapi.workspace_changes, applied over\n" +
+	"the installed file at every start, and this install never sees it.\n" +
+	"\nInstall once with -force, and commit the result, only when no difference listed\n" +
+	"above is one to keep: copies that predate the manifest, or a change committed by\n" +
+	"mistake. -force replaces every file listed with the JetStore version and discards\n" +
+	"the repository's copy; it does not touch an IDE override. A change to keep goes\n" +
+	"first in a file of your own, as above, and a file of your own at a path JetStore\n" +
+	"owns is renamed."
 
 // Names lists the assets in one group, sorted.
 func Names(dir string) ([]string, error) {
@@ -406,10 +424,12 @@ type manifest struct {
 type Options struct {
 	// DryRun reports what would happen and writes nothing.
 	DryRun bool
-	// Force adopts the JetStore version over a conflicting file. It exists for
-	// the one-time adoption of a workspace whose copies predate the manifest,
-	// and is not for the build: a build that needs it is a build that is about
-	// to lose someone's work.
+	// Force adopts the JetStore version over a conflicting file, discarding the
+	// workspace's copy. It exists for the one-time adoption of a workspace whose
+	// copies predate the manifest, or whose copy was committed by mistake, and
+	// is not for the build: a build that needs it is a build that is about to
+	// lose someone's work. It does not touch an IDE override, which is in
+	// jetsapi.workspace_changes and not in the directory it installs into.
 	Force bool
 }
 
