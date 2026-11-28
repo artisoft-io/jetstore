@@ -316,24 +316,6 @@ func (dkInfo *HeadersAndDomainKeysInfo) Initialize(mainObjectType string, domain
 	return nil
 }
 
-func (dkInfo *HeadersAndDomainKeysInfo) GetHeaderPos() []int {
-	ret := make([]int, len(dkInfo.Headers))
-	for i, k := range dkInfo.Headers {
-		ret[i] = dkInfo.HeadersPosMap[k]
-	}
-	return ret
-}
-
-func (dkInfo *HeadersAndDomainKeysInfo) IsDomainKeyIsJetsKey(objectType *string) bool {
-	if objectType != nil {
-		dk := dkInfo.DomainKeysInfoMap[*objectType]
-		if dk != nil && len(dk.ColumnPos) == 1 && dk.ColumnNames[0] == "jets:key" {
-			return true
-		}
-	}
-	return false
-}
-
 func TableExists(dbpool *pgxpool.Pool, schema, table string) (exists bool, err error) {
 	err = dbpool.QueryRow(context.Background(), "select exists (select from pg_tables where schemaname = $1 and tablename = $2)", schema, table).Scan(&exists)
 	if err != nil {

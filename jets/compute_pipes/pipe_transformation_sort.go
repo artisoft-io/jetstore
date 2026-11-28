@@ -4,18 +4,33 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 )
 
 // sort operator.Sort the input records according to a composite key
+//
+// The key is either columns (sort_by, or a domain_key whose key_expr names
+// columns only), compared column by column in their own type (sortBy), or, for a
+// domain_key whose key_expr wraps a column in a function such as format_date or
+// remove_mi, the record's domain key value (domainKey, see domainKeyValue),
+// computed once per record and compared as a string.
 type SortTransformationPipe struct {
 	cpConfig     *ComputePipesConfig
 	source       *InputChannel
 	outputCh     *OutputChannel
 	sortBy       []int
+	domainKey    *domainKeyValue
 	inputRecords []*[]any
+	keyedRecords []keyedRecord
 	spec         *TransformationSpec
 	env          map[string]any
 	doneCh       chan struct{}
+}
+
+// keyedRecord is a record with its domain key value, when the sort is on one.
+type keyedRecord struct {
+	key    string
+	record *[]any
 }
 
 // Implementing interface PipeTransformationEvaluator
@@ -23,11 +38,22 @@ func (ctx *SortTransformationPipe) Apply(input *[]any) error {
 	if input == nil {
 		return fmt.Errorf("error: unexpected null input arg in SortTransformationPipe")
 	}
+	if ctx.domainKey != nil {
+		key, err := ctx.domainKey.value(input)
+		if err != nil {
+			return fmt.Errorf("while computing the domain key value in SortTransformationPipe: %v", err)
+		}
+		ctx.keyedRecords = append(ctx.keyedRecords, keyedRecord{key: key, record: input})
+		return nil
+	}
 	ctx.inputRecords = append(ctx.inputRecords, input)
 	return nil
 }
 
 func (ctx *SortTransformationPipe) Done() error {
+	if ctx.domainKey != nil {
+		return ctx.doneByDomainKeyValue()
+	}
 	// Sort the input records and send them
 	slices.SortFunc(ctx.inputRecords, func(lhs, rhs *[]any) int {
 		if lhs == nil || rhs == nil {
@@ -80,6 +106,31 @@ func (ctx *SortTransformationPipe) Done() error {
 	return nil
 }
 
+// doneByDomainKeyValue sorts on the domain key value and sends the records.
+// The order is the string order of that value, the order in which the merge
+// operator compares a domain key (it reads the same value, unhashed), and records
+// with the same value keep their arrival order.
+func (ctx *SortTransformationPipe) doneByDomainKeyValue() error {
+	slices.SortStableFunc(ctx.keyedRecords, func(lhs, rhs keyedRecord) int {
+		return strings.Compare(lhs.key, rhs.key)
+	})
+	if ctx.spec.SortConfig != nil && ctx.spec.SortConfig.IsDebug {
+		log.Printf("SortTransformationPipe: sorted %d records on domain key '%s'",
+			len(ctx.keyedRecords), ctx.spec.SortConfig.DomainKey)
+		for i, kr := range ctx.keyedRecords {
+			log.Printf("  Record %d: domain key value=%q", i, kr.key)
+		}
+	}
+	for _, kr := range ctx.keyedRecords {
+		select {
+		case ctx.outputCh.Channel <- *kr.record:
+		case <-ctx.doneCh:
+			log.Println("SortTransform interrupted")
+		}
+	}
+	return nil
+}
+
 func (ctx *SortTransformationPipe) Finally() {}
 
 func (ctx *BuilderContext) NewSortTransformationPipe(source *InputChannel, outputCh *OutputChannel, spec *TransformationSpec) (*SortTransformationPipe, error) {
@@ -95,12 +146,33 @@ func (ctx *BuilderContext) NewSortTransformationPipe(source *InputChannel, outpu
 			return nil, fmt.Errorf("error: sort operator is configured with domain key but no domain key spec available")
 		}
 		info, ok := dk.DomainKeys[config.DomainKey]
-		if ok {
-			// use config.SortByColumn to hold the source of the domain key
-			config.SortByColumn = info.KeyExpr
-		} else {
+		if !ok {
 			return nil, fmt.Errorf("error: sort operator is configured with domain key, but no domain key defined for %s", config.DomainKey)
 		}
+		if keyExprHasFunction(info.KeyExpr, source.Columns) {
+			// The key_expr wraps a column in a function: sort on the domain key
+			// value, made as the hash operator makes it.
+			dkv, err := newDomainKeyValue(source, info.KeyExpr)
+			if err != nil {
+				return nil, fmt.Errorf("error: sort operator domain key '%s' (key_expr %v) on input %s: %v",
+					config.DomainKey, info.KeyExpr, source.Name, err)
+			}
+			if config.IsDebug {
+				log.Printf("SortTransformationPipe: sort by domain key '%s' value of %v", config.DomainKey, info.KeyExpr)
+			}
+			return &SortTransformationPipe{
+				cpConfig:     ctx.cpConfig,
+				keyedRecords: make([]keyedRecord, 0, 2048),
+				source:       source,
+				outputCh:     outputCh,
+				domainKey:    dkv,
+				spec:         spec,
+				env:          ctx.env,
+				doneCh:       ctx.done,
+			}, nil
+		}
+		// A key_expr of columns: use config.SortByColumn to hold the source of the domain key
+		config.SortByColumn = info.KeyExpr
 	}
 
 	sortBy := make([]int, 0, len(config.SortByColumn))

@@ -8,6 +8,12 @@ import (
 
 // Group By operator. Group the input records into bundles, where each
 // record of the bundle is a rule session.
+//
+// The group value is either columns (group_by_name, group_by_pos, or a domain_key
+// whose key_expr names columns only, see groupByPos), or, for a domain_key whose
+// key_expr wraps a column in a function such as format_date or remove_mi, the
+// record's domain key value (domainKey, see domainKeyValue): consecutive records
+// with the same domain key are one bundle.
 type GroupByTransformationPipe struct {
 	cpConfig      *ComputePipesConfig
 	source        *InputChannel
@@ -16,12 +22,20 @@ type GroupByTransformationPipe struct {
 	currentBundle []any
 	groupByCount  int
 	groupByPos    []int
+	domainKey     *domainKeyValue
 	spec          *TransformationSpec
 	env           map[string]any
 	doneCh        chan struct{}
 }
 
-func (ctx *GroupByTransformationPipe) groupValueOf(input *[]any) any {
+func (ctx *GroupByTransformationPipe) groupValueOf(input *[]any) (any, error) {
+	if ctx.domainKey != nil {
+		return ctx.domainKey.value(input)
+	}
+	return ctx.columnsValueOf(input), nil
+}
+
+func (ctx *GroupByTransformationPipe) columnsValueOf(input *[]any) any {
 	if len(ctx.groupByPos) == 1 {
 		return (*input)[ctx.groupByPos[0]]
 	}
@@ -53,7 +67,10 @@ func (ctx *GroupByTransformationPipe) Apply(input *[]any) error {
 		return nil
 	}
 	// Group by value
-	groupByValue := ctx.groupValueOf(input)
+	groupByValue, err := ctx.groupValueOf(input)
+	if err != nil {
+		return fmt.Errorf("while computing the group value in GroupByTransformationPipe: %v", err)
+	}
 	if ctx.spec.GroupByConfig.IsDebug {
 		log.Printf("GroupByTransformationPipe input: groupByValue=%v, currentValue=%v", groupByValue, ctx.currentValue)
 	}
@@ -110,6 +127,7 @@ func (ctx *BuilderContext) NewGroupByTransformationPipe(source *InputChannel, ou
 	config := spec.GroupByConfig
 	groupByCount := config.GroupByCount
 	var groupByPos []int
+	var domainKey *domainKeyValue
 
 	// Check if group by domain_key
 	if len(config.DomainKey) > 0 {
@@ -118,18 +136,30 @@ func (ctx *BuilderContext) NewGroupByTransformationPipe(source *InputChannel, ou
 			return nil, fmt.Errorf("error: group_by operator is configured with domain key but no domain key spec available")
 		}
 		info, ok := dk.DomainKeys[config.DomainKey]
-		if ok {
-			// use config.GroupByName to hold the source of the domain key
-			config.GroupByName = info.KeyExpr
-			if config.IsDebug {
-				log.Printf("GroupByTransformationPipe using domain key '%s' with key expr: %v", config.DomainKey, info.KeyExpr)
-			}
-		} else {
+		if !ok {
 			return nil, fmt.Errorf("error: group_by operator is configured with domain key, but no domain key defined for %s", config.DomainKey)
+		}
+		if config.IsDebug {
+			log.Printf("GroupByTransformationPipe using domain key '%s' with key expr: %v", config.DomainKey, info.KeyExpr)
+		}
+		switch {
+		case groupByCount == 0 && keyExprHasFunction(info.KeyExpr, source.Columns):
+			// The key_expr wraps a column in a function: group on the domain key
+			// value, made as the hash operator makes it. (A non-zero
+			// group_by_count wins over the domain key, as it wins over the rest.)
+			var err error
+			domainKey, err = newDomainKeyValue(source, info.KeyExpr)
+			if err != nil {
+				return nil, fmt.Errorf("error: group_by operator domain key '%s' (key_expr %v) on input %s: %v",
+					config.DomainKey, info.KeyExpr, source.Name, err)
+			}
+		default:
+			// A key_expr of columns: use config.GroupByName to hold the source of the domain key
+			config.GroupByName = info.KeyExpr
 		}
 	}
 
-	if groupByCount == 0 {
+	if groupByCount == 0 && domainKey == nil {
 		groupByPos = config.GroupByPos
 		l := len(config.GroupByName)
 		if l > 0 {
@@ -145,7 +175,7 @@ func (ctx *BuilderContext) NewGroupByTransformationPipe(source *InputChannel, ou
 			}
 		}
 	}
-	if groupByCount == 0 && len(groupByPos) == 0 {
+	if groupByCount == 0 && domainKey == nil && len(groupByPos) == 0 {
 		return nil, fmt.Errorf("error: group_by operator must specify one of: domain_key, group_by_name, group_by_pos, group_by_count")
 	}
 	if config.IsDebug {
@@ -158,6 +188,7 @@ func (ctx *BuilderContext) NewGroupByTransformationPipe(source *InputChannel, ou
 		outputCh:      outputCh,
 		groupByCount:  groupByCount,
 		groupByPos:    groupByPos,
+		domainKey:     domainKey,
 		currentBundle: make([]any, 0),
 		spec:          spec,
 		env:           ctx.env,
