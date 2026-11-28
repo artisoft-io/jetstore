@@ -70,14 +70,16 @@ The tab has three rows of buttons. The first row acts on the whole table and nee
 | **Put Schema Event** | Opens a dialog to paste a schema event, as JSON. *Save* stores it in the installation's schema triggers folder, which registers the file it describes, as if the file had just arrived. | `run_pipelines` |
 | **Check Pending** | Starts the runs waiting as `pending` that the installation's limit now has room for, such as runs inserted by SQL. | `run_pipelines` |
 
-The second and third rows act on the selected run:
+The second and third rows act on the selected run. The four *View* buttons other than *View Incident*
+open over Home rather than leaving it: close the pop-up with *Close* or Escape and the run is still
+selected, on the same page of the table and in the same order.
 
 | Button | What it does | Capability |
 |---|---|---|
-| **View Execution Details** | Opens [Pipeline Execution Details](/docs/user/screens/pipeline-execution-details/) for the run: each step and shard. | |
-| **View Process Errors** | Opens [Process Errors](/docs/user/screens/process-errors/) for the run: the errors its rules raised. | |
+| **View Execution Details** | Opens [Pipeline Execution Details](/docs/user/screens/pipeline-execution-details/) for the run in a pop-up: each step and shard. | |
+| **View Process Errors** | Opens [Process Errors](/docs/user/screens/process-errors/) for the run in a pop-up: the errors its rules raised. | |
 | **View Failure Details** | Opens the run's failure details, the error that stopped it, in a dialog. Empty for a run that did not fail. | |
-| **View Execution Stats** | Opens [CPIPES Execution Details](/docs/user/screens/cpipes-execution-details/) for the run: each step, totalled over its nodes. | |
+| **View Execution Stats** | Opens [CPIPES Execution Details](/docs/user/screens/cpipes-execution-details/) for the run in a pop-up: each step, totalled over its nodes. | |
 | **View Incident** | Opens the incidents the run belongs to on the [Incidents](/docs/user/screens/incidents/#finding-a-sessions-incidents) screen: those on its own session, and those of the input it read, including the incident of a feed's standing condition that the input's delivery joined without an incident of its own. | `agent_supervision` |
 | **Resubmit** | Runs the selected run again, on the same inputs, under a new session, with the workspace as it is compiled now. Refused when an input the run read has since been deleted, and for a job's failure, which has no pipeline to run again. | `run_pipelines` |
 | **Get Run Manifest** | Copies the run's manifest to the clipboard: the document a completed run writes, describing what it delivered (see [The run manifest](/docs/developer/compute-pipes/run-manifest/)). Enabled for a completed run only. | `jetstore_read` |

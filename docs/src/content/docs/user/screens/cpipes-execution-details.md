@@ -11,9 +11,10 @@ which step is the large one.
 
 **Capability:** `jetstore_read`.
 
-**Reached from** Home's *Pipelines Status* tab: select a run, then *View Execution Stats*. The
-screen's address carries the run's session id, `executionStatsDetails/<session id>`. Your browser's
-*Back* returns to Home.
+**Reached from** Home's *Pipelines Status* tab: select a run, then *View Execution Stats*. It opens
+in a pop-up over Home, headed with the run's session id; *Close* or Escape returns to Home with the
+run still selected. The screen also has an address of its own, `executionStatsDetails/<session id>`,
+for a link to one run's statistics.
 
 ![CPIPES Execution Details of the completed run of Patient_Profile_Template: its seven steps, reducing00 to reducing05 and sharding, on one node each, reading 22, 257 or 301 records, and reducing05 writing 44 records from 22.](../../../../assets/screenshots/user/screens/cpipes-execution-details/completed-run.png)
 
