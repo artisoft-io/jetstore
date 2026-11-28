@@ -37,6 +37,10 @@ uses them for a rule's date literals, lookup values, the text of `age_in_months_
 - **A datetime's time follows a `T` or a space**, optionally, after the date (`20170101T000000,150`,
   `2017-01-01T12:34`, `2012-07-27 23:37:18`), then an offset (`+01:23`, ` -01:23`, `-01`) that is
   subtracted to give UTC. Digits after the date with no `T` or space are not a time.
+- **The time is one a day has**, as it is written, before the offset moves it: hour 0 to 23,
+  minute and second 0 to 59, and an offset of at most 23 hours and 59 minutes. There is no leap
+  second (`:60`) and no `24:00`. An offset may still move the time into another day
+  (`2025-03-07 23:30:00-05:00` is 2025-03-08T04:30:00 UTC). Since 2026-11-28, see below.
 - **A month's name first is not a form.** `MAR-07-2025` matches its digits only, `07-20-25`, whose
   year 25 is refused.
 
@@ -51,12 +55,14 @@ What changed on 2026-11-28, in Go and C++ together (`TestParseDateRules` and
 | `DD-MON-YYYY`: `07-MAR-2025`, `07MAR2025` | not a date in either: the first token was read as the month | the date |
 | `MON-DD-YYYY`: `MAR-07-2025` | Go: 0025-07-20; C++: not a date | not a date in either |
 | digits after a date with no `T` or space, read as a datetime: `20250301-20250331`, `D20020324-01`, `03/07/20251`, `2017-01-01-12.34.56` | a time from those digits: 20:25:03.31, 01:00, 01:00, 12:34:56 | midnight |
+| a time a day does not have, read as a datetime: `2025-03-07 25:00`, `2025-03-07 10:75`, `2025-03-07 10:30:75`, `2025-03-07 23:59:60`, an offset `+01:75` | in both, the time normalised into the next hour or day: 2025-03-08T01:00, 11:15, 10:31:15, 2025-03-08T00:00, the offset as 2:15 | not a datetime in either |
 
 **What a deployment sees.** Text that read as a wrong date in Go is now refused, as text that is
 not a date always was: `validate_date` gives its default, `format_date` writes nothing (and a domain
 key that uses it is an error), a session's input value fails its cast, and a typed file read fails.
 A `DD-MON-YYYY` value reads where it was refused. A value read as a datetime keeps only its date
-when what followed the date was not a time.
+when what followed the date was not a time. A value whose time a day does not have is refused as a
+datetime, in both engines, where it read as a later time; as a date it still reads as its date.
 
 ## `cast_to` and `to_type_of`, and the operators that take a date — 2026-11-28
 
@@ -76,6 +82,16 @@ operators became visitors of values and their struct was not ported.
 - **What does not convert is null**, in a session's rule as with no row: text that is not a date or
   a number, a number out of the type's range, a conversion with no case (a number to a date), and a
   type that is not a type. The rows are `CastToADate.ToTypeOfVisitor` in `expr_op_test.cc`.
+- **Text to `uint` or `ulong` is null when the number is negative** (`"-1"`), as a negative int is;
+  `"-0"` is 0. Until 2026-11-28 `uint` read the text as a signed 32-bit number, so `"-1"` was a
+  `uint` holding 4294967295 and a `uint` above 2147483647 was null, and `ulong` took `"-1"` as
+  18446744073709551615. The rows are `CastToAnUnsigned.ToTypeOfVisitor`.
+- **`to_type_of` is null when the engine has no workspace metadata** to read the property's type
+  from (its lookup helper did not initialise): it dereferenced a null pointer until 2026-11-28.
+  The rows are `LookupSqlHelperNotInitialized.TypeOfIsNoType` in `lookup_sql_helper_test.cc`,
+  which `jets_test` builds again since that day. It was left out of the build from 2023-06-09, so
+  its test of `to_type_of` of a property, written with the operator, had never run, and its two
+  lookup tests had failed unseen since every lookup row gained `jets:row_id` (2026-10-11).
 
 **`to_timestamp`, `month_period_of`, `week_period_of` and `day_period_of` of anything but a date
 are null**, in a session's rule as with no row, as `age_as_of` and `to_text` are since 2026-11-27.

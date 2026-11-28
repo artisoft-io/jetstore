@@ -488,11 +488,21 @@ struct CastVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNee
     auto view = rdf::trim_view(v.data);
     if(view.empty()) return rdf::RDFNull();
 
+    // Text to an unsigned type is read as a signed number when it has a minus sign, so a
+    // negative value is out of range (boost::bad_numeric_cast, null) and -0 is 0:
+    // boost::lexical_cast to an unsigned type accepts a minus sign and wraps, "-1" to
+    // 4294967295. Until 2026-11-28 uint read the text as int32_t, so "-1" was a uint
+    // holding -1 and a uint above 2147483647 did not read (JM-430).
+    bool const negative = view.front() == '-';
     switch (this->type) {
     case rdf::rdf_literal_int32_t    : return rdf::LInt32(boost::lexical_cast<int32_t>(view));
-    case rdf::rdf_literal_uint32_t   : return rdf::LUInt32(boost::lexical_cast<int32_t>(view));
+    case rdf::rdf_literal_uint32_t   :
+      if(negative) return rdf::LUInt32(boost::numeric_cast<uint32_t>(boost::lexical_cast<int64_t>(view)));
+      return rdf::LUInt32(boost::lexical_cast<uint32_t>(view));
     case rdf::rdf_literal_int64_t    : return rdf::LInt64(boost::lexical_cast<int64_t>(view));
-    case rdf::rdf_literal_uint64_t   : return rdf::LUInt64(boost::lexical_cast<uint64_t>(view));
+    case rdf::rdf_literal_uint64_t   :
+      if(negative) return rdf::LUInt64(boost::numeric_cast<uint64_t>(boost::lexical_cast<int64_t>(view)));
+      return rdf::LUInt64(boost::lexical_cast<uint64_t>(view));
     case rdf::rdf_literal_double_t   : return rdf::LDouble(boost::lexical_cast<double>(view));
     default: return rdf::Null(); // return null by default
     }

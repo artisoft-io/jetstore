@@ -171,6 +171,25 @@ func validateYMD(y, m, d int) error {
 	return nil
 }
 
+// validateHMS accepts a time of day as it is written, before a time zone offset moves
+// it: hour 0 to 23, minute and second 0 to 59. There is no leap second (:60): neither
+// engine's time type holds one. The C++ engine applies the same rule (valid_hms in
+// jets/rdf/rdf_date_time.cc). Until 2026-11-28 time.Date normalised what it was given,
+// so 25:00 was 01:00 the next day and 10:75 was 11:15, as boost::posix_time did in the
+// C++ engine.
+func validateHMS(hr, min, sec int) error {
+	if hr > 23 {
+		return fmt.Errorf("error, invalid hour %d", hr)
+	}
+	if min > 59 {
+		return fmt.Errorf("error, invalid minute %d", min)
+	}
+	if sec > 59 {
+		return fmt.Errorf("error, invalid second %d", sec)
+	}
+	return nil
+}
+
 func ParseDate(date string) (*time.Time, error) {
 	if len(date) < 8 {
 		return nil, fmt.Errorf("ParseDate: Argument is not in a valid date format (min 8 char): %s", date)
@@ -247,6 +266,9 @@ func ParseDatetime(datetime string) (*time.Time, error) {
 			frac *= int(math.Pow10(precision - len(fracStr)))
 		}
 	}
+	if err = validateHMS(hr, min, sec); err != nil {
+		return nil, fmt.Errorf("ParseDatetime: %v: %s", err, datetime)
+	}
 	// timezone
 	if len(ntok) > 9 && len(ntok[9]) > 0 {
 		var hr_offset, min_offset int
@@ -258,6 +280,9 @@ func ParseDatetime(datetime string) (*time.Time, error) {
 			if min_offset, err = strconv.Atoi(ntok[10]); err != nil {
 				return nil, fmt.Errorf("ParseDatetime: error parsing the timezone minutes %s: %v", ntok[10], err)
 			}
+		}
+		if hr_offset > 23 || min_offset > 59 {
+			return nil, fmt.Errorf("ParseDatetime: error, invalid time zone offset %02d:%02d: %s", hr_offset, min_offset, datetime)
 		}
 		if sign == "-" {
 			hr += hr_offset

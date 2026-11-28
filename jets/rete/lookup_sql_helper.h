@@ -608,11 +608,19 @@ class LookupSqlHelper {
     return itor->second->multi_lookup_rand(rete_session, out);
   }
 
+  // The type the workspace declares for a data property, or -1 when it declares none.
+  // type_of_ is set only when initialize succeeds, so on a helper whose initialize failed
+  // or never ran this is -1, as the lookups above are on a table they cannot find; it
+  // was a null dereference until 2026-11-28 (JM-431). to_type_of is then null.
   inline
   int type_of(ReteSession * rete_session, std::string const& data_property)
   {
+    if(not this->type_of_) {
+      LOG(ERROR) << "LookupSqlHelper::type_of: ERROR the helper is not initialized, no type for: " << data_property;
+      return -1;
+    }
     return this->type_of_->type_of(rete_session, data_property);
-  }  
+  }
 
   // close connection pools and the workspace-db connection; a second call closes nothing
   int terminate()
