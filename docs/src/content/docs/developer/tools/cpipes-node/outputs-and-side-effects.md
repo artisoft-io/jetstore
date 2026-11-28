@@ -164,7 +164,7 @@ derived here.
 
 ## The node's side effects
 
-**Three tables through four statements.** The set was measured by enumerating every
+**Three tables through five statements.** The set was measured by enumerating every
 `INSERT INTO jetsapi.` and `UPDATE jetsapi.` under `jets/compute_pipes/` and then **reading each
 site**, which is the step that moved the answer:
 
@@ -172,12 +172,20 @@ site**, which is the step that moved the answer:
 |---|---|
 | `pipeline_execution_details` INSERT … RETURNING key | every node, before any work |
 | `pipeline_execution_details` UPDATE | every node, in a `finally` |
+| `pipeline_execution_details` UPDATE of `cpipes_step_index` | after the UPDATE, when the config carries `common_runtime_args.step_index`; best effort |
 | `pipeline_execution_details` INSERT, then UPDATE to `failed` | a node refused before the run's own row is opened |
 | `pipeline_execution_channel_details` INSERT ×N | after the UPDATE, additive |
 | `cpipes_metrics` INSERT ×N | only with a positive `report_interval_sec` |
 
 `process_errors` is not a direct write: it is reached through a `sql` output channel, which is why
 `OperatorEnv.report_error` exists.
+
+**The step index is written as the Go node writes it, since release 4.1.26**
+(`SideEffects.record_step_index`, the mirror of `recordStepIndex` in
+`jets/compute_pipes/step_record.go`): a statement of its own after the row's UPDATE, on a node
+refused at the start too. A database whose `update_db` has not added the column refuses it, and the
+refusal is logged and rolled back rather than raised, so the node's record and its child rows still
+land. Until then the Python node wrote none, and its rows had no step index.
 
 **`domain_keys_registry` is neither the node's nor the starter's.** A grep hit in
 `actions_start_common.go` reads as an INSERT and is a *commented example*. The real INSERT is in a

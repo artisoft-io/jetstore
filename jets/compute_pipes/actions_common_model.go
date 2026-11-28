@@ -1,13 +1,8 @@
 package compute_pipes
 
 import (
-	"encoding/json"
-	"fmt"
 	"log"
-	"os"
 	"regexp"
-
-	"github.com/artisoft-io/jetstore/jets/awsi"
 )
 
 // Common functions and types for cp lambda version
@@ -143,36 +138,6 @@ type ComputePipesArgs struct {
 	ComputePipesCommonArgs
 }
 
-// This is currently not used, needed for Distributed Map (for testing purpose)
-func ReadCpipesArgsFromS3(s3Location string) ([]ComputePipesNodeArgs, error) {
-	f, err := os.CreateTemp("", "cp_args")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(f.Name()) // clean up
-
-	// Download the object
-	_, err = awsi.DownloadFromS3(os.Getenv("JETS_BUCKET"), os.Getenv("JETS_REGION"), s3Location, f)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download cpipes arg from s3: %v", err)
-	}
-	fname := f.Name()
-	err = f.Close()
-	if err != nil {
-		return nil, err
-	}
-	buf, err := os.ReadFile(fname)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read cpipes arg downloaded from s3: %v", err)
-	}
-	var cpa []ComputePipesNodeArgs
-	err = json.Unmarshal(buf, &cpa)
-	if err != nil {
-		return nil, fmt.Errorf("while unmarshaling cpipes arg downloaded from s3: %s", err)
-	}
-	return cpa, nil
-}
-
 // runReportsCommand := []string{
 // 	"-processName", processName.(string),
 // 	"-sessionId", sessionId.(string),
@@ -187,7 +152,6 @@ func ReadCpipesArgsFromS3(s3Location string) ([]ComputePipesNodeArgs, error) {
 // }
 
 // Returned by the cp_starter for a cpipes run.
-// CpipesCommandsS3Key is for Distributed Map, currently not used.
 // CpipesMaxConcurrency is passed to step function.
 // IsLastReducing is true when StartReducing is the last step.
 // NoMoreTask is true when StartReducing turned out to have nothing to do and we're past the last step,
@@ -202,7 +166,6 @@ func ReadCpipesArgsFromS3(s3Location string) ([]ComputePipesNodeArgs, error) {
 // SuccessUpdate / ErrorUpdate are the arguments for status update.
 type ComputePipesRun struct {
 	CpipesCommands        any                   `json:"cpipesCommands"`
-	CpipesCommandsS3Key   string                `json:"cpipesCommandsS3Key,omitempty"`
 	CpipesMaxConcurrency  int                   `json:"cpipesMaxConcurrency"`
 	StartReducing         StartComputePipesArgs `json:"startReducing"`
 	IsLastReducing        bool                  `json:"isLastReducing"`

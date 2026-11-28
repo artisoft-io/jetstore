@@ -45,6 +45,7 @@ METRICS_GO = "jets/compute_pipes/runtime_metrics.go"
 COMPUTE_PIPES_GO = "jets/compute_pipes/compute_pipes.go"
 LOAD_FILES_GO = "jets/compute_pipes/actions_load_files.go"
 ERROR_DEFAULTS_GO = "jets/compute_pipes/error_channel_default.go"
+STEP_RECORD_GO = "jets/compute_pipes/step_record.go"
 PROCESS_ERROR_GO = "jets/compute_pipes/jetsrules_process_error.go"
 
 
@@ -176,6 +177,19 @@ def test_the_update_is_the_go_nodes_own_statement():
     assert normalise(side_effects.UPDATE_EXECUTION_DETAILS) == normalise(literals[0])
 
 
+def test_the_step_index_update_is_the_go_nodes_own_statement():
+    """`setStepIndexStmt`, the Go node's best-effort write of the step index."""
+    source = go_source(STEP_RECORD_GO)
+    literals = [
+        literal
+        for literal in re.findall(r"`([^`]*)`", source)
+        if "SET cpipes_step_index" in literal
+    ]
+    assert len(literals) == 1
+    assert normalise(side_effects.UPDATE_STEP_INDEX) == normalise(literals[0])
+    assert "const setStepIndexStmt = `" + literals[0] + "`" in source
+
+
 def test_the_channel_detail_insert_is_the_go_nodes_own_statement():
     assert normalise(side_effects.INSERT_CHANNEL_DETAILS) == go_statement(
         go_source(RESULTS_GO), "pipeline_execution_channel_details"
@@ -267,6 +281,18 @@ def test_the_side_effect_set_is_the_four_writes_and_no_others():
         "cpipes_execution_status",
         "pipeline_execution_status",
     }, f"the write set moved: {sorted(found)}"
+    # The worker row's writes. actions_process_file.go's INSERT and UPDATE are
+    # this node's begin and finish; step_record.go's is the step index, this
+    # node's record_step_index since 2026-11-28 (JM-423), which until then it
+    # did not write. input_span.go's and retain_window.go's are a map_record
+    # step's input span and retain window, which this node's map_record does
+    # not compute, so it has nothing to write there.
+    assert found["pipeline_execution_details"] == {
+        "actions_process_file.go",
+        "input_span.go",
+        "retain_window.go",
+        "step_record.go",
+    }
     # The three that are not this node's, each with the file that decides it.
     assert found["cpipes_results"] == {"compute_pipes_results.go"}
     # The run's skipped_steps, appended by the two starters when they pass over
@@ -630,6 +656,107 @@ def test_finish_updates_the_row_with_the_ten_values_and_the_key_last():
     )
     parameters = connection.parameters_for("UPDATE jetsapi.pipeline_execution_details")
     assert parameters == ("reducing01", "completed", "", 1, 2, 3, 4, 5, 6, 7)
+
+
+def test_finish_records_the_step_index_after_the_update_and_before_the_child_rows():
+    """`recordStepIndex` follows `UpdatePipelineExecutionStatus`, as on Go."""
+    connection = FakeConnection()
+    effect = effects(connection, step_index=2)
+    effect.begin()
+    effect.finish(
+        status=side_effects.STATUS_COMPLETED,
+        cpipes_step_id="reducing00",
+        channel_results=[WriterResult(type=side_effects.SINK_OUTPUT_FILE)],
+    )
+    statements = connection.statements()
+    assert statements[1] == side_effects.UPDATE_EXECUTION_DETAILS
+    assert statements[2] == side_effects.UPDATE_STEP_INDEX
+    assert "INSERT INTO jetsapi.pipeline_execution_channel_details" in statements[3]
+    assert connection.parameters_for("SET cpipes_step_index") == (2, 7)
+
+
+def test_the_sharding_step_records_index_zero_and_no_index_records_none():
+    """0 is the sharding step and is written; None is a config with no index."""
+    connection = FakeConnection()
+    effect = effects(connection, step_index=0)
+    effect.begin()
+    effect.finish(status=side_effects.STATUS_COMPLETED)
+    assert connection.parameters_for("SET cpipes_step_index") == (0, 7)
+
+    connection = FakeConnection()
+    effect = effects(connection)
+    effect.begin()
+    effect.finish(status=side_effects.STATUS_COMPLETED)
+    assert side_effects.UPDATE_STEP_INDEX not in connection.statements()
+    assert effect.record_step_index() is False
+
+
+@dataclass
+class NoStepIndexColumnConnection(FakeConnection):
+    """A database whose update_db has not added cpipes_step_index."""
+
+    rollbacks: int = 0
+
+    def cursor(self) -> Cursor:
+        connection = self
+
+        class Refusing(Cursor):
+            def execute(self, statement: str, parameters: tuple[Any, ...] = ()) -> None:
+                if "cpipes_step_index" in statement:
+                    raise RuntimeError('column "cpipes_step_index" does not exist')
+                super().execute(statement, parameters)
+
+        return Refusing(connection.calls, connection.returning)
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+def test_a_refused_step_index_is_logged_and_does_not_fail_the_worker(caplog):
+    """Best effort, as `recordStepIndex` is: logged, rolled back, and the child
+    rows still written."""
+    connection = NoStepIndexColumnConnection()
+    effect = effects(connection, step_index=1)
+    effect.begin()
+    effect.finish(
+        status=side_effects.STATUS_COMPLETED,
+        channel_results=[WriterResult(type=side_effects.SINK_OUTPUT_FILE)],
+    )
+    assert connection.rollbacks == 1
+    assert "could not record the step index 1" in caplog.text
+    assert any(
+        "INSERT INTO jetsapi.pipeline_execution_channel_details" in stmt
+        for stmt in connection.statements()
+    )
+
+
+def test_a_node_error_records_the_step_index_as_gos_does():
+    """`RegisterNodeError` calls `recordStepIndex` after its UPDATE too."""
+    source = go_source(PROCESS_FILE_GO)
+    register = source[source.index("func (args *ComputePipesNodeArgs) RegisterNodeError(") :]
+    register = register[: register.index("\n}\n")]
+    assert "cpCtx.recordStepIndex(dbpool, key)" in register
+    connection = FakeConnection()
+    effects(connection, step_index=3).register_node_error(RuntimeError("refused"))
+    assert connection.parameters_for("SET cpipes_step_index") == (3, 7)
+
+
+def test_the_step_index_comes_from_the_common_runtime_args(tmp_path):
+    from cpipes_node.config import FileConfigSource
+    from cpipes_node.node import coordinate
+
+    connection = FakeConnection()
+    document = runtime_document([])
+    document["common_runtime_args"]["step_index"] = 4
+    config = tmp_path / "pipeline.pc.json"
+    config.write_text(_json(document))
+    coordinate(NodeArgs(id=0, pe=1), FileConfigSource(config), connection=connection)
+    assert connection.parameters_for("SET cpipes_step_index") == (4, 7)
+
+    connection = FakeConnection()
+    config.write_text(_json(runtime_document([])))
+    coordinate(NodeArgs(id=0, pe=1), FileConfigSource(config), connection=connection)
+    assert side_effects.UPDATE_STEP_INDEX not in connection.statements()
 
 
 def test_last_update_is_a_default_and_not_a_parameter():

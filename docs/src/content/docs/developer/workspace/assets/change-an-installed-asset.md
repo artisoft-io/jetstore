@@ -19,6 +19,16 @@ with no manifest entry, adopts them once, then commits the result:
 install_workspace_assets -d <workspace> -force
 ```
 
+**`-force` discards the repository's copy of every file the install refuses**, replacing it with
+JetStore's version, so it is the answer only when no listed difference is one to keep: copies that
+predate the manifest, or a change committed by mistake. A change to keep goes first in a file of your
+own, as the sections below describe, and a file of your own that sits at a path JetStore owns is
+renamed. What the install refuses is always the copy in the workspace repository: a change saved in
+the workspace IDE is an override in `jetsapi.workspace_changes`, which the install never sees and
+`-force` does not touch. Since release 4.1.26 the refusal says so (`conflictForceAdvice`,
+`jets/workspace_assets/install.go`); until then it told you to install once with `-force` for any
+difference.
+
 ## Extend a JetStore-owned data model
 
 A client extension goes in the client's own file, importing the JetStore one:

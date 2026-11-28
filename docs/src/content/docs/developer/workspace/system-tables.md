@@ -447,12 +447,21 @@ inserted and set to `failed` at once, with its error in `error_message` and ever
 Each row names its step twice. `cpipes_step_index` is the step's position in the pipeline's list of
 steps (`conditional_pipes_config`, or the deprecated `reducing_pipes_config`), the sharding step being
 0; the starters carry it to the nodes as `common_runtime_args.step_index`, and the node writes it with
-a statement of its own after the status update (`recordStepIndex`), so a database without the column
-loses only the index. It is NULL on rows written before it, and on the Python node's rows.
+a statement of its own after the status update (`recordStepIndex`, and `record_step_index` on the
+Python node since release 4.1.26), so a database without the column loses only the index. It is NULL
+on rows written before it, and, before release 4.1.26, on the Python node's rows.
 `cpipes_step_id` is what the step reads: the `read_step_id` of its main input channel, `reducing00`
 for the sharding step, or, for a step reading the stage by `file_key` (a merge step among them), its
 input channel's name (`RecordedStepId`). `process_errors.cpipes_step_id` carries the same value, so the
 two still join. Two steps reading the same stage share a step id; the index tells them apart.
+
+**`cpipes_execution_status_details` has a row per step, the index and the step id together, since
+release 4.1.26** (`insertCpipesStatusDetails`, `jets/datatable/status_update.go`): the status update
+groups the run's finished worker rows by both, and inserts the rows in step order, so their keys
+follow the steps. Until then it grouped by `cpipes_step_id` alone, and two steps reading the same
+stage were one row, their nodes and counts summed. Worker rows with no index, written before it, still
+group by the step id alone, and so does a database whose `update_db` has not added the column. The
+table itself has no index column, so two such rows carry the same `cpipes_step_id`, in step order.
 
 Depend on `pipeline_config`, `pipeline_execution_status`
 
