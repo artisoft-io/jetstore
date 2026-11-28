@@ -11,8 +11,22 @@ import (
 	"github.com/artisoft-io/jetstore/jets/jetrules/rdf"
 )
 
-// This file contains the construct for pre-processing functions used in
-// domain keys and hashing operator
+// This file contains the pre-processing functions a key expression may wrap a
+// column in, e.g. format_date(dob) or remove_mi(name). ParsePreprocessingExpressions
+// is their one parser and has two callers:
+//
+//   - the hash column evaluator (NewHashEvaluator, column_evaluators_hash.go):
+//     its composite_expr and alternate_composite_expr, and, when it names a
+//     domain_key, the columns of that object type's domain key (the source's
+//     domain_keys, which compute_domain_key then hashes as a domain key);
+//   - the map_reduce column evaluator (BuildMapReduceTCEvaluator,
+//     column_evaluators_map_reduce.go): its alternate_map_on.
+//
+// format_date writes a date as YYYYMMDD. A value that is not a date (anything
+// rdf.ParseDateComponents refuses, which since 2026-11-28 includes an impossible
+// day and a year below 1400) writes an empty part and is not an error, so the
+// key is still made from its other parts. This is the only format_date: jets/schema
+// had a second one, which refused such a value, until 2026-11-28 (JM-432).
 
 var preprocessingFncRe *regexp.Regexp
 
@@ -92,9 +106,9 @@ func (pf *DefaultPF) String() string {
 	return fmt.Sprintf("DefaultPF(inputPos=%d,toUpper=%v)", pf.inputPos, pf.toUpper)
 }
 
-// FormatDatePF is writing a date field using YYYYMMDD format
-// This assume the date in the input is a valid date as string
-// Returns no error if date is empty or not valid
+// FormatDatePF writes a date as YYYYMMDD: a string through rdf.ParseDateComponents,
+// a time.Time by its date. A string that is not a date writes nothing and returns
+// no error, deliberately: the key keeps its other parts (see the top of this file).
 type FormatDatePF struct {
 	inputPos int
 }
@@ -104,7 +118,7 @@ func (pf *FormatDatePF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
 	case string:
 		y, m, d, err := rdf.ParseDateComponents(vv)
 		if err != nil {
-			// return fmt.Errorf("error: in FormatDatePF the input date is not a valid date: %v", err)
+			// Not a date: an empty part, and not an error (JM-432).
 			return nil
 		}
 		fmt.Fprintf(buf, "%d%02d%02d", y, m, d)

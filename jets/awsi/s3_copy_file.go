@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/artisoft-io/jetstore/jets/utils"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
@@ -145,16 +147,25 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 	var uploadId string
 	var createOutput *s3.CreateMultipartUploadOutput
 	createInput := newCreateMultipartUploadInput(destBucket, destKey)
+	createStart := time.Now()
+	createSends := 0
 	err = RetrySend(ctx, fmt.Sprintf("create multipart upload to s3://%s/%s", destBucket, destKey),
 		func() (err error) {
+			createSends++
 			createOutput, err = svc.CreateMultipartUpload(ctx, createInput)
 			return err
 		})
-	if err != nil {
-		return err
-	}
+	createElapsed := time.Since(createStart)
 	if createOutput != nil && createOutput.UploadId != nil {
 		uploadId = *createOutput.UploadId
+	}
+	// A creation sent more than once may have created an upload whose answer
+	// was lost (JM-435): abort it now, whether or not this copy goes on.
+	if createSends > 1 || sdkAttempts(createOutput) > 1 {
+		abortOrphanedUploads(svc, destBucket, destKey, uploadId, createStart, createElapsed)
+	}
+	if err != nil {
+		return err
 	}
 	if uploadId == "" {
 		return errors.New("no upload id found in start upload request")
@@ -409,4 +420,101 @@ func MultiPartCopy(ctx context.Context, svc *s3.Client, maxPoolSize int,
 		}
 	}
 	return firstErr
+}
+
+// orphanMargin widens the window in which an upload is taken for one this
+// copy's creation made, for the rounding of the times S3 reports.
+var orphanMargin = time.Second
+
+// sdkAttempts is the number of requests the SDK sent for a call that succeeded,
+// which retries on its own underneath RetrySend; 1 when it does not say.
+func sdkAttempts(out *s3.CreateMultipartUploadOutput) int {
+	if out == nil {
+		return 1
+	}
+	if results, ok := retry.GetAttemptResults(out.ResultMetadata); ok && len(results.Results) > 0 {
+		return len(results.Results)
+	}
+	return 1
+}
+
+// abortOrphanedUploads aborts the multipart uploads to destKey that a creation
+// sent more than once may have made: when S3 created an upload and its answer
+// was lost, the send is retried and creates a second, and the first is neither
+// completed nor aborted, so it keeps whatever parts it gets in the bucket and
+// is billed until a lifecycle rule ends it, if the bucket has one.
+//
+// S3 gives no way to name an upload at its creation, so an upload is taken for
+// one of this copy's by its key and by when S3 says it was initiated:
+//   - when the creation succeeded (uploadId is set), the uploads to destKey
+//     other than this one initiated from createElapsed before this one to this
+//     one, both in S3's own clock, so no clock but S3's is compared;
+//   - when it failed, the uploads to destKey initiated while it was being sent,
+//     createStart to createStart+createElapsed by this host's clock, which is
+//     then compared with S3's.
+//
+// Both windows are widened by orphanMargin. An upload to the same key that
+// another copy created inside that window, which is a second writer of the
+// same object at the same moment, would be aborted too, and that copy fails
+// rather than racing this one to the object. Each abort, and a listing or an
+// abort that fails, is logged; none fails the copy.
+func abortOrphanedUploads(svc *s3.Client, destBucket, destKey, uploadId string, createStart time.Time, createElapsed time.Duration) {
+	ctx := context.Background()
+	what := fmt.Sprintf("s3://%s/%s", destBucket, destKey)
+	type upload struct {
+		id        string
+		initiated time.Time
+	}
+	var uploads []upload
+	input := &s3.ListMultipartUploadsInput{Bucket: &destBucket, Prefix: &destKey}
+	paginator := s3.NewListMultipartUploadsPaginator(svc, input)
+	for paginator.HasMorePages() {
+		var page *s3.ListMultipartUploadsOutput
+		err := RetrySend(ctx, "list multipart uploads to "+what, func() (err error) {
+			page, err = paginator.NextPage(ctx)
+			return err
+		})
+		if err != nil {
+			log.Printf("WARNING: the creation of a multipart upload to %s was sent more than once, and its uploads could not be listed to abort any it left behind: %v", what, err)
+			return
+		}
+		for _, u := range page.Uploads {
+			if u.Key == nil || *u.Key != destKey || u.UploadId == nil || u.Initiated == nil {
+				continue
+			}
+			uploads = append(uploads, upload{id: *u.UploadId, initiated: *u.Initiated})
+		}
+	}
+	var from, to time.Time
+	if uploadId != "" {
+		for _, u := range uploads {
+			if u.id == uploadId {
+				from, to = u.initiated.Add(-createElapsed), u.initiated
+			}
+		}
+		if to.IsZero() {
+			log.Printf("WARNING: the multipart upload %s to %s is not among its key's uploads, so none left behind by its creation is aborted", uploadId, what)
+			return
+		}
+	} else {
+		from, to = createStart, createStart.Add(createElapsed)
+	}
+	from, to = from.Add(-orphanMargin), to.Add(orphanMargin)
+	for _, u := range uploads {
+		if u.id == uploadId || u.initiated.Before(from) || u.initiated.After(to) {
+			continue
+		}
+		id := u.id
+		err := RetrySend(ctx, "abort multipart upload to "+what, func() error {
+			_, err := svc.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+				Bucket: &destBucket, Key: &destKey, UploadId: &id,
+			})
+			return err
+		})
+		if err != nil {
+			log.Printf("WARNING: the multipart upload %s to %s, left behind by a creation sent more than once, could not be aborted: %v", id, what, err)
+			continue
+		}
+		log.Printf("Aborted the multipart upload %s to %s, left behind by a creation sent more than once", id, what)
+	}
 }

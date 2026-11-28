@@ -53,8 +53,9 @@ What changed on 2026-11-28, in Go and C++ together (`TestParseDateRules` and
 | digits after a date with no `T` or space, read as a datetime: `20250301-20250331`, `D20020324-01`, `03/07/20251`, `2017-01-01-12.34.56` | a time from those digits: 20:25:03.31, 01:00, 01:00, 12:34:56 | midnight |
 
 **What a deployment sees.** Text that read as a wrong date in Go is now refused, as text that is
-not a date always was: `validate_date` gives its default, `format_date` writes nothing (and a domain
-key that uses it is an error), a session's input value fails its cast, and a typed file read fails.
+not a date always was: `validate_date` gives its default, `format_date` writes an empty part of its
+key and is not an error (see [Key pre-processing functions](/docs/developer/compute-pipes/notes/key-preprocessing-functions/)),
+a session's input value fails its cast, and a typed file read fails.
 A `DD-MON-YYYY` value reads where it was refused. A value read as a datetime keeps only its date
 when what followed the date was not a time.
 

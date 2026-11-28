@@ -50,8 +50,23 @@ context of its own, so that an upload is aborted even when the run's context is 
 is neither completed nor aborted keeps its parts in the bucket.
 
 A retried creation can leave an upload behind: when S3 created the upload and the answer was lost, the
-retry creates a second one, and the first is neither completed nor aborted. That is the one case
-`RetrySend` does not make safe here; it needs both a throttled creation and a lost answer.
+retry creates a second one, and the first is neither completed nor aborted. **Since release 4.1.26
+the copy aborts it** (`abortOrphanedUploads`, `jets/awsi/s3_copy_file.go`). When the creation was sent
+more than once, by `RetrySend` or by the SDK's own retries underneath it (the attempts it reports
+with the answer), the copy lists the multipart uploads to its destination key and aborts those
+created while its own creation was being sent, whether the copy then goes on or the creation failed
+in the end. S3 gives no way to name an upload when it is created, so an upload is recognised by its
+key and by when S3 says it was initiated: from the time the creation took before this copy's own
+upload to that upload, both in S3's clock, widened by a second. When the creation failed, there is no
+upload of its own to measure from, and the window is the time the creation was sent, by the host's
+clock. Another copy to the same key whose upload was created inside that window would be aborted too
+and would fail; that is a second writer of the same object at the same moment. A listing or an abort
+that fails is logged and does not fail the copy. A creation sent once lists nothing.
+
+JetStore adds no lifecycle rule to a bucket, and a client bucket's own lifecycle policy is the
+client's. An upload left behind in a way the copy cannot see, for example by a process stopped
+between the creation and its abort, is ended only by such a rule, if the bucket has one
+(`AbortIncompleteMultipartUpload`).
 
 ## A body is re-read from its start, and a stream is sent once
 

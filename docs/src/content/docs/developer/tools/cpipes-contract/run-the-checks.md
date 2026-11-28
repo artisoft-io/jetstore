@@ -161,6 +161,14 @@ not where its history says it went. With `--apply` it carries them, and it exits
 any remain. The test suite runs the same check over the matrix
 (`test_every_citation_is_where_its_history_says`) when the checkout has its full history.
 
+**A citation whose line the code corrected is followed from the code commit that corrected it.**
+When the cited line does not name what it cites at the commit that wrote the citation, but a later
+version of the file names it on that line (the code was written after the citation, or a code
+change moved the right line onto it rather than a matrix change moving the citation), `relocate`
+follows the line from the first such version, and every check above applies from there. A carry
+says so, `anchored at <commit>`. Until 2026-11-28 such a citation was reported by `--all` as one
+whose history could not be followed, on every run, although `--code` accepted it.
+
 A `builder` or `validator` citation is carried only onto a line of code. When the cited code
 moves into a new function and the old one keeps only a comment or a declaration naming the field,
 the citation is left for a reader rather than carried onto that line, which until 2026-11-28 it

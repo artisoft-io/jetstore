@@ -254,6 +254,11 @@ def test_every_citation_is_where_its_history_says():
     matrix = Matrix.load(HERE / "matrix")
     moves = relocate(matrix, REPO, HERE / "matrix", all_citations=True)
     misplaced = [f"{m.where}: {m.old} -> {m.new}" for m in moves if m.new is not None]
+    # And none `--code` accepts whose history cannot be followed: since JM-442 a
+    # line the code corrected is followed from the code commit that corrected it.
+    misplaced += [
+        f"{m.where}: {m.old}: unverified, {m.reason}" for m in moves if m.new is None and not m.rejected
+    ]
     # The prose's line references too: carried, or left for a reader.
     misplaced += [
         f"{m.where} {m.column}: {m.old} -> {m.new or m.reason}"
@@ -466,3 +471,46 @@ def test_relocate_leaves_a_prose_reference_whose_line_went(repo: Path):
     _commit(repo, "the check moves into withDefault", AFTER_MOVE)
     [move] = relocate_prose(matrix, repo, repo / "matrix")
     assert move.new is None and "changed block" in move.reason
+
+
+# --- a citation whose line the code corrected (JM-442) ---------------------------
+
+# Line 5 is the struct's closing brace: a citation of `Name` there was wrong when
+# written. A comment added above the struct then moves `Name` onto line 5.
+NAME_ON_5 = SPEC.replace("type Spec", "// Spec is a spec.\ntype Spec", 1)
+
+
+def _name_matrix(ref: str) -> Matrix:
+    return Matrix(types=[], fields_=[_field_row("Spec", "Name", "name", ref)], constraints=[])
+
+
+def test_relocate_all_verifies_a_citation_the_code_corrected(repo: Path):
+    """The matrix's citation is unchanged since it was written and the code made
+    its line right afterwards. It is followed from that code commit, so `--all`
+    finds it where its history says it is. Until 2026-11-28 it was unverified for
+    ever: its line did not name it at the commit that wrote it."""
+    matrix = _name_matrix("model.go:5")
+    _commit(repo, "the citation is written ahead of the code", SPEC, matrix)
+    _commit(repo, "the code moves its line onto the citation", NAME_ON_5)
+    assert check_citations(matrix, repo) == []
+    assert relocate(matrix, repo, repo / "matrix", all_citations=True) == []
+
+
+def test_relocate_carries_a_citation_from_the_code_commit_that_corrected_it(repo: Path):
+    matrix = _name_matrix("model.go:5")
+    _commit(repo, "the citation is written ahead of the code", SPEC, matrix)
+    _commit(repo, "the code moves its line onto the citation", NAME_ON_5)
+    _commit(repo, "lines added above", NAME_ON_5.replace("package m\n\n", 'package m\n\nimport "fmt"\n\n', 1))
+    assert check_citations(matrix, repo) != []
+
+    [move] = relocate(matrix, repo, repo / "matrix")
+    assert (move.old, move.new) == ("model.go:5", "model.go:7")
+    assert "anchored at" in move.reason
+
+
+def test_relocate_leaves_a_citation_no_version_of_the_code_makes_right(repo: Path):
+    matrix = _name_matrix("model.go:5")
+    _commit(repo, "the citation is written on the brace", SPEC, matrix)
+    _commit(repo, "a line added below", SPEC + "\nvar x = 1\n")
+    [move] = relocate(matrix, repo, repo / "matrix", all_citations=True)
+    assert move.new is None and "nor in any later version" in move.reason

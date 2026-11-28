@@ -319,6 +319,8 @@ class _FileHistory:
         self.file_part = file_part
         self.texts: dict[str, list[str] | None] = {}
         self.chains: dict[str, list[list[str]]] = {}
+        # The commit of each version in a chain: WORKTREE for the working tree's.
+        self.chain_commits: dict[str, list[str]] = {}
         self.opcodes: dict[tuple[int, int], list] = {}
 
     def at(self, commit: str) -> list[str] | None:
@@ -336,13 +338,17 @@ class _FileHistory:
                 "--format=%H", f"{start}..HEAD", "--", self.file_part,
             )
             versions: list[list[str]] = []
+            commits: list[str] = []
             for commit in [start, *out.split()]:
                 text = self.at(commit)
                 if text is not None and (not versions or text != versions[-1]):
                     versions.append(text)
+                    commits.append(commit)
             if not versions or current != versions[-1]:
                 versions.append(current)
+                commits.append(WORKTREE)
             self.chains[start] = versions
+            self.chain_commits[start] = commits
         return self.chains[start]
 
     def carry(
@@ -401,14 +407,44 @@ def _follow(
     matrix: Matrix | None = None,
 ) -> tuple[int | None, str]:
     """Line n (1-based) of the file at `start`, followed to the working tree.
-    Returns (line, "") or (None, why not)."""
+    Returns (line, how) or (None, why not); `how` is "" when the line is followed
+    from `start`, and names the code commit it was followed from otherwise.
+
+    **When line n does not name what the row cites at `start`, it is followed from
+    the first later version of the file in which it does** (since 2026-11-28,
+    JM-442): a citation written ahead of the code, or whose line a later commit of
+    the code corrected rather than the matrix, is then anchored at the code commit
+    that made it right. Before, such a citation was unverified for ever. Every
+    check below still applies from that version, the namesake check included."""
     chain = history.chain(start, current)
+    commits = history.chain_commits[start]
+
+    def names(version: list[str]) -> bool:
+        return (
+            1 <= n <= len(version)
+            and cites(row, version[n - 1], matrix)
+            and evidence_problem(row, version, n - 1) is None
+        )
+
+    how = ""
+    if not names(chain[0]):
+        later = next((k for k in range(1, len(chain)) if names(chain[k])), None)
+        if later is None:
+            if not (1 <= n <= len(chain[0])) or not cites(row, chain[0][n - 1], matrix):
+                return None, (
+                    f"its line does not name it at {start[:8]}, which wrote it, "
+                    "nor in any later version of the file"
+                )
+            why = evidence_problem(row, chain[0], n - 1)
+            return None, f"at {start[:8]}, which wrote it, {why}, and in every later version"
+        chain = chain[later:]
+        anchored = commits[later]
+        how = (
+            f"anchored at {anchored[:8] if anchored != WORKTREE else anchored}, "
+            "the first version of the code in which its line names it"
+        )
+        start = anchored if anchored != WORKTREE else start
     origin = chain[0]
-    if not (1 <= n <= len(origin)) or not cites(row, origin[n - 1], matrix):
-        return None, f"its line does not name it at {start[:8]}, which wrote it"
-    why = evidence_problem(row, origin, n - 1)
-    if why is not None:
-        return None, f"at {start[:8]}, which wrote it, {why}"
     anchor_name, anchor_start = _enclosing(origin, n - 1)
     if (
         isinstance(row, FieldRow)
@@ -420,7 +456,7 @@ def _follow(
         # another struct.
         return None, (
             f"its line declares a field of {anchor_name}, not of {row.declared_in}, "
-            f"at {start[:8]}, which wrote it"
+            f"at {start[:8]}, " + ("where it was anchored" if how else "which wrote it")
         )
     index = n - 1
     for old, new in zip(chain, chain[1:]):
@@ -443,7 +479,7 @@ def _follow(
             f"carried from {start[:8]} out of {anchor_name or 'the file top'} into "
             f"{_enclosing(current, index)[0]}"
         )
-    return index + 1, ""
+    return index + 1, how
 
 
 # ---------------------------------------------------------------------------
@@ -542,6 +578,8 @@ def relocate(
                 first_reason = first_reason or why
                 continue
             how = written[:8] if k == 0 else f"{written[:8]}, as {cited}, the citation it replaced"
+            if why:
+                how = f"{how}, {why}"
             result = (carried, how)
             break
         if result is None:

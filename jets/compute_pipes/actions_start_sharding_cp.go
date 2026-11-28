@@ -307,7 +307,7 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	// if stagePrefix == "" {
 	// 	return result, mainInputSchemaProvider, fmt.Errorf("error: missing env var JETS_s3_STAGE_PREFIX in deployment")
 	// }
-	// result.CpipesCommandsS3Key = fmt.Sprintf("%s/cpipesCommands/%s/shardingCommands.json", stagePrefix, args.SessionId)
+	// // the result would carry that key, a field ComputePipesRun no longer has (removed with JM-405)
 	// // Copy the cpipesCommands to S3 as a json file
 	// // (as json, with awsi.UploadToS3: WriteCpipesArgsToS3, which did, was removed unused)
 
