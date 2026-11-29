@@ -46,6 +46,10 @@ import (
 //     reads it. jets:key and session_id are skipped, here and at the start
 //     (validateTableColumnTypes): their type is fixed and their rdf_type is
 //     never read;
+//   - a cluster_config.kill_switch_min of the node Lambdas' 15-minute timeout
+//     or more, which can never fire because the Lambda stops the node first
+//     (killSwitchMinWarning, which each step's start logs too); a warning
+//     because a run that ends in time is not affected (2026-11-29);
 //   - every field ComputePipesConfig does not know, which the start ignores: a
 //     misspelt key is a setting that silently does not apply. Each is named
 //     with its JSON Pointer (unknownConfigFields); until 2026-11-14 only the
@@ -90,6 +94,13 @@ func ValidateConfigDocument(content string) []wsvalidate.Finding {
 			Code:     "cpipes_config_cluster",
 			Message:  "the pipeline cannot start: cluster_config is required",
 			Path:     "/cluster_config",
+		})
+	} else if w := killSwitchMinWarning(cfg.ClusterConfig.KillSwitchMin); w != "" {
+		findings = append(findings, wsvalidate.Finding{
+			Severity: wsvalidate.Warning,
+			Code:     "cpipes_config_kill_switch_min",
+			Message:  w,
+			Path:     "/cluster_config/kill_switch_min",
 		})
 	}
 	for _, check := range configDocumentChecks {

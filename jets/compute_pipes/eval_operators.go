@@ -466,17 +466,30 @@ func cmpFloat64(l, r float64) int {
 	}
 }
 
-// *TODO Migrate to this cmp function
-// satisfy sort.SortFunc:
-// SortFunc sorts the slice x in ascending order as determined by the cmp function.
-// This sort is not guaranteed to be stable.
-// cmp(a, b) should return a negative number when a < b,
-// a positive number when a > b and
-// zero when a == b or
-// a and b are incomparable in the sense of a strict weak ordering.
-// SortFunc requires that cmp is a strict weak ordering.
-// See https://en.wikipedia.org/wiki/Weak_ordering#Strict_weak_orderings.
-// The function should return 0 for incomparable items.
+// CmpRecord compares two values: negative when lhs < rhs, positive when
+// lhs > rhs, 0 when they are equal or incomparable. It handles strings, int,
+// int64, float64 and date-times; nil, and a number or a date-time against a
+// type it does not handle, are incomparable.
+//
+// **It is antisymmetric, CmpRecord(a, b) == -CmpRecord(b, a), since
+// 2026-11-29**, and across types each pair follows one rule whichever side it
+// is on: a string against a number compares as the number it parses as, and as
+// text (the number's %v) when it does not parse; an int or an int64 against a
+// float64 compares as float64; a date-time or a value of a type it does not
+// handle against a string compares as text. Before, the left-hand side's type
+// chose the rule, so the two orders could disagree: a string against a number
+// compared as text one way and as a number the other, with 0 when the string
+// did not parse; an int against a float64 truncated the float one way and not
+// the other; a number against a type it does not handle compared with 0 one
+// way and was 0 the other; a date-time or such a value against a string was 0
+// one way and text the other. Where the two orders agreed, every result is
+// kept (TestCmpRecordKeepsEveryAntisymmetricResult).
+//
+// It is still not an order across types: with strings and numbers together it
+// need not be transitive, since a string compares with a number as a number or
+// as text depending on whether it parses. That is why sort_by and the merge on
+// columns compare with cmpKeyValue instead (key_value_order.go). On 2026-11-29
+// nothing in this repository called it but a test.
 func CmpRecord(lhs any, rhs any) int {
 	var err error
 	if lhs == nil || rhs == nil {
@@ -487,6 +500,9 @@ func CmpRecord(lhs any, rhs any) int {
 		switch rhsv := rhs.(type) {
 		case string:
 			return strings.Compare(lhsv, rhsv)
+		case int, int64, float64:
+			// The number's branch decides, so both orders agree.
+			return -CmpRecord(rhs, lhs)
 		default:
 			vv := fmt.Sprintf("%v", rhsv)
 			return strings.Compare(lhsv, vv)
@@ -498,7 +514,7 @@ func CmpRecord(lhs any, rhs any) int {
 		case string:
 			v, err := utils.String2Int(rhsv)
 			if err != nil {
-				return 0
+				return strings.Compare(fmt.Sprintf("%v", lhsv), rhsv)
 			}
 			vv = int64(v)
 		case int:
@@ -506,9 +522,11 @@ func CmpRecord(lhs any, rhs any) int {
 		case int64:
 			vv = rhsv
 		case float64:
-			vv = int64(rhsv)
+			return cmpFloat64(float64(lhsv), rhsv)
 		case time.Time:
 			vv = rhsv.Unix()
+		default:
+			return 0
 		}
 		return cmpInt64(int64(lhsv), vv)
 
@@ -518,7 +536,7 @@ func CmpRecord(lhs any, rhs any) int {
 		case string:
 			v, err := utils.String2Int(rhsv)
 			if err != nil {
-				return 0
+				return strings.Compare(fmt.Sprintf("%v", lhsv), rhsv)
 			}
 			vv = int64(v)
 		case int:
@@ -526,9 +544,11 @@ func CmpRecord(lhs any, rhs any) int {
 		case int64:
 			vv = rhsv
 		case float64:
-			vv = int64(rhsv)
+			return cmpFloat64(float64(lhsv), rhsv)
 		case time.Time:
 			vv = rhsv.Unix()
+		default:
+			return 0
 		}
 		return cmpInt64(lhsv, vv)
 
@@ -538,7 +558,7 @@ func CmpRecord(lhs any, rhs any) int {
 		case string:
 			vv, err = strconv.ParseFloat(rhsv, 64)
 			if err != nil {
-				return 0
+				return strings.Compare(fmt.Sprintf("%v", lhsv), rhsv)
 			}
 		case int:
 			vv = float64(rhsv)
@@ -548,6 +568,8 @@ func CmpRecord(lhs any, rhs any) int {
 			vv = rhsv
 		case time.Time:
 			vv = float64(rhsv.Unix())
+		default:
+			return 0
 		}
 		return cmpFloat64(lhsv, vv)
 
@@ -562,6 +584,11 @@ func CmpRecord(lhs any, rhs any) int {
 		case float64:
 			return cmpFloat64(float64(lhsv.Unix()), rhsv)
 		}
+	}
+	if _, ok := rhs.(string); ok {
+		// A date-time, or a value of a type it does not handle, against a
+		// string: as the string's branch compares it, as text.
+		return -CmpRecord(rhs, lhs)
 	}
 	return 0
 }
