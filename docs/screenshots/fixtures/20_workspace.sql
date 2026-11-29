@@ -168,10 +168,10 @@ INSERT INTO jetsapi.agent_audit (run_id, seq, event_type, actor, tier, tool_name
 
 -- ---------------------------------------------------------------------------
 -- 5. Incidents (Incidents screen), over the seeded Patient_Profile_Template
--- runs of 00_base.sql: the failed, the interrupted and the one with errors.
+-- runs of 00_base.sql: the two failed (one stopped by the kill switch) and the one with errors.
 -- The failed run's worker of shard 0 failed at step 3, reading the stage files
 -- of Eligibility.sharded, and its two hypotheses argue from that record.
--- The failed and the interrupted run's incidents are raised by the shadow
+-- The two failed runs' incidents are raised by the shadow
 -- triage of the scheduled detection task of section 6, at 12:00 UTC on
 -- 2026-01-09: a 26 hour window from 10:00 the day before, which holds both
 -- runs (started 2026-01-08 10:30 and 2026-01-09 09:00), so each incident is

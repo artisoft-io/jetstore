@@ -194,7 +194,7 @@ What `00_base.sql` provides, all for the client `CI` and its org `D1`:
 |---|---|
 | The three files loaded on 2026-01-05, eligibility (22 rows), medical claims (301) and pharmacy claims (257) | `input_loader_status`, `input_registry`, `session_registry`, and the staging tables `CI_D1_hc:Eligibility`, `CI_D1_hc:MedicalClaim` and `CI_D1_hc:PharmacyClaim` |
 | `Map_Eligibility`, `Map_MedicalClaim` and `Map_PharmacyClaim`, completed | `pipeline_execution_status` and its details; the domain tables `hc:Eligibility`, `hc:MedicalClaim` and `hc:PharmacyClaim`, registered in `input_registry` |
-| `Patient_Profile_Template` runs: completed, with errors, failed, interrupted, in progress and pending | `pipeline_execution_status`, `pipeline_execution_details`, `cpipes_execution_status_details`, `pipeline_execution_channel_details`; the completed run's 22 records in `cintel:Patient_Profile`; the run with errors' 27 rows in `process_errors` |
+| `Patient_Profile_Template` runs: completed, with errors, two failed (one stopped by the kill switch), in progress and pending | `pipeline_execution_status`, `pipeline_execution_details`, `cpipes_execution_status_details`, `pipeline_execution_channel_details`; the completed run's 22 records in `cintel:Patient_Profile`; the run with errors' 27 rows in `process_errors` |
 | Two archived runs, one of a session a user deleted | `pipeline_execution_status_archive`, `session_deletion` |
 
 No pipeline runs on the stack: running one needs an S3 bucket. So a screen that shows a pipeline's
