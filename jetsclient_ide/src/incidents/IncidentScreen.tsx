@@ -271,8 +271,10 @@ export function IncidentScreen({ api }: { api: ApiClient }) {
                 <dd>
                   {sourceLabel(incident.mainInputSource)}
                   <p className="empty-sub">
-                    The client, org and object type the run's main input was registered under. Each source
-                    of a process is a run condition of its own.
+                    The client, org and object type the run's main input was registered under. Its object
+                    type is the domain key of that registration, not the file object type the Incidents list
+                    shows, which is read from the file's staging record. Each source of a process is a run
+                    condition of its own.
                   </p>
                 </dd>
               </>

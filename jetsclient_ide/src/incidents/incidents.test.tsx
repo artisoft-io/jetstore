@@ -319,16 +319,22 @@ describe("the incident list's pages, client and span", () => {
     expect(sent[sent.length - 1]).toMatchObject({ limit: 200, offset: 0 });
   });
 
-  it("sends the shell's client and shows each row's client, object type and span", async () => {
+  it("sends the shell's client and shows each row's client, file object type and span", async () => {
     setSelectedClient("client_a");
     const { api, sent } = await clientWith({ list_incidents: pageOf });
     const { container } = renderAt(api, "/incidents");
     await screen.findByRole("link", { name: "inc_0" });
     expect(sent.every((r) => r["client"] === "client_a")).toBe(true);
     const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent);
-    for (const h of ["Client", "Object type", "First seen", "Last seen", "Count"]) {
+    for (const h of ["Client", "File object type", "First seen", "Last seen", "Count"]) {
       expect(headers).toContain(h);
     }
+    // The heading names the file's object type and says where it comes from, so
+    // it is not read as the domain key the incident's page names as its source.
+    expect(headers).not.toContain("Object type");
+    const heading = screen.getByRole("columnheader", { name: "File object type" });
+    expect(heading.getAttribute("title")).toContain("staging record");
+    expect(heading.getAttribute("title")).toContain("Not the domain key");
     const row = screen.getByRole("link", { name: "inc_0" }).closest("tr")!;
     const cells = [...row.querySelectorAll("td")].map((td) => td.textContent);
     expect(cells).toEqual(
@@ -1341,6 +1347,10 @@ describe("a run incident's main input source", () => {
     const dd = (await screen.findByText("Main input source")).nextElementSibling!;
     expect(dd.textContent).toContain("vendor_a");
     expect(dd.textContent).toContain("claims");
+    // The page says its object type is the registration's domain key, not the
+    // file object type the list shows.
+    expect(dd.textContent).toContain("domain key of that registration");
+    expect(dd.textContent).toContain("not the file object type the Incidents list shows");
     const section = screen.getByRole("region", { name: "Run condition" });
     expect(section.textContent).toContain("main input source");
     expect(section.textContent).toContain("vendor_a");

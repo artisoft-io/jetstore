@@ -92,6 +92,15 @@ const EMPTY_SUB_FOR: Record<Filter, string> = {
 };
 
 /**
+ * Where a row's file object type comes from. It is the object type of the
+ * file, read from its staging record, and not the object type a run's main
+ * input source names on the incident's page, which is the domain key the input
+ * was registered under: the two take the same values and are often different.
+ */
+export const FILE_OBJECT_TYPE_TITLE =
+  "The object type of the file the incident concerns (a run's main input file, or the delivered file), read from the file's staging record by its file key. Not the domain key the input is registered under, which the incident's page names as its main input source. Blank when the file has no staging record.";
+
+/**
  * What a row's count is of. **A run condition's count is of runs still held**:
  * retention deletes runs, and the count falls with them while first seen stays
  * at the run the incident was written on.
@@ -254,7 +263,9 @@ export function IncidentsScreen({ api }: { api: ApiClient }) {
                 <tr>
                   <th scope="col">Incident</th>
                   <th scope="col">Client</th>
-                  <th scope="col">Object type</th>
+                  <th scope="col" title={FILE_OBJECT_TYPE_TITLE}>
+                    File object type
+                  </th>
                   <th scope="col">Detected</th>
                   {/* What the incident stands for: a feed incident, the
                       deliveries its condition places in it, by arrival; a run
