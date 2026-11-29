@@ -178,7 +178,7 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		}
 	} else {
 		shardRegistryRows, result.nbrShardingNodes = assignFileShards(s3Objects, schemaProviderConfig.Format,
-			shardSize, maxShardSize, offset, sessionId, 0)
+			shardingCompressionOf(&inputChannelConfig, schemaProviderConfig), shardSize, maxShardSize, offset, sessionId, 0)
 	}
 
 	columns := []string{"session_id", "file_key", "file_size", "shard_start", "shard_end", "shard_id", "channel_pos"}
@@ -239,17 +239,28 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 	return
 }
 
-// splitsFilesOf reports how a channel's files of format are assigned to shards
-// when the cluster's shard_offset is offset: whether a file larger than the
-// shard's maximum size is split across shards, and whether its shards are shares
-// of its rows (a parquet file) rather than byte ranges. Without a shard_offset no
-// file is split.
-func splitsFilesOf(format string, offset int64) (doSplitFiles, byRows bool) {
+// splitsFilesOf reports how a channel's files of format and compression are
+// assigned to shards when the cluster's shard_offset is offset: whether a file
+// larger than the shard's maximum size is split across shards, and whether its
+// shards are shares of its rows (a parquet file) rather than byte ranges. Without
+// a shard_offset no file is split.
+//
+// A compressed csv or fixed-width file is not split: a byte range of a
+// compressed stream is not a stream, and a node finds its range's first row
+// (the shard offset) in uncompressed bytes only. It is one shard, downloaded
+// whole, so a file too large for its node fails the pipeline there. Until
+// 2026-11-29 it was split as an uncompressed file is, and each node read its
+// fragment wrongly or failed. A parquet file's shards are shares of its rows,
+// each downloaded whole, whatever the channel's compression.
+func splitsFilesOf(format, compression string, offset int64) (doSplitFiles, byRows bool) {
 	if offset <= 0 {
 		return false, false
 	}
 	switch format {
 	case "csv", "headerless_csv", "fixed_width":
+		if compression != "none" && compression != "" {
+			return false, false
+		}
 		return true, false
 	case "parquet", "parquet_select":
 		return true, true
@@ -257,11 +268,11 @@ func splitsFilesOf(format string, offset int64) (doSplitFiles, byRows bool) {
 	return false, false
 }
 
-// assignFileShards assigns a channel's files, of format, to shards, numbering
-// them from 0, and records chanPos as their channel_pos.
-func assignFileShards(s3Objects []*awsi.S3Object, format string, shardSize, maxShardSize, offset int64,
+// assignFileShards assigns a channel's files, of format and compression, to
+// shards, numbering them from 0, and records chanPos as their channel_pos.
+func assignFileShards(s3Objects []*awsi.S3Object, format, compression string, shardSize, maxShardSize, offset int64,
 	sessionId string, chanPos int) ([][]any, int) {
-	doSplitFiles, byRows := splitsFilesOf(format, offset)
+	doSplitFiles, byRows := splitsFilesOf(format, compression, offset)
 	if byRows {
 		return assignShardInfoParquet(s3Objects, shardSize, maxShardSize, doSplitFiles, sessionId, chanPos)
 	}
@@ -504,4 +515,20 @@ func pruneIgnoredFileKeys(s3Objects []*awsi.S3Object, ignore string) []*awsi.S3O
 		keptObjects = append(keptObjects, obj)
 	}
 	return keptObjects
+}
+
+// shardingCompressionOf is the compression the sharding step's nodes read the
+// main input with: the input channel's, else its schema provider's (the start
+// syncs the two, the channel first), else a stage channel's default, snappy, as
+// ValidatePipeSpecConfig applies it, else none.
+func shardingCompressionOf(ic *InputChannelConfig, sp *SchemaProviderSpec) string {
+	switch {
+	case ic.Compression != "":
+		return ic.Compression
+	case sp != nil && sp.Compression != "":
+		return sp.Compression
+	case ic.Type == "stage":
+		return "snappy"
+	}
+	return "none"
 }

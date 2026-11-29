@@ -120,7 +120,14 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		csvReader = csv.NewReader(utfReader)
 
 	case "snappy":
-		// No support for sharding on read when compressed.
+		// A compressed file is read whole: the sharding start does not cut one
+		// into byte ranges (splitsFilesOf), and a range of a compressed stream is
+		// not a stream, so a range is refused rather than read as a fragment.
+		if filePath.InFileKeyInfo.end > 0 {
+			return 0, 0, fmt.Errorf("error: file '%s' is compressed (%s) and this shard is its bytes %d to %d: "+
+				"a compressed file cannot be read from a byte range, only whole (ReadCsvFile)",
+				filePath.InFileKeyInfo.key, compression, filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end)
+		}
 		utfReader, err := WrapReaderWithDecoder(snappy.NewReader(fileReader), encoding)
 		if err != nil {
 			return 0, 0, fmt.Errorf("while3 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)

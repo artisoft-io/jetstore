@@ -148,3 +148,49 @@ func parquetFileOfRows(t *testing.T, name string, nRows int) string {
 	}
 	return path
 }
+
+// A parquet read stops once its sample holds sampling_max_count rows, as the csv
+// reader stops: the batch that reaches the count reports the read done, and no
+// later batch is read. Until 2026-11-29 it reported the read not done, so every
+// later batch of the file was read and each of its rows dropped.
+func TestAParquetSampleStopsAtItsMaxCount(t *testing.T) {
+	for _, c := range []struct {
+		rate, maxCount int64
+		wantRows       int64
+		wantDone       bool
+	}{
+		{0, 2, 2, true},
+		{2, 2, 2, true}, // rows 0 and 2 kept, the read stops at row 4
+		{0, 0, 6, false},
+		{0, 6, 6, false}, // the count is reached by the batch's last row: the next batch says done
+	} {
+		cpCtx := ComputePipesContextTestBuilder{
+			CpipesMode:   "reducing",
+			Format:       "parquet",
+			InputColumns: []string{"name", "row"},
+		}.build()
+		pool := memory.NewGoAllocator()
+		schema := arrow.NewSchema([]arrow.Field{
+			{Name: "name", Type: arrow.BinaryTypes.String},
+			{Name: "row", Type: arrow.BinaryTypes.String},
+		}, nil)
+		b := array.NewRecordBuilder(pool, schema)
+		for i := range 6 {
+			b.Field(0).(*array.StringBuilder).Append("part")
+			b.Field(1).(*array.StringBuilder).Append(fmt.Sprintf("%d", i))
+		}
+		record := b.NewRecord()
+		b.Release()
+		ch := make(chan []any, 10)
+		var samplingCount int64
+		_, rows, done, err := cpCtx.processRecord(ch, record, NewParquetSchemaInfo(schema), 2, nil, false, nil, nil,
+			0, 0, c.rate, c.maxCount, &samplingCount, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows != c.wantRows || done != c.wantDone {
+			t.Errorf("sampling_rate %d, sampling_max_count %d: sent %d rows, done %v; want %d, done %v",
+				c.rate, c.maxCount, rows, done, c.wantRows, c.wantDone)
+		}
+	}
+}

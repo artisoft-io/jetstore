@@ -528,7 +528,7 @@ func TestTheMainInputIsShardedByItsFormat(t *testing.T) {
 		{"parquet", 0, 1, nil},
 		{"csv", 0, 1, nil},
 	} {
-		rows, nShards := assignFileShards(objects(), c.format, 40, 50, c.offset, "s", 0)
+		rows, nShards := assignFileShards(objects(), c.format, "none", 40, 50, c.offset, "s", 0)
 		if nShards != c.wantShards || len(rows) != c.wantShards {
 			t.Errorf("%s, shard_offset %d: %d shards in %d rows, want %d", c.format, c.offset, nShards, len(rows), c.wantShards)
 			continue

@@ -200,21 +200,8 @@ func (ctx *BuilderContext) StartSplitterPipe(spec *PipeSpec, source *InputChanne
 			}
 			wg.Add(1)
 			channelHandlersCount += 1
-			go ctx.startSplitterChannelHandler(spec, &InputChannel{
-				// Name is the channel the splitter reads, carried through to
-				// the split so that downstream writers can name the edge of the
-				// DAG they are on. The ChannelSpec's name below is generated
-				// per split and is a label rather than a config identity.
-				Name:           source.Name,
-				Channel:        splitCh.data,
-				Columns:        source.Columns,
-				DomainKeySpec:  source.DomainKeySpec,
-				HasGroupedRows: source.HasGroupedRows,
-				Config: &ChannelSpec{
-					Name:      fmt.Sprintf("splitter channel from %s", source.Name),
-					ClassName: source.Config.ClassName,
-				},
-			}, writePartitionsResultCh, jetsPartitionKey, &wg)
+			go ctx.startSplitterChannelHandler(spec, splitInputChannel(source, splitCh.data),
+				writePartitionsResultCh, jetsPartitionKey, &wg)
 		}
 
 		if config.Type == "ext_count" {
@@ -227,17 +214,8 @@ func (ctx *BuilderContext) StartSplitterPipe(spec *PipeSpec, source *InputChanne
 				jetsPartitionKey = fmt.Sprintf("%v|%d", baseKey, splitCh.extShard)
 				// syart a go routine to manage the new channel
 				wg.Add(1)
-				go ctx.startSplitterChannelHandler(spec, &InputChannel{
-					// See the note above: Name is the config channel, the
-					// ChannelSpec's name is a per-split label.
-					Name:    source.Name,
-					Channel: splitCh.data,
-					Columns: source.Columns,
-					Config: &ChannelSpec{
-						Name:      fmt.Sprintf("splitter channel from %s", source.Name),
-						ClassName: source.Config.ClassName,
-					},
-				}, writePartitionsResultCh, jetsPartitionKey, &wg)
+				go ctx.startSplitterChannelHandler(spec, splitInputChannel(source, splitCh.data),
+					writePartitionsResultCh, jetsPartitionKey, &wg)
 			}
 		}
 		// Send the record to the intermediate channel
@@ -277,6 +255,29 @@ gotError:
 	case <-ctx.done:
 	default:
 		close(ctx.done)
+	}
+}
+
+// splitInputChannel is the channel a split's operators read: the splitter's
+// source, with the split's own rows. Every split is built by it, the first of a
+// value and each ext_count re-cut alike, so each partition of a key reads its
+// rows with the source's domain key spec and grouped-rows flag. Until 2026-11-29
+// a re-cut built its own channel without either.
+//
+// Name is the channel the splitter reads, carried through to the split so that
+// downstream writers can name the edge of the DAG they are on. The ChannelSpec's
+// name is generated per split and is a label rather than a config identity.
+func splitInputChannel(source *InputChannel, data chan []any) *InputChannel {
+	return &InputChannel{
+		Name:           source.Name,
+		Channel:        data,
+		Columns:        source.Columns,
+		DomainKeySpec:  source.DomainKeySpec,
+		HasGroupedRows: source.HasGroupedRows,
+		Config: &ChannelSpec{
+			Name:      fmt.Sprintf("splitter channel from %s", source.Name),
+			ClassName: source.Config.ClassName,
+		},
 	}
 }
 

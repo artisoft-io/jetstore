@@ -202,7 +202,10 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 			}
 		}
 		if samplingMaxCount > 0 && inputRowCount >= samplingMaxCount {
-			return currentRow, inputRowCount, false, nil
+			// The sample is complete: the read is done, as the csv reader's is.
+			// Until 2026-11-29 this reported it not done, and every later batch
+			// of the file was read for its rows to be dropped here.
+			return currentRow, inputRowCount, true, nil
 		}
 		*samplingCount = 0
 		record := make([]any, nbrColumns+nbrPartFileKeyColumns, nbrColumns+nbrPartFileKeyColumns+len(cpCtx.AddionalInputHeaders))

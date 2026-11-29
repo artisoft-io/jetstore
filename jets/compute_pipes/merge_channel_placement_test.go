@@ -30,6 +30,12 @@ const (
 	   "apply": [{"type": "jetrules", "output_channel": {"name": "x"}}]},
 	  {"type": "splitter", "input_channel": {"name": "out"}, "splitter_config": {"column": "k"},
 	   "apply": [{"type": "partition_writer", "output_channel": {"name": "w"}}]}]}`
+	// a merge channel on the second pipe, which no reader reads
+	laterPipeMergeStep = `{"step_name": "late merge", "pipes_config": [
+	  {"type": "fan_out", "input_channel": {"type": "stage", "name": "main", "read_step_id": "a"},
+	   "apply": [{"type": "map_record", "output_channel": {"name": "main.out"}}]},
+	  {"type": "fan_out", "input_channel": {"name": "main.out", "merge_channels": [{"name": "other", "read_step_id": "b"}]},
+	   "apply": [{"type": "merge", "output_channel": {"name": "main.merged"}}]}]}`
 	// a splitter at pipe 0 reading the merge channels
 	splitterMergeStep = `{"step_name": "split merge", "pipes_config": [
 	  {"type": "splitter", "input_channel": {"type": "stage", "name": "main", "read_step_id": "a",
@@ -78,6 +84,18 @@ func TestMergeChannelsAndSplittersAreRefusedWhereNotDefined(t *testing.T) {
 		"a splitter reading the merge channels": {
 			stepsDoc(plainStep, splitterMergeStep), "cpipes_config_merge_channel",
 			[]string{`step_name "split merge"`, "pipe 0 is a splitter", "'other'"}},
+		"a merge channel on a later pipe of a step after the sharding step": {
+			stepsDoc(plainStep, laterPipeMergeStep), "cpipes_config_merge_channel",
+			[]string{`step_name "late merge"`, "pipe 1", "'main.out'", "'other'"}},
+		"a merge channel on a later pipe of the sharding step": {
+			stepsDoc(laterPipeMergeStep, plainStep), "cpipes_config_merge_channel",
+			[]string{`conditional_pipes_config[0] (step_name "late merge")`, "pipe 1", "'other'"}},
+		"a merge channel on a later pipe of reducing_pipes_config": {
+			`{"cluster_config": {}, "reducing_pipes_config": [[{"type": "fan_out",
+			  "input_channel": {"type": "input", "name": "input_row"}, "apply": []}], [{"type": "fan_out",
+			  "input_channel": {"type": "input", "name": "input_row"}, "apply": [{"type": "map_record", "output_channel": {"name": "a"}}]},
+			  {"type": "fan_out", "input_channel": {"name": "a", "merge_channels": [{"name": "other"}]}, "apply": []}]]}`,
+			"cpipes_config_merge_channel", []string{"reducing_pipes_config[1]", "pipe 1", "'a'", "'other'"}},
 		"a splitter on a channel that declares grouped rows": {
 			stepsDoc(plainStep, splitterOn("map_record", "main.out", true)), "cpipes_config_splitter_input",
 			[]string{`step_name "split"`, "pipe 1", "'main.out'", "has_grouped_rows"}},
