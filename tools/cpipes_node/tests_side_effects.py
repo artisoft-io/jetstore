@@ -205,9 +205,8 @@ def test_the_metric_insert_is_the_go_nodes_own_statement():
 def test_the_three_statuses_are_the_go_switchs_own_literals():
     """`completed`, `interrupted`, `failed` — and the switch that chooses them.
 
-    Three and not two: the state machine reads `interrupted` differently from
-    `failed`, so a node that reported an operator's cancellation as a defect
-    would have the run retried rather than stopped.
+    Three and not two: `interrupted` names the shard the kill switch stopped
+    (`kill_switch_min`), though the run is failed either way.
     """
     source = go_source(PROCESS_FILE_GO)
     block = source[source.index("\tvar status string") : source.index("var errMessage")]
@@ -1102,11 +1101,11 @@ def test_the_status_is_derived_from_the_exception_and_not_set_by_a_caller():
 
 
 def test_a_kill_switch_is_not_a_failure():
-    """The distinction the state machine reads.
+    """The distinction the shard's row carries.
 
-    An interrupted node has a `KillSwitch` behind it and a failed one does not,
-    and a node that reported a cancellation as a defect would have the run
-    retried rather than stopped.
+    An interrupted node has a `KillSwitch` behind it and a failed one does not.
+    The run is failed either way; the row says which shard stopped at
+    `kill_switch_min` rather than on an error.
     """
     assert status_for(KillSwitch("x")) != status_for(RuntimeError("x"))
 

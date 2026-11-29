@@ -104,6 +104,9 @@ class Node:
             # The same connection: one pool for the document and for the four
             # side-effect rows, which is what the Go entry is handed.
             connection=connection,
+            # The runtime's context, which is how the node knows it runs on a
+            # Lambda, the kill switch's condition (`kill_switch.py`).
+            lambda_context=context,
         )
         if dataclasses.is_dataclass(result):
             log.info("node %s done: %s", event.get("id"),

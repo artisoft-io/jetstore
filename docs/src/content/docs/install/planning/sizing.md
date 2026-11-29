@@ -131,8 +131,10 @@ ones below.
   node has finished reading, while it writes its output, runs rules or merges files, so it needs a
   margin below the Lambda's fifteen minutes for what the node does after it stops reading: 13 leaves
   two minutes, and 15 or more never fires before the timeout. It does not apply on the ECS task, which
-  has no such limit, nor on the Python node, which does not read it. Until release 4.1.26 the setting
-  reached no node, so it never stopped one.
+  has no such limit. The Python node applies it the same way on its Lambda, to its generator source
+  (`tools/cpipes_node/cpipes_node/kill_switch.py`); a merge step reads no rows and is not checked on
+  either node. Until release 4.1.26 the setting reached no node, so it never stopped one, and the
+  Python node did not read it.
 
 **Pipelines at once.** Separately from the cluster, the apiserver and the register-key Lambda hold a
 new pipeline as *pending* when too many are running (`checkThrottling`,
