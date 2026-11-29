@@ -480,37 +480,31 @@ func TestPruneIgnoredFileKeysLogsSkippedEntries(t *testing.T) {
 	}
 }
 
-// A merge channel's files are assigned to shards by the merge channel's own
-// format, as a main input of that format would be, whatever the main input's
-// format. A merge channel reads csv or headerless_csv, so with a shard_offset a
-// file larger than the shard's maximum is split into byte ranges, which the
-// download and the csv reader read as such. Until 2026-11-29 they were assigned
-// by the main input's format: beside a parquet main input a merge channel's file
-// got shares of its rows (0 to 4 of 5), which the download read as the byte
-// ranges 0-5, 1-5 and so on, and the csv reader read almost nothing of the file.
-func TestAMergeChannelIsShardedByItsOwnFormat(t *testing.T) {
-	mergeObjects := func() [][]*awsi.S3Object {
-		return [][]*awsi.S3Object{{{Key: "stage/merge/part0001", Size: 100}}}
+// The sharding start refuses a merge channel on the sharding step before it
+// lists or assigns a file, naming the step and the channel. Until 2026-11-29 the
+// merge channel's files were assigned to shards beside the main input's,
+// numbered on their own and split by size, so a node could hold a shard of a
+// merge file and none of the main input rows of the same keys, and shards past
+// the main input's count were never read.
+func TestTheShardingStepRefusesAMergeChannel(t *testing.T) {
+	cpConfig := &ComputePipesConfig{
+		ClusterConfig: &ClusterSpec{DefaultShardSizeMb: 1},
+		ConditionalPipesConfig: []ConditionalPipeSpec{{StepName: "shard", PipesConfig: []PipeSpec{{Type: "fan_out",
+			InputChannel: InputChannelConfig{Type: "stage", Name: "main_in",
+				MergeChannels: []InputChannelConfig{{Name: "merge_in", Type: "stage"}}}}}}},
 	}
-	// The byte ranges of a 100-byte csv file in shards of 20 to 35 bytes, each
-	// range after the first starting shard_offset (5) bytes early.
-	want := [][]any{
-		{"012345", "stage/merge/part0001", int64(100), int64(0), int64(20), 0, 1},
-		{"012345", "stage/merge/part0001", int64(100), int64(16), int64(41), 1, 1},
-		{"012345", "stage/merge/part0001", int64(100), int64(37), int64(62), 2, 1},
-		{"012345", "stage/merge/part0001", int64(100), int64(58), int64(83), 3, 1},
-		{"012345", "stage/merge/part0001", int64(100), int64(79), int64(99), 4, 1},
+	// No database and no bucket: the refusal comes first.
+	_, err := ShardFileKeys(t.Context(), nil, "in/", "s", cpConfig.ConditionalPipesConfig[0].PipesConfig[0].InputChannel,
+		cpConfig, false, &SchemaProviderSpec{})
+	if err == nil || !strings.Contains(err.Error(), `step_name "shard"`) || !strings.Contains(err.Error(), "'merge_in'") {
+		t.Fatalf("got %v, want the refusal naming the step and the merge channel", err)
 	}
-	// The merge channel's own format, csv, headerless_csv, or none (the stage
-	// default, headerless_csv): the main input's is not an input of the
-	// assignment.
-	for _, mergeFormat := range []string{"csv", "headerless_csv", ""} {
-		got := assignMergeChannelShards(mergeObjects(),
-			[]InputChannelConfig{{Name: "merge_in", FileConfig: FileConfig{Format: mergeFormat}}},
-			20, 35, 5, "012345")
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("a %q merge channel: shards %v, want %v", mergeFormat, got, want)
-		}
+	// The input channel ShardFileKeys is handed is checked too.
+	cpConfig.ConditionalPipesConfig[0].PipesConfig[0].InputChannel.MergeChannels = nil
+	ic := InputChannelConfig{Type: "stage", Name: "main_in", MergeChannels: []InputChannelConfig{{Name: "merge_in"}}}
+	_, err = ShardFileKeys(t.Context(), nil, "in/", "s", ic, cpConfig, false, &SchemaProviderSpec{})
+	if err == nil || !strings.Contains(err.Error(), "'merge_in'") {
+		t.Fatalf("got %v, want the refusal naming the merge channel", err)
 	}
 }
 

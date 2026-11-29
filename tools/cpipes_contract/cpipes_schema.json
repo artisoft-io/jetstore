@@ -7405,7 +7405,7 @@
             }
           ],
           "default": null,
-          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator.",
+          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.",
           "title": "Has Grouped Rows"
         },
         "name": {
@@ -7447,7 +7447,7 @@
             }
           ],
           "default": null,
-          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator.",
+          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.",
           "title": "Has Grouped Rows"
         },
         "name": {
@@ -7773,7 +7773,7 @@
             }
           ],
           "default": null,
-          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator.",
+          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.",
           "title": "Has Grouped Rows"
         },
         "input_format_data_json": {
@@ -7923,7 +7923,7 @@
             }
           ],
           "default": null,
-          "description": "Read one row in n.",
+          "description": "Read one row in n: each file's first row, then every n-th.",
           "title": "Sampling Rate"
         },
         "trim_columns": {
@@ -8019,7 +8019,7 @@
             }
           ],
           "default": null,
-          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator.",
+          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.",
           "title": "Has Grouped Rows"
         },
         "name": {
@@ -8326,7 +8326,7 @@
             }
           ],
           "default": null,
-          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator.",
+          "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.",
           "title": "Has Grouped Rows"
         },
         "input_format_data_json": {
@@ -8416,7 +8416,7 @@
             }
           ],
           "default": null,
-          "description": "Input channels merged into this one.",
+          "description": "Input channels merged into this one. Read only from the input channel of a step's first pipe, on a step after the sharding step, and that pipe may not be a splitter: the start refuses a merge channel on a step that is or may be the sharding step, and under a splitter. A splitter on a later pipe of the step is valid.",
           "title": "Merge Channels"
         },
         "multi_columns_input": {
@@ -8566,7 +8566,7 @@
             }
           ],
           "default": null,
-          "description": "Read one row in n.",
+          "description": "Read one row in n: each file's first row, then every n-th.",
           "title": "Sampling Rate"
         },
         "schema_provider": {

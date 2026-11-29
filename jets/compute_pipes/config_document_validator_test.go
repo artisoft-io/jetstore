@@ -78,6 +78,15 @@ func TestConfigDocumentChecksAgreeWithTheStart(t *testing.T) {
 			  "input_channel": {"type": "input", "name": "input_row"}, "apply": [{"type": "distinct",
 			  "distinct_config": {"distinct_on": []}, "output_channel": {"name": "o"}}]}]}]}`,
 			"cpipes_config_distinct_on"},
+		"a merge channel on the sharding step": {
+			`{"cluster_config": {}, "conditional_pipes_config": [{"step_name": "s", "pipes_config": [{"type": "fan_out",
+			  "input_channel": {"type": "input", "name": "input_row", "merge_channels": [{"name": "m"}]}, "apply": []}]}]}`,
+			"cpipes_config_merge_channel"},
+		"a splitter on grouped rows": {
+			`{"cluster_config": {}, "conditional_pipes_config": [{"step_name": "s", "pipes_config": [{"type": "splitter",
+			  "input_channel": {"type": "input", "name": "input_row", "has_grouped_rows": true},
+			  "splitter_config": {"column": "k"}, "apply": []}]}]}`,
+			"cpipes_config_splitter_input"},
 	} {
 		var cfg ComputePipesConfig
 		if err := json.Unmarshal([]byte(c.content), &cfg); err != nil {

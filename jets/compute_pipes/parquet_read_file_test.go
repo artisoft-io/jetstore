@@ -27,9 +27,10 @@ func TestAParquetSampleRestartsAtEachFile(t *testing.T) {
 		SamplingRate: rate,
 	}.build()
 
-	// Read alone, a file of 10 rows sampled at 3 keeps its rows 2, 5 and 8.
+	// Read alone, a file of 10 rows sampled at 3 keeps its rows 0, 3, 6 and 9,
+	// as the csv reader does (TestAParquetSampleKeepsTheRowsOfACsvSample).
 	var want [][]any
-	for i := rate - 1; i < nRows; i += rate {
+	for i := 0; i < nRows; i += rate {
 		want = append(want, []any{"part", fmt.Sprintf("%d", i)})
 	}
 	for _, part := range []string{"part0001", "part0002", "part0003"} {
@@ -37,6 +38,59 @@ func TestAParquetSampleRestartsAtEachFile(t *testing.T) {
 		got := readParquetFile(t, cpCtx, path)
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: sampled rows %v, want %v", part, got, want)
+		}
+	}
+}
+
+// A parquet sample keeps the rows a csv sample of the same rows keeps: the
+// first row, then every sampling_rate-th, up to sampling_max_count rows. Until
+// 2026-11-29 the parquet reader skipped the first row and kept rows rate-1,
+// 2*rate-1 and so on. The files are read in batches of 4 rows, so a sample
+// crosses batches.
+func TestAParquetSampleKeepsTheRowsOfACsvSample(t *testing.T) {
+	const nRows = 23
+	rowsOf := func(rows [][]any) []any {
+		var r []any
+		for _, row := range rows {
+			r = append(r, row[1])
+		}
+		return r
+	}
+	csvPath := csvFileOfRows(t, "part", nRows)
+	parquetPath := parquetFileOfRows(t, "part0001", nRows)
+	for _, rate := range []int{0, 1, 2, 3, 5} {
+		for _, maxCount := range []int{0, 3} {
+			csvCtx := mergeTestContext([]string{"name", "row"})
+			csvCtx.CpConfig.PipesConfig[0].InputChannel.SamplingRate = rate
+			csvCtx.CpConfig.PipesConfig[0].InputChannel.SamplingMaxCount = maxCount
+			fh, err := os.Open(csvPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ch := make(chan []any, nRows+1)
+			_, _, err = csvCtx.ReadCsvFile(&FileName{LocalFileName: csvPath,
+				InFileKeyInfo: FileKeyInfo{key: "main/part0001"}}, fh, nil, nil, ch, nil)
+			fh.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			close(ch)
+			var csvRows [][]any
+			for row := range ch {
+				csvRows = append(csvRows, row)
+			}
+
+			parquetCtx := ComputePipesContextTestBuilder{
+				CpipesMode:       "reducing",
+				Format:           "parquet",
+				InputColumns:     []string{"name", "row"},
+				SamplingRate:     rate,
+				SamplingMaxCount: maxCount,
+			}.build()
+			got, want := rowsOf(readParquetFile(t, parquetCtx, parquetPath)), rowsOf(csvRows)
+			if len(want) == 0 || !reflect.DeepEqual(got, want) {
+				t.Errorf("sampling_rate %d, sampling_max_count %d: parquet kept rows %v, csv %v", rate, maxCount, got, want)
+			}
 		}
 	}
 }
