@@ -43,8 +43,9 @@ a run can have, as described in
 | **Failed** | `failed` |
 | **Timed Out** | `timed_out` |
 
-**Recovered** selects only runs recorded by releases from before July 2024: a run with a worker
-that failed is `failed` now. Until release 4.1.26 the list also offered **Interrupted**, which
+**Completed with Errors** selects only runs recorded by releases before 3.1.0: a run whose rules
+raised errors is `completed` now. **Recovered** selects only runs recorded by releases from before
+July 2024: a run with a worker that failed is `failed` now. Until release 4.1.26 the list also offered **Interrupted**, which
 selected no run: a run stopped by its time limit (`kill_switch_min`) is `failed`.
 
 ### 3. Select file key filter

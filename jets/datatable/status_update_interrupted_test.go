@@ -33,12 +33,14 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 )
 
-// statusCases are the three statuses CoordinateWork computes, each as the pair
+// statusCases are the two statuses CoordinateWork computes, each as the pair
 // (what the state machine passed in, what the workers recorded), and want, the
 // status recorded. The kill switch's two cases are the run the state machine
 // reports failed, which is what happens, and the same run on the success path,
 // which does not and is failed all the same; so is a worker that failed for
-// another reason, on the success path.
+// another reason, on the success path. A worker recorded "errors" is completed:
+// no worker writes it since release 3.1.0, and until release 4.1.26 such a run
+// was recorded "errors".
 var statusCases = []struct {
 	name           string
 	inStatus       string
@@ -47,7 +49,7 @@ var statusCases = []struct {
 }{
 	{"completed", "completed", []string{"completed", "completed"}, "completed"},
 	{"failed worker on the success path", "completed", []string{"completed", "failed"}, "failed"},
-	{"errors", "completed", []string{"completed", "errors"}, "errors"},
+	{"errors, which no worker writes", "completed", []string{"completed", "errors"}, "completed"},
 	{"kill switch", "failed", []string{"completed", "interrupted"}, "failed"},
 	{"kill switch on the success path", "completed", []string{"completed", "interrupted"}, "failed"},
 	{"failed", "failed", []string{"failed"}, "failed"},
@@ -75,7 +77,7 @@ func TestAKillSwitchedLoadIsRecordedFailed(t *testing.T) {
 	// A failed load has always registered its file, and still does, the load
 	// the kill switch stopped among them.
 	wantRegistered := map[string]bool{
-		"completed": true, "errors": true, "failed": true,
+		"completed": true, "failed": true,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -141,7 +143,7 @@ func TestAKillSwitchedRunRegistersNoDbTable(t *testing.T) {
 	withNoManifestUpload(t)
 
 	wantRegistered := map[string]bool{
-		"completed": true, "errors": true, "failed": false,
+		"completed": true, "failed": false,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {

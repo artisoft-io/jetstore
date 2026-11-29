@@ -31,8 +31,8 @@ page describes each step's columns.
 ## Watch it
 
 1. On **Pipelines Status**, press **Refresh** to follow the run's status: `pending` while it waits
-   for a place, `submitted` while it runs, then the status it ended with: `completed`, `errors`,
-   `failed` or `timed_out`
+   for a place, `submitted` while it runs, then the status it ended with: `completed`, `failed` or
+   `timed_out`
    ([what each means](/docs/user/concepts/pipelines-and-sessions/#what-a-runs-status-means)). A run
    takes from a few minutes upward, depending on its data.
 
@@ -44,9 +44,9 @@ page describes each step's columns.
 
    ![The Pipeline Execution Details pop-up over Home, for a completed Patient_Profile_Template run: seven steps, step index 0 to 6, each completed, with the records each read and wrote.](../../../../assets/screenshots/user/how-to/run-a-pipeline/execution-details.png)
 
-**How to tell it worked**: the status is `completed`, or `errors` (see
-[Read a run's process errors](/docs/user/how-to/read-process-errors/)), and the tables it wrote are on
-the **Data Registry** tab under its session id.
+**How to tell it worked**: the status is `completed`, and the tables it wrote are on the **Data
+Registry** tab under its session id. A completed run may still have errors the rules raised for some
+members (see [Read a run's process errors](/docs/user/how-to/read-process-errors/)).
 
 ## Run it again
 

@@ -164,8 +164,9 @@ a statement no runbook step may run, such as `BEGIN`, `COMMIT`, `SET ROLE` or `C
 but that you should know about: in a pipeline definition, every key the pipeline does not know and so
 ignores (a misspelt setting is one that silently does not apply), an output table column with no
 `rdf_type`, which creating the table needs, and a `cluster_config.kill_switch_min` of 15 or more,
-which can never stop a node because the Lambda's 15-minute timeout stops it first (each step's start
-logs the same warning); in a user flow's form, a table it draws that the
+which can never stop a node of a step that runs on a Lambda, because the Lambda's 15-minute timeout
+stops it first (a step on the ECS task has no kill switch, and each step's start on a Lambda logs the
+same warning); in a user flow's form, a table it draws that the
 workspace's `table_configs/` does not hold. The file is saved, and the banner says so in the warning
 colours, listing each warning at its place in the file (a JSON Pointer such as
 `/pipes_config/0/apply/1/device_writer_type`, or a line) until you dismiss it.

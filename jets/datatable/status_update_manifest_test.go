@@ -7,14 +7,13 @@
 // status would write a manifest for a run that failed, which is the one outcome
 // a manifest exists to make impossible.
 //
-// So this drives CoordinateWork through all three statuses it can compute, the
-// two ways a run whose node the kill switch stopped can reach it, and a worker
-// that failed on the success path, and asserts one manifest and five absences. It drives "errors" too, although
-// nothing on the cpipes path produces that status today: the only caller of
-// UpdatePipelineExecutionStatus writes completed, interrupted or failed
-// (actions_process_file.go), so the arm is offered and unselected. A test of an
-// unreachable branch costs one table row and is the only thing standing between
-// "unreachable today" and "reachable and wrong tomorrow".
+// So this drives CoordinateWork through both statuses it can compute, the two
+// ways a run whose node the kill switch stopped can reach it, and a worker that
+// failed on the success path, and asserts two manifests and four absences. One
+// of the manifests is a worker recorded "errors", which no worker writes since
+// release 3.1.0: the Go and Python nodes write completed, interrupted or failed
+// (ProcessFilesAndReportStatus, status_for). Until release 4.1.26 CoordinateWork
+// recorded such a run "errors" and left no manifest; it is completed now.
 //
 // Needs JETS_TEST_DSN; skipped otherwise. Locally:
 //
@@ -161,7 +160,7 @@ func TestOnlyACompletedRunLeavesAManifest(t *testing.T) {
 	}{
 		{"completed", "completed", []string{"completed", "completed"}, "completed", true},
 		{"failed worker on the success path", "completed", []string{"completed", "failed"}, "failed", false},
-		{"errors", "completed", []string{"completed", "errors"}, "errors", false},
+		{"errors, which no worker writes", "completed", []string{"completed", "errors"}, "completed", true},
 		{"kill switch", "failed", []string{"completed", "interrupted"}, "failed", false},
 		{"kill switch on the success path", "completed", []string{"completed", "interrupted"}, "failed", false},
 		{"failed", "failed", []string{"failed"}, "failed", false},
@@ -221,8 +220,8 @@ func TestOnlyACompletedRunLeavesAManifest(t *testing.T) {
 			}
 		})
 	}
-	if manifests != 1 {
-		t.Fatalf("%d of the six cases left a manifest, want exactly 1", manifests)
+	if manifests != 2 {
+		t.Fatalf("%d of the six cases left a manifest, want exactly 2", manifests)
 	}
 }
 
