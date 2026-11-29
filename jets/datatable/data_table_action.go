@@ -27,6 +27,8 @@ import (
 
 	// lru "github.com/hashicorp/golang-lru"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -84,6 +86,9 @@ type DataTableAction struct {
 	// other non-query properties
 	SkipThrottling bool             `json:"skipThrottling"`
 	Data           []map[string]any `json:"data"`
+	// columnTypes holds the type OID of each selected column, read by
+	// describeColumnTypes for the tiebreaker; nil until then.
+	columnTypes []uint32
 }
 type Column struct {
 	Table        string `json:"table"`
@@ -243,8 +248,12 @@ func (dtq *DataTableAction) sortColumnIdentifier() string {
 	return pgx.Identifier{dtq.SortColumn}.Sanitize()
 }
 
-// sortTiebreaker returns what follows the requested sort in ORDER BY: the
-// output position of every plain selected column, ascending (", 1, 2, 4").
+// sortTiebreaker returns what follows the requested sort in ORDER BY: every
+// plain selected column, in its select-list order, ascending. A column whose
+// type describeColumnTypes read as one PostgreSQL orders (tiebreakTypes) is
+// ordered in that type, numbers as numbers and dates as dates
+// (`, "t"."key"::int4`); any other plain column by its output position, which
+// makeSelectColumns selects as text (`, 3`).
 //
 // The requested sort alone is not a total order. Rows that tie on it (every row
 // of a domain table sorted on a column that is empty throughout, say) come back
@@ -254,12 +263,22 @@ func (dtq *DataTableAction) sortColumnIdentifier() string {
 // Ordering on every selected column makes the order total on what the page
 // shows: two rows that still tie are identical on every column the caller sees,
 // so which comes first cannot be observed and paging cannot repeat or skip a
-// visible row. It is chosen over the table's own key because the query serves
-// views and tables with no primary key, joins of several FROM entries, and the
-// workspace's SQLite database as well as PostgreSQL; output positions are valid
-// in all of them and need no catalogue lookup. A plain column is selected as
-// text, which every engine can order; a calculated column is left out, since
-// its type may have no ordering (json) and it is derived from the row anyway.
+// visible row. A typed column whose equal values can print differently (1.0 and
+// 1.00) is followed by its text as well, to keep that true. It is chosen over
+// the table's own key because the query serves views and tables with no primary
+// key, joins of several FROM entries, and the workspace's SQLite database as
+// well as PostgreSQL.
+//
+// Ordering by the text alone, as every column was until 2026-11-29, put a key
+// 10 before 9, so the steps of a one-shard run, which tie on the shard and
+// follow the key, came out of order where the keys crossed a power of ten. The
+// cast to the column's own type makes the term an expression, which PostgreSQL
+// resolves against the FROM columns rather than the text output column of the
+// same name. Any type not in tiebreakTypes, json, which has no order, and an
+// array among them, keeps the text order, which every type has. So does a read
+// whose types were not read: the workspace's SQLite database, whose query
+// loses its text casts and so orders the positions by value already. A calculated column is left out, since its
+// type may have no ordering (json) and it is derived from the row anyway.
 // The requested sort still comes first, so the order the user asked for and a
 // DISTINCT ON prefix are unchanged; ties are only cut where they were arbitrary.
 // SELECT * (no columns named) has no positions to name and keeps the requested
@@ -270,9 +289,114 @@ func (dtq *DataTableAction) sortTiebreaker() string {
 		if len(dtq.Columns[i].CalculatedAs) > 0 {
 			continue
 		}
+		if i < len(dtq.columnTypes) {
+			if typ, ok := tiebreakTypes[dtq.columnTypes[i]]; ok {
+				fmt.Fprintf(&buf, ", %s::%s", dtq.plainColumnIdentifier(i), typ.cast)
+				if !typ.printsEqualValuesApart {
+					continue
+				}
+			}
+		}
 		fmt.Fprintf(&buf, ", %d", i+1)
 	}
 	return buf.String()
+}
+
+// tiebreakType is how sortTiebreaker orders a column of one type: the cast
+// that names the type, and whether two values equal in the type can print
+// differently, so that the text must follow to keep the order total on what the
+// page shows.
+type tiebreakType struct {
+	cast                   string
+	printsEqualValuesApart bool
+}
+
+// tiebreakTypes are the types sortTiebreaker orders a column in, by type OID:
+// numbers, dates and times, and booleans. Text types are left to the text
+// order, which is theirs already; a type not listed, json, an array, a domain
+// or an enum among them, keeps the text order.
+var tiebreakTypes = map[uint32]tiebreakType{
+	pgtype.BoolOID:        {"bool", false},
+	pgtype.Int2OID:        {"int2", false},
+	pgtype.Int4OID:        {"int4", false},
+	pgtype.Int8OID:        {"int8", false},
+	pgtype.OIDOID:         {"oid", false},
+	pgtype.Float4OID:      {"float4", true}, // 0 and -0
+	pgtype.Float8OID:      {"float8", true},
+	pgtype.NumericOID:     {"numeric", true}, // 1.0 and 1.00
+	pgtype.DateOID:        {"date", false},
+	pgtype.TimeOID:        {"time", false},
+	pgtype.TimetzOID:      {"timetz", false},
+	pgtype.TimestampOID:   {"timestamp", false},
+	pgtype.TimestamptzOID: {"timestamptz", false},
+	pgtype.IntervalOID:    {"interval", true}, // 1 day and 24:00:00
+}
+
+// statementDescriber is what a read on PostgreSQL runs in, its transaction,
+// which can describe a statement without running it.
+type statementDescriber interface {
+	Prepare(ctx context.Context, name, sql string) (*pgconn.StatementDescription, error)
+}
+
+// describeColumnTypes reads the type of each plain selected column, for the
+// tiebreaker (sortTiebreaker), by describing a statement that selects them from
+// the request's FROM entries, and its WITH clauses, without the text cast:
+// PostgreSQL parses it and returns the columns' types, and runs nothing. So
+// it serves a view, a join and a WITH name as it does a table, with no
+// catalogue lookup. A read with no sort has no tiebreaker and reads nothing.
+//
+// The statement selects what the read selects, from what it reads, so it fails
+// only where the read would, and the error is returned as the read's.
+func (dtq *DataTableAction) describeColumnTypes(ctx context.Context, db statementDescriber) error {
+	dtq.columnTypes = nil
+	if len(dtq.SortColumn) == 0 {
+		return nil
+	}
+	plain := make([]int, 0, len(dtq.Columns))
+	for i := range dtq.Columns {
+		if len(dtq.Columns[i].CalculatedAs) == 0 {
+			plain = append(plain, i)
+		}
+	}
+	if len(plain) == 0 {
+		return nil
+	}
+	var buf strings.Builder
+	buf.WriteString(dtq.makeWithClause())
+	buf.WriteString(" SELECT ")
+	for j, i := range plain {
+		if j > 0 {
+			buf.WriteString(", ")
+		}
+		buf.WriteString(dtq.plainColumnIdentifier(i))
+	}
+	buf.WriteString(" FROM ")
+	buf.WriteString(dtq.makeFromClauses())
+	buf.WriteString(" LIMIT 0")
+	sd, err := db.Prepare(ctx, "", buf.String())
+	if err != nil {
+		return err
+	}
+	if len(sd.Fields) != len(plain) {
+		return nil
+	}
+	types := make([]uint32, len(dtq.Columns))
+	for j, i := range plain {
+		types[i] = sd.Fields[j].DataTypeOID
+	}
+	dtq.columnTypes = types
+	return nil
+}
+
+// buildReadQuery is buildQuery for a read on PostgreSQL, in db: it reads the
+// types of the selected columns first (describeColumnTypes), so the
+// tiebreaker orders each column in its own type.
+func (dtq *DataTableAction) buildReadQuery(ctx context.Context, db statementDescriber) (string, string, error) {
+	if err := dtq.describeColumnTypes(ctx, db); err != nil {
+		return "", "", err
+	}
+	query, stmt := dtq.buildQuery()
+	return query, stmt, nil
 }
 
 // defaultSortColumn is the sort column of a read that names no columns, whose
@@ -335,25 +459,35 @@ func (dtq *DataTableAction) makeSelectColumns() string {
 			buf.WriteString(", ")
 		}
 		isFirst = false
-		// Check if we need to make column substitution roles -> encrypted_roles
-		column := dtq.Columns[i].Column
-		if column == "roles" {
-			column = "encrypted_roles"
-		}
 		if len(dtq.Columns[i].CalculatedAs) > 0 {
 			buf.WriteString(dtq.Columns[i].CalculatedAs)
 			buf.WriteString(" AS ")
-			buf.WriteString(column)
+			buf.WriteString(selectedColumnName(dtq.Columns[i].Column))
 		} else {
-			if dtq.Columns[i].Table != "" {
-				buf.WriteString(pgx.Identifier{dtq.Columns[i].Table, column}.Sanitize())
-			} else {
-				buf.WriteString(pgx.Identifier{column}.Sanitize())
-			}
+			buf.WriteString(dtq.plainColumnIdentifier(i))
 			buf.WriteString("::text")
 		}
 	}
 	return buf.String()
+}
+
+// selectedColumnName is the column a request's column name selects: roles is
+// read from encrypted_roles.
+func selectedColumnName(column string) string {
+	if column == "roles" {
+		return "encrypted_roles"
+	}
+	return column
+}
+
+// plainColumnIdentifier names plain column i as makeSelectColumns selects it,
+// before its text cast: by its table when it names one.
+func (dtq *DataTableAction) plainColumnIdentifier(i int) string {
+	column := selectedColumnName(dtq.Columns[i].Column)
+	if dtq.Columns[i].Table != "" {
+		return pgx.Identifier{dtq.Columns[i].Table, column}.Sanitize()
+	}
+	return pgx.Identifier{column}.Sanitize()
 }
 
 func (dtq *DataTableAction) makeFromClauses() string {
@@ -1573,15 +1707,19 @@ func (ctx *DataTableContext) DoReadAction(dataTableAction *DataTableAction, toke
 	// }
 	// //*
 
-	// Build the query
-	query, stmt := dataTableAction.buildQuery()
-
 	// Perform the query, and the count below, read only (readOnlyTx)
 	tx, err := readOnlyTx()
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
 	defer tx.Rollback(context.Background())
+
+	// Build the query
+	query, stmt, err := dataTableAction.buildReadQuery(context.Background(), tx)
+	if err != nil {
+		return nil, http.StatusInternalServerError,
+			fmt.Errorf("while executing query from tables %s: %v", dataTableAction.FromClauses[0].Table, err)
+	}
 	resultRows, _, err := execQuery(tx, dataTableAction, &query)
 	if err != nil {
 		return nil, http.StatusInternalServerError,
