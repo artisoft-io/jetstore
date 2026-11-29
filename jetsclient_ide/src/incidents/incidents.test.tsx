@@ -430,6 +430,21 @@ describe("one incident", () => {
     expect(screen.getAllByText("contradicted more than supported").length).toBe(1);
   });
 
+  // The confidence is a ratio of evidence counts, so a third arrives as
+  // 0.3333333333333333; the page shows it to two decimals.
+  it("shows a hypothesis's confidence to two decimals", async () => {
+    const thirds = {
+      ...detail,
+      hypotheses: detail.hypotheses.map((h, i) => ({ ...h, confidence: i === 0 ? 1 / 3 : 1 / 6 })),
+    };
+    const { api } = await clientWith({ get_incident: { body: { ...disclosed, incident: thirds } } });
+    renderAt(api, "/incidents/inc_1");
+    await screen.findByRole("heading", { name: "inc_1" });
+    expect(screen.getByText("confidence 0.33")).toBeTruthy();
+    expect(screen.getByText("confidence 0.17")).toBeTruthy();
+    expect(screen.queryByText(/0\.3333/)).toBeNull();
+  });
+
   // **A response carrying no `permittedTransitions` renders read-only**, which is
   // this screen's behaviour against a server predating the verdict control and is why the
   // fields are optional on the wire. It was the whole screen until 2026-09-05;
@@ -1330,6 +1345,22 @@ describe("a run incident's main input source", () => {
     expect(section.textContent).toContain("main input source");
     expect(section.textContent).toContain("vendor_a");
     expect(screen.getByText(/read 0 records/)).toBeTruthy();
+  });
+
+  it("leaves out a part of the source the registration left empty", async () => {
+    const source = { client: "client2", org: "", objectType: "claims" };
+    const { api } = await clientWith({
+      get_incident: {
+        body: {
+          ...disclosed,
+          incident: { ...detail, locus: "main_input_empty", mainInputSource: source, hypotheses: [] },
+        },
+      },
+    });
+    renderAt(api, `/incidents/${detail.incidentId}`);
+    const dd = (await screen.findByText("Main input source")).nextElementSibling!;
+    expect(dd.textContent!.startsWith("object type claims of client client2")).toBe(true);
+    expect(dd.textContent).not.toContain("org ,");
   });
 
   it("names no source where the server sends none", async () => {

@@ -244,6 +244,16 @@ export function DetectionScreen({ api }: { api: ApiClient }) {
 function TaskRow({ task, ecs }: { task: DetectionTaskRun; ecs?: TaskState }) {
   const [open, setOpen] = useState(false);
   const triageSummary = task.triage?.summary as TriageSummary | null | undefined;
+  // A shadow triage that failed because its attestation does not hold records
+  // that as its error, and its summary says the same thing in the attestation
+  // line, so the cell says it once. Attesting is the command's last step and an
+  // attestation that could not be read leaves attestationRead false
+  // (`doAttest`, jets/cmds/shadow_triage/main.go), so any other failure keeps its
+  // error message.
+  const triageFailedOnAttestation =
+    task.triage?.status === "failed" &&
+    triageSummary?.attestationRead === true &&
+    triageSummary.attestationHeld === false;
   return (
     <>
       <tr>
@@ -275,7 +285,7 @@ function TaskRow({ task, ecs }: { task: DetectionTaskRun; ecs?: TaskState }) {
           </CommandCell>
         </td>
         <td>
-          <CommandCell row={task.triage}>
+          <CommandCell row={task.triage} errorRestated={triageFailedOnAttestation}>
             {(s) => (
               <TriageDetail
                 summary={s as TriageSummary}
@@ -299,9 +309,12 @@ function TaskRow({ task, ecs }: { task: DetectionTaskRun; ecs?: TaskState }) {
 
 function CommandCell({
   row,
+  errorRestated = false,
   children,
 }: {
   row?: DetectionRunRow;
+  /** The summary says what the error message says, so the message is left out. */
+  errorRestated?: boolean;
   children: (summary: object) => ReactNode;
 }) {
   if (!row) return <span className="empty-sub">not recorded</span>;
@@ -311,7 +324,9 @@ function CommandCell({
       {row.finishedAt && (
         <span className="empty-sub"> {duration(row.startedAt, row.finishedAt)}</span>
       )}
-      {row.errorMessage && <div className="detection-error">{row.errorMessage}</div>}
+      {row.errorMessage && !errorRestated && (
+        <div className="detection-error">{row.errorMessage}</div>
+      )}
       {row.summary && children(row.summary)}
     </div>
   );
@@ -447,8 +462,50 @@ function TriageExpansion({ summary: s }: { summary: TriageSummary }) {
           </tbody>
         </table>
       )}
-      {s.attestation && <pre className="detection-attestation">{s.attestation}</pre>}
+      {s.attestation && <AttestationReport text={s.attestation} />}
     </div>
+  );
+}
+
+/**
+ * The attestation report as the command printed it, laid out so that a long
+ * line wraps readably in a narrow pane. Each line keeps its indentation and a
+ * wrapped line continues indented under it, not at the left margin; a bracketed
+ * list (the statuses a check counts) is kept whole, so it moves to the next line
+ * as one unit rather than breaking inside the brackets, and wraps between its
+ * items only when it is wider than the pane.
+ */
+function AttestationReport({ text }: { text: string }) {
+  const lines = text.replace(/\n$/, "").split("\n");
+  return (
+    <pre className="detection-attestation" data-testid="attestation-report">
+      {lines.map((line, i) => {
+        const indent = line.length - line.trimStart().length;
+        return (
+          <span
+            key={i}
+            className="detection-attestation-line"
+            // The line keeps its own leading spaces, so the text copies as
+            // printed; the hanging indent puts its continuation 4 characters
+            // further in.
+            style={{ paddingLeft: `${indent + 4}ch`, textIndent: `-${indent + 4}ch` }}
+          >
+            {line
+              .split(/(\[[^\]]*\])/)
+              .map((part, j) =>
+                j % 2 === 1 ? (
+                  <span key={j} className="detection-attestation-list">
+                    {part}
+                  </span>
+                ) : (
+                  part
+                ),
+              )}
+            {"\n"}
+          </span>
+        );
+      })}
+    </pre>
   );
 }
 

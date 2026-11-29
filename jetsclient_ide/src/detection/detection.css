@@ -97,6 +97,20 @@
   margin: 6px 0;
 }
 
+/* One line of the report: a wrapped line continues under its own indentation
+   (the hanging indent the component sets), not at the left margin. */
+.detection-attestation-line {
+  display: block;
+}
+
+/* A bracketed list moves to the next line whole, and wraps between its items
+   only when it is wider than the pane. */
+.detection-attestation-list {
+  display: inline-block;
+  vertical-align: top;
+  text-indent: 0;
+}
+
 .detection-toggle {
   margin-top: 4px;
   font-size: 12px;
