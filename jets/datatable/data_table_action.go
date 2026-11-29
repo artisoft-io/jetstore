@@ -87,8 +87,8 @@ type DataTableAction struct {
 	SkipThrottling bool             `json:"skipThrottling"`
 	Data           []map[string]any `json:"data"`
 	// columnTypes holds the type OID of each selected column, read by
-	// describeColumnTypes for the sort column and the tiebreaker; nil until
-	// then.
+	// describeColumnTypes for the sort column, the tiebreaker and the DISTINCT
+	// ON expressions; nil until then.
 	columnTypes []uint32
 }
 type Column struct {
@@ -226,12 +226,12 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 // every DISTINCT ON expression, in any order and either direction, each the
 // same expression as in DISTINCT ON. So its ORDER BY leads with the DISTINCT ON
 // expressions as makeDistinctOnClauses writes them (distinctOnExpressions): the
-// one that is the sort column first, in the requested direction, the others
-// after it, ascending. When none is the sort column, the requested sort follows
-// them. Until 2026-11-29 the requested sort led and the tiebreaker followed, so
-// a DISTINCT ON column whose type the sort or the tiebreaker cast (`"t"."b"`,
-// `"b"::int4`, for the text output column "b"::text that DISTINCT ON "b" names)
-// did not match, and the read failed.
+// one whose name is the sort column first, in the requested direction, the
+// others after it, ascending. When none is the sort column, the requested sort
+// follows them. Until 2026-11-29 the requested sort led and the tiebreaker
+// followed, so a DISTINCT ON column whose type the sort or the tiebreaker cast
+// (`"t"."b"`, `"b"::int4`, for the text output column "b"::text that DISTINCT
+// ON "b" then named) did not match, and the read failed.
 func (dtq *DataTableAction) sortTerms() string {
 	direction := ""
 	if !dtq.SortAscending {
@@ -243,9 +243,10 @@ func (dtq *DataTableAction) sortTerms() string {
 	}
 	bare := pgx.Identifier{dtq.SortColumn}.Sanitize()
 	terms := dtq.distinctOnExpressions()
-	for i, term := range terms {
-		if term == sortColumn || (len(dtq.SortColumnTable) == 0 && term == bare) {
-			lead := []string{strings.TrimSpace(term + direction)}
+	for i, clause := range dtq.DistinctOnClauses {
+		name := distinctOnName(clause)
+		if name == sortColumn || (len(dtq.SortColumnTable) == 0 && name == bare) {
+			lead := []string{strings.TrimSpace(terms[i] + direction)}
 			return strings.Join(append(append(lead, terms[:i]...), terms[i+1:]...), ", ")
 		}
 	}
@@ -392,18 +393,20 @@ type statementDescriber interface {
 }
 
 // describeColumnTypes reads the type of each plain selected column, for the
-// sort column (sortColumnIdentifier) and the tiebreaker (sortTiebreaker), by
+// sort column (sortColumnIdentifier), the tiebreaker (sortTiebreaker) and the
+// DISTINCT ON expressions (distinctOnExpressions), by
 // describing a statement that selects them from the request's FROM entries,
 // and its WITH clauses, without the text cast:
 // PostgreSQL parses it and returns the columns' types, and runs nothing. So
 // it serves a view, a join and a WITH name as it does a table, with no
-// catalogue lookup. A read with no sort has no tiebreaker and reads nothing.
+// catalogue lookup. A read with no sort and no DISTINCT ON has no tiebreaker
+// and reads nothing.
 //
 // The statement selects what the read selects, from what it reads, so it fails
 // only where the read would, and the error is returned as the read's.
 func (dtq *DataTableAction) describeColumnTypes(ctx context.Context, db statementDescriber) error {
 	dtq.columnTypes = nil
-	if len(dtq.SortColumn) == 0 {
+	if len(dtq.SortColumn) == 0 && len(dtq.DistinctOnClauses) == 0 {
 		return nil
 	}
 	plain := make([]int, 0, len(dtq.Columns))
@@ -444,7 +447,8 @@ func (dtq *DataTableAction) describeColumnTypes(ctx context.Context, db statemen
 
 // buildReadQuery is buildQuery for a read on PostgreSQL, in db: it reads the
 // types of the selected columns first (describeColumnTypes), so the sort
-// column and the tiebreaker order each column in its own type.
+// column, the tiebreaker and the DISTINCT ON expressions order each column in
+// its own type.
 func (dtq *DataTableAction) buildReadQuery(ctx context.Context, db statementDescriber) (string, string, error) {
 	if err := dtq.describeColumnTypes(ctx, db); err != nil {
 		return "", "", err
@@ -572,15 +576,58 @@ func (dtq *DataTableAction) makeDistinctOnClauses() string {
 	return "DISTINCT ON(" + strings.Join(dtq.distinctOnExpressions(), ", ") + ")"
 }
 
-// distinctOnExpressions are the DISTINCT ON expressions, each a column name,
-// `t.a` naming its table: `"t"."a"`. DISTINCT ON and the start of ORDER BY
-// (sortTerms) both write them from here, so they are the same expressions.
+// distinctOnExpressions are the DISTINCT ON expressions, one per DISTINCT ON
+// clause. DISTINCT ON and the start of ORDER BY (sortTerms) both write them
+// from here, so they are the same expressions.
+//
+// A clause naming its table, `t.a`, is that table's column, `"t"."a"`, which
+// groups and orders in the column's own type. A bare name, `a`, would name the
+// output column of that name, which makeSelectColumns selects as text, so a
+// number grouped and ordered as text (10 before 9, and 1.0 apart from 1.00).
+// Since 2026-11-29 a bare name of a plain selected column whose type
+// describeColumnTypes read as one tiebreakTypes orders is that column cast to
+// its type, named as the select names it (`"b"::int4`, `"t"."b"::int4`): the
+// cast makes it an expression, which PostgreSQL resolves against the FROM
+// columns, so it groups and orders as the qualified name does. Any other bare
+// name keeps its name: a text column, whose text order is its own already, a
+// type with no order listed (json), a calculated column, whose output name is
+// the only one it has, a name that is not a selected column, which is the
+// table's column already, and every name of a read whose types were not read
+// (the workspace's SQLite database).
 func (dtq *DataTableAction) distinctOnExpressions() []string {
 	terms := make([]string, 0, len(dtq.DistinctOnClauses))
 	for _, clause := range dtq.DistinctOnClauses {
-		terms = append(terms, pgx.Identifier(strings.Split(clause, ".")).Sanitize())
+		terms = append(terms, dtq.distinctOnExpression(clause))
 	}
 	return terms
+}
+
+// distinctOnName is a DISTINCT ON clause as a name, `t.a` naming its table:
+// `"t"."a"`.
+func distinctOnName(clause string) string {
+	return pgx.Identifier(strings.Split(clause, ".")).Sanitize()
+}
+
+// distinctOnExpression is the DISTINCT ON expression of one clause; see
+// distinctOnExpressions.
+func (dtq *DataTableAction) distinctOnExpression(clause string) string {
+	name := distinctOnName(clause)
+	if strings.Contains(clause, ".") {
+		return name
+	}
+	for i := range dtq.Columns {
+		col := &dtq.Columns[i]
+		if col.Column != clause || len(col.CalculatedAs) > 0 {
+			continue
+		}
+		if i < len(dtq.columnTypes) {
+			if typ, ok := tiebreakTypes[dtq.columnTypes[i]]; ok {
+				return dtq.plainColumnIdentifier(i) + "::" + typ.cast
+			}
+		}
+		break
+	}
+	return name
 }
 
 // makeWithClause writes the request's WITH clauses as one WITH list:
