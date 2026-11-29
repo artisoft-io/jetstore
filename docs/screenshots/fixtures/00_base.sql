@@ -236,6 +236,11 @@ SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_
 -- The failed run stopped at step 3, reading the stage step 0 wrote, on node 0;
 -- its node's error leads the failure details, as the status update puts it
 -- there, with what the state machine said of the task after it.
+-- The interrupted run's node of step 2 was stopped by the kill switch and
+-- recorded its errors as ProcessFilesAndReportStatus joins them. The status
+-- update reached it from the success update, whose failureDetails is an empty
+-- string: CoordinateWork's interrupted arm records that as it is decoded, empty
+-- details, no class and the source plain_string.
 CREATE TEMP TABLE shots_ppt_run (
   pes_key int, session_id text, status text, started timestamp, finished timestamp,
   last_step int, failure_details text, failure_class text, failure_source text);
@@ -246,7 +251,7 @@ INSERT INTO shots_ppt_run VALUES
    'while reading the stage files of Eligibility.sharded: the request timed out (Essential container in task exited)',
    'States.TaskFailed', 'node_error_message'),
   (114, '1767949200304', 'interrupted', '2026-01-09 09:00:00', '2026-01-09 09:02:20', 2,
-   'the run was interrupted: the apiserver stopped while the run was in progress', 'interrupted', 'apiserver'),
+   '', '', 'plain_string'),
   (115, '1768039200305', 'submitted',   '2026-01-10 10:00:00', '2026-01-10 10:02:05', 4, NULL, NULL, NULL),
   (116, '1768039500306', 'pending',     '2026-01-10 10:05:00', '2026-01-10 10:05:00', -1, NULL, NULL, NULL);
 
@@ -293,7 +298,8 @@ SELECT 8, r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.sessio
             ELSE r.status END,
        CASE WHEN s.n = r.last_step AND r.status = 'failed'
             THEN 'while reading the stage files of Eligibility.sharded: the request timed out'
-            WHEN s.n = r.last_step AND r.status = 'interrupted' THEN r.failure_details END,
+            WHEN s.n = r.last_step AND r.status = 'interrupted'
+            THEN 'ErrKillSwitch,got error from Compute Pipes processing: ErrKillSwitch' END,
        s.records, 0, 1, 1,
        CASE WHEN s.n = 6 THEN 22 ELSE 0 END,
        CASE WHEN s.n = r.last_step AND r.status NOT IN ('completed', 'errors') THEN 0 ELSE s.output_records END,

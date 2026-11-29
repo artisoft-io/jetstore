@@ -37,13 +37,24 @@ for target in \
 done
 
 # The rules unit test harness runs the C++ rule engine, so it links libjets.so.
-# The engine is built in a tree of its own under JETS_BIN_DIR, and the stack
-# puts JETS_BIN_DIR on LD_LIBRARY_PATH.
+# The engine is built in a CMake tree under JETS_BIN_DIR, and the stack puts
+# JETS_BIN_DIR on LD_LIBRARY_PATH. CMake refuses a build tree configured from
+# another source directory, so each checkout has a tree of its own, named for
+# its path: several checkouts can build into one JETS_BIN_DIR, and a checkout
+# that builds again rebuilds only what changed.
 echo "  building libjets.so (C++ rule engine)"
-mkdir -p "$BIN/cmake-build"
-cmake -S "$REPO_ROOT" -B "$BIN/cmake-build" -DCMAKE_BUILD_TYPE=Release > "$BIN/cmake-build/configure.log"
-cmake --build "$BIN/cmake-build" --target jets -j "$(nproc)" > "$BIN/cmake-build/build.log"
-cp "$BIN/cmake-build/jets/libjets.so" "$BIN/libjets.so"
+# Until 2026-11-28 one tree was cmake-build itself, whichever checkout made it;
+# such a tree is removed, so that the trees beside it are the only ones there.
+if [ -f "$BIN/cmake-build/CMakeCache.txt" ]; then
+  echo "    removing the build tree shared by every checkout before 2026-11-28"
+  rm -rf "$BIN/cmake-build"
+fi
+CMAKE_TREE="$BIN/cmake-build/$(basename "$REPO_ROOT")-$(printf '%s' "$REPO_ROOT" | sha256sum | cut -c1-12)"
+mkdir -p "$CMAKE_TREE"
+echo "    in $CMAKE_TREE"
+cmake -S "$REPO_ROOT" -B "$CMAKE_TREE" -DCMAKE_BUILD_TYPE=Release > "$CMAKE_TREE/configure.log"
+cmake --build "$CMAKE_TREE" --target jets -j "$(nproc)" > "$CMAKE_TREE/build.log"
+cp "$CMAKE_TREE/jets/libjets.so" "$BIN/libjets.so"
 echo "  go build rules_unit_test"
 CGO_LDFLAGS="-L$BIN" go build -o "$BIN/rules_unit_test" ./jets/cmds/rules_unit_test
 

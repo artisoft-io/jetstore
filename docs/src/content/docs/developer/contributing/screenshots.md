@@ -37,7 +37,10 @@ npm run build-bin                          # builds JetStore's binaries into it
 `JETS_BIN_DIR` holds the binaries the stack runs: the apiserver, `update_db`, the workspace
 compiler, the rule engine and the rest, built from your checkout, with a `BUILD_INFO` file naming the
 commit. Rebuild it when the Go or C++ code you are documenting changes. Several checkouts can share
-one directory. Never use `/usr/local/bin`: what is there was installed from somewhere else.
+one directory: the binaries in it are the last build's, from whichever checkout ran it, and each
+checkout builds the rule engine in a CMake tree of its own under `cmake-build/`, named for the
+checkout's path, so a build from another checkout does not undo yours. Never use `/usr/local/bin`:
+what is there was installed from somewhere else.
 
 ## Take the screenshots
 
@@ -116,7 +119,8 @@ killed before it can clean up, the next run takes its stack down first, or run `
 
 A spec is `docs/screenshots/specs/<area>/<page>.spec.ts`, one per documentation page, and it writes
 its images to `docs/src/assets/screenshots/<the page's path>/`. The example,
-`specs/example/home-tabs.spec.ts`, captures the four tabs of Home for this page:
+`specs/example/home-tabs.spec.ts`, takes this page's two images, the whole window on Home's first
+tab and one table on another:
 
 ```ts
 import { test } from "@playwright/test";
@@ -124,18 +128,22 @@ import { openScreen, openTab, screenshotsFor, signIn, waitForTable } from "../..
 
 const { shot } = screenshotsFor("developer/contributing/screenshots");
 
-test("Home, one image per tab", async ({ page }) => {
+test("Home, the whole window and one table", async ({ page }) => {
   await signIn(page);
   await openScreen(page, "Home");
   await waitForTable(page);
   await shot(page, "home-pipelines-status");
 
-  await openTab(page, "Data Registry");
-  await waitForTable(page);
-  await shot(page, "home-data-registry");
-  // ...
+  // An image cropped to one element: the archived runs' table alone.
+  await openTab(page, "Archived Pipelines");
+  const table = await waitForTable(page);
+  await shot(table, "home-archived-pipelines-table");
 });
 ```
+
+`waitForTable` returns the table it waited for, so the second `shot` takes that element alone:
+
+![The Archived Pipelines tab of Home, cropped to its table and the buttons above it, as the example spec captures it: two archived Patient_Profile_Template runs of the CI client, both completed, from November and December 2025.](../../../../assets/screenshots/developer/contributing/screenshots/home-archived-pipelines-table.png)
 
 The helpers, in `docs/screenshots/lib/shots.ts`:
 
