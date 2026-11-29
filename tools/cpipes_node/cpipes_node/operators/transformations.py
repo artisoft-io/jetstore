@@ -373,10 +373,9 @@ class PartitionWriterPipe:
     writer holds an `externalBucket` string and names it on every upload; here
     the resolution happens once, where the destination is computed, so there is
     no second place for a key and a bucket to be paired. `bucket` beside it is
-    the *resolved external* name — Go's `externalBucket` field — and is empty, or
-    Go's `jetstore_bucket` sentinel, when the destination is the node's own. It
-    is kept for the record and for an assertion and is never consulted when
-    writing.
+    the *resolved external* name — Go's `externalBucket` field — and is empty
+    when the destination is the node's own. It is kept for the record and for
+    an assertion and is never consulted when writing.
     """
 
     columns: tuple[str, ...]
@@ -1007,18 +1006,18 @@ def _partition_destination(
 
 
 def _external_bucket(output_channel: Any, location: str, env: Any) -> str:
-    """Go's two-case bucket switch, and the arm this node cannot take.
+    """Go's bucket switch, and the arm this node cannot take.
 
-    As `NewPartitionWriterTransformationPipe` spelled it in
-    `pipe_transformation_partition_writer.go` when this function was written:
+    `NewPartitionWriterTransformationPipe` calls `outputBucket`
+    (`bucket_resolution.go`) since 2026-11-10, which the merge calls too:
 
         switch {
-        case len(spec.OutputChannel.Bucket) > 0:
-            if spec.OutputChannel.Bucket != "jetstore_bucket" { ... }
-        case sp != nil && outLoc == "jetstore_s3_input":
-            externalBucket = sp.Bucket()
+        case len(configured) > 0:
+        case inputSp != nil && outputLocation == "jetstore_s3_input":
+            configured = inputSp.Bucket()
         }
-        if len(externalBucket) > 0 { externalBucket = ReplaceEnvVars(...) }
+        if len(configured) > 0 { configured = utils.ReplaceEnvVars(configured, env) }
+        return ResolveBucket(configured, "")
 
     Two things a reader would otherwise get wrong. The first case **wins even
     when it assigns nothing** — an authored `jetstore_bucket` stops the switch,
@@ -1026,39 +1025,31 @@ def _external_bucket(output_channel: Any, location: str, env: Any) -> str:
     bucket rather than the provider's. The second reads a schema provider this
     node does not have, so it is refused by name.
 
-    The substitution is applied only to a non-empty value, which is Go's own
-    guard and matters because `ReplaceEnvVars` over `""` is `""` either way —
-    the guard is kept so the two read the same rather than because it changes
-    anything.
-
-    **Go no longer spells the switch this way (2026-11-28).** Since 2026-11-10
-    the partition writer and the merge call `outputBucket`
-    (`bucket_resolution.go`), which keeps both cases and the guard but
-    substitutes *before* testing for the sentinel, and refuses a name still
-    carrying a `$` (`ClassifyBucket`; at startup, `ValidateResolvedBuckets`).
-    This function still tests first. The two orders differ only for `${X}` with
-    `X` set to `jetstore_bucket`, which the store's `is_own_bucket` resolves to
-    the node's own bucket as Go does, and for a bucket substitution did not
-    resolve, which Go refuses and this node passes to the store.
+    What follows the switch is `store.output_bucket`, the merge's too:
+    **substitution first, classification second**, so `${X}` with `X` set to
+    `jetstore_bucket` is the node's own bucket, and a name substitution did not
+    reach is refused (`UnresolvedBucket`, Go's `ClassifyBucket`) when the graph
+    is built, before any row. Until 2026-11-28 this function tested for the
+    sentinel first and substituted second, the order Go had before 2026-11-10,
+    and passed an unresolved name to the store.
     """
     authored = str(getattr(output_channel, "bucket", None) or "")
-    if authored:
-        if authored == store_module.JETSTORE_BUCKET:
-            return ""
-        return expressions.substitute(authored, env)
-    provider = getattr(output_channel, "schema_provider", None)
-    if location == "jetstore_s3_input" and provider:
-        raise writers.WriterUnsupported(
-            "this output channel names schema provider "
-            f"{provider!r} with output_location "
-            "'jetstore_s3_input' and no 'bucket'. The Go builder takes the "
-            "destination bucket from the schema provider there "
-            "(`sp.Bucket()`, outputBucket in bucket_resolution.go) and "
-            "this node reads no schema provider, so it would write to its own "
-            "bucket instead — the same file, the wrong account. Name the bucket "
-            "on the output channel, which is the arm this node does implement."
-        )
-    return ""
+    if not authored:
+        provider = getattr(output_channel, "schema_provider", None)
+        if location == "jetstore_s3_input" and provider:
+            raise writers.WriterUnsupported(
+                "this output channel names schema provider "
+                f"{provider!r} with output_location "
+                "'jetstore_s3_input' and no 'bucket'. The Go builder takes the "
+                "destination bucket from the schema provider there "
+                "(`sp.Bucket()`, outputBucket in bucket_resolution.go) and "
+                "this node reads no schema provider, so it would write to its own "
+                "bucket instead — the same file, the wrong account. Name the bucket "
+                "on the output channel, which is the arm this node does implement."
+            )
+    return store_module.output_bucket(
+        authored, env, f"output channel {getattr(output_channel, 'name', '') or ''}"
+    )
 
 
 #: The pipe kind `stream_data_out` may not be paired with, and the kind it is:

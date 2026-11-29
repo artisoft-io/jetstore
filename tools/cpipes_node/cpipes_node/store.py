@@ -51,7 +51,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Protocol, cast, runtime_checkable
 
-from .errors import ObjectNotFound, ObjectStoreError
+from . import expressions
+from .errors import ObjectNotFound, ObjectStoreError, UnresolvedBucket
 
 #: Go's literal for "the JetStore bucket", `awsi.JetStoreBucketSentinel`,
 #: tested by `awsi.IsJetStoreBucket` on both write paths. A document may spell
@@ -67,6 +68,72 @@ def is_own_bucket(bucket: str | None) -> bool:
     them: an empty value and `jetstore_bucket` are the same destination.
     """
     return not bucket or bucket == JETSTORE_BUCKET
+
+
+def output_bucket(
+    configured: str, env: Mapping[str, Any] | None, where: str = ""
+) -> str:
+    """Go's `outputBucket` after its switch: substitute, then resolve.
+
+    `configured` is the bucket the switch chose, the authored one or nothing.
+    **Substitution comes first and classification second**, which is Go's order
+    since 2026-11-10 (`outputBucket`, `jets/compute_pipes/bucket_resolution.go`).
+    Testing for the sentinel before substituting, the order both writers here
+    had until 2026-11-28, reads `${X}` with `X` set to `jetstore_bucket` as an
+    external bucket of that name, and passes a name substitution did not reach
+    to the store, where Go refuses it.
+
+    The substitution is applied only to a non-empty value, which is Go's own
+    guard; `substitute` over `""` is `""` either way, so the guard is kept to
+    read as Go reads rather than because it changes anything.
+
+    `where` names what is being resolved (`output channel out`, `output file
+    merged`) and prefixes a refusal, as both Go callers wrap the error:
+    *while resolving the bucket of output channel %s*.
+    """
+    if not configured:
+        return resolve_bucket(configured)
+    try:
+        return resolve_bucket(
+            expressions.substitute(configured, env), authored=configured
+        )
+    except UnresolvedBucket as refusal:
+        if not where:
+            raise
+        raise UnresolvedBucket(
+            f"while resolving the bucket of {where}: {refusal}"
+        ) from None
+
+
+def resolve_bucket(bucket: str, authored: str | None = None) -> str:
+    """Go's `ResolveBucket(bucket, "")`: the external name, or `""` for the node's own.
+
+    `ClassifyBucket`, rule for rule: surrounding whitespace is trimmed first;
+    the empty string and `jetstore_bucket` are the node's own bucket and return
+    `""`; a name still holding a `$` anywhere is refused, because no bucket name
+    can contain one, so a dollar means substitution did not reach it; anything
+    else is an external bucket, returned trimmed. `authored`, when given, is
+    the name before substitution, and the refusal names it beside the
+    substituted one when the two differ, as `ValidateResolvedBuckets` does.
+
+    The refusal is `UnresolvedBucket`, a `StartupError`. Both callers resolve
+    the destination before the node writes a byte (a partition writer when the
+    graph is built, a merge before it reads its parts), so the run is refused
+    rather than started.
+    """
+    trimmed = bucket.strip()
+    if is_own_bucket(trimmed):
+        return ""
+    if "$" in trimmed:
+        named = f'"{bucket}"'
+        if authored is not None and authored != bucket:
+            named += f' (authored as "{authored}")'
+        raise UnresolvedBucket(
+            f"error: bucket {named} is unresolved: it still carries a variable "
+            "reference, which means the environment did not supply a value for "
+            "it, and a write would go to a bucket literally so named"
+        )
+    return trimmed
 
 
 def validate_key(key: str) -> str:
