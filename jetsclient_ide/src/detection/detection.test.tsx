@@ -380,6 +380,71 @@ describe("DetectionScreen", () => {
     expect(screen.getByText("failed")).toBeTruthy();
   });
 
+  it("says a failed attestation once, and keeps the error of any other failure", async () => {
+    const triage = scheduled[1]!;
+    const attestationFailed = {
+      ...triage,
+      status: "failed",
+      errorMessage: "the record does not show that nothing acted",
+      summary: { ...triage.summary, attestationHeld: false },
+    };
+    const { api } = await clientWith({
+      list_detection_runs: deployedList([scheduled[0]!, attestationFailed]),
+    });
+    renderScreen(api);
+    expect((await screen.findByTestId("attestation")).textContent).toContain(
+      "Shadow-mode attestation does not hold",
+    );
+    expect(screen.queryByText("the record does not show that nothing acted")).toBeNull();
+    cleanup();
+
+    // A failure before the attestation was read is something else, and its
+    // message is the only account of it.
+    const otherFailure = {
+      ...triage,
+      status: "failed",
+      errorMessage: "jetsapi.incident does not exist in this database",
+      summary: { runsClassified: 0, attestationRead: false },
+    };
+    const again = await clientWith({
+      list_detection_runs: deployedList([scheduled[0]!, otherFailure]),
+    });
+    renderScreen(again.api);
+    expect(
+      await screen.findByText("jetsapi.incident does not exist in this database"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("attestation")).toBeNull();
+  });
+
+  it("keeps a bracketed list of the attestation whole, and a wrapped line under its indentation", async () => {
+    const report =
+      "shadow-mode attestation: DOES NOT HOLD\n" +
+      "  no incident ever entered an acting status: 5 transitions into [remediation_proposed awaiting_approval verified closed]\n" +
+      "  no incident is at one now:              1\n";
+    const triage = scheduled[1]!;
+    const { api } = await clientWith({
+      list_detection_runs: deployedList([
+        scheduled[0]!,
+        { ...triage, summary: { ...triage.summary, attestationHeld: false, attestation: report } },
+      ]),
+    });
+    renderScreen(api);
+    fireEvent.click(await screen.findByRole("button", { name: "Show census and attestation" }));
+    const pre = screen.getByTestId("attestation-report");
+    // Nothing is reworded: the text is the command's, line for line.
+    expect(pre.textContent).toBe(report);
+    const lists = pre.querySelectorAll(".detection-attestation-list");
+    expect(Array.from(lists, (l) => l.textContent)).toEqual([
+      "[remediation_proposed awaiting_approval verified closed]",
+    ]);
+    const lines = pre.querySelectorAll<HTMLElement>(".detection-attestation-line");
+    expect(lines).toHaveLength(3);
+    // A hanging indent past the line's own, so a wrapped line continues under it.
+    expect(lines[1]!.style.paddingLeft).toBe("6ch");
+    expect(lines[1]!.style.textIndent).toBe("-6ch");
+    expect(lines[0]!.style.paddingLeft).toBe("4ch");
+  });
+
   it("sends nothing without the capability", async () => {
     const { api, sent } = await clientWith({}, []);
     renderScreen(api);

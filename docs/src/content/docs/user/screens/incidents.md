@@ -135,7 +135,8 @@ condition**, and shadow triage raises one incident for it, on its first run; eac
 finding joins it and has no incident of its own.
 
 - **Each source of a process is a condition of its own.** A run's main input source is the client,
-  org and object type its main input was registered under. A process that reads the files of two
+  org and object type its main input was registered under (a part left empty at registration, such
+  as an input with no org, is left out). A process that reads the files of two
   vendors has two sources, and each vendor's runs are grouped, and judged, against that vendor's runs
   alone: a fault in one vendor's files is its own incident, and the other vendor's runs neither join
   it nor end it. A run with no main input registration has an empty source, and its process's runs
@@ -283,8 +284,8 @@ delivery before claiming a cause.
 | **How this incident got here** | Every transition of its status: from, to, by *a person* or *the system itself*, when, and why. A cause set by a transition is shown too. |
 | **Your verdict** | The controls below, when the status allows a transition. |
 
-**The confidence is a ratio of evidence for and against, not a probability.** The text beside each
-hypothesis says what it was ranked on.
+**The confidence is a ratio of evidence for and against, not a probability.** It is shown to two
+decimals, and the text beside each hypothesis says what it was ranked on.
 
 ### The condition of a feed incident
 
