@@ -40,8 +40,11 @@ export interface ProposalRow {
   lastDecisionAt: string;
   transitions: string[];
   /**
-   * The client and object type of the incident an incident trigger names, ""
-   * for a proposal an authoring run produced, which no session registers.
+   * The client and file object type of the incident an incident trigger
+   * names, as the Incidents list reads them, "" for a proposal an authoring
+   * run produced, which no session registers. `objectType` is the object type
+   * of the incident's file, read from its staging record by file key, and not
+   * the domain key its input is registered under.
    */
   client: string;
   objectType: string;
