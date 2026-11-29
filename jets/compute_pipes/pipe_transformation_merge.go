@@ -3,6 +3,7 @@ package compute_pipes
 import (
 	"fmt"
 	"log"
+	"slices"
 )
 
 // Merge operator. Merge the input records from multiple input channels into one output channel.
@@ -227,15 +228,18 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 	outCh *OutputChannel,
 	spec *TransformationSpec) (PipeTransformationEvaluator, error) {
 
-	// Make sure the hash keys are actually the raw text value since the sources are ordered by column values
-	mainKeySource := mainSource
-	if len(spec.MergeConfig.MainGroupBy.DomainKey) > 0 {
-		if mainSource.DomainKeySpec == nil {
-			return nil, fmt.Errorf("error: MergeTransformationPipe main source does not have DomainKeySpec")
-		}
-		mainKeySource = withHashingOverrideNone(mainSource)
+	// Every source is keyed the same way, through its own copy of its domain keys
+	// spec with hashing override none, so that the keys compared are the key
+	// values as text and not their hashes. Until 2026-11-28 the main source was
+	// keyed through its own spec unless main_group_by named a domain_key, so with
+	// group_by_name or group_by_pos of several columns a main source whose spec
+	// hashes compared hashes with the merge sources' text, and with no override
+	// and no JETS_DOMAIN_KEY_HASH_ALGO the build failed on the empty algorithm.
+	if len(spec.MergeConfig.MainGroupBy.DomainKey) > 0 && mainSource.DomainKeySpec == nil {
+		return nil, fmt.Errorf("error: MergeTransformationPipe main source does not have DomainKeySpec")
 	}
-	mainHashExpression, err := MakeHashExpressionFromGroupByConfig(*mainSource.Columns, &spec.MergeConfig.MainGroupBy)
+	mainKeySource := withHashingOverrideNone(mainSource)
+	mainHashExpression, err := MakeHashExpressionFromGroupByConfig(mainSource, &spec.MergeConfig.MainGroupBy)
 	if err != nil {
 		return nil, fmt.Errorf("while creating main HashExpression for MergeTransformationPipe: %v", err)
 	}
@@ -243,7 +247,9 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		log.Printf("**MergeTransformationPipe: main HashExpression: %s", mainHashExpression.String())
 	}
 
-	mainHashEvaluator, err := ctx.NewHashEvaluator(mainKeySource, mainHashExpression)
+	// NewHashEvaluator may rewrite the expression it is given (a key that is not a
+	// column becomes a composite key), so each evaluator gets its own copy.
+	mainHashEvaluator, err := ctx.NewHashEvaluator(mainKeySource, copyHashExpression(mainHashExpression))
 	if err != nil {
 		return nil, fmt.Errorf("while creating main HashEvaluator for MergeTransformationPipe: %v", err)
 	}
@@ -260,9 +266,9 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		}
 		mergeKeySource := withHashingOverrideNone(mergeSource)
 		if len(spec.MergeConfig.MergeGroupBy) < l {
-			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeKeySource, mainHashExpression)
+			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeKeySource, copyHashExpression(mainHashExpression))
 		} else {
-			mergeHashExpression, err2 := MakeHashExpressionFromGroupByConfig(*mergeSource.Columns, spec.MergeConfig.MergeGroupBy[i])
+			mergeHashExpression, err2 := MakeHashExpressionFromGroupByConfig(mergeSource, spec.MergeConfig.MergeGroupBy[i])
 			if err2 != nil {
 				return nil, fmt.Errorf("while creating merge HashExpression for MergeTransformationPipe: %v", err2)
 			}
@@ -300,47 +306,64 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 // withHashingOverrideNone returns source as the merge computes its keys on it:
 // the same channel with its own copy of the domain keys spec, whose hashing
 // override is none, so the key is the domain key's text rather than its hash.
-// The spec itself is not changed: every channel of the same channel spec holds
-// it, and an operator built on one of them after the merge (a hash computing the
-// domain key, a sort or a group_by on it) keeps the spec's own hashing override.
-// Until 2026-11-28 the merge set the override on the shared spec.
+// A source with no domain keys spec gets a spec of its own with only that
+// override (a key of columns needs no domain keys). The spec itself is not
+// changed: every channel of the same channel spec holds it, and an operator
+// built on one of them after the merge (a hash computing the domain key, a sort
+// or a group_by on it) keeps the spec's own hashing override. Until 2026-11-28
+// the merge set the override on the shared spec.
 func withHashingOverrideNone(source *InputChannel) *InputChannel {
 	keySource := *source
-	dk := *source.DomainKeySpec
+	var dk DomainKeysSpec
+	if source.DomainKeySpec != nil {
+		dk = *source.DomainKeySpec
+	}
 	dk.HashingOverride = "none"
 	keySource.DomainKeySpec = &dk
 	return &keySource
 }
 
-func MakeHashExpressionFromGroupByConfig(column map[string]int, config *GroupBySpec) (*HashExpression, error) {
+// copyHashExpression returns a copy of expr that NewHashEvaluator may rewrite
+// without changing expr.
+func copyHashExpression(expr *HashExpression) *HashExpression {
+	c := *expr
+	c.CompositeExpr = slices.Clone(expr.CompositeExpr)
+	c.AlternateCompositeExpr = slices.Clone(expr.AlternateCompositeExpr)
+	return &c
+}
+
+// MakeHashExpressionFromGroupByConfig returns the hash expression the merge keys
+// source on for config: its group_by_name columns, the columns at its
+// group_by_pos positions, or its domain_key. It does not change config.
+//
+// A position is resolved to the column at that position in the channel's column
+// list (columnNameAt). Until 2026-11-28 the names were written into
+// config.GroupByName, and a position was resolved by iterating the column map,
+// so where two names shared a position the name taken was arbitrary.
+func MakeHashExpressionFromGroupByConfig(source *InputChannel, config *GroupBySpec) (*HashExpression, error) {
 	var expr string
 	var compositeExpr []string
 
-	// Convert GroupByPos to GroupByName in spec.MergeConfig
 	if len(config.GroupByPos) > 0 && len(config.GroupByName) > 0 {
 		return nil, fmt.Errorf("error: MergeTransformationPipe cannot have both GroupByPos and GroupByName")
 	}
+	names := config.GroupByName
 	if len(config.GroupByPos) > 0 {
 		// Convert positions to names
-		config.GroupByName = make([]string, 0, len(config.GroupByPos))
+		names = make([]string, 0, len(config.GroupByPos))
 		for _, pos := range config.GroupByPos {
-			if pos < 0 || pos >= len(column) {
-				return nil, fmt.Errorf("error: MergeTransformationPipe GroupByPos %d out of range for source with %d columns",
-					pos, len(column))
+			name, err := columnNameAt(source, pos)
+			if err != nil {
+				return nil, err
 			}
-			for name, ps := range column {
-				if ps == pos {
-					config.GroupByName = append(config.GroupByName, name)
-					break
-				}
-			}
+			names = append(names, name)
 		}
 	}
 	switch {
-	case len(config.GroupByName) == 1:
-		expr = config.GroupByName[0]
-	case len(config.GroupByName) > 1:
-		compositeExpr = config.GroupByName
+	case len(names) == 1:
+		expr = names[0]
+	case len(names) > 1:
+		compositeExpr = slices.Clone(names)
 	default:
 		if len(config.DomainKey) == 0 {
 			return nil, fmt.Errorf("error: MergeTransformationPipe requires GroupByName, GroupByPos, or DomainKey")
@@ -354,4 +377,41 @@ func MakeHashExpressionFromGroupByConfig(column map[string]int, config *GroupByS
 		ComputeDomainKey: true, // to make sure the hashing is based on the raw value of the domain key column for correct merging, since the sources are ordered by column values
 	}
 	return hashExpression, nil
+}
+
+// columnNameAt returns the name of the column at pos in source: the entry at pos
+// of the channel's column list, when the channel has one, provided that name
+// resolves to pos (a name listed twice resolves to its last position, so the
+// column at an earlier one has no name to key on and is refused). A channel with
+// no column list (built in code rather than from a channel spec) resolves pos
+// from its column map, taking the first name in sort order when several share
+// pos, so the result does not depend on the map's iteration order.
+func columnNameAt(source *InputChannel, pos int) (string, error) {
+	columns := *source.Columns
+	if source.Config != nil && len(source.Config.Columns) > 0 {
+		list := source.Config.Columns
+		if pos < 0 || pos >= len(list) {
+			return "", fmt.Errorf("error: MergeTransformationPipe GroupByPos %d out of range for source with %d columns",
+				pos, len(list))
+		}
+		name := list[pos]
+		if p, ok := columns[name]; !ok || p != pos {
+			return "", fmt.Errorf(
+				"error: MergeTransformationPipe GroupByPos %d: column '%s' of source %s is listed more than once, use group_by_name",
+				pos, name, source.Name)
+		}
+		return name, nil
+	}
+	var names []string
+	for name, p := range columns {
+		if p == pos {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("error: MergeTransformationPipe GroupByPos %d out of range for source with %d columns",
+			pos, len(columns))
+	}
+	slices.Sort(names)
+	return names[0], nil
 }

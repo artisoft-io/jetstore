@@ -11,8 +11,8 @@ import (
 )
 
 // Tests for sort and group_by on a domain key whose key_expr wraps a column in
-// a pre-processing function (format_date, remove_mi), and for the unchanged
-// behaviour of a domain key whose key_expr names columns only.
+// a pre-processing function (format_date, remove_mi), and on a domain key whose
+// key_expr names columns only.
 
 var dkTestColumns = map[string]int{
 	"first":        0,
@@ -274,15 +274,16 @@ func TestGroupByDomainKeyWithFunctions(t *testing.T) {
 	}
 }
 
-// A key_expr of columns only is read by sort as it always was: the same column
-// positions and the same order as naming the columns.
+// A key_expr of columns only: sort orders by the domain key value too (since
+// 2026-11-28, see pipe_transformation_sort_domain_key_test.go). A one-part key
+// under hashing override none is the column as it is, so for string values the
+// order is the column's, as naming the column gives it.
 func TestDomainKeyOfColumnsUnchanged(t *testing.T) {
-	keyExpr := []string{"last", "seq"}
-	source := dkTestSource("none", map[string][]string{"Cols": keyExpr})
-	byDK, outDK := runSort(t, source, &SortSpec{DomainKey: "Cols"}, dkTestRecords())
-	byName, outName := runSort(t, source, &SortSpec{SortByColumn: keyExpr}, dkTestRecords())
-	if byDK.domainKey != nil || !slices.Equal(byDK.sortBy, byName.sortBy) || !slices.Equal(byDK.sortBy, []int{1, 3}) {
-		t.Errorf("sort positions %v (domain key value %v), want %v", byDK.sortBy, byDK.domainKey, byName.sortBy)
+	source := dkTestSource("none", map[string][]string{"Last": {"last"}})
+	byDK, outDK := runSort(t, source, &SortSpec{DomainKey: "Last"}, dkTestRecords())
+	_, outName := runSort(t, source, &SortSpec{SortByColumn: []string{"last"}}, dkTestRecords())
+	if byDK.domainKey == nil || byDK.sortBy != nil {
+		t.Errorf("sort on a domain key of columns: positions %v, domain key value %v", byDK.sortBy, byDK.domainKey)
 	}
 	if !slices.Equal(dkSeqs(outDK), dkSeqs(outName)) {
 		t.Errorf("sort order %v, by name %v", dkSeqs(outDK), dkSeqs(outName))
@@ -309,9 +310,16 @@ func TestDomainKeyOfColumnsUnchanged(t *testing.T) {
 
 	// A column whose name has parentheses is a column, not a function.
 	psource := dkTestSource("none", map[string][]string{"Amount": {"amount (usd)"}})
-	p, _ := runSort(t, psource, &SortSpec{DomainKey: "Amount"}, dkTestRecords())
-	if p.domainKey != nil || !slices.Equal(p.sortBy, []int{4}) {
-		t.Errorf("column with parentheses: positions %v, domain key value %v", p.sortBy, p.domainKey)
+	p, pout := runSort(t, psource, &SortSpec{DomainKey: "Amount"}, dkTestRecords())
+	if p.domainKey == nil {
+		t.Fatal("column with parentheses: expected the sort on the domain key value")
+	}
+	if got, err := p.domainKey.value(&pout[0]); err != nil || got != "10" {
+		t.Errorf("column with parentheses: first value %q (%v), want 10", got, err)
+	}
+	g, _ := runGroupBy(t, psource, &GroupBySpec{DomainKey: "Amount"}, dkTestRecords())
+	if g.domainKey == nil {
+		t.Error("column with parentheses: expected the group_by on the domain key value")
 	}
 }
 
@@ -344,13 +352,19 @@ func TestDomainKeyWithFunctionRefusedAtBuild(t *testing.T) {
 			}
 		}
 	}
-	// A plain column that is not an input column keeps its message.
-	source := dkTestSource("none", map[string][]string{"Plain": {"last", "nope"}})
+	// A plain column that is not an input column names the domain key and the
+	// column; a domain key with no columns is refused, as the hash refuses it.
+	source := dkTestSource("none", map[string][]string{"Plain": {"last", "nope"}, "Empty": {}})
 	ctx := &BuilderContext{done: make(chan struct{})}
 	_, err := ctx.NewSortTransformationPipe(source, &OutputChannel{Channel: make(chan []any)},
 		&TransformationSpec{Type: "sort", SortConfig: &SortSpec{DomainKey: "Plain"}})
-	if err == nil || !strings.Contains(err.Error(), "sort key 'nope' is not an input column to in") {
+	if err == nil || !strings.Contains(err.Error(), "domain key 'Plain'") || !strings.Contains(err.Error(), "column nope not found") {
 		t.Errorf("plain missing column: %v", err)
+	}
+	_, err = ctx.NewSortTransformationPipe(source, &OutputChannel{Channel: make(chan []any)},
+		&TransformationSpec{Type: "sort", SortConfig: &SortSpec{DomainKey: "Empty"}})
+	if err == nil || !strings.Contains(err.Error(), "has no columns") {
+		t.Errorf("empty domain key: %v", err)
 	}
 }
 

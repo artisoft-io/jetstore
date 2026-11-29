@@ -21,10 +21,8 @@ import (
 //     domain_keys, which compute_domain_key then hashes as a domain key);
 //   - the map_reduce column evaluator (BuildMapReduceTCEvaluator,
 //     column_evaluators_map_reduce.go): its alternate_map_on;
-//   - the sort operator, through newDomainKeyValue (below), when its domain_key
-//     names a domain key whose key_expr wraps a column in a function, and the
-//     group_by operator, through newDomainKeyValue, whenever it groups on a
-//     domain_key.
+//   - the sort and group_by operators, through newDomainKeyValue (below),
+//     whenever they sort or group on a domain_key.
 //
 // format_date writes a date as YYYYMMDD. A value that is not a date (anything
 // rdf.ParseDateComponents refuses, which since 2026-11-28 includes an impossible
@@ -181,23 +179,6 @@ func (pf *RemoveMiPF) String() string {
 	return fmt.Sprintf("RemoveMiPF(inputPos=%d,toUpper=%v)", pf.inputPos, pf.toUpper)
 }
 
-// keyExprHasFunction reports whether a domain key's key_expr wraps a column in a
-// pre-processing function: an entry that is not a column of the source and reads
-// as fnc(column). An entry that is a column is a column, even when its name has
-// parentheses in it, so the sort operator reads a key_expr of columns only as it
-// always has, column by column.
-func keyExprHasFunction(keyExpr []string, columns *map[string]int) bool {
-	for _, expr := range keyExpr {
-		if _, ok := (*columns)[expr]; ok {
-			continue
-		}
-		if preprocessingFncRe.MatchString(expr) {
-			return true
-		}
-	}
-	return false
-}
-
 // domainKeyValue computes, for one record, the value a domain key is made of:
 // each key_expr entry through its pre-processing function, upper-cased and joined
 // by the domain key separator exactly as NewHashEvaluator does when a hash column
@@ -223,12 +204,26 @@ func domainKeyToUpper(spec *DomainKeysSpec, keyExpr []string) bool {
 }
 
 // newDomainKeyValue builds the domainKeyValue of keyExpr on source, upper-cased
-// by domainKeyToUpper as NewHashEvaluator does for compute_domain_key.
+// by domainKeyToUpper as NewHashEvaluator does for compute_domain_key. An entry
+// that is a column of source is that column, even when its name has parentheses
+// in it; any other entry is read by ParsePreprocessingExpressions, as fnc(column).
+// A key_expr with no entries is refused, as the hash operator refuses it.
 func newDomainKeyValue(source *InputChannel, keyExpr []string) (*domainKeyValue, error) {
+	if len(keyExpr) == 0 {
+		return nil, fmt.Errorf("the domain key has no columns")
+	}
 	toUpper := domainKeyToUpper(source.DomainKeySpec, keyExpr)
-	parts, err := ParsePreprocessingExpressions(keyExpr, toUpper, source.Columns)
-	if err != nil {
-		return nil, err
+	parts := make([]PreprocessingFunction, 0, len(keyExpr))
+	for _, expr := range keyExpr {
+		if pos, ok := (*source.Columns)[expr]; ok {
+			parts = append(parts, &DefaultPF{inputPos: pos, toUpper: toUpper})
+			continue
+		}
+		pf, err := ParsePreprocessingExpressions([]string{expr}, toUpper, source.Columns)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, pf[0])
 	}
 	return &domainKeyValue{parts: parts, delimit: DomainKeyDelimit}, nil
 }
