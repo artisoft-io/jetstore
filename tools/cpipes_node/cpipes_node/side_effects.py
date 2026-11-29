@@ -99,6 +99,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, Self
 
 from .errors import NodeError
+from .kill_switch import ERR_KILL_SWITCH
 
 log = logging.getLogger(__name__)
 
@@ -150,8 +151,11 @@ INSERT_METRIC = (
 
 #: The three statuses `ProcessFilesAndReportStatus` writes, and the switch that
 #: chooses between them: nil is `completed`, the kill switch is `interrupted`,
-#: anything else is `failed`. Three and not two — an interrupted node is not a
-#: failed one, and the state machine reads the difference.
+#: anything else is `failed`. `interrupted` says which shard stopped at
+#: `kill_switch_min` and that it recorded what it had read; the run is failed
+#: either way (`StatusUpdate.CoordinateWork`, since 2026-11-28), and its failure
+#: details carry a failed shard's error first and an interrupted one's otherwise
+#: (`getNodeErrorMessage`, `jets/datatable/status_update.go`).
 STATUS_COMPLETED = "completed"
 STATUS_INTERRUPTED = "interrupted"
 STATUS_FAILED = "failed"
@@ -165,12 +169,23 @@ SINK_OUTPUT_FILE = "output_file"
 
 
 class KillSwitch(NodeError):
-    """The run was stopped from outside, which is `ErrKillSwitch`.
+    """The node reached `cluster_config.kill_switch_min`, which is `ErrKillSwitch`.
+
+    Raised by `graph.run` when the reader stopped at the kill switch's deadline
+    (`kill_switch.py`), after the graph has finished what was read, so `result`
+    carries the figures the shard's row records. Its text is `ErrKillSwitch`'s,
+    which is the row's `error_message`. It is not a cancellation: nothing from
+    outside the node stops it, and the node raises it so that the invocation
+    fails, as the Go node returns `ErrKillSwitch` so that its worker fails.
 
     A type of its own because it is the one failure that writes `interrupted`
-    rather than `failed`, and a caller that could not tell them apart would
-    report an operator's cancellation as a defect.
+    rather than `failed`. The run is failed either way.
     """
+
+    def __init__(self, message: str = "", result: Any = None) -> None:
+        super().__init__(message or ERR_KILL_SWITCH)
+        #: What the graph did before it stopped, a `graph.RunResult`.
+        self.result = result
 
 
 # --- the error row ----------------------------------------------------------
@@ -792,9 +807,9 @@ NONE = NoSideEffects()
 def status_for(error: BaseException | None) -> str:
     """`ProcessFilesAndReportStatus`' three-way switch on the run's error.
 
-    Three statuses and not two: an interrupted node is not a failed one, and the
-    state machine reads the difference. Derived from the exception rather than
-    set by a caller, so the two cannot disagree.
+    Three statuses and not two: `interrupted` names the shard the kill switch
+    stopped, though the run is failed either way. Derived from the exception
+    rather than set by a caller, so the two cannot disagree.
     """
     if error is None:
         return STATUS_COMPLETED

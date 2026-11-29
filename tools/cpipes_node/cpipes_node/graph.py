@@ -79,7 +79,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import expressions, scope
+from . import expressions, scope, side_effects
 from .errors import NodeError, StartupError
 from .runtime import (
     BuilderEnv,
@@ -1080,7 +1080,7 @@ def run(ctx: NodeContext) -> Any:
         # The source is the *document's* first pipe's input channel, which is
         # what `CoordinateComputePipes` reads — never the first pipe in
         # execution order, which is the same pipe today and need not be.
-        _drive(ctx, registry, pipes[0].input_channel, source_row, built, done)
+        stopped = _drive(ctx, registry, pipes[0].input_channel, source_row, built, done)
     except BaseException:
         done.set()
         for pipe in built:
@@ -1099,6 +1099,12 @@ def run(ctx: NodeContext) -> Any:
     result.closed_channels = tuple(sorted(registry.closed_channels))
     result.writers = _writer_figures(built)
     _assert_every_source_closed(registry, built)
+    if stopped:
+        # Raised once the graph has finished what was read, with its figures,
+        # so the shard's row records them: Go's reader returns ErrKillSwitch,
+        # the input channel closes, the pipes finish, and the node then records
+        # `interrupted` and returns the error.
+        raise side_effects.KillSwitch(result=result)
     return result
 
 
@@ -1143,7 +1149,7 @@ def _drive(
     source_row: InputChannel,
     built: list[BuiltPipe],
     done: Done,
-) -> None:
+) -> bool:
     """Push the source's records through the graph, then finish each pipe in order.
 
     The source is the `generator` channel; the two file-reading branches are
@@ -1151,6 +1157,11 @@ def _drive(
     function. What arrives here is the marker `CoordinateComputePipes`
     fabricates, and the loop below is `LoadMainInput`'s generator arm with the
     drain of the graph between two rows.
+
+    **The kill switch is checked here, once per row, before the row is pushed**,
+    as `LoadMainInput`'s generator arm checks it before each send. On reaching
+    it the source stops and the graph is finished as at the end of the input;
+    True says so, and `run` raises `KillSwitch` once the figures are in hand.
     """
     first = source_row.channel
     channel_type = getattr(channel_config, "type", None) or ""
@@ -1171,7 +1182,18 @@ def _drive(
     width = len(_main_input_columns(ctx.config))
     _warn_on_width_mismatch(source_row, width)
 
+    stopped = False
     for record in source(channel_config, ctx.env, width, done):
+        if ctx.kill_switch.reached():
+            log.warning(
+                "%s node %d stopped reading its input at the kill_switch_min "
+                "time limit after %d rows",
+                ctx.session_id,
+                ctx.args.node_id,
+                first.written,
+            )
+            stopped = True
+            break
         first.records.append(record)
         first.written += 1
         _drain(built, done)
@@ -1181,6 +1203,7 @@ def _drive(
     for pipe in built:
         _drain(built, done)
         _finish(pipe, registry, done)
+    return stopped
 
 
 def _generator_proxy() -> str:

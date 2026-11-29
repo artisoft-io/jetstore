@@ -32,6 +32,18 @@ What it costs is throughput, and any test of *concurrent* close semantics.
 Two documents are refused at startup that Go accepts and then hangs on: a pipe whose source channel
 no step writes, and a cycle. Both name the channel.
 
+## The kill switch
+
+`cluster_config.kill_switch_min` is applied as the Go node applies it (`newKillSwitch`,
+`jets/compute_pipes/actions_kill_switch.go`), in `kill_switch.py`. It is measured from the start of
+the invocation, which `coordinate` takes as it starts, so a warm Lambda container's later invocations
+are not measured from its first. It applies only on a Lambda, which the node knows from the `context`
+the Lambda runtime passes to `awslambda.Node.handler`; the local driver has none. `graph._drive`
+checks it once per row, before the row is pushed. On reaching it the source stops, the graph finishes
+what was read as at the end of the input, the shard's row records `interrupted` with `ErrKillSwitch`'s
+text and the rows read, and `coordinate` raises `KillSwitch`, so the invocation fails and the run is
+failed. A `merge_files` step reads no rows and is not checked, as Go's `StartMergeFiles` is not.
+
 ## The `when` subset
 
 A guard is evaluated in a declared subset of the expression language (the comparisons, `AND` / `OR` /

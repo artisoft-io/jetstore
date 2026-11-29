@@ -225,6 +225,13 @@ environment and the file keys. A document that cannot be read or parsed, or that
 `common_runtime_args`, records nothing, which is Go's rule too. A failure to write the row is logged
 as a warning and the node's own error is the one raised.
 
+**The UPDATE's status is `completed`, `interrupted` or `failed`, as `ProcessFilesAndReportStatus`
+chooses it.** `interrupted` is a node the kill switch stopped (`cluster_config.kill_switch_min`, see
+[the execution model](/docs/developer/tools/cpipes-node/execution-model/)): its row carries
+`ErrKillSwitch`'s text and the rows it read before it stopped, and the node raises `KillSwitch`, so
+its invocation fails and the run is failed, as with a `failed` row. Since release 4.1.26; until then
+the status existed and nothing raised it.
+
 **A metric this runtime cannot measure is omitted and its name logged, never substituted.** Go's four
 names are `runtime.MemStats` fields; CPython publishes neither a live heap nor a cumulative allocation
 counter without `tracemalloc`, and starting `tracemalloc` changes the thing being measured. So
