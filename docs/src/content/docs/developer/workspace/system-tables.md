@@ -406,8 +406,8 @@ The `status` is one of seven values, written as follows:
 | `pending` | `InsertPipelineExecutionStatus` (`jets/datatable/pipeline_execution.go`) | the run is inserted while the installation's throttling limit is reached; `StartPendingTasks` starts it later |
 | `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started |
 | `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than the cpipes timeout |
-| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, a shard in `pipeline_execution_details` is `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
-| `recovered` | `CoordinateWork` | a shard is `failed` and the run still went on to the end |
+| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, a shard in `pipeline_execution_details` is `failed` or `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
+| `recovered` | `CoordinateWork`, in releases from before July 2024 in practice | a shard was `failed`, and the map that ran it was retried and succeeded; no run is recorded so now (see below) |
 | `errors` | `CoordinateWork` | a shard is `errors` |
 | `completed` | `CoordinateWork` | otherwise |
 
@@ -419,10 +419,18 @@ starter; a run whose last steps all have a false `when` lists every one of them.
 each entry when it skips the step (`recordSkippedSteps`, `jets/compute_pipes/step_record.go`), and
 on a database without the column it logs a warning and the run goes on. NULL when no step was skipped.
 
-`CoordinateWork` takes the worst shard status in that order: `interrupted`, which makes the run
-`failed`, then `recovered`, then `errors`, then `completed`. The outputs of a `completed`, `recovered`
-or `errors` run are registered in `input_registry` (`outputsAreUsable`); those of any other run are
-not.
+`CoordinateWork` takes the worst shard status in that order: `failed` or `interrupted`, which makes
+the run `failed`, then `errors`, then `completed`. The outputs of a `completed` or `errors` run are
+registered in `input_registry` (`outputsAreUsable`); those of any other run are not.
+
+**A run with a failed shard is `failed`.** A shard that fails returns its error, so its Lambda or ECS
+task fails, and no map of the compute pipes state machine tolerates a failed item or retries one
+(`build_cpipes_sm.go`), so the state machine reports a failure; a dev-mode run does the same when the
+local driver exits on the node's error. Until release 4.1.26 this page listed `recovered` as the
+status of a run that went on to the end with a failed shard. `CoordinateWork` recorded it only on the
+success path, which such a run reached while a map whose item failed was retried, and no map has
+been since 2024-07-08. A run recorded `recovered` before then keeps its status and its registered
+outputs, and shows and filters as it did.
 
 **A run whose shard the kill switch stopped is `failed`.** The kill switch, `kill_switch_min`, stops a
 node on a Lambda only, at that many minutes from the start of the node's invocation (see
@@ -434,8 +442,8 @@ run failed for another reason, that node's error leads, followed in parentheses 
 machine was told.
 Until release 4.1.26 this page listed `interrupted` as a run status, which no run reached:
 `CoordinateWork` recorded it only for a run that ended on the success path, and the kill switch fails
-the worker. A run recorded `interrupted` by an earlier release, if there is one, is treated as a
-`failed` run is: nothing registered, and its coordinator map failed.
+the worker. The kill switch came after the maps stopped retrying, so no release recorded a run
+`interrupted`.
 
 Depend on `pipeline_config` and `input_registry` tables
 

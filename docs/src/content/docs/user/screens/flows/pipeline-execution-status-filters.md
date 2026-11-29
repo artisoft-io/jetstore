@@ -27,7 +27,7 @@ runs to show, as many as you like. Tick none to show every process.
 
 ### 2. Select status filter
 
-![Step 2 of the flow, Select status filter: the eight statuses, from Pending to Timed Out, with Failed ticked.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/status.png)
+![Step 2 of the flow, Select status filter: the seven statuses, from Pending to Timed Out, with Failed ticked.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/status.png)
 
 The statuses to show, as many as you like; tick none to show every status. The list is every status
 a run can have, as described in
@@ -40,12 +40,12 @@ a run can have, as described in
 | **Completed** | `completed` |
 | **Completed with Errors** | `errors` |
 | **Recovered** | `recovered` |
-| **Interrupted** | `interrupted` |
 | **Failed** | `failed` |
 | **Timed Out** | `timed_out` |
 
-**Interrupted** selects no run written by release 4.1.26 or later: a run stopped by its time limit
-(`kill_switch_min`) is `failed`, and no release wrote `interrupted` for a run in practice.
+**Recovered** selects only runs recorded by releases from before July 2024: a run with a worker
+that failed is `failed` now. Until release 4.1.26 the list also offered **Interrupted**, which
+selected no run: a run stopped by its time limit (`kill_switch_min`) is `failed`.
 
 ### 3. Select file key filter
 

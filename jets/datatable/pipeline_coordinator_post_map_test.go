@@ -22,7 +22,6 @@ package datatable
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -304,49 +303,6 @@ func TestCoordinatorMapWithNoPostMapEventLeavesAFailedRunToItsOwnNotice(t *testi
 	}
 	if locks != 1 {
 		t.Errorf("%d locks on the failed map, want 1", locks)
-	}
-}
-
-// A map with no post map event whose run ends interrupted announces its failure
-// once, with the run's notification templates: an interrupted run sends no
-// failure notice of its own.
-func TestCoordinatorMapWithNoPostMapEventAnnouncesAnInterruptedRun(t *testing.T) {
-	ctx, runs := coordinatorCountFixture(t, map[string]int{"in/bare-i.csv": 1, "in/bare-j.csv": 1})
-	failures := postedFailures(t)
-	m := countedMap("req-bare-int", "in/bare-i.csv", "in/bare-j.csv")
-	for _, s := range m.CoordinatedPipesMap {
-		s.NotificationTemplatesOverrides = map[string]string{
-			"CPIPES_FAILED_NOTIFICATION_JSON": `{"outcome": "failed", "template": "step", "error": "{{error}}"}`}
-	}
-	if err := ctx.RegisterSchemaEvent(ctx.Dbpool, m, ""); err != nil {
-		t.Fatal(err)
-	}
-	r := runs()
-	if err := updateStatus(ctx.Dbpool, r[0], "interrupted", nil); err != nil {
-		t.Fatal(err)
-	}
-	spJson, sessionId, err := GetSchemaProviderJsonFromPipelineKey(ctx.Dbpool, r[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp := &SchemaProviderShort{}
-	if err := json.Unmarshal([]byte(spJson), sp); err != nil {
-		t.Fatal(err)
-	}
-	ca := &StatusUpdate{Dbpool: ctx.Dbpool, Status: "interrupted", PeKey: r[0], SessionId: sessionId}
-	if err := ca.updatePipelineCoordinator(sessionId, sp); err != nil {
-		t.Fatal(err)
-	}
-	fail(t, ctx, r[1])
-	got := failures()
-	if len(got) != 1 {
-		t.Fatalf("the map sent %d failure notices, want 1: %v", len(got), got)
-	}
-	if !strings.Contains(got[0], `"template": "step"`) || !strings.Contains(got[0], "ended interrupted") {
-		t.Errorf("the failure notice is %s; want the step's template and the interrupted run", got[0])
-	}
-	if s := mapStatusOf(t, ctx, "req-bare-int"); s != "failed" {
-		t.Errorf("the map is %q, want failed", s)
 	}
 }
 

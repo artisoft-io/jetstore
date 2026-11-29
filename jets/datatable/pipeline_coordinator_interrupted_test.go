@@ -4,7 +4,8 @@
 // status as a completed task, so an interrupted task counted toward the map and
 // the post map pipeline could start on its partial output. A task now fails the
 // map when outputsAreUsable says its outputs are not usable. Since release
-// 4.1.26 a task whose node the kill switch stopped is failed (CoordinateWork).
+// 4.1.26 a task with a worker that failed or that the kill switch stopped is
+// failed (CoordinateWork), whichever path the state machine took.
 //
 // Needs JETS_TEST_DSN; skipped otherwise. Locally:
 //
@@ -44,14 +45,14 @@ func TestAKillSwitchedTaskFailsItsCoordinatorMap(t *testing.T) {
 	t.Setenv("CPIPES_COMPLETED_NOTIFICATION_JSON", `{"outcome": "completed"}`)
 
 	failsTheMap := map[string]bool{
-		"completed": false, "recovered": false, "errors": false, "failed": true,
+		"completed": false, "errors": false, "failed": true,
 	}
 	// The run's own notification is sent before the status is recorded, with
 	// the template of the status the state machine passed in, or of "failed"
-	// for a run whose node the kill switch stopped; the map's failure adds one
-	// failed notification.
+	// for a run with a worker that failed or that the kill switch stopped; the
+	// map's failure adds one failed notification.
 	wantFailedNotices := map[string]int{
-		"completed": 0, "recovered": 0, "errors": 0, "failed": 2,
+		"completed": 0, "errors": 0, "failed": 2,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {

@@ -79,8 +79,8 @@ what it wrote.
 | `submitted` | started, and running | none yet |
 | `completed` | finished without errors | registered |
 | `errors` | finished, but the rules raised errors for some members; the *Process Errors* screen lists them | registered |
-| `recovered` | a worker failed, and the run still went on to the end; check its output before relying on it | registered |
-| `failed` | stopped by an error it could not recover from, or by its time limit | not registered |
+| `recovered` | a worker failed, and its step was run again and succeeded; recorded only by releases from before July 2024, and a run with a failed worker is `failed` now | registered |
+| `failed` | stopped by an error, a worker that failed among them, or by its time limit | not registered |
 | `timed_out` | stayed *submitted* longer than the installation allows | not registered |
 
 *Registered* means its tables were added to the input registry, so pipelines that read them can use
