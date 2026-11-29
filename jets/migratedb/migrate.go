@@ -5,11 +5,13 @@
 // point cannot run early.** The only caller was the update_db binary, and
 // update_db's last stage is unconditional and reads
 // $WORKSPACES_HOME/$WORKSPACE/build/tables.json (`doJob`,
-// `jets/update_db/main.go:112`) -- a file the workspace compile writes
-// (`compileWorkspaceV2`, `jets/workspace/compile_workspace_v2.go:297`) and which
-// every workspace .gitignore excludes. So the *process* is downstream of the
-// compile even though the system half of its work is not: MigrateDb read only the
-// schema file, and UpdateTableSchema only the database.
+// `jets/update_db/main.go`) -- a file the workspace compile writes
+// (`compileWorkspaceV2`, `jets/workspace/compile_workspace_v2.go`) and which
+// every workspace .gitignore excludes. (Since 2026-11-14 the stage skips a missing
+// file under JETSTORE_DEV_MODE, a workstation setting: `readTableMap`.) So the
+// *process* is downstream of the compile even though the system half of its work
+// is not: MigrateDb read only the schema file, and UpdateTableSchema only the
+// database.
 //
 // Splitting the workspace-independent half out is what lets the apiserver bring
 // the system tables to the deployed release before anything reads or writes one.
@@ -43,7 +45,7 @@ import (
 // sets JETS_SCHEMA_FILE=/usr/local/bin/jets_schema.json
 // (`dockerfiles/Dockerfile.ui_service_ws:70`), and RunUpdateDb passes os.Environ()
 // through and sets no cmd.Dir (`RunUpdateDb`,
-// `jets/datatable/workspace_helper_functions.go:198`), so the child inherited the
+// `jets/datatable/workspace_helper_functions.go`), so the child inherited the
 // apiserver's environment and working directory already. Calling in process
 // changes nothing about which file is read.
 func SchemaFileName() string {

@@ -10,7 +10,7 @@
  * The Flutter app's payloads need no instrumentation to capture.
  * `DoDataTableAction` audit-logs each request body verbatim
  * (`jets/apiserver/api_tables.go`), and the audit logger writes JSON lines to
- * **stdout** (`jets/apiserver/server.go:405`). So driving a flow in the Flutter
+ * **stdout** (`listenAndServe`, `jets/apiserver/server.go`). So driving a flow in the Flutter
  * app with the apiserver's stdout captured is the whole apparatus.
  *
  * **A capture is bundled, so this runs by default.**

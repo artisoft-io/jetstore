@@ -39,7 +39,7 @@ import {
 } from "./model";
 import type { ColumnConfig, JetsRow, QueryContext, TableConfig } from "./types";
 
-/** The `/dataTable` read response (`jets/datatable/data_table_action.go:921`). */
+/** The `/dataTable` read response (`DoReadAction`, `jets/datatable/data_table_action.go`). */
 export interface DataTableResponse {
   rows?: unknown[];
   totalRowCount?: number;

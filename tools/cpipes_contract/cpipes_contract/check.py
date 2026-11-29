@@ -631,8 +631,9 @@ def check_exemplars(matrix: Matrix, corpus_root: Path) -> list[str]:
         if t.exemplar_path == NONE:
             # The exemplar is the document itself, which is the root type's case and
             # only its case. `-` reads as "no path into the file", and no path into a
-            # file is the file - the same reading `OllamaMappingSpec.Path` gives an
-            # empty path (`pipe_transformation_ollama.go:439`). The every-cell-is-filled
+            # file is the file - the same reading `InferMappingSpec.Path` gives an
+            # empty path (`InferMappingSpec`, `pipes_model.go`; `OllamaMappingSpec`
+            # when this was written). The every-cell-is-filled
             # rule forbids the empty string the Go side uses, so the sentinel stands in.
             continue
         for step in t.exemplar_path.split("."):

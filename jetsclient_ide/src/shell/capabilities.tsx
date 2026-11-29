@@ -57,7 +57,8 @@ const ALLOWED: Permission = { allowed: true };
  * An **empty string** is a configuration error rather than an absent
  * requirement, and is denied. That matches the server, which refuses outright:
  * *"unauthorized, configuration error: missing capability on sql statement"*
- * (`jets/datatable/data_table_action.go:433`). It diverges from the Flutter app,
+ * (`ErrCapabilityNotConfigured`, returned by `VerifyUserPermission`,
+ * `jets/datatable/data_table_action.go`). It diverges from the Flutter app,
  * which would allow an admin through because its callers test `isAdmin` before
  * consulting the capability at all — a difference no configuration in the corpus
  * exercises, since every one of the 42 sites names a real capability.

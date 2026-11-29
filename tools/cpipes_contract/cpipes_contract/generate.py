@@ -342,7 +342,7 @@ class Emitter:
         admits the empty string, which is not an unlisted token: an empty `type`
         is the `~override` shape, and in an `apply` position it reaches
         `buildSiteOperator`, which cannot find it - `WithOperators` refuses to
-        register an empty name at all (`site_operators.go:64`). Without this the
+        register an empty name at all (`WithOperators`, `site_operators.go`). Without this the
         negative suite's own case validated.
         """
         desc = (row.description or "").strip()

@@ -7,6 +7,11 @@
  *
  * ## The `/ide/` question, settled here
  *
+ * **Superseded 2026-08-26, and kept as the record of the decision.** The Flutter
+ * app is gone, the bundle is served at `/` (`appAssetPrefix`,
+ * `jets/apiserver/static_ide.go`; vite's `base` and `BASENAME`), and the debt the
+ * last paragraph names was paid then.
+ *
  * The shell had to decide the relationship between this bundle and the
  * IDE's url space rather than inherit it, because vite bakes `base` into every
  * asset url at build time and a bundle cannot be moved without rebuilding.
@@ -16,7 +21,7 @@
  *
  *  - The apiserver's handler for the prefix is already a SPA handler: a request
  *    under `/ide/` that names no file falls back to `index.html`
- *    (`jets/apiserver/static_ide.go:63`). **Client-side routes under it already
+ *    (`appHandler`, `jets/apiserver/static_ide.go`). **Client-side routes under it already
  *    work**, so hosting more screens here needs no server change, no second
  *    build, and no second copy of the api client.
  *  - The cost of renaming the prefix later does **not** grow with the number of
@@ -30,7 +35,7 @@
  * So the name is now inaccurate — this is the React application, not only the
  * IDE — and that is a cosmetic debt with a bounded, non-growing price. The
  * moment to pay it is when the Flutter app retires and the static routes are
- * consolidated, which `static_ide.go:19` already anticipates; doing it now would
+ * consolidated, which `static_ide.go`'s header comment then anticipated; doing it now would
  * spend a change to an app being replaced and break existing links to buy
  * nothing.
  */

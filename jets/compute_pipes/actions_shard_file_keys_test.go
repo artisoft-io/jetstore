@@ -419,26 +419,26 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 }
 
 // TestPruneIgnoredFileKeysEmptyFolder covers pruning that empties the input folder.
-// ShardFileKeys calls S3 (actions_shard_file_keys.go:53) and has no unit test, so this
+// ShardFileKeys calls S3 (awsi.ListS3Objects) and has no unit test, so this
 // asserts the helper's output against the two guards that reach
 // "error: input folder contains no data files" rather than calling ShardFileKeys: the
-// len(s3Objects) == 0 guard at actions_shard_file_keys.go:85, and the TotalFileSize == 0
-// guard at :95, which is the one a folder still holding the 0-byte sentinel reaches.
+// len(s3Objects) == 0 guard after the listing, and the TotalFileSize == 0 guard after
+// the sizes are summed, which is the one a folder still holding the 0-byte sentinel reaches.
 func TestPruneIgnoredFileKeysEmptyFolder(t *testing.T) {
 
-	// Everything pruned: len(s3Objects) is 0, which is the guard at :85
+	// Everything pruned: len(s3Objects) is 0, which is the len(s3Objects) == 0 guard
 	folder := []*awsi.S3Object{
 		{Key: "client/period/test_harness_filters.txt", Size: 120},
 	}
 	pruned := pruneIgnoredFileKeys(folder, "test_harness_filters.txt")
 	if len(pruned) != 0 {
-		t.Errorf("error: expecting an empty folder, so that the guard at :85 is reached, got %v",
+		t.Errorf("error: expecting an empty folder, so that the len(s3Objects) == 0 guard is reached, got %v",
 			keysOf(pruned))
 	}
 
 	// The sentinel survives the prune, being neither the ignored name nor a suffix of it,
-	// so the guard at :85 is not reached and the one at :95 is: the accumulation at :93
-	// sums to 0 because the sentinel is a 0-byte file.
+	// so the len(s3Objects) == 0 guard is not reached and the TotalFileSize == 0 one is:
+	// the sum of the sizes is 0 because the sentinel is a 0-byte file.
 	folder = []*awsi.S3Object{
 		{Key: "client/period/_COMPLETE", Size: 0},
 		{Key: "client/period/test_harness_filters.txt", Size: 120},
@@ -452,7 +452,7 @@ func TestPruneIgnoredFileKeysEmptyFolder(t *testing.T) {
 		totalFileSize += obj.Size
 	}
 	if totalFileSize != 0 {
-		t.Errorf("error: expecting a total file size of 0, so that the guard at :95 is reached, got %d",
+		t.Errorf("error: expecting a total file size of 0, so that the TotalFileSize == 0 guard is reached, got %d",
 			totalFileSize)
 	}
 }

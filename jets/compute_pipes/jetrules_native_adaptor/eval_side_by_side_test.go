@@ -16,7 +16,7 @@ package jetrules_native_adaptor
 //
 // One rule session per member produces one `cintel:Briefing` node. Both arms
 // then read **that node**, through `JrSpecialColumnEncoding.EncodeColumnData`
-// (`EncodeColumnData`, `jets/compute_pipes/jetrules_extract_entity.go:14`), which
+// (`EncodeColumnData`, `jets/compute_pipes/jetrules_extract_entity.go`), which
 // walks the triples with `extractAsEntity` and hands the resulting
 // `map[string]any` to one of three encoders. The two arms differ in exactly two
 // struct fields:
@@ -31,7 +31,7 @@ package jetrules_native_adaptor
 // gives one arm a different traversal, a different prefix setting or a different
 // subject, that test fails and "differ in the renderer only" stops being checkable by
 // inspection. `extractAsEntity` passes `excludeProp` down its own recursion
-// (`extractAsEntity`, `jets/compute_pipes/jetrules_extract_entity.go:82`), which
+// (`extractAsEntity`, `jets/compute_pipes/jetrules_extract_entity.go`), which
 // is what makes the two maps comparable at all.
 //
 // **The comparison is order-insensitive and that is deliberate.** A multi-valued
@@ -182,7 +182,7 @@ func evalExtractMap(t *testing.T, s compute_pipes.JetRdfSession, briefing comput
 // evalPrune removes the excluded property names from a map at every depth, by the
 // **unprefixed** name, because `remove_model_prefixes` is on for both arms and
 // `addToEntityObj` strips the prefix before it stores the key
-// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go:134`).
+// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go`).
 func evalPrune(v any, exclude map[string]bool) any {
 	switch t := v.(type) {
 	case map[string]any:
