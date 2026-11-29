@@ -32,11 +32,11 @@ ON CONFLICT DO NOTHING
 
 -- Define the workspace processes
 DELETE FROM jetsapi.process_config WHERE process_name IN 
-('TestLookup', 'TestLooping', 'Test_HF_Analysis', 'Test_FW_Schema');
+('TestLookup', 'TestLooping', 'Test_HF_Analysis', 'Test_FW_Schema', 'Test_CSV_Schema');
 INSERT INTO jetsapi.process_config 
   (process_name,        main_rules,                       is_rule_set, input_rdf_types,  devmode_code,     state_machine_name,  output_tables, user_email) VALUES
-  ('TestLookup',       'jet_rules/test_lookup_main.jr',          1,    '{tl:Patient}',  'run_server_only', 'serverv2SM',        '{tl:Patient}', 'admin'),
-  ('TestLooping',      'jet_rules/test_looping_main.jr',         1,    '{lp:Person}',   'run_server_only', 'serverv2SM',        '{lp:Person}',  'admin'),
+  ('TestLookup',       'jet_rules/test_lookup_main.jr',          1,    '{tl:Patient}',  'run_server_only', 'cpipesSM',          '{tl:Patient}', 'admin'),
+  ('TestLooping',      'jet_rules/test_looping_main.jr',         1,    '{lp:Person}',   'run_server_only', 'cpipesSM',          '{lp:Person}',  'admin'),
   ('Test_HF_Analysis', 'pipes_config/hf_token_analysis.pc.json', 1,    '{hf:Person}',   'run_cpipes_only', 'cpipesSM',          '{}',           'admin'),
   ('Test_FW_Schema',   'pipes_config/fixed_width_test.pc.json',  1,    '{fw:Thing}',    'run_cpipes_only', 'cpipesSM',          '{}',           'admin'),
   ('Test_CSV_Schema',  'pipes_config/csv_test.pc.json',          1,    '{fw:Thing}',    'run_cpipes_only', 'cpipesSM',          '{}',           'admin')

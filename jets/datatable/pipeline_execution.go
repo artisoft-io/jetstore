@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -217,12 +218,9 @@ func (ctx *DataTableContext) InsertPipelineExecutionStatus(dataTableAction *Data
 		// rather than taken from the request: the caller is a browser and the
 		// workspace is a property of the deployment. See workspace_binding.go.
 		setWorkspaceBinding(ctx.Dbpool, dataTableAction.Data[irow])
-		//=============
-		// Need to get:
-		//	- DevMode: run_report_only, run_server_only, run_server_reports
-		//  - State Machine URI: serverSM, serverv2SM, reportsSM, and cpipesSM
-		// from process_config table
-		// ----------------------------
+		// The process's devmode_code, which a workstation run reads
+		// (runPipelineLocally), and its state_machine_name, which a deployment
+		// starts (startStateMachine).
 		processName, ok = dataTableAction.Data[irow]["process_name"].(string)
 		if !ok {
 			httpStatus = http.StatusBadRequest
@@ -235,6 +233,16 @@ func (ctx *DataTableContext) InsertPipelineExecutionStatus(dataTableAction *Data
 			httpStatus = http.StatusInternalServerError
 			err = fmt.Errorf("while getting devModeCode, stateMachineName from process_config WHERE process_name = '%v': %v", processName, err)
 			return
+		}
+		// A run that is to start names a state machine JetStore has, or it is
+		// refused here, before its row is written, on a workstation too. Before,
+		// the row was inserted and the start failed after it, leaving a submitted
+		// run that nothing ran until it timed out.
+		if status == "submitted" || status == "pending" {
+			if err = checkStateMachineName(processName, stateMachineName); err != nil {
+				httpStatus = http.StatusBadRequest
+				return
+			}
 		}
 
 		// Check for pipeline throttling
@@ -677,6 +685,29 @@ func (ctx *DataTableContext) GetTaskThrottlingInfo(taskStatus string) (int64, in
 	return pipelineCount.Int64, t1Count.Int64, err
 }
 
+// stateMachines are the state machines startStateMachine starts, and so the
+// values process_config.state_machine_name may take.
+var stateMachines = []string{"cpipesSM", "cpipesNativeSM", "reportsSM"}
+
+// removedStateMachines were removed in release 3.1.0, and a process row of an
+// older workspace may still name one.
+var removedStateMachines = []string{"serverSM", "serverv2SM", "loaderSM"}
+
+// checkStateMachineName refuses a state machine name that is not one of
+// stateMachines, naming the process and the value.
+func checkStateMachineName(processName, stateMachineName string) error {
+	if slices.Contains(stateMachines, stateMachineName) {
+		return nil
+	}
+	why := "JetStore has no such state machine"
+	if slices.Contains(removedStateMachines, stateMachineName) {
+		why = "that state machine was removed in release 3.1.0"
+	}
+	return fmt.Errorf("error: process %q has state_machine_name %q in process_config, and %s; "+
+		"the pipeline is not started (state_machine_name must be one of %s)",
+		processName, stateMachineName, why, strings.Join(stateMachines, ", "))
+}
+
 func (ctx *DataTableContext) startPipeline(devModeCode string, task *PendingTask, results *map[string]any) error {
 	if ctx.DevMode {
 		return ctx.runPipelineLocally(devModeCode, task, results)
@@ -767,8 +798,12 @@ func (ctx *DataTableContext) startStateMachine(task *PendingTask) error {
 			},
 		}
 	default:
-		log.Printf("error: unknown stateMachineName: %s", task.StateMachineName)
-		err = fmt.Errorf("error: unknown stateMachineName: %s", task.StateMachineName)
+		// A pending task's process row may have changed since the run was queued.
+		err = checkStateMachineName(task.ProcessName, task.StateMachineName)
+		if err == nil {
+			err = fmt.Errorf("error: state machine %q of process %q has no start", task.StateMachineName, task.ProcessName)
+		}
+		log.Println(err)
 		return err
 	}
 
