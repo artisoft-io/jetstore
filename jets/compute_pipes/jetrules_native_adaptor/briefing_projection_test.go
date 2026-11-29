@@ -15,7 +15,7 @@ import (
 // **Nothing between the entity and the guardrail is stubbed.** A projected
 // cintel:Briefing is asserted as triples into a C++ rdf session, serialised by
 // `EncodeColumnData` (`EncodeColumnData`,
-// `jets/compute_pipes/jetrules_extract_entity.go:13`) with the settings
+// `jets/compute_pipes/jetrules_extract_entity.go`) with the settings
 // `workspaces/jets_ws/pipes_config/patient_profile.pc.json` uses - toon,
 // remove_model_prefixes, the exclusions - and the string that comes out is what
 // `briefing.CheckTOON` is given. A test that hand-wrote the toon would agree with

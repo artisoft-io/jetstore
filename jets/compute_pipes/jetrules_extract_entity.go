@@ -112,7 +112,7 @@ func extractAsEntity(rdfSession JetRdfSession, removeModelPrefixes bool, subject
 			// never fired, because it matches time.Time and the value was never
 			// a time.Time. The ordinary column path beside this one has always
 			// unwrapped (`extractLiteralValue`,
-			// `jets/compute_pipes/jetrules_pool_worker.go:434`), so a date was a
+			// `jets/compute_pipes/jetrules_pool_worker.go`), so a date was a
 			// date in a column and a nested object in the prompt.
 			// Found 2026-09-05 by the briefing provenance schema, whose rule over a
 			// service date could not read one.
@@ -199,7 +199,7 @@ func extractAsEntity(rdfSession JetRdfSession, removeModelPrefixes bool, subject
 //
 //   - **Sorting in the renderers.** The model arm reads the TOON and the
 //     template arm reads this same map (`Render`,
-//     `jets/agentic/briefing/prose/prose.go:125`). Ordering one alone would make
+//     `jets/agentic/briefing/prose/prose.go`). Ordering one alone would make
 //     the two arms differ in something other than the renderer, which is exactly
 //     what the side-by-side comparison forbids. One function, one place, both
 //     consumers.

@@ -109,9 +109,9 @@ CHILD_TOKEN_HINTS: dict[tuple[str, str, str], str] = {
 # Tokens that only mean what their row says at one position. `~override` is a
 # member of the TransformationSpec union everywhere a TransformationSpec fits,
 # but the override *semantics* exist only at `conditional_config.N.then`
-# (actions_start_common.go:707) — in an `apply` a type-less spec is just an
-# invalid transformation. The matrix has no column for position-boundness, so
-# the harness carries it here.
+# (ApplyAllConditionalTransformationSpec, actions_start_common.go) — in an
+# `apply` a type-less spec is just an invalid transformation. The matrix has no
+# column for position-boundness, so the harness carries it here.
 TOKEN_ONLY_VIA: dict[TypeKey, str] = {
     ("TransformationSpec", "~override"): "then",
 }
@@ -138,19 +138,19 @@ class Wiring:
 
 
 REFERENCE_WIRING: dict[tuple[str, str], Wiring] = {
-    # merge_files must name an OutputFileSpec (actions_start_common.go:894)
+    # merge_files must name an OutputFileSpec (ValidatePipeSpecConfig, actions_start_common.go)
     ("PipeSpec", "output_file"): Wiring("output_files", ("OutputFileSpec", ANY_TOKEN), "key"),
     # a sql output channel must name an output table whose channel_spec_name is
-    # set (actions_start_common.go:1467)
+    # set (validateOutputChConfig, actions_start_common.go)
     ("OutputChannelConfig", "output_table_key"): Wiring(
         "output_tables", ("TableSpec", ANY_TOKEN), "key",
         extras=(("channel_spec_name", "cs_wired"),),
     ),
     # a jetrules output channel's spec_name must resolve to a ChannelSpec
-    # (actions_start_common.go:987)
+    # (ValidatePipeSpecConfig, actions_start_common.go)
     ("OutputChannelConfig", "channel_spec_name"): Wiring("channels", ("ChannelSpec", ANY_TOKEN), "name"),
     # an input channel naming a schema provider must find it
-    # (actions_start_common.go:841)
+    # (ValidatePipeSpecConfig, actions_start_common.go)
     ("InputChannelConfig", "schema_provider"): Wiring(
         "schema_providers", ("SchemaProviderSpec", "default"), "key"
     ),
@@ -158,8 +158,9 @@ REFERENCE_WIRING: dict[tuple[str, str], Wiring] = {
 
 # Requirements that hold only at one position, imposed by the *enclosing* struct
 # on its children: a jetrules output channel must name a ChannelSpec through
-# spec_name (actions_start_common.go:987), where an ordinary output channel needs
-# none. (parent struct, field) -> the child field to wire, via REFERENCE_WIRING.
+# spec_name (ValidatePipeSpecConfig, actions_start_common.go), where an
+# ordinary output channel needs none. (parent struct, field) -> the child field
+# to wire, via REFERENCE_WIRING.
 CONTEXT_WIRING: dict[tuple[str, str], str] = {
     ("JetrulesSpec", "output_channels"): "channel_spec_name",
 }

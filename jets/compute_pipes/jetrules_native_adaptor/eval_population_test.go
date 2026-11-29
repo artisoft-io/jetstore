@@ -44,7 +44,8 @@ package jetrules_native_adaptor
 //
 // **The cleansing is applied by calling the production function** rather than by
 // reimplementing it: `cleansing_functions.ScrubCharacters` is what the loader
-// calls (`cleansing_functions.go:376`), so a change to it reaches this harness.
+// calls (the `scrub_characters` arm of `ApplyCleasingFunction`,
+// `cleansing_functions.go`), so a change to it reaches this harness.
 //
 // # Positional, not by name
 //

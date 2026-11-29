@@ -11,8 +11,9 @@
 //	install_workspace_assets -d /path/to/ws    # or the directory, for local use
 //
 // Deliberately not part of compile_workspace. The compile is reached from the
-// apiserver and from the workspace IDE (jets/apiserver/server.go:288,
-// jets/datatable/workspace_helper_functions.go:92) in the client's own account,
+// apiserver and from the workspace IDE (checkWorkspaceVersion in
+// jets/apiserver/server.go, compileWorkspaceAction in
+// jets/datatable/workspace_helper_functions.go) in the client's own account,
 // where a knowledge engineer's working copy is not something a compile should
 // silently rewrite. The install belongs to the image build, which is where
 // JetStore's version of a JetStore-owned file is the authority.

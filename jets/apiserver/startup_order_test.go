@@ -129,7 +129,7 @@ func hasColumn(t *testing.T, pool *pgxpool.Pool, table, column string) bool {
 // useImageRelease points the process at the image's schema file and release, which
 // is what RunUpdateDb's child inherited already: it passes os.Environ() through and
 // sets no cmd.Dir, so running the migration in process reads the same file
-// (`RunUpdateDb`, `jets/datatable/workspace_helper_functions.go:198`).
+// (`RunUpdateDb`, `jets/datatable/workspace_helper_functions.go`).
 func useImageRelease(t *testing.T) {
 	t.Helper()
 	t.Setenv("JETS_VERSION", imageRelease)

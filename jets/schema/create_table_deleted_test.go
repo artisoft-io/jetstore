@@ -36,7 +36,7 @@ import (
 // symptom is that suite failing on a table it never installed. Observed while
 // writing these, which is why the isolation is a database rather than a
 // convention. Same shape as triage's freshDB
-// (`freshDB`, `jets/agentic/triage/classify_test.go:94`).
+// (`freshDB`, `jets/agentic/triage/classify_test.go`).
 func schemaTestPool(t *testing.T, dbName string) *pgxpool.Pool {
 	t.Helper()
 	base := os.Getenv("JETS_TEST_DSN")
@@ -75,7 +75,8 @@ func loadAllTableDefinitions(t *testing.T) []TableDefinition {
 
 // freshInstall drops the jetsapi schema and runs one migration pass over every
 // table, which is what update_db -migrateDb does on a database that has never been
-// migrated (`MigrateDb`, `jets/update_db/migrate_db.go:47`).
+// migrated (`MigrateSystemTables`, `jets/migratedb/migrate.go`; it was update_db's
+// `MigrateDb` when this was written).
 func freshInstall(t *testing.T, pool *pgxpool.Pool, defs []TableDefinition) {
 	t.Helper()
 	ctx := context.Background()
@@ -177,7 +178,7 @@ func TestFreshInstallOmitsDeletedIndexes(t *testing.T) {
 // freshly created cpipes_execution_status used to reject its own writer's insert.
 //
 // The statement is copied column for column from StartShardingComputePipes
-// (`jets/compute_pipes/actions_start_sharding_cp.go:385`).
+// (`jets/compute_pipes/actions_start_sharding_cp.go`).
 func TestFreshInstallAcceptsTheRunConfigurationInsert(t *testing.T) {
 	pool := schemaTestPool(t, "ah1_run_config_insert")
 	freshInstall(t, pool, loadAllTableDefinitions(t))

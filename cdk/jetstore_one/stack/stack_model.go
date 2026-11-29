@@ -248,12 +248,13 @@ func GetS3SchemaTriggersPrefix() string {
 // back to the entry baked into the stack when the variable is unset or empty.
 //
 // It is the *defaulting* form, and the three JETS_*_LAMBDA_ENTRY variables that predate it
-// are not: JETS_API_GATEWAY_LAMBDA_ENTRY (build_api_lambdas.go:25),
-// JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY (build_registerkey_lambdas.go:122) and
-// JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY (build_lambdas.go:227) each gate a Lambda that is
-// not built at all when the variable is absent. Those three name a component that only a
-// site has; a caller of this helper names an alternative source for a component every
-// deployment already runs, so absent has to mean "the stock entry" rather than "nothing".
+// are not: JETS_API_GATEWAY_LAMBDA_ENTRY (BuildApiLambdas, build_api_lambdas.go),
+// JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY (BuildRegisterKeyLambdas,
+// build_registerkey_lambdas.go) and JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY (BuildLambdas,
+// build_lambdas.go) each gate a Lambda that is not built at all when the variable is
+// absent. Those three name a component that only a site has; a caller of this helper
+// names an alternative source for a component every deployment already runs, so absent
+// has to mean "the stock entry" rather than "nothing".
 //
 // There are two such callers, and they are the whole set: JETS_CPIPES_NODE_LAMBDA_ENTRY
 // (build_cpipes_lambdas.go, cpipesNodeLambdaDefaultEntry) and, as of 2026-09-16,

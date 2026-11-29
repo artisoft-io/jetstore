@@ -6,7 +6,7 @@
  * `jetsclient/lib/components/data_table_source.dart` — `_addOrWith` (`:294`),
  * `_makeWhereClause` (`:301`) and `_makeQuery` (`:428`) — branch for branch,
  * including the parts that look accidental, because the Go server on the other
- * end (`jets/datatable/data_table_action.go:61`) has been reading exactly this
+ * end (`DataTableAction`, `jets/datatable/data_table_action.go`) has been reading exactly this
  * shape for years and a "tidier" payload is a different payload. Where the Dart
  * does something surprising, the comment says so rather than fixing it.
  *

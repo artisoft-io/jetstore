@@ -152,10 +152,10 @@ func tokenizeGitCommand(line string) ([]string, error) {
 //
 // **This is not workspace_registry.last_git_log and the difference is the whole
 // reason it exists.** That column accumulates the *transcript* of the git commands
-// and the compile output (`UpdateLocalWorkspace` and `compileWorkspaceAction`,
-// `jets/datatable/workspace_helper_functions.go:96`) -- free text, appended to,
-// and overwritten on the next compile. It cannot be resolved to a commit by any
-// consumer. This can.
+// and the compile output (`UpdateLocalWorkspace` in this file, and
+// `compileWorkspaceAction`, `jets/datatable/workspace_helper_functions.go`) --
+// free text, appended to, and overwritten on the next compile. It cannot be
+// resolved to a commit by any consumer. This can.
 //
 // It is deliberately best-effort for its caller's sake: the workspace tree may be
 // synced without a .git directory, in which case the honest answer is that the
@@ -167,7 +167,7 @@ func HeadCommit(workspacesHome, workspaceName string) (string, error) {
 	//
 	// **The wording of this error is the whole of the change, not the
 	// short-circuit.** The caller (`UpdateWorkspaceVersionDb`,
-	// `jets/workspace/compile_workspace_utils.go:493`) already treats any error
+	// `jets/workspace/compile_workspace_utils.go`) already treats any error
 	// here as "record a null commit" and reports it with a Notice prefix, so the
 	// short-circuit alone would have been invisible to it. What would not have
 	// been invisible is `runGit`'s own failure log -- it logs the failing command

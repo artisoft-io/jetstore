@@ -104,7 +104,7 @@ func (ctx *DataTableContext) WorkspaceInsertRows(dataTableAction *DataTableActio
 			//
 			// **The notice falls through to the SQL update rather than being returned.**
 			// Each of these pseudo-tables is an UPDATE on workspace_registry that writes
-			// last_git_log (jets/datatable/sql_stmts.go:236 onward), and that column is
+			// last_git_log (sqlInsertStmts, jets/datatable/sql_stmts.go), and that column is
 			// what the registry screen's "View Last Log" dialog reads. Reporting the
 			// skip through the column the log always travelled by means the UI is told
 			// the usual thing, which happens to say that nothing was done -- no new

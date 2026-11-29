@@ -64,7 +64,8 @@ ANY_TOKEN = "*"
 # an ExpressionNode is unary when `arg` is set and binary when `lhs` is
 # (eval_expression.go:208, tested in that order, before `type` is consulted), and a
 # TransformationSpec inside conditional_config.then with no `type` at all is a field
-# override rather than an operator (actions_start_common.go:707). The `~` keeps the
+# override rather than an operator (ApplyAllConditionalTransformationSpec,
+# actions_start_common.go). The `~` keeps the
 # virtual vocabulary out of the wire vocabulary while letting the mechanical naming
 # rule apply unchanged: CamelCase(unary) + ExpressionNode = UnaryExpressionNode.
 VIRTUAL_PREFIX = "~"
