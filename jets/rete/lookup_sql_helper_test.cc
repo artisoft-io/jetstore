@@ -595,5 +595,71 @@ TEST(ReteMetaStoreFactoryLoad, AMissingWorkspaceDbIsAnErrorAndIsNotCreated) {
   std::filesystem::remove(ws);
 }
 
+// Keeps the text of every ERROR logged while it lives
+struct ErrorLog : google::LogSink {
+  ErrorLog() { google::AddLogSink(this); }
+  ~ErrorLog() override { google::RemoveLogSink(this); }
+  void send(google::LogSeverity severity, const char*, const char*, int,
+            const google::LogMessageTime&, const char* message, size_t message_len) override
+  {
+    if(severity == google::GLOG_ERROR) text.append(message, message_len).append("\n");
+  }
+  std::string text;
+};
+
+// A malformed expression fails the build with an error that names its key and what
+// is wrong: create_expr returned -1 or a SQLite code with no log, so the error
+// named only the vertex. The compiler writes none of these. A copy of a compiled
+// workspace db is given a filter on its vertex 1, expression 4, the binary
+// expression (2 and 3), 2 being (0 or 1), and each case edits it.
+TEST(ReteMetaStoreFactoryLoad, AMalformedExpressionIsAnErrorNamingItsKey) {
+  std::string const filter =
+    "INSERT INTO expressions (key, type, arg0_key, arg1_key, op, source_file_key) VALUES "
+    "(0, 'resource', 0, NULL, NULL, 1), (1, 'resource', 1, NULL, NULL, 1), "
+    "(2, 'binary', 0, 1, 'or', 1), (3, 'resource', 2, NULL, NULL, 1), "
+    "(4, 'binary', 2, 3, 'and', 1); "
+    "UPDATE rete_nodes SET filter_expr_key = 4 WHERE vertex = 1 AND type = 'antecedent'; ";
+  struct Case { std::string sql; std::string logged; };
+  std::vector<Case> const cases = {
+    {"UPDATE expressions SET op = NULL WHERE key = 4",
+      "expression key 4: binary expression with no operator"},
+    {"UPDATE expressions SET arg1_key = NULL WHERE key = 4",
+      "expression key 4: binary expression 'and' with no left or right argument"},
+    {"UPDATE expressions SET arg0_key = NULL WHERE key = 0",
+      "expression key 0: resource expression with no resource key"},
+    {"UPDATE expressions SET arg0_key = 9999 WHERE key = 3",
+      "expression key 3: resource expression whose key 9999 is neither a resource nor a variable"},
+    {"UPDATE expressions SET type = 'function' WHERE key = 2",
+      "expression key 2: an expression of type 'function' is not supported"},
+    {"UPDATE expressions SET type = 'other' WHERE key = 2",
+      "expression key 2: unknown expression type 'other'"},
+    {"UPDATE expressions SET type = 'unary', op = NULL WHERE key = 2",
+      "expression key 2: unary expression with no operator"},
+    {"UPDATE expressions SET type = 'unary', arg0_key = NULL WHERE key = 2",
+      "expression key 2: unary expression 'or' with no argument"},
+    {"DELETE FROM expressions WHERE key = 1",
+      "expression key 1: no row in the expressions table"},
+  };
+  {
+    // The unedited copy loads, so each failure below is its case's
+    ScratchCopy ws("test_data/lookup_helper_test_workspace.db", "ws_expr_ok");
+    ASSERT_EQ(ws.exec(filter), SQLITE_OK);
+    ReteMetaStoreFactory factory;
+    ASSERT_EQ(factory.load_database(ws.path.string(), "test_data/lookup_helper_test_data.db"), 0);
+  }
+  for(auto const& c: cases) {
+    SCOPED_TRACE(c.sql);
+    ScratchCopy ws("test_data/lookup_helper_test_workspace.db", "ws_bad_expr");
+    ASSERT_EQ(ws.exec(filter + c.sql), SQLITE_OK);
+    ErrorLog log;
+    ReteMetaStoreFactory factory;
+    int res = 0;
+    EXPECT_NO_THROW(res = factory.load_database(ws.path.string(), "test_data/lookup_helper_test_data.db"));
+    EXPECT_NE(res, 0);
+    EXPECT_NE(log.text.find(c.logged), std::string::npos) << log.text;
+    EXPECT_NE(log.text.find("filter expression key 4 of vertex 1"), std::string::npos) << log.text;
+  }
+}
+
 }   // namespace
 }   // namespace jets::rete
