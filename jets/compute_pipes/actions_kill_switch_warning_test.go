@@ -17,6 +17,10 @@ import (
 
 // A kill_switch_min of the node Lambdas' timeout or more can never fire: the
 // Lambda stops the node first. The save warns of it, and does not refuse it.
+// The document alone does not say where a step runs (use_ecs_tasks_when is
+// evaluated at the start, and a step's when may skip it), so the warning is
+// given for every such document and says it applies to the steps that run on
+// a Lambda, a step on the ECS task having no kill switch.
 func TestAKillSwitchMinThatCannotFireWarnsAtSave(t *testing.T) {
 	for _, minutes := range []int{0, 1, 13, 14, 15, 16, 60} {
 		doc := fmt.Sprintf(`{"cluster_config": {"kill_switch_min": %d}}`, minutes)
@@ -44,6 +48,11 @@ func TestAKillSwitchMinThatCannotFireWarnsAtSave(t *testing.T) {
 			!strings.Contains(w.Message, fmt.Sprintf("kill_switch_min is %d", minutes)) ||
 			!strings.Contains(w.Message, "15-minute") {
 			t.Errorf("kill_switch_min %d: the warning is %+v", minutes, w)
+		}
+		if !strings.Contains(w.Message, "steps that run on a Lambda") ||
+			!strings.Contains(w.Message, "ECS task") {
+			t.Errorf("kill_switch_min %d: the warning does not say it applies to the steps that run on a Lambda "+
+				"only, and not to a step on the ECS task: %q", minutes, w.Message)
 		}
 	}
 }

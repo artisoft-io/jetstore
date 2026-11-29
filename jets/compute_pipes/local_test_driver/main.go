@@ -193,11 +193,12 @@ func main() {
 		fmt.Println("*** REDUCING ITER", iter, "Calling StartReducingComputePipes")
 		iter += 1
 		cpReducingRun, err := cpRun.StartReducing.StartReducingComputePipes(ctx, dbpool)
+		done, err := reducingStartDone(cpReducingRun, err)
 		switch {
-		case cpReducingRun.NoMoreTask:
-			goto completed
 		case err != nil:
 			log.Fatalf("while calling StartReducingComputePipes: %v", err)
+		case done:
+			goto completed
 		default:
 			// fmt.Println("Reducing Map Arguments")
 			// b, _ = json.MarshalIndent(cpReducingRun, "", " ")
@@ -227,6 +228,17 @@ func main() {
 	}
 completed:
 	log.Println("That's it folks!")
+}
+
+// reducingStartDone is the reducing loop's reading of what
+// StartReducingComputePipes returned: an error, which ends the run as failed,
+// and otherwise whether the run has no step left to start (NoMoreTask), which
+// ends it as completed.
+func reducingStartDone(run compute_pipes.ComputePipesRun, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	return run.NoMoreTask, nil
 }
 
 // runNode runs one node where nodeTarget says: in this process, or on an

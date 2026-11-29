@@ -45,14 +45,14 @@ func TestAKillSwitchedTaskFailsItsCoordinatorMap(t *testing.T) {
 	t.Setenv("CPIPES_COMPLETED_NOTIFICATION_JSON", `{"outcome": "completed"}`)
 
 	failsTheMap := map[string]bool{
-		"completed": false, "errors": false, "failed": true,
+		"completed": false, "failed": true,
 	}
 	// The run's own notification is sent before the status is recorded, with
 	// the template of the status the state machine passed in, or of "failed"
 	// for a run with a worker that failed or that the kill switch stopped; the
 	// map's failure adds one failed notification.
 	wantFailedNotices := map[string]int{
-		"completed": 0, "errors": 0, "failed": 2,
+		"completed": 0, "failed": 2,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {

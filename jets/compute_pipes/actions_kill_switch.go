@@ -67,13 +67,19 @@ const nodeLambdaTimeoutMin = 15
 // has it do. Given at save (ValidateConfigDocument) and at each step's start
 // (warnKillSwitchMin), and a warning in both, since it does not stop a run that
 // ends in time.
+//
+// It says it applies to the steps that run on a Lambda because the save cannot
+// tell which those are: use_ecs_tasks_when is evaluated at each step's start,
+// and a step's when may skip it. So a document whose steps all run on the ECS
+// task, where there is no kill switch, is warned of too.
 func killSwitchMinWarning(killSwitchMin int) string {
 	if killSwitchMin < nodeLambdaTimeoutMin {
 		return ""
 	}
-	return fmt.Sprintf("kill_switch_min is %d: a node on a Lambda is stopped by the Lambda's %d-minute timeout "+
-		"first, so the kill switch never fires; set it below %d, with a margin for what the node does "+
-		"after it stops reading", killSwitchMin, nodeLambdaTimeoutMin, nodeLambdaTimeoutMin)
+	return fmt.Sprintf("kill_switch_min is %d: for the steps that run on a Lambda, the Lambda's %d-minute timeout "+
+		"stops the node first, so the kill switch never fires; set it below %d, with a margin for what the node "+
+		"does after it stops reading. A step that runs on the ECS task has no kill switch",
+		killSwitchMin, nodeLambdaTimeoutMin, nodeLambdaTimeoutMin)
 }
 
 // warnKillSwitchMin logs killSwitchMinWarning for a step whose nodes run on a

@@ -5,9 +5,10 @@ kind: reference
 ---
 
 *Process Errors* lists the errors one run raised: a row for each, with the member it concerns, the
-column involved and the message. A run that finishes with errors has status `errors`: it completed,
-its output is registered, and the rules could not do what they should for some members. Open this
-screen to see which members, and why; its two dialogs show the records behind an error.
+column involved and the message. A run whose rules raised errors still completes: its status is
+`completed`, its output is registered, and the rules could not do what they should for some members.
+A run recorded by a release before 3.1.0 shows `errors` for the same outcome. Open this screen to see
+which members, and why; its two dialogs show the records behind an error.
 
 The errors come from the rules, and from the mapping when a required value is missing. See
 [When something goes wrong](/docs/user/concepts/rule-engine/#when-something-goes-wrong) for how the rules raise them.

@@ -379,9 +379,9 @@ const runManifestMetaSQL = `
 //
 // It is exported because the producer is in another package: the branch that
 // decides whether a manifest exists at all lives in
-// StatusUpdate.CoordinateWork, so the test that drives all five run statuses
-// and counts the manifests has to be able to see this half from there. Nothing
-// outside a test assigns it.
+// StatusUpdate.CoordinateWork, so the test that drives each status it computes
+// and counts the manifests (TestOnlyACompletedRunLeavesAManifest) has to be
+// able to see this half from there. Nothing outside a test assigns it.
 var RunManifestUploader = awsi.UploadBufToS3
 
 // WriteRunManifest builds the run's manifest and writes it to both stores: the

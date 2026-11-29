@@ -408,7 +408,7 @@ The `status` is one of seven values, written as follows:
 | `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than the cpipes timeout |
 | `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, a shard in `pipeline_execution_details` is `failed` or `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
 | `recovered` | `CoordinateWork`, in releases from before July 2024 in practice | a shard was `failed`, and the map that ran it was retried and succeeded; no run is recorded so now (see below) |
-| `errors` | `CoordinateWork` | a shard is `errors` |
+| `errors` | `CoordinateWork`, in releases before 3.1.0 in practice | a shard was `errors`, which only the rules server and the loader wrote, both removed in release 3.1.0; no run is recorded so now (see below) |
 | `completed` | `CoordinateWork` | otherwise |
 
 `skipped_steps` lists the steps a compute pipes run's starts passed over, in order, separated by
@@ -419,9 +419,17 @@ starter; a run whose last steps all have a false `when` lists every one of them.
 each entry when it skips the step (`recordSkippedSteps`, `jets/compute_pipes/step_record.go`), and
 on a database without the column it logs a warning and the run goes on. NULL when no step was skipped.
 
-`CoordinateWork` takes the worst shard status in that order: `failed` or `interrupted`, which makes
-the run `failed`, then `errors`, then `completed`. The outputs of a `completed` or `errors` run are
-registered in `input_registry` (`outputsAreUsable`); those of any other run are not.
+`CoordinateWork` records the run `failed` when the state machine reported a failure or a shard is
+`failed` or `interrupted`, and `completed` otherwise. The outputs of a `completed` run are registered
+in `input_registry` (`outputsAreUsable`); those of a `failed` run are not.
+
+**A run whose rules raised errors is `completed`**, unless the operator's `on_error` is `fail`, which
+fails it. A rule execution error is a row of `process_errors`, and the shard that raised it still
+records `completed`. Until release 4.1.26 this
+page listed `errors` as the status of a run with a shard recorded `errors`. Only the rules server and
+the loader wrote that shard status, and both were removed in release 3.1.0; no compute pipes node has
+written it. A run recorded `errors` before then keeps its status and its registered outputs, and shows
+and filters as it did (*Completed with Errors*).
 
 **A run with a failed shard is `failed`.** A shard that fails returns its error, so its Lambda or ECS
 task fails, and no map of the compute pipes state machine tolerates a failed item or retries one
@@ -463,8 +471,10 @@ when it was stopped by the kill switch (`ProcessFilesAndReportStatus`,
 `jets/compute_pipes/actions_process_file.go`), with the kill switch's error in `error_message`. An
 `interrupted` shard's worker fails all the same, and its run is `failed`. A shard that fails before
 it processes any file is inserted and set to `failed` at once, with its error in `error_message` and
-every count zero (`RegisterNodeError`), on the Go and the Python compute pipes nodes alike. `CoordinateWork` also reads
-`errors`, meaning some session got a rule execution error, though no current worker writes it.
+every count zero (`RegisterNodeError`), on the Go and the Python compute pipes nodes alike. Rows
+written by the rules server or the loader, before release 3.1.0, may be `errors`: a session got a rule
+execution error, or a file was partly loaded. `CoordinateWork` reads it as `completed` since release
+4.1.26.
 
 Each row names its step twice. `cpipes_step_index` is the step's position in the pipeline's list of
 steps (`conditional_pipes_config`, or the deprecated `reducing_pipes_config`), the sharding step being

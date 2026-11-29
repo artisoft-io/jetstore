@@ -43,7 +43,7 @@ is listed once, however many times it is retried; a purge that goes wrong is lis
 | Client | the client the run is for |
 | Process Name | the process run, such as `Patient_Profile_Template` |
 | Year, Month, Day | the source period of the run's main input: the date its data is for, not the date the run took place |
-| Status | `pending`, `submitted`, `completed`, `errors`, `failed`, and the others the concept page lists |
+| Status | `pending`, `submitted`, `completed`, `failed`, and the others the concept page lists |
 | Main Input File Key | the file key of the run's main input, shortened to its file name; click to copy it whole |
 | Session ID | the run's own session: every row it writes carries it |
 | Input Session | the session of the main input the run read |

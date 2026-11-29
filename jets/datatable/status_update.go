@@ -187,7 +187,8 @@ func updateStatus(dbpool *pgxpool.Pool, pipelineExecutionKey int, status string,
 // so whether they are registered in input_registry. A failed run's outputs are
 // not, and that is also what a run with a worker that failed or that the kill
 // switch stopped is. Until release 4.1.26 it accepted "recovered" and refused
-// "interrupted", two statuses CoordinateWork no longer computes.
+// "interrupted", two statuses CoordinateWork no longer computes. It still
+// accepts "errors", which CoordinateWork no longer computes either.
 func outputsAreUsable(status string) bool {
 	switch status {
 	case "completed", "errors":
@@ -326,7 +327,7 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// Ignore if the notification fails
 	ca.notifyApiGateway(schemaProvider)
 
-	// Update the pipeline_execution_status based on worst case status
+	// Record the run's status in pipeline_execution_status
 	if countErr != nil {
 		return countErr
 	}
@@ -339,16 +340,18 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// readers below see the run's outcome. The manifest branch reads runStatus.
 	// A run with a worker that failed or that the kill switch stopped is
 	// "failed" (above).
+	//
+	// Until release 4.1.26 the switch had an "errors" arm, a worker recorded
+	// "errors". Only the rules server and the loader wrote that worker status,
+	// and both were removed in release 3.1.0; the compute pipes nodes write
+	// "completed", "interrupted" or "failed", and a rule execution error is a
+	// row of process_errors on a completed worker. A run recorded "errors"
+	// before then still displays and filters as it did.
 	var runStatus string
 	switch {
 	case ca.Status == "failed":
 		runStatus = "failed"
 		err = updateStatus(ca.Dbpool, ca.PeKey, "failed", ca.failureInfo())
-
-	case statusCountMap["errors"] > 0:
-		ca.Status = "errors"
-		runStatus = "errors"
-		err = updateStatus(ca.Dbpool, ca.PeKey, "errors", nil)
 
 	default:
 		ca.Status = "completed"
@@ -370,7 +373,7 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// runSuccessStatusLambdaTask are the same object (build_cpipes_sm.go) -- so
 	// a producer that writes before branching writes a manifest for a run that
 	// failed, which is the one outcome a manifest exists to make impossible.
-	// Two of the three statuses this switch computes leave no manifest at all.
+	// Of the two statuses this switch computes, "failed" leaves no manifest.
 	// A run with a worker that failed is "failed" whichever path the state
 	// machine took (above), and such a run is exactly the half-written prefix
 	// the manifest is meant to make detectable.
