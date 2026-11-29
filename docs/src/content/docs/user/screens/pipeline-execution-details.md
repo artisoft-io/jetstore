@@ -22,7 +22,8 @@ the run still selected. The screen also has an address of its own,
 
 ![The Pipeline Execution Details pop-up of the failed run of Patient_Profile_Template, headed with its session id: three steps completed on shard 0, step index 0 to 2, with step ids reducing00, PharmacyClaim and MedicalClaim, then step 3, Eligibility.sharded, failed with the error that stopped the run: a time-out reading the stage files of Eligibility.sharded.](../../../../assets/screenshots/user/screens/pipeline-execution-details/failed-run.png)
 
-The rows are sorted by shard. The table has no buttons.
+The rows are sorted by shard, and each shard's rows in the order its steps started, which is step
+order. The table has no buttons.
 
 | Column | What it holds |
 |---|---|

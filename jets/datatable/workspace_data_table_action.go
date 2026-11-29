@@ -640,7 +640,11 @@ func (ctx *DataTableContext) DoWorkspaceReadAction(dataTableAction *DataTableAct
 			return nil, http.StatusInternalServerError, txErr
 		}
 		defer tx.Rollback(context.Background())
-		resultRows, _, err = execQuery(tx, dataTableAction, &query)
+		// On PostgreSQL the tiebreaker orders each column in its own type.
+		query, nbrRowsQuery, err = dataTableAction.buildReadQuery(context.Background(), tx)
+		if err == nil {
+			resultRows, _, err = execQuery(tx, dataTableAction, &query)
+		}
 		if err != nil {
 			return nil, http.StatusInternalServerError,
 				fmt.Errorf("while executing query from tables %s: %v", dataTableAction.FromClauses[0].Table, err)
