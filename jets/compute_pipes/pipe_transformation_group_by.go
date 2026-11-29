@@ -1,11 +1,8 @@
 package compute_pipes
 
 import (
-	"bytes"
 	"fmt"
 	"log"
-	"reflect"
-	"time"
 )
 
 // Group By operator. Group the input records into bundles, where each
@@ -18,7 +15,8 @@ import (
 //     (compute_domain_key), so records group together exactly when they have the
 //     same domain key; or
 //   - for group_by_name or group_by_pos, the values of those columns, compared
-//     part by part (groupValuesEqual), in their own type and case.
+//     part by part (groupValuesEqual), case kept, in the order sort_by sorts
+//     them in (cmpKeyValue).
 //
 // A nil value is a value: records whose value is nil are a bundle of their own.
 type GroupByTransformationPipe struct {
@@ -66,25 +64,19 @@ func groupValuesEqual(lhs, rhs []any) bool {
 	return true
 }
 
-// groupPartEqual compares two values of a group key without panicking: nil equals
-// nil only, a []byte compares by its bytes, a time.Time by its instant, and any
-// other value equals a value of the same type and value (reflect.DeepEqual, so a
-// value of a type == cannot compare is compared rather than panicking).
+// groupPartEqual reports whether two values of a group key are equal in the one
+// order sort_by sorts records in and the merge on columns compares them in
+// (cmpKeyValue), so that records a sort_by put together group together: nil
+// equals nil only, numbers are equal when they are the same number whatever
+// their Go type (int32 1 and int64 1), a []byte equals the string of the same
+// bytes, a time.Time compares by its instant, and any other value equals a value
+// of the same type with the same text. It cannot panic.
+//
+// Until 2026-11-29 two values were equal only when they had the same Go type
+// (reflect.DeepEqual), so int32 1 and int64 1 were two groups, as were a []byte
+// and the string of the same bytes, while sort_by put them together as equal.
 func groupPartEqual(lhs, rhs any) bool {
-	switch lv := lhs.(type) {
-	case nil:
-		return rhs == nil
-	case string:
-		rv, ok := rhs.(string)
-		return ok && lv == rv
-	case []byte:
-		rv, ok := rhs.([]byte)
-		return ok && bytes.Equal(lv, rv)
-	case time.Time:
-		rv, ok := rhs.(time.Time)
-		return ok && lv.Equal(rv)
-	}
-	return reflect.DeepEqual(lhs, rhs)
+	return cmpKeyValue(lhs, rhs) == 0
 }
 
 // Implementing interface PipeTransformationEvaluator

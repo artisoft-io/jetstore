@@ -29,13 +29,13 @@ import (
 //
 // Values of different kinds are never equal: the string "10" is not the number
 // 10, and comes after every number. Until 2026-11-28 sort_by compared with
-// CmpRecord, which calls nil equal to any value, every value of a type it does
-// not handle equal to any other ([]byte, bool, int32, float32, ...), compares a
-// string with a number one way as text and the other way as a number, and an
+// CmpRecord, which then called nil equal to any value, every value of a type it
+// did not handle equal to any other ([]byte, bool, int32, float32, ...), compared
+// a string with a number one way as text and the other way as a number, and an
 // int with a float64 by truncating the float; none of those is an order, so the
 // records came out in an order no later operator could rely on. Strings, int
 // and int64 values (together or apart), float64 values that are not NaN, and
-// date-times sort exactly as CmpRecord sorted them.
+// date-times sort exactly as sort_by sorted them then.
 func cmpKeyValue(lhs, rhs any) int {
 	lr, rr := keyValueRank(lhs), keyValueRank(rhs)
 	if lr != rr {

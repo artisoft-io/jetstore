@@ -1,6 +1,6 @@
 ---
 title: "Key pre-processing functions: format_date and remove_mi"
-description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, how the merge keys its sources, what it compares, and the one order sort_by and the merge share."
+description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, how the merge keys its sources, what it compares, and the one order sort_by, group_by_name and the merge share."
 kind: explanation
 sidebar:
   order: 18
@@ -123,11 +123,18 @@ record can hold**, the order the `merge` operator compares a key of columns in (
 Values of different kinds are never equal: the string `10` is not the number 10, and comes after
 every number.
 
-**Until 2026-11-28 `sort_by` compared with the expression operators' comparison (`CmpRecord`), which
-is not an order.** It called a null equal to any value, every value of a type it does not handle (a
-byte string, a boolean, an `int32`, a `float32`) equal to any other, a record too short to have the
-column equal to any record, a string and a number by text one way and as numbers the other way,
-and an integer and a float by truncating the float. With such values in a sort column the records
+**Records with equal keys keep the order they arrived in**, since 2026-11-29: the sort is stable, as
+the sort on a domain key is. Until then it was not, so records with equal keys came out in an order
+of the sort's own making, and a `merge` or a `group_by` after it put them in its bundles in that
+order. Which records share a key, and so which records a bundle holds, is unchanged; only their
+order within the run of equal keys is.
+
+**Until 2026-11-28 `sort_by` compared with `CmpRecord` (`jets/compute_pipes/eval_operators.go`), which
+was not an order.** (No expression operator uses `CmpRecord`: they compare with code of their own.) It
+then called a null equal to any value, every value of a type it did not handle (a byte string, a
+boolean, an `int32`, a `float32`) equal to any other, a record too short to have the column equal to
+any record, a string and a number by text one way and as numbers the other way, and an integer and a
+float by truncating the float. With such values in a sort column the records
 came out in an order neither sorted nor grouped, so a `merge` or a `group_by` after the sort missed
 matches or split keys. **Where it was an order the output is the same, record for record**: a column
 of strings, of `int` and `int64` values (together or apart), of `float64` values (no `NaN`), or of
@@ -139,8 +146,14 @@ order.
 ## What group_by_name and group_by_pos compare
 
 **A `group_by` on `group_by_name` or `group_by_pos` compares the columns' values part by part**,
-each in its own type, case kept: a string to a string, a byte string by its bytes, a date-time by
-its instant. Since 2026-11-28:
+case kept, and calls two values equal exactly when `sort_by` and the `merge` on columns do (*What
+sort_by orders*): numbers are equal when they are the same number, whatever their type (an `int32`
+1 and an `int64` 1), a byte string equals the string of the same bytes, a date-time compares by its
+instant, and the string `10` is not the number 10. So a `group_by_name` after a `sort_by` on the same
+columns makes one bundle of each run of equal keys the sort put together. Until 2026-11-29 two
+values were equal only when they had the same type, so an `int32` 1 and an `int64` 1, or a byte
+string and the same string, were two groups though the sort had put them together. Since
+2026-11-28:
 
 - **The parts are not run together.** Until then several columns were written one after the other
   as text and the text compared, so `ab`,`c` and `a`,`bc` were one group, and a null part was the
@@ -166,6 +179,10 @@ later position), refuses the step. Until 2026-11-28 the merge wrote the names it
 configuration's `group_by_name`, so a second build from the same configuration was refused (both
 set), and it resolved a position by walking the column map, so where two names shared a position the
 one taken was arbitrary.
+
+**A `merge_group_by` entry that is `null` refuses the step**, naming the entry and its merge source,
+when the list has an entry for every merge source (a shorter list is not read: every source is then
+keyed on `main_group_by`). Until 2026-11-29 such an entry made the build panic.
 
 **The copy is the merge's own: the spec itself is not changed.** Until 2026-11-28 the merge set the
 override on the spec itself, which every channel of the same channel spec holds, so an
@@ -201,7 +218,7 @@ kept); a value that is not a string, or a null, which stopped the step, is now c
 type.
 
 **Later the same day the merge and `sort_by` were given one comparison** (*What sort_by orders*).
-Until then the merge compared a part with `CmpRecord` where that orders values and as text
+Until then the merge compared a part with `CmpRecord` where that ordered values and as text
 otherwise, so an `int32` or a `float32` part compared as text (`10` before `9`), and a string part
 equalled a number with the same text (`10` and 10). A number now comes before every string, so a
 merge whose sources hold the same key as a string in one and as a number in the other no longer

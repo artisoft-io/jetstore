@@ -73,9 +73,11 @@ func TestSortByTotalOrder(t *testing.T) {
 	}
 }
 
-// sortByCmpRecord is sort_by as it sorted until 2026-11-28.
+// sortByCmpRecord is sort_by as it sorted until 2026-11-28, made stable as
+// sort_by is since 2026-11-29 (until then records with equal keys came out in an
+// order of the sort's own making, so no reference could predict it).
 func sortByCmpRecord(records []*[]any, sortBy []int) {
-	slices.SortFunc(records, func(lhs, rhs *[]any) int {
+	slices.SortStableFunc(records, func(lhs, rhs *[]any) int {
 		for _, pos := range sortBy {
 			if c := CmpRecord((*lhs)[pos], (*rhs)[pos]); c != 0 {
 				return c
@@ -86,7 +88,7 @@ func sortByCmpRecord(records []*[]any, sortBy []int) {
 }
 
 // Where the earlier comparison was a total order, sort_by gives the same output,
-// record for record, ties included: strings (case kept), int, int64, the two
+// record for record, ties in arrival order: strings (case kept), int, int64, the two
 // together, float64 and date-times, on one column and on two.
 func TestSortByOrderUnchangedWhereTotal(t *testing.T) {
 	rng := rand.New(rand.NewSource(20261128))
