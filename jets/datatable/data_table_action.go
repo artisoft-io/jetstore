@@ -194,10 +194,7 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 	buf.WriteString(whereClause)
 	if len(dtq.SortColumn) > 0 {
 		buf.WriteString(" ORDER BY ")
-		buf.WriteString(dtq.sortColumnIdentifier())
-		if !dtq.SortAscending {
-			buf.WriteString(" DESC ")
-		}
+		buf.WriteString(dtq.sortTerms())
 		buf.WriteString(dtq.sortTiebreaker())
 	}
 	buf.WriteString(" LIMIT ")
@@ -222,6 +219,39 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 	return buf.String(), stmt
 }
 
+// sortTerms is what ORDER BY starts with, before the tiebreaker: the requested
+// sort, `"t"."a"` or `"t"."a" DESC `.
+//
+// A DISTINCT ON read is refused by PostgreSQL unless its ORDER BY starts with
+// every DISTINCT ON expression, in any order and either direction, each the
+// same expression as in DISTINCT ON. So its ORDER BY leads with the DISTINCT ON
+// expressions as makeDistinctOnClauses writes them (distinctOnExpressions): the
+// one that is the sort column first, in the requested direction, the others
+// after it, ascending. When none is the sort column, the requested sort follows
+// them. Until 2026-11-29 the requested sort led and the tiebreaker followed, so
+// a DISTINCT ON column whose type the sort or the tiebreaker cast (`"t"."b"`,
+// `"b"::int4`, for the text output column "b"::text that DISTINCT ON "b" names)
+// did not match, and the read failed.
+func (dtq *DataTableAction) sortTerms() string {
+	direction := ""
+	if !dtq.SortAscending {
+		direction = " DESC "
+	}
+	sortColumn := dtq.sortColumnIdentifier()
+	if len(dtq.DistinctOnClauses) == 0 {
+		return sortColumn + direction
+	}
+	bare := pgx.Identifier{dtq.SortColumn}.Sanitize()
+	terms := dtq.distinctOnExpressions()
+	for i, term := range terms {
+		if term == sortColumn || (len(dtq.SortColumnTable) == 0 && term == bare) {
+			lead := []string{strings.TrimSpace(term + direction)}
+			return strings.Join(append(append(lead, terms[:i]...), terms[i+1:]...), ", ")
+		}
+	}
+	return strings.Join(terms, ", ") + ", " + strings.TrimSpace(sortColumn+direction)
+}
+
 // sortColumnIdentifier names the sort column for ORDER BY.
 // makeSelectColumns casts every plain column to text and keeps its name, and
 // PostgreSQL resolves a bare ORDER BY name to an output column before a table
@@ -238,8 +268,8 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 // sorts as a number and a date as a date. Any other type, text among them,
 // keeps the bare name and its text order, which is its own order already. So
 // does a read whose types were not read (the workspace's SQLite database, whose
-// query has no text casts), and a DISTINCT ON read, whose leading ORDER BY term
-// must be the DISTINCT ON expression as written.
+// query has no text casts). In a DISTINCT ON read the sort column follows the
+// DISTINCT ON expressions (sortTerms), so it is cast there too.
 func (dtq *DataTableAction) sortColumnIdentifier() string {
 	if len(dtq.SortColumnTable) > 0 {
 		return pgx.Identifier{dtq.SortColumnTable, dtq.SortColumn}.Sanitize()
@@ -261,7 +291,7 @@ func (dtq *DataTableAction) sortColumnIdentifier() string {
 				return pgx.Identifier{table, dtq.SortColumn}.Sanitize()
 			}
 		}
-		if i < len(dtq.columnTypes) && len(dtq.DistinctOnClauses) == 0 {
+		if i < len(dtq.columnTypes) {
 			if typ, ok := tiebreakTypes[dtq.columnTypes[i]]; ok {
 				return dtq.plainColumnIdentifier(i) + "::" + typ.cast
 			}
@@ -301,8 +331,9 @@ func (dtq *DataTableAction) sortColumnIdentifier() string {
 // whose types were not read: the workspace's SQLite database, whose query
 // loses its text casts and so orders the positions by value already. A calculated column is left out, since its
 // type may have no ordering (json) and it is derived from the row anyway.
-// The requested sort still comes first, so the order the user asked for and a
-// DISTINCT ON prefix are unchanged; ties are only cut where they were arbitrary.
+// The requested sort and a DISTINCT ON prefix still come first (sortTerms), so
+// the order the user asked for is unchanged; ties are only cut where they were
+// arbitrary.
 // SELECT * (no columns named) has no positions to name and keeps the requested
 // sort alone.
 func (dtq *DataTableAction) sortTiebreaker() string {
@@ -538,18 +569,18 @@ func (dtq *DataTableAction) makeDistinctOnClauses() string {
 	if len(dtq.DistinctOnClauses) == 0 {
 		return ""
 	}
-	var buf strings.Builder
-	buf.WriteString("DISTINCT ON(")
-	isFirst := true
-	for i := range dtq.DistinctOnClauses {
-		if !isFirst {
-			buf.WriteString(", ")
-		}
-		isFirst = false
-		buf.WriteString(pgx.Identifier(strings.Split(dtq.DistinctOnClauses[i], ".")).Sanitize())
+	return "DISTINCT ON(" + strings.Join(dtq.distinctOnExpressions(), ", ") + ")"
+}
+
+// distinctOnExpressions are the DISTINCT ON expressions, each a column name,
+// `t.a` naming its table: `"t"."a"`. DISTINCT ON and the start of ORDER BY
+// (sortTerms) both write them from here, so they are the same expressions.
+func (dtq *DataTableAction) distinctOnExpressions() []string {
+	terms := make([]string, 0, len(dtq.DistinctOnClauses))
+	for _, clause := range dtq.DistinctOnClauses {
+		terms = append(terms, pgx.Identifier(strings.Split(clause, ".")).Sanitize())
 	}
-	buf.WriteString(")")
-	return buf.String()
+	return terms
 }
 
 // makeWithClause writes the request's WITH clauses as one WITH list:
