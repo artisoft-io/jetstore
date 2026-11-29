@@ -36,7 +36,7 @@ session of its own, of source type `job` on the *Session Registry* tab. A file t
 is listed once, however many times it is retried; a purge that goes wrong is listed once per run. A
 `purge_data` row has no client, so filtering on a client hides it.
 
-![The Pipelines Status tab: nine runs of the CI client's pipelines, three completed Map runs and six runs of Patient_Profile_Template, pending, submitted, two failed, errors and completed, with the tab's buttons above them; the runs that ended show an input count, and two Map runs a dropped count, 13 and 0; the span columns are further right.](../../../../assets/screenshots/user/screens/home/pipelines-status.png)
+![The Pipelines Status tab: nine runs of the CI client's pipelines, three completed Map runs and six runs of Patient_Profile_Template, pending, submitted, two failed and two completed, with the tab's buttons above them; the runs that ended show an input count, and two Map runs a dropped count, 13 and 0; the span columns are further right.](../../../../assets/screenshots/user/screens/home/pipelines-status.png)
 
 | Column | What it holds |
 |---|---|

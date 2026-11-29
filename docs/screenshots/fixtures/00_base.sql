@@ -188,9 +188,10 @@ SELECT r.session_id, 'domain_table', 'CI', 103, sp.month_period, sp.week_period,
   FROM shots_map_run r, jetsapi.source_period sp WHERE sp.key = 103;
 
 -- The worker rows of every run below. Pipeline Execution Details sorts them by
--- shard and breaks a tie on the row's key compared as text, so the keys start
--- at 1001: a run's keys then have one width, as an installation's nearly always
--- do, and its steps come out in the order they ran.
+-- shard and breaks a tie on the row's key as a number, so a run's steps come
+-- out in the order they ran whatever the keys' width. The keys start at 1001
+-- only so that the screen's Key column shows keys of one width, as an
+-- installation's nearly always are.
 SELECT setval(pg_get_serial_sequence('jetsapi.pipeline_execution_details', 'key'), 1000);
 
 -- Two steps each, on one node: sharding the file, then mapping it. Each worker
@@ -212,11 +213,7 @@ SELECT r.pipeline_config_key, r.pes_key, 'CI', r.process_name, r.file_session, r
 INSERT INTO jetsapi.cpipes_execution_status (pipeline_execution_status_key, session_id)
 SELECT r.pes_key, r.session_id FROM shots_map_run r ORDER BY r.pes_key;
 
--- A step's totals, one row a step in the order the steps ran. CPIPES Execution
--- Details, like Pipeline Execution Details, breaks a tie on the key as text, so
--- these keys start at 1001 too.
-SELECT setval(pg_get_serial_sequence('jetsapi.cpipes_execution_status_details', 'key'), 1000);
-
+-- A step's totals, one row a step in the order the steps ran.
 INSERT INTO jetsapi.cpipes_execution_status_details
   (session_id, process_name, cpipes_step_index, cpipes_step_id, nbr_nodes, total_input_files_size_mb,
    total_input_records_count, total_input_bad_records_count, total_output_records_count)
@@ -233,6 +230,8 @@ SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_
 -- Its main input is the eligibility domain table and it merges the two claim
 -- tables (pipeline_config 8). Seven steps: three shard, three sort, and one
 -- that runs the rules and writes Patient_Profile and Briefing records.
+-- Two runs completed: 111, and 112, whose rules raised process errors for
+-- some members, which a run records as completed.
 -- The first failed run (113) stopped at step 3, reading the stage step 0 wrote, on node 0;
 -- its node's error leads the failure details, as the status update puts it
 -- there, with what the state machine said of the task after it.
@@ -247,7 +246,7 @@ CREATE TEMP TABLE shots_ppt_run (
   last_step int, failure_details text, failure_class text, failure_source text);
 INSERT INTO shots_ppt_run VALUES
   (111, '1767608400301', 'completed',   '2026-01-05 10:20:00', '2026-01-05 10:24:37', 6, NULL, NULL, NULL),
-  (112, '1767778200302', 'errors',      '2026-01-07 09:30:00', '2026-01-07 09:34:58', 6, NULL, NULL, NULL),
+  (112, '1767778200302', 'completed',   '2026-01-07 09:30:00', '2026-01-07 09:34:58', 6, NULL, NULL, NULL),
   (113, '1767868200303', 'failed',      '2026-01-08 10:30:00', '2026-01-08 10:33:12', 3,
    'while reading the stage files of Eligibility.sharded: the request timed out (Essential container in task exited)',
    'States.TaskFailed', 'node_error_message'),
@@ -272,7 +271,7 @@ INSERT INTO jetsapi.session_registry
   (session_id, source_type, client, source_period_key, month_period, week_period, day_period, last_update)
 SELECT r.session_id, 'domain_table', 'CI', 103, sp.month_period, sp.week_period, sp.day_period, r.finished
   FROM shots_ppt_run r, jetsapi.source_period sp
- WHERE sp.key = 103 AND r.status IN ('completed', 'errors');
+ WHERE sp.key = 103 AND r.status = 'completed';
 
 -- The steps, each on one node, up to the run's last step; the last step of a
 -- run that did not complete carries its status. Each step's id is the one its
@@ -295,7 +294,7 @@ INSERT INTO jetsapi.pipeline_execution_details
    input_records_count, input_bad_records_count, input_files_size_mb, input_files_count, rete_sessions_count,
    output_records_count, user_email, start_time, last_update)
 SELECT 8, r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.session_id, 103, 0, s.step, s.n,
-       CASE WHEN s.n < r.last_step OR r.status IN ('completed', 'errors') THEN 'completed'
+       CASE WHEN s.n < r.last_step OR r.status = 'completed' THEN 'completed'
             WHEN r.status = 'submitted' THEN 'in progress'
             WHEN r.pes_key = 114 THEN 'interrupted'
             ELSE r.status END,
@@ -305,7 +304,7 @@ SELECT 8, r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.sessio
             THEN 'while reading the stage files of Eligibility.sharded: the request timed out' END,
        s.records, 0, 1, 1,
        CASE WHEN s.n = 6 THEN 22 ELSE 0 END,
-       CASE WHEN s.n = r.last_step AND r.status NOT IN ('completed', 'errors') THEN 0 ELSE s.output_records END,
+       CASE WHEN s.n = r.last_step AND r.status <> 'completed' THEN 0 ELSE s.output_records END,
        'admin@localhost.test',
        r.started + s.n * interval '35 seconds' + interval '4 seconds',
        r.started + s.n * interval '35 seconds' + interval '32 seconds'
@@ -322,11 +321,11 @@ SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_
        sum(ped.input_records_count), sum(ped.input_bad_records_count), sum(ped.output_records_count)
   FROM jetsapi.pipeline_execution_details ped
   JOIN shots_ppt_run r ON r.pes_key = ped.pipeline_execution_status_key
- WHERE r.status IN ('completed', 'errors', 'failed')
+ WHERE r.status IN ('completed', 'failed')
  GROUP BY ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_id
  ORDER BY ped.session_id, ped.cpipes_step_index;
 
--- What the two finished runs wrote, edge by edge.
+-- What the two completed runs wrote, edge by edge.
 INSERT INTO jetsapi.pipeline_execution_channel_details
   (pipeline_execution_details_key, session_id, input_channel, output_channel, output_channel_spec,
    output_type, output_entity, output_location, output_sinks_count, output_records_count, parts_count,
@@ -338,12 +337,13 @@ SELECT ped.key, ped.session_id, 'Eligibility.merged', o.ch, o.spec, 'stage', o.e
   JOIN shots_ppt_run r ON r.pes_key = ped.pipeline_execution_status_key
  CROSS JOIN (VALUES ('Patient_Profile.writer', 'Patient_Profile', 'cintel:Patient_Profile', 'Patient_Profile'),
                     ('Briefing.writer', 'Briefing', 'cintel:Briefing', 'Briefing')) AS o(ch, spec, entity, step)
- WHERE r.status IN ('completed', 'errors') AND ped.cpipes_step_index = 6
+ WHERE r.status = 'completed' AND ped.cpipes_step_index = 6
  ORDER BY ped.key, o.ch;
 
--- The completed run's Patient_Profile records: each member's details, and as
--- the claim summary the profile the data set carries for that member, written
--- by an earlier version of the pipeline (patient_profiles_expected.csv).
+-- Run 111's Patient_Profile records: each member's details, and as the claim
+-- summary the profile the data set carries for that member, written by an
+-- earlier version of the pipeline (patient_profiles_expected.csv). Run 112's
+-- are left out, so the table holds one record a member.
 CREATE TEMP TABLE shots_expected (member_id text, profile_prose text);
 \copy shots_expected FROM '/fixture-data/patient_profiles_expected.csv' WITH (FORMAT csv, HEADER true)
 
@@ -357,10 +357,10 @@ SELECT e."hc:Member_DOB", e."hc:Member_First_Name", e."hc:Member_Gender", e."hc:
        r.session_id, r.finished
   FROM public."hc:Eligibility" e
   JOIN shots_expected x ON x.member_id = e."hc:Member_ID"
-  JOIN shots_ppt_run r ON r.status = 'completed'
+  JOIN shots_ppt_run r ON r.pes_key = 111
  ORDER BY e."hc:Member_ID";
 
--- The run with errors: the rules found no description for two diagnosis codes.
+-- Run 112's process errors: the rules found no description for two diagnosis codes.
 -- (M54.50 and M54.51 are newer than the jets_ws diagnosis lookup.)
 INSERT INTO jetsapi.process_errors
   (pipeline_execution_status_key, session_id, grouping_key, row_jets_key, input_column, error_message,

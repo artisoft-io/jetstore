@@ -7,7 +7,7 @@ const { shot } = screenshotsFor("user/screens/process-errors");
 
 test("Process Errors of the run with errors, an error's input records and its rule session", async ({ page }) => {
   await signIn(page);
-  const { popup, table: errors } = await openRunScreen(page, "errors", "View Process Errors");
+  const { popup, table: errors } = await openRunScreen(page, "1767778200302", "View Process Errors");
   await expect(popup).toContainText("Session 1767778200302");
   // 27 errors, 20 to a page.
   await expect(errors.locator("tbody tr")).toHaveCount(20);

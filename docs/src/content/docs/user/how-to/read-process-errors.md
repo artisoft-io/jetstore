@@ -7,12 +7,12 @@ sidebar:
 ---
 
 **Before you start**: your account has `jetstore_read`. A run whose rules raised errors for some
-members ends with the status `completed`; its output is registered all the same. A run recorded by a
-release before 3.1.0 shows `errors` instead, as the one here does.
+members ends with the status `completed`, as the one here does; its output is registered all the same.
+A run recorded by a release before 3.1.0 shows `errors` instead.
 
 1. On **Home**'s **Pipelines Status** tab, tick the run.
 
-   ![Pipelines Status with the Patient_Profile_Template run of 7 January 2026, status errors, ticked.](../../../../assets/screenshots/user/how-to/read-process-errors/run-with-errors.png)
+   ![Pipelines Status with the Patient_Profile_Template run of 7 January 2026, status completed, ticked.](../../../../assets/screenshots/user/how-to/read-process-errors/run-with-errors.png)
 
 2. Press **View Process Errors**. A pop-up opens over Home; each row is one error: the member it
    concerns (the domain key), the input column, and the message.
