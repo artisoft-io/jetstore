@@ -411,7 +411,8 @@ ReteMetaStoreFactory::load_node_vertexes(int file_key, NodeVertexVector & node_v
     res = this->create_expr(filter_expr_key, filter);
     if(res != SQLITE_OK) {
       LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: " <<
-        "SQL error while reading expressions table: " << res;
+        "ERROR while building filter expression key " << filter_expr_key <<
+        " of vertex " << vertex << ", code " << res;
       return res;
     }
 
@@ -732,18 +733,28 @@ ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
   //   op               8  STRING,
   //   source_file_key  9  INTEGER NOT NULL
   // );
+  // Each early return logs the expression key and what was wrong with it. A child
+  // expression that fails has logged its own key, so its parent only passes the
+  // code on. The row's text columns are copied before the recursive calls, which
+  // reset the statement they point into.
   if(expr_key < 0) return SQLITE_OK;
+  auto const fail = [expr_key](int code, std::string_view what) {
+    LOG(ERROR) << "ReteMetaStoreFactory::create_expr: ERROR: expression key " <<
+      expr_key << ": " << what << ", code " << code;
+    return code;
+  };
 
   int res = sqlite3_reset(this->expr_stmt_);
-  if( res != SQLITE_OK ) return res;
+  if( res != SQLITE_OK ) return fail(res, "cannot reset the expressions statement");
 
   res = sqlite3_bind_int(this->expr_stmt_, 1, expr_key);
-  if( res != SQLITE_OK ) return res;
+  if( res != SQLITE_OK ) return fail(res, "cannot bind the key to the expressions statement");
 
   res = sqlite3_step( this->expr_stmt_ );
-  if(res != SQLITE_ROW) return res;
+  if(res == SQLITE_DONE) return fail(res, "no row in the expressions table");
+  if(res != SQLITE_ROW) return fail(res, "SQL error while reading the expressions table");
 
-  char const* type = (char const*)sqlite3_column_text( this->expr_stmt_, 1  );  
+  char const* typec = (char const*)sqlite3_column_text( this->expr_stmt_, 1  );
   int arg0_key     = get_column_int_value( this->expr_stmt_, 2  );   //  INTEGER,
   int arg1_key     = get_column_int_value( this->expr_stmt_, 3  );   //  INTEGER,
   // int arg2_key     = get_column_int_value( this->expr_stmt_, 4  );   //  INTEGER,
@@ -753,12 +764,13 @@ ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
   char const* opc   = (char const*)sqlite3_column_text( this->expr_stmt_, 8  );
   std::string op;
   if(opc) op = opc;
-  if(not type) return -1;
+  if(not typec) return fail(-1, "the expression has no type");
+  std::string const type(typec);
 
-  if( strcmp(type, "binary") == 0) {
+  if(type == "binary") {
     // do not use type pass this (this function is recursive)
-    if(op.empty()) return -1;
-    if(arg0_key<0 or arg1_key<0) return -1;
+    if(op.empty()) return fail(-1, "binary expression with no operator");
+    if(arg0_key<0 or arg1_key<0) return fail(-1, "binary expression '" + op + "' with no left or right argument");
 
     ExprBasePtr lhs{}, rhs{};
     res = this->create_expr(arg0_key, lhs);
@@ -769,10 +781,10 @@ ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
     expr = create_binary_expr(expr_key, lhs, op, rhs);
     return SQLITE_OK;
   }
-  if( strcmp(type, "unary") == 0) {
+  if(type == "unary") {
     // do not use type pass this (this function is recursive)
-    if(op.empty()) return -1;
-    if(arg0_key<0) return -1;
+    if(op.empty()) return fail(-1, "unary expression with no operator");
+    if(arg0_key<0) return fail(-1, "unary expression '" + op + "' with no argument");
 
     ExprBasePtr arg{};
     res = this->create_expr(arg0_key, arg);
@@ -782,13 +794,13 @@ ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
     return SQLITE_OK;
 
   }
-  if( strcmp(type, "function") == 0) {
+  if(type == "function") {
     // do not use type pass this (this function is recursive)
-    return -1;
-  } 
-  if( strcmp(type, "resource") == 0) {
+    return fail(-1, "an expression of type 'function' is not supported");
+  }
+  if(type == "resource") {
     // do not use type pass this (this function is recursive)
-    if(arg0_key<0) return -1;
+    if(arg0_key<0) return fail(-1, "resource expression with no resource key");
     auto itor = this->r_map_.find(arg0_key);
     if(itor != this->r_map_.end()) {
       auto r = itor->second;
@@ -801,9 +813,11 @@ ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
       expr = create_expr_binded_var(vinfo.row_pos);
       return SQLITE_OK;
     }
+    return fail(-1, "resource expression whose key " + std::to_string(arg0_key) +
+      " is neither a resource nor a variable");
   }
 
-  return -1;
+  return fail(-1, "unknown expression type '" + type + "'");
 }
 
 int

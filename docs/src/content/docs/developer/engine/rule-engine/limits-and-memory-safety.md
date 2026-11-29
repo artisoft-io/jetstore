@@ -78,8 +78,10 @@ without a limit before.
   opens it, and refuses one that does not, naming the path. Read-only closes the gap between that
   check and the open, and the factory only reads the file
   (`ReteMetaStoreFactoryLoad.AMissingWorkspaceDbIsAnErrorAndIsNotCreated`). Through the Go bridge,
-  a missing workspace db is `LoadJetRules`'s *error loading workspace, see logs*, and the log
-  names the path.
+  a missing workspace db is an error of `LoadJetRules` that names the path, as every failed load
+  is since 2026-11-28: the workspace db, the lookup db when there is one, and the engine's return
+  code, whose cause the engine log gives. It read *error loading workspace, see logs*, and only
+  the log named the file.
 - **The lookup helper fails when its `TypeOf` does**, since 2026-11-28. The failure was ignored,
   so a `TypeOf` with no prepared statement was kept and `type_of` ran on it; now the engine build
   fails, and the helper keeps no `TypeOf` (`LookupSqlHelperInitialize.ATypeOfThatFailsFailsTheHelper`).
@@ -100,6 +102,14 @@ without a limit before.
   rule can name would only hide that. A data property with no type has none, as an unknown
   property has (`WorkspaceDbNullColumn` in `lookup_sql_helper_test.cc`). A workspace db the
   compiler wrote has none of these `NULL`s, so nothing changes for it.
+- **A malformed expression is an error naming its key**, since 2026-11-28. `create_expr`, which
+  builds a rete node's filter from the `expressions` table, failed with -1 or a SQLite code and
+  logged nothing, so the log named only the vertex. It now logs the expression's key and what is
+  wrong with it: no row, no type or operator, a missing argument, a resource key that is neither a
+  resource nor a variable, or a type it does not build (`function`, or one it does not know), and
+  the vertex's log names the filter's key. The return codes are unchanged
+  (`ReteMetaStoreFactoryLoad.AMalformedExpressionIsAnErrorNamingItsKey`). The compiler writes none
+  of these, so a compiled workspace sees no change.
 - **The antecedent query keys are set once, when the meta store is built**.
   `ReteMetaStore::initialize` numbers each vertex's children by the index of the parent relation
   they query (`AlphaNode::antecedent_query_index`); each session's `BetaRelation::initialize` used
