@@ -27,7 +27,7 @@ import { ApiProvider } from "../shell/capabilities";
 import { NotificationsProvider } from "../shell/notifications";
 import { resetSelectedClient, setSelectedClient } from "../shell/selectedClient";
 import { ProposalScreen, artifactText } from "./ProposalScreen";
-import { ProposalsScreen } from "./ProposalsScreen";
+import { FILE_OBJECT_TYPE_TITLE, ProposalsScreen } from "./ProposalsScreen";
 import { stateLabel } from "./api";
 
 afterEach(cleanup);
@@ -430,7 +430,7 @@ describe("the trigger", () => {
     expect(link.getAttribute("href")).toBe(`/incidents/${incidentId}`);
     // A run trigger keeps its display: the trigger alone, no run link.
     const runRow = screen.getByRole("link", { name: "chg_1" }).closest("tr")!;
-    // The trigger is the fourth cell, after the client, the object type and the state.
+    // The trigger is the fourth cell, after the client, the file object type and the state.
     expect(runRow.querySelectorAll("td")[3]!.textContent).toBe("authoring_run");
     expect(container.querySelectorAll('a[href^="/incidents/"]').length).toBe(1);
   });
@@ -481,7 +481,7 @@ describe("stateLabel", () => {
 });
 
 // The staging list is paged on the server and carries the shell's client
-// filter; a row shows the client and object type of the incident it names.
+// filter; a row shows the client and file object type of the incident it names.
 describe("the staging list's pages and client", () => {
   afterEach(resetSelectedClient);
   const pageOf = (req: Record<string, unknown>) => {
@@ -510,7 +510,12 @@ describe("the staging list's pages and client", () => {
     const size = screen.getByLabelText("Rows per page") as HTMLSelectElement;
     expect([...size.options].map((o) => o.value)).toEqual(["20", "40", "100", "200"]);
     const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent);
-    expect(headers.slice(0, 3)).toEqual(["Proposal", "Client", "Object type"]);
+    expect(headers.slice(0, 3)).toEqual(["Proposal", "Client", "File object type"]);
+    // The heading says where the value comes from, as the Incidents list's does.
+    const typeHeading = [...container.querySelectorAll("thead th")][2]!;
+    expect(typeHeading.getAttribute("title")).toBe(FILE_OBJECT_TYPE_TITLE);
+    expect(FILE_OBJECT_TYPE_TITLE).toMatch(/staging record by its file key/);
+    expect(FILE_OBJECT_TYPE_TITLE).toMatch(/Not the domain key/);
     const cells = [...screen.getByRole("link", { name: "chg_p0" }).closest("tr")!.querySelectorAll("td")];
     expect(cells.slice(0, 2).map((td) => td.textContent)).toEqual(["client_a", "MedicalClaim"]);
 

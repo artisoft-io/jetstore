@@ -34,7 +34,7 @@ selected.
 |---|---|
 | **Proposal** | The proposal's id, linked to its page. **clinical** marks a proposal whose impact touches clinical relevance. |
 | **Client** | For a proposal drafted from an incident, the client of that incident's session. Blank for a proposal an agent's run produced, or when the session's registration no longer exists. |
-| **Object type** | The object type of the same registration. Blank in the same cases. |
+| **File object type** | For a proposal drafted from an incident, the file object type the [Incidents](/docs/user/screens/incidents/#the-list) list shows for that incident: the type of the objects in its file (a run's main input file, or the delivered file), read from the file's staging record by its file key. It is not the domain key the input is registered under, which an incident's page names as its main input source. Hover over the heading to see where it comes from. Blank for a proposal an agent's run produced, when the file has no staging record, or when no registration remains. |
 | **State** | Where the proposal is in its lifecycle; *terminal* when no further decision is possible. |
 | **Trigger** | What prompted it. For a proposal an agent's run produced, the kind of run, such as *authoring_run*; the run itself is named on the proposal's page. For a proposal drafted from an incident, *incident* and the incident's id, linked to its page on the [Incidents](/docs/user/screens/incidents/) screen. |
 | **Tests** | How many tests the agent generated with it. A proposal with none is shown in a warning colour. |
@@ -106,7 +106,8 @@ proposed.
 the incident's page. On its page, the facts show the same, and **What it proposes** holds the
 proposal's text:
 
-- the change proposed, naming the feed, its client, org and object type;
+- the change proposed, naming the feed, its client, org and object type, as its source configuration
+  names them: the object type of the files the feed delivers, not a domain key;
 - the evidence, delivery by delivery: the overlap share or *unchanged*, the session, and the incident
   on it;
 - what the change would do: the feed detectors would judge the feed as cumulative, and a pipeline
