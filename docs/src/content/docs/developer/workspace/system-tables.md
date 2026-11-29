@@ -424,8 +424,10 @@ on a database without the column it logs a warning and the run goes on. NULL whe
 or `errors` run are registered in `input_registry` (`outputsAreUsable`); those of any other run are
 not.
 
-**A run whose shard the kill switch stopped is `failed`.** The shard records `interrupted` and its
-worker returns the error, so the state machine reports a failure; the run's outputs are partial, and
+**A run whose shard the kill switch stopped is `failed`.** The kill switch, `kill_switch_min`, stops a
+node on a Lambda only, at that many minutes from the start of the node's invocation (see
+[Sizing an installation](/docs/install/planning/sizing/#the-compute-pipes-cluster)). The shard records
+`interrupted` and its worker returns the error, so the state machine reports a failure; the run's outputs are partial, and
 the steps after it do not run. Its `failure_details` lead with the error the shard recorded, which
 names `kill_switch_min`, followed in parentheses by what the state machine said of the worker when
 that adds something (an ECS task's stopped reason); `failure_source` is then `node_error_message`.

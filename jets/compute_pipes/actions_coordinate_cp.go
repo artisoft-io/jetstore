@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/workspace"
@@ -30,6 +31,8 @@ func getTotNbrFileKeys(fileKeys [][]*FileKeyInfo) int {
 // calls. See WithOperators.
 func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, dbpool *pgxpool.Pool,
 	jrProxy JetRulesProxy, opts ...CPOption) error {
+	// The start of this invocation, which the kill switch measures from.
+	nodeStart := time.Now()
 	var cpErr, err error
 	cpOpts := applyCPOptions(opts)
 	var didSync bool
@@ -206,6 +209,7 @@ func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, db
 		Done:               make(chan struct{}),
 		ErrCh:              make(chan error, 1000),
 		DownloadS3ResultCh: make(chan DownloadS3Result, 1000),
+		killSwitch:         newKillSwitch(ctx, nodeStart, cpConfig.ClusterConfig.KillSwitchMin),
 	}
 
 	if cpConfig.CommonRuntimeArgs.CpipesMode == "sharding" {

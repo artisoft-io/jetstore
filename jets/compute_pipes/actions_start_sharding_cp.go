@@ -375,6 +375,8 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 			S3WorkerPoolSize:      shardResult.clusterSpec.S3WorkerPoolSize,
 			DefaultMaxConcurrency: shardResult.clusterSpec.MaxConcurrency,
 			IsDebugMode:           cpipesStartup.CpConfig.ClusterConfig.IsDebugMode,
+			// The node's time limit on a Lambda (actions_kill_switch.go).
+			KillSwitchMin: cpipesStartup.CpConfig.ClusterConfig.KillSwitchMin,
 		},
 		MetricsConfig: cpipesStartup.CpConfig.MetricsConfig,
 		OutputTables:  outputTables,

@@ -224,8 +224,7 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 		}
 
 		// Kill Switch - prevent lambda timeout
-		if cpCtx.CpConfig.ClusterConfig.KillSwitchMin > 0 &&
-			time.Since(ComputePipesStart).Minutes() >= float64(cpCtx.CpConfig.ClusterConfig.KillSwitchMin) {
+		if cpCtx.killSwitch.reached(time.Now()) {
 			return currentRow, inputRowCount, false, ErrKillSwitch
 		}
 
