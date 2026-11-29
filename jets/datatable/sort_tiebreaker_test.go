@@ -47,12 +47,13 @@ func TestSortTiebreakerFollowsTheRequestedSort(t *testing.T) {
 			Columns:     []Column{{Column: "a"}, {Column: "j", CalculatedAs: "to_json(a)"}, {Column: "c"}},
 			SortColumn:  "a", SortAscending: true,
 		}, `"t"."a", 1, 3`},
+		// The DISTINCT ON expression leads, as DISTINCT ON writes it.
 		{"a DISTINCT ON prefix is kept", &DataTableAction{
 			FromClauses:       []FromClause{{Schema: "s", Table: "t"}},
 			Columns:           []Column{{Column: "a"}, {Column: "b"}},
 			DistinctOnClauses: []string{"a"},
 			SortColumn:        "a", SortAscending: true,
-		}, `"t"."a", 1, 2`},
+		}, `"a", 1, 2`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
