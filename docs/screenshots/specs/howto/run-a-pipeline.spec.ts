@@ -54,7 +54,7 @@ test("Run a pipeline", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Resubmit" })).toBeEnabled();
   await page.getByRole("button", { name: "View Failure Details" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("reducing03");
+  await expect(dialog).toContainText("Eligibility.sharded");
   await shot(page, "failure-details");
   await dialog.getByRole("button", { name: /Close|Cancel|OK/ }).first().click();
   await expect(dialog).toBeHidden();

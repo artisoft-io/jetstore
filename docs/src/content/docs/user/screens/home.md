@@ -90,7 +90,7 @@ When the browser refuses the clipboard, the text is shown in a dialog instead, t
 An installation can add its own buttons to the last row, each copying a file of the selected run's
 to the clipboard. They are set when JetStore is deployed, and are not in this list.
 
-![The Pipeline Failure Details dialog of the failed run, reading: step reducing03 failed on node 0, while reading the stage files of PharmacyClaim.sharded, the request timed out.](../../../../assets/screenshots/user/screens/home/failure-details.png)
+![The Pipeline Failure Details dialog of the failed run, reading: while reading the stage files of Eligibility.sharded, the request timed out, followed by what the state machine reported, the task's container exited.](../../../../assets/screenshots/user/screens/home/failure-details.png)
 
 ## Data Registry
 
@@ -187,7 +187,7 @@ The runs whose session was deleted, by a user or by the installation's retention
 session removes its run from *Pipelines Status* and keeps its row here, so the record of what ran
 survives the data.
 
-![The Archived Pipelines tab, scrolled to its last columns: two archived runs of Patient_Profile_Template, one archived on 6 January 2026 because a user deleted its session, the other on 2 January 2026 by retention.](../../../../assets/screenshots/user/screens/home/archived-pipelines.png)
+![The Archived Pipelines tab, scrolled to its last columns: two archived runs of Patient_Profile_Template, one archived on 6 January 2026 because a user deleted its session, the other on 2 January 2026 by retention; that one skipped two steps, 1 Shard PharmacyClaim Data and 4 Sort PharmacyClaim Data, each with an empty stage.](../../../../assets/screenshots/user/screens/home/archived-pipelines.png)
 
 Its columns are those of *Pipelines Status*, and two more:
 

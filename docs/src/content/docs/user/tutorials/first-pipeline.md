@@ -108,7 +108,7 @@ On **Pipelines Status**, tick its completed run, session `1767608400301`, and pr
 Details**; a pop-up opens over Home. Each step is a row: the run shards the eligibility and both claims, sorts each member's
 records together, and in its last step hands each member to the rule engine, which writes 22 profiles.
 
-![The Pipeline Execution Details pop-up over Home, for the completed Patient_Profile_Template run: seven steps, step index 0 to 6, sharding and reducing00 to reducing05, each completed; the last read 22 records and wrote 44.](../../../../assets/screenshots/user/tutorials/first-pipeline/execution-details.png)
+![The Pipeline Execution Details pop-up over Home, for the completed Patient_Profile_Template run: seven steps, step index 0 to 6, from reducing00, the sharding step, to Eligibility.sorted, each completed; the last read 22 records and wrote 44.](../../../../assets/screenshots/user/tutorials/first-pipeline/execution-details.png)
 
 [Pipelines and sessions](/docs/user/concepts/pipelines-and-sessions/) explains the steps and the
 statuses.

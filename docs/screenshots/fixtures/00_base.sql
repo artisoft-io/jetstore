@@ -187,7 +187,16 @@ INSERT INTO jetsapi.session_registry
 SELECT r.session_id, 'domain_table', 'CI', 103, sp.month_period, sp.week_period, sp.day_period, r.finished
   FROM shots_map_run r, jetsapi.source_period sp WHERE sp.key = 103;
 
--- Two steps each: sharding the file, then mapping it, on one node.
+-- The worker rows of every run below. Pipeline Execution Details sorts them by
+-- shard and breaks a tie on the row's key compared as text, so the keys start
+-- at 1001: a run's keys then have one width, as an installation's nearly always
+-- do, and its steps come out in the order they ran.
+SELECT setval(pg_get_serial_sequence('jetsapi.pipeline_execution_details', 'key'), 1000);
+
+-- Two steps each, on one node: sharding the file, then mapping it. Each worker
+-- records the step id RecordedStepId gives it (jets/compute_pipes/step_record.go):
+-- reducing00 for the sharding step, and for the mapping step the read_step_id
+-- of its input channel in map_entity.pc.json, input_data.sharded.
 INSERT INTO jetsapi.pipeline_execution_details
   (pipeline_config_key, pipeline_execution_status_key, client, process_name, main_input_session_id,
    session_id, source_period_key, shard_id, cpipes_step_id, cpipes_step_index, status, input_records_count,
@@ -197,11 +206,16 @@ SELECT r.pipeline_config_key, r.pes_key, 'CI', r.process_name, r.file_session, r
        s.step, s.n, 'completed', r.rows, 0, 1, 1, 0, r.rows, 'admin@localhost.test',
        r.started + s.offs, r.started + s.offs + interval '40 seconds'
   FROM shots_map_run r,
-       (VALUES (0, 'sharding', interval '5 seconds'), (1, 'reducing00', interval '50 seconds')) AS s(n, step, offs)
+       (VALUES (0, 'reducing00', interval '5 seconds'), (1, 'input_data.sharded', interval '50 seconds')) AS s(n, step, offs)
  ORDER BY r.pes_key, s.offs;
 
 INSERT INTO jetsapi.cpipes_execution_status (pipeline_execution_status_key, session_id)
 SELECT r.pes_key, r.session_id FROM shots_map_run r ORDER BY r.pes_key;
+
+-- A step's totals, one row a step in the order the steps ran. CPIPES Execution
+-- Details, like Pipeline Execution Details, breaks a tie on the key as text, so
+-- these keys start at 1001 too.
+SELECT setval(pg_get_serial_sequence('jetsapi.cpipes_execution_status_details', 'key'), 1000);
 
 INSERT INTO jetsapi.cpipes_execution_status_details
   (session_id, process_name, cpipes_step_index, cpipes_step_id, nbr_nodes, total_input_files_size_mb,
@@ -211,7 +225,7 @@ SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_
   FROM jetsapi.pipeline_execution_details ped
  WHERE ped.pipeline_execution_status_key BETWEEN 101 AND 103
  GROUP BY ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_id
- ORDER BY ped.session_id, ped.cpipes_step_id;
+ ORDER BY ped.session_id, ped.cpipes_step_index;
 
 -- ---------------------------------------------------------------------------
 -- 3. Patient_Profile_Template, in each status.
@@ -219,6 +233,9 @@ SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_
 -- Its main input is the eligibility domain table and it merges the two claim
 -- tables (pipeline_config 8). Seven steps: three shard, three sort, and one
 -- that runs the rules and writes Patient_Profile and Briefing records.
+-- The failed run stopped at step 3, reading the stage step 0 wrote, on node 0;
+-- its node's error leads the failure details, as the status update puts it
+-- there, with what the state machine said of the task after it.
 CREATE TEMP TABLE shots_ppt_run (
   pes_key int, session_id text, status text, started timestamp, finished timestamp,
   last_step int, failure_details text, failure_class text, failure_source text);
@@ -226,8 +243,8 @@ INSERT INTO shots_ppt_run VALUES
   (111, '1767608400301', 'completed',   '2026-01-05 10:20:00', '2026-01-05 10:24:37', 6, NULL, NULL, NULL),
   (112, '1767778200302', 'errors',      '2026-01-07 09:30:00', '2026-01-07 09:34:58', 6, NULL, NULL, NULL),
   (113, '1767868200303', 'failed',      '2026-01-08 10:30:00', '2026-01-08 10:33:12', 3,
-   'step reducing03 failed on node 0: while reading the stage files of PharmacyClaim.sharded: the request timed out',
-   'timeout', 'reducing03'),
+   'while reading the stage files of Eligibility.sharded: the request timed out (Essential container in task exited)',
+   'States.TaskFailed', 'node_error_message'),
   (114, '1767949200304', 'interrupted', '2026-01-09 09:00:00', '2026-01-09 09:02:20', 2,
    'the run was interrupted: the apiserver stopped while the run was in progress', 'interrupted', 'apiserver'),
   (115, '1768039200305', 'submitted',   '2026-01-10 10:00:00', '2026-01-10 10:02:05', 4, NULL, NULL, NULL),
@@ -251,16 +268,19 @@ SELECT r.session_id, 'domain_table', 'CI', 103, sp.month_period, sp.week_period,
  WHERE sp.key = 103 AND r.status IN ('completed', 'errors');
 
 -- The steps, each on one node, up to the run's last step; the last step of a
--- run that did not complete carries its status.
+-- run that did not complete carries its status. Each step's id is the one its
+-- worker records (RecordedStepId) for patient_profile_template.pc.json: reducing00
+-- for the sharding step, then the read_step_id of the step's input channel, or
+-- the channel's name for the two steps that read a claims table by file_key.
 CREATE TEMP TABLE shots_ppt_step (n int, step text, input_session text, records int, output_records int);
 INSERT INTO shots_ppt_step VALUES
-  (0, 'sharding',   '1767604500201',  22,  22),
-  (1, 'reducing00', '1767604620203', 257, 257),
-  (2, 'reducing01', '1767604560202', 301, 301),
-  (3, 'reducing02', '1767604500201',  22,  22),
-  (4, 'reducing03', '1767604620203', 257, 257),
-  (5, 'reducing04', '1767604560202', 301, 301),
-  (6, 'reducing05', '1767604500201',  22,  44);
+  (0, 'reducing00',            '1767604500201',  22,  22),
+  (1, 'PharmacyClaim',         '1767604620203', 257, 257),
+  (2, 'MedicalClaim',          '1767604560202', 301, 301),
+  (3, 'Eligibility.sharded',   '1767604500201',  22,  22),
+  (4, 'PharmacyClaim.sharded', '1767604620203', 257, 257),
+  (5, 'MedicalClaim.sharded',  '1767604560202', 301, 301),
+  (6, 'Eligibility.sorted',    '1767604500201',  22,  44);
 
 INSERT INTO jetsapi.pipeline_execution_details
   (pipeline_config_key, pipeline_execution_status_key, client, process_name, main_input_session_id,
@@ -271,9 +291,11 @@ SELECT 8, r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.sessio
        CASE WHEN s.n < r.last_step OR r.status IN ('completed', 'errors') THEN 'completed'
             WHEN r.status = 'submitted' THEN 'in progress'
             ELSE r.status END,
-       CASE WHEN s.n = r.last_step AND r.status IN ('failed', 'interrupted') THEN r.failure_details END,
+       CASE WHEN s.n = r.last_step AND r.status = 'failed'
+            THEN 'while reading the stage files of Eligibility.sharded: the request timed out'
+            WHEN s.n = r.last_step AND r.status = 'interrupted' THEN r.failure_details END,
        s.records, 0, 1, 1,
-       CASE WHEN s.step = 'reducing05' THEN 22 ELSE 0 END,
+       CASE WHEN s.n = 6 THEN 22 ELSE 0 END,
        CASE WHEN s.n = r.last_step AND r.status NOT IN ('completed', 'errors') THEN 0 ELSE s.output_records END,
        'admin@localhost.test',
        r.started + s.n * interval '35 seconds' + interval '4 seconds',
@@ -293,7 +315,7 @@ SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_
   JOIN shots_ppt_run r ON r.pes_key = ped.pipeline_execution_status_key
  WHERE r.status IN ('completed', 'errors', 'failed')
  GROUP BY ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_id
- ORDER BY ped.session_id, ped.cpipes_step_id;
+ ORDER BY ped.session_id, ped.cpipes_step_index;
 
 -- What the two finished runs wrote, edge by edge.
 INSERT INTO jetsapi.pipeline_execution_channel_details
@@ -307,7 +329,7 @@ SELECT ped.key, ped.session_id, 'Eligibility.merged', o.ch, o.spec, 'stage', o.e
   JOIN shots_ppt_run r ON r.pes_key = ped.pipeline_execution_status_key
  CROSS JOIN (VALUES ('Patient_Profile.writer', 'Patient_Profile', 'cintel:Patient_Profile', 'Patient_Profile'),
                     ('Briefing.writer', 'Briefing', 'cintel:Briefing', 'Briefing')) AS o(ch, spec, entity, step)
- WHERE r.status IN ('completed', 'errors') AND ped.cpipes_step_id = 'reducing05'
+ WHERE r.status IN ('completed', 'errors') AND ped.cpipes_step_index = 6
  ORDER BY ped.key, o.ch;
 
 -- The completed run's Patient_Profile records: each member's details, and as
@@ -337,27 +359,32 @@ INSERT INTO jetsapi.process_errors
 SELECT 112, '1767778200302', c."hc:Member_ID", c."jets:key", 'hc:Seconday_Diagnosis_Code1',
        format('DiagnosisDescriptionLookup: no row for key %s (claim %s)',
               c."hc:Seconday_Diagnosis_Code1", c."hc:Claim_ID"),
-       0, 'reducing05', 'jetrules', 'jetrules', timestamp '2026-01-07 09:34:40'
+       0, 'Eligibility.sorted', 'jetrules', 'jetrules', timestamp '2026-01-07 09:34:40'
   FROM public."hc:MedicalClaim" c
  WHERE c."hc:Seconday_Diagnosis_Code1" IN ('M5450', 'M5451')
  ORDER BY c."hc:Member_ID", c."hc:Claim_ID";
 
 -- ---------------------------------------------------------------------------
 -- 4. Archived runs: one moved by the retention purge, one by a user's deletion
--- of its session, which leaves a tombstone in session_deletion.
+-- of its session, which leaves a tombstone in session_deletion. The November
+-- run had no pharmacy claims to read, so its start passed over the two steps
+-- that read them, as skipped_steps records it (recordSkippedSteps,
+-- jets/compute_pipes/step_record.go): step index, step name, step id, reason.
 INSERT INTO jetsapi.pipeline_execution_status_archive
   (key, pipeline_config_key, main_input_registry_key, main_input_file_key, merged_input_registry_keys,
    client, process_name, main_object_type, input_session_id, session_id, source_period_key, status,
-   user_email, start_time, last_update, workspace_name, workspace_version, archived_at, archive_reason)
+   user_email, start_time, last_update, workspace_name, workspace_version, archived_at, archive_reason,
+   skipped_steps)
 VALUES
   (91, 8, 91, 'jetstore/input/client=CI/org=D1/object_type=hc:Eligibility/year=2025/month=11/day=3/M021-M040_M007_M008_eligibility.csv',
    '{92,93}', 'CI', 'Patient_Profile_Template', 'hc:Eligibility', '1762162200191', '1762164000401', 101, 'completed',
    'admin@localhost.test', '2025-11-03 10:00:00', '2025-11-03 10:04:51', 'jets_ws', '1761955200',
-   '2026-01-02 02:00:00', 'retention'),
+   '2026-01-02 02:00:00', 'retention',
+   '1 Shard PharmacyClaim Data (PharmacyClaim): empty stage | 4 Sort PharmacyClaim Data (PharmacyClaim.sharded): empty stage'),
   (92, 8, 94, 'jetstore/input/client=CI/org=D1/object_type=hc:Eligibility/year=2025/month=12/day=1/M021-M040_M007_M008_eligibility.csv',
    '{95,96}', 'CI', 'Patient_Profile_Template', 'hc:Eligibility', '1764581400194', '1764583200402', 102, 'completed',
    'admin@localhost.test', '2025-12-01 10:00:00', '2025-12-01 10:04:22', 'jets_ws', '1761955200',
-   '2026-01-06 14:12:09', 'user');
+   '2026-01-06 14:12:09', 'user', NULL);
 
 INSERT INTO jetsapi.session_deletion
   (session_id, client, source_type, month_period, reason, requested_by, requested_at, status, completed_at)
@@ -368,7 +395,7 @@ SELECT '1764583200402', 'CI', 'domain_table', sp.month_period, 'user', 'admin@lo
 -- ---------------------------------------------------------------------------
 -- The run summary Pipelines Status shows: Input Count, Dropped Count, Input
 -- Span and Core Span. The Map runs' mapping step names a span column, so their
--- reducing00 node records the earliest and latest date it mapped and how many
+-- mapping step's node (step index 1) records the earliest and latest date it mapped and how many
 -- dates fell on each day: one stray date at each end, and the bulk 30 days in
 -- from the earliest and 5 days in from the latest. The first two also name a
 -- retain window; the first one's dropped 13 records, the second's none. Then,
@@ -378,7 +405,7 @@ UPDATE jetsapi.pipeline_execution_details ped
    SET input_span_column = 'hc:coverage_start_date',
        input_span_min = date '2025-10-01' + (ped.pipeline_execution_status_key - 101) * 14,
        input_span_max = date '2026-01-01' - (ped.pipeline_execution_status_key - 101) * 3
- WHERE ped.pipeline_execution_status_key BETWEEN 101 AND 103 AND ped.cpipes_step_id = 'reducing00';
+ WHERE ped.pipeline_execution_status_key BETWEEN 101 AND 103 AND ped.cpipes_step_index = 1;
 
 UPDATE jetsapi.pipeline_execution_details ped
    SET input_span_day_counts = jsonb_build_object(
@@ -386,14 +413,14 @@ UPDATE jetsapi.pipeline_execution_details ped
          to_char(input_span_min + 30, 'YYYY-MM-DD'), 100,
          to_char(input_span_max - 5, 'YYYY-MM-DD'), 100,
          to_char(input_span_max, 'YYYY-MM-DD'), 1)
- WHERE ped.pipeline_execution_status_key BETWEEN 101 AND 103 AND ped.cpipes_step_id = 'reducing00';
+ WHERE ped.pipeline_execution_status_key BETWEEN 101 AND 103 AND ped.cpipes_step_index = 1;
 
 UPDATE jetsapi.pipeline_execution_details ped
    SET retain_window_column = 'hc:coverage_start_date', retain_window_days_before = 60, retain_window_days_after = 0,
        dropped_no_date_count = CASE ped.pipeline_execution_status_key WHEN 101 THEN 1 ELSE 0 END,
        dropped_before_window_count = CASE ped.pipeline_execution_status_key WHEN 101 THEN 12 ELSE 0 END,
        dropped_after_window_count = 0
- WHERE ped.pipeline_execution_status_key IN (101, 102) AND ped.cpipes_step_id = 'reducing00';
+ WHERE ped.pipeline_execution_status_key IN (101, 102) AND ped.cpipes_step_index = 1;
 
 UPDATE jetsapi.pipeline_execution_status pe
    SET main_input_records_count = d.n, input_span_days = d.span, dropped_records_count = d.dropped,
