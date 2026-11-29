@@ -96,7 +96,7 @@ func populatedWorkspaceVersion(t *testing.T, pool *pgxpool.Pool) {
 // TestWorkspaceVersionMigration is the forward half: the ALTER on a populated
 // table, through the same UpdateTableSchema call update_db -migrateDb makes.
 func TestWorkspaceVersionMigration(t *testing.T) {
-	pool := schemaTestPool(t, "ah2_migration")
+	pool := schemaTestPool(t, "workspace_version_migration")
 	ctx := context.Background()
 	populatedWorkspaceVersion(t, pool)
 
@@ -129,7 +129,7 @@ func TestWorkspaceVersionMigration(t *testing.T) {
 // version, so two workspaces compiled in the same second collided under the old
 // constraint and ON CONFLICT DO NOTHING kept whichever arrived first.
 func TestMigratedConstraintPermitsTwoWorkspacesAtOneVersion(t *testing.T) {
-	pool := schemaTestPool(t, "ah2_two_workspaces")
+	pool := schemaTestPool(t, "workspace_version_two_workspaces")
 	ctx := context.Background()
 	populatedWorkspaceVersion(t, pool)
 	after := loadTableDefinition(t, "workspace_version")
@@ -174,7 +174,7 @@ func TestMigratedConstraintPermitsTwoWorkspacesAtOneVersion(t *testing.T) {
 // deleted, and re-run update_db -migrateDb. No hand-written SQL, and it goes
 // through the same UpdateTable the forward migration used.
 func TestWorkspaceVersionRollback(t *testing.T) {
-	pool := schemaTestPool(t, "ah2_rollback")
+	pool := schemaTestPool(t, "workspace_version_rollback")
 	ctx := context.Background()
 	populatedWorkspaceVersion(t, pool)
 	after := loadTableDefinition(t, "workspace_version")
@@ -224,7 +224,7 @@ func TestWorkspaceVersionRollback(t *testing.T) {
 // discarding a row, and that the error names the constraint -- so an operator gets
 // a decision to make instead of silent data loss.
 func TestWorkspaceVersionRollbackFailsLoudlyOnDuplicateVersions(t *testing.T) {
-	pool := schemaTestPool(t, "ah2_rollback_conflict")
+	pool := schemaTestPool(t, "workspace_version_rollback_conflict")
 	ctx := context.Background()
 	populatedWorkspaceVersion(t, pool)
 	after := loadTableDefinition(t, "workspace_version")
