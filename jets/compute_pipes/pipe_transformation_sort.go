@@ -9,11 +9,14 @@ import (
 
 // sort operator.Sort the input records according to a composite key
 //
-// The key is either columns (sort_by, or a domain_key whose key_expr names
-// columns only), compared column by column in their own type (sortBy), or, for a
-// domain_key whose key_expr wraps a column in a function such as format_date or
-// remove_mi, the record's domain key value (domainKey, see domainKeyValue),
-// computed once per record and compared as a string.
+// The key is either the columns of sort_by, compared column by column in their
+// own type (sortBy), or, for a domain_key, the record's domain key value
+// (domainKey, see domainKeyValue), computed once per record and compared as a
+// string, whatever the domain key's key_expr. The domain key value is what the
+// hash operator makes the domain key from (compute_domain_key), what group_by
+// groups a domain key on and what merge compares a domain key as, so a sort on a
+// domain key puts the records of one domain key together in the order merge
+// walks them in.
 type SortTransformationPipe struct {
 	cpConfig     *ComputePipesConfig
 	source       *InputChannel
@@ -139,7 +142,7 @@ func (ctx *BuilderContext) NewSortTransformationPipe(source *InputChannel, outpu
 	}
 	config := spec.SortConfig
 
-	// Check if group by domain_key
+	// Check if sort on a domain_key
 	if len(config.DomainKey) > 0 {
 		dk := source.DomainKeySpec
 		if dk == nil {
@@ -149,30 +152,30 @@ func (ctx *BuilderContext) NewSortTransformationPipe(source *InputChannel, outpu
 		if !ok {
 			return nil, fmt.Errorf("error: sort operator is configured with domain key, but no domain key defined for %s", config.DomainKey)
 		}
-		if keyExprHasFunction(info.KeyExpr, source.Columns) {
-			// The key_expr wraps a column in a function: sort on the domain key
-			// value, made as the hash operator makes it.
-			dkv, err := newDomainKeyValue(source, info.KeyExpr)
-			if err != nil {
-				return nil, fmt.Errorf("error: sort operator domain key '%s' (key_expr %v) on input %s: %v",
-					config.DomainKey, info.KeyExpr, source.Name, err)
-			}
-			if config.IsDebug {
-				log.Printf("SortTransformationPipe: sort by domain key '%s' value of %v", config.DomainKey, info.KeyExpr)
-			}
-			return &SortTransformationPipe{
-				cpConfig:     ctx.cpConfig,
-				keyedRecords: make([]keyedRecord, 0, 2048),
-				source:       source,
-				outputCh:     outputCh,
-				domainKey:    dkv,
-				spec:         spec,
-				env:          ctx.env,
-				doneCh:       ctx.done,
-			}, nil
+		// Sort on the domain key value, made as the hash operator makes it, whether
+		// the key_expr names columns or wraps them in functions. Until 2026-11-28
+		// a key_expr of columns only was sorted column by column, case kept, which
+		// for a key that is upper-cased (hashed, or of several parts) did not put
+		// the records of one domain key together, and for several parts or a
+		// value that is not a string did not sort in merge's text order.
+		dkv, err := newDomainKeyValue(source, info.KeyExpr)
+		if err != nil {
+			return nil, fmt.Errorf("error: sort operator domain key '%s' (key_expr %v) on input %s: %v",
+				config.DomainKey, info.KeyExpr, source.Name, err)
 		}
-		// A key_expr of columns: use config.SortByColumn to hold the source of the domain key
-		config.SortByColumn = info.KeyExpr
+		if config.IsDebug {
+			log.Printf("SortTransformationPipe: sort by domain key '%s' value of %v", config.DomainKey, info.KeyExpr)
+		}
+		return &SortTransformationPipe{
+			cpConfig:     ctx.cpConfig,
+			keyedRecords: make([]keyedRecord, 0, 2048),
+			source:       source,
+			outputCh:     outputCh,
+			domainKey:    dkv,
+			spec:         spec,
+			env:          ctx.env,
+			doneCh:       ctx.done,
+		}, nil
 	}
 
 	sortBy := make([]int, 0, len(config.SortByColumn))
@@ -184,8 +187,8 @@ func (ctx *BuilderContext) NewSortTransformationPipe(source *InputChannel, outpu
 		sortBy = append(sortBy, pos)
 	}
 	if len(sortBy) == 0 {
-		// Guarded at config level too (ValidatePipeSpecConfig), but a domain key can
-		// still resolve to an empty key_expr; sorting by nothing is never intended.
+		// Guarded at config level too (ValidatePipeSpecConfig); sorting by nothing
+		// is never intended.
 		return nil, fmt.Errorf(
 			"error: sort operator has no sort key: set sort_config.domain_key or sort_config.sort_by")
 	}

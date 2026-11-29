@@ -1,6 +1,6 @@
 ---
 title: "Key pre-processing functions: format_date and remove_mi"
-description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, and what value a group_by compares."
+description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, and how the merge keys its sources."
 kind: explanation
 sidebar:
   order: 18
@@ -17,7 +17,7 @@ call it:
 |---|---|
 | the `hash` column evaluator (`NewHashEvaluator`, `jets/compute_pipes/column_evaluators_hash.go`) | `hash_expr.composite_expr` and `hash_expr.alternate_composite_expr`; and, when `hash_expr.domain_key` names an object type, the columns of that object type's domain key from the source's domain keys, which `compute_domain_key` then hashes as a domain key |
 | the `map_reduce` column evaluator (`BuildMapReduceTCEvaluator`, `jets/compute_pipes/column_evaluators_map_reduce.go`) | `map_reduce.alternate_map_on` |
-| the `sort` and `group_by` operators (`NewSortTransformationPipe`, `NewGroupByTransformationPipe`, through `newDomainKeyValue`), since 2026-11-28 | the domain key that `sort_config.domain_key` names, when its expressions wrap a column in a function, and the domain key that `group_by_config.domain_key` names, whatever its expressions (see below) |
+| the `sort` and `group_by` operators (`NewSortTransformationPipe`, `NewGroupByTransformationPipe`, through `newDomainKeyValue`), since 2026-11-28 | the domain key that `sort_config.domain_key` or `group_by_config.domain_key` names, whatever its expressions (see below) |
 
 So a function in a domain key definition (`source_config.domain_keys_json`, or a class's entry in
 `domain_keys_registry`) is applied wherever that domain key is computed or used, and a function in a
@@ -71,18 +71,27 @@ did not agree with the domain key the records are partitioned on. A one-part dom
 `jets:hashing_override` `none` groups as before, on the column as it is, except that a null value
 now groups with an empty one: both write an empty domain key value, as they give the same domain key.
 
-**`sort` on a domain key** reads the domain key two ways:
+**`sort` on a domain key sorts on the domain key value as a string, whatever the domain key's
+expressions**, keeping the arrival order of records with the same value. A `format_date` part
+therefore sorts as its `YYYYMMDD` date, and records whose dates are written differently but are the
+same date are together. It sorts by the whole value rather than part by part because that is the
+order the `merge` operator walks a domain key in (it compares the same value, unhashed, as text), and
+a sort that feeds a `merge` or a `group_by` has to agree with it: part by part, a short part followed
+by the separator can sort on the other side of a longer part that starts the same way.
 
-- **A domain key whose expressions are all columns of the input** is read as it always was: the
-  sort compares those columns in order, each in its own type. A column whose name has parentheses
-  in it is still a column.
-- **A domain key with a function in it** is sorted on the domain key value as a string, keeping the
-  arrival order of records with the same value. A `format_date` part therefore sorts as its
-  `YYYYMMDD` date, and records whose dates are written differently but are the same date are
-  together. It sorts by the whole value rather than part by part because that is the order the
-  `merge` operator walks a domain key in (it compares the same value, unhashed, as text), and a sort
-  that feeds a `merge` or a `group_by` has to agree with it: part by part, a short part followed by
-  the separator can sort on the other side of a longer part that starts the same way.
+**Until 2026-11-28 a domain key whose expressions are all columns was sorted as `sort_by` sorts**,
+column by column, each in its own type, case kept, and with a null equal to any value. Where the
+domain key value is upper-cased (a domain key that is hashed, or of several columns) records of one
+domain key that differ in case (`smith`, `Smith`) could be apart, so a `group_by` on the domain key
+after the sort split them; and the order could disagree with the `merge` operator's text order. A
+one-column domain key under `jets:hashing_override` `none` whose values are strings sorts in the same
+order as before, except that records with the same value now keep their arrival order (the column
+sort was not stable), a null value sorts first, as an empty one does, and a value that is not a
+string (a number, a date) sorts as its text, as the `merge` operator compares it.
+
+In a `sort` or a `group_by` on a domain key, an expression that is a column of the input is that
+column, even when its name has parentheses in it. A domain key with no expressions refuses the step
+when it is built, as the `hash` operator refuses it.
 
 `sort_config.sort_by` and `group_by_config.group_by_name` still name columns only: a function
 there is refused at build as a column that does not exist. A key with functions in it is written
@@ -105,9 +114,22 @@ its instant. Since 2026-11-28:
 
 ## The merge and the hashing override
 
-**The `merge` operator keys its sources through its own copy of their domain keys spec, with
-`jets:hashing_override` set to `none` so that it compares a domain key unhashed.** Until 2026-11-28 it
-set the override on the spec itself, which every channel of the same channel spec holds, so an
+**The `merge` operator keys every source, the main one included, through its own copy of their domain
+keys spec, with `jets:hashing_override` set to `none` so that it compares its keys unhashed.** Until
+2026-11-28 the main source was keyed that way only when `main_group_by` named a `domain_key`: with
+`group_by_name` or `group_by_pos` of several columns (or one with a function) the main source's key
+was hashed when its spec or `JETS_DOMAIN_KEY_HASH_ALGO` said so, and never matched the merge sources'
+unhashed text, and with neither set the step refused to build on the empty algorithm.
+
+**A `group_by_pos` entry is the column at that position in the source's column list.** A position
+past the end, or one whose column name is listed again later in the list (so that the name means the
+later position), refuses the step. Until 2026-11-28 the merge wrote the names it resolved into the
+configuration's `group_by_name`, so a second build from the same configuration was refused (both
+set), and it resolved a position by walking the column map, so where two names shared a position the
+one taken was arbitrary.
+
+**The copy is the merge's own: the spec itself is not changed.** Until 2026-11-28 the merge set the
+override on the spec itself, which every channel of the same channel spec holds, so an
 operator built after the merge on one of them (a `hash` computing the domain key, the rules
 operator's grouping key, a `sort` or a `group_by` on the domain key) read the override as `none`
 whatever the spec said.
