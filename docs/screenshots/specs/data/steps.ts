@@ -42,19 +42,20 @@ export function dialog(page: Page): Locator {
 }
 
 /**
- * Home's Pipelines Status tab, the run of Patient_Profile_Template in `status`
+ * Home's Pipelines Status tab, the latest run of Patient_Profile_Template whose
+ * row shows `text` (a status, or a session id where two runs share a status)
  * selected, then `button` pressed: how every run's detail screen is reached.
  * Since 4.1.26 the screen opens in a pop-up over Home, which is returned, with
  * its table loaded.
  */
 export async function openRunScreen(
   page: Page,
-  status: string,
+  text: string,
   button: string,
 ): Promise<{ popup: Locator; table: Locator }> {
   await openScreen(page, "Home");
   const runs = await waitForTable(page);
-  await selectRow(runs, "Patient_Profile_Template", status);
+  await selectRow(runs, "Patient_Profile_Template", text);
   await press(page, button);
   const popup = page.locator("dialog[open]").first();
   const table = await waitForTable(page, popup.locator(".jets-datatable").first());

@@ -39,13 +39,14 @@ test("Filter Home's runs to the failed runs of one process", async ({ page }) =>
 
   // 5. The runs the filters select.
   const preview = await waitForTable(page);
-  await expect(preview.locator("tbody tr")).toHaveCount(1);
+  // Two: the run that failed reading a stage, and the one the kill switch stopped.
+  await expect(preview.locator("tbody tr")).toHaveCount(2);
   await press(page, "Save & Done");
 
   // Back on Home, filtered, with Clear Filters enabled.
   await expect(page).toHaveURL(/\/home/);
   const runs = await waitForTable(page);
-  await expect(runs.locator("tbody tr")).toHaveCount(1);
+  await expect(runs.locator("tbody tr")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Clear Filters", exact: true })).toBeEnabled();
   await shot(page, "filtered-home");
 

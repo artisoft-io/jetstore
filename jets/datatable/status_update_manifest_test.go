@@ -7,8 +7,9 @@
 // status would write a manifest for a run that failed, which is the one outcome
 // a manifest exists to make impossible.
 //
-// So this drives CoordinateWork through all five statuses it can compute and
-// asserts one manifest and four absences. It drives "errors" too, although
+// So this drives CoordinateWork through all four statuses it can compute, and
+// the two ways a run whose node the kill switch stopped can reach it, and
+// asserts one manifest and five absences. It drives "errors" too, although
 // nothing on the cpipes path produces that status today: the only caller of
 // UpdatePipelineExecutionStatus writes completed, interrupted or failed
 // (actions_process_file.go), so the arm is offered and unselected. A test of an
@@ -46,8 +47,15 @@ var manifestRunTables = []string{
 	"source_period",
 }
 
+// killSwitchNodeError is the error_message a node the kill switch stopped
+// records: ProcessFilesAndReportStatus joins the reader's error and the same
+// error as the pipes received it.
+var killSwitchNodeError = compute_pipes.ErrKillSwitch.Error() +
+	",got error from Compute Pipes processing: " + compute_pipes.ErrKillSwitch.Error()
+
 // seedRun writes one cpipes run whose workers ended with the given statuses,
-// and returns its pipeline execution key.
+// and returns its pipeline execution key. A worker that ended "interrupted"
+// records the kill switch's error, as one does.
 func seedRun(t *testing.T, pool *pgxpool.Pool, sessionId string, workerStatuses []string) int {
 	t.Helper()
 	ctx := context.Background()
@@ -87,15 +95,19 @@ func seedRun(t *testing.T, pool *pgxpool.Pool, sessionId string, workerStatuses 
 		t.Fatalf("pipeline_execution_status: %v", err)
 	}
 	for i, st := range workerStatuses {
+		var errMessage string
+		if st == "interrupted" {
+			errMessage = killSwitchNodeError
+		}
 		// cpipes_step_id is not null in cpipes_execution_status_details, which
 		// CoordinateWork fills from these rows.
 		if _, err := pool.Exec(ctx, `INSERT INTO jetsapi.pipeline_execution_details
 			(pipeline_config_key, pipeline_execution_status_key, client, process_name,
 			 main_input_session_id, session_id, source_period_key, shard_id, status, user_email,
 			 cpipes_step_id, input_records_count, output_records_count, input_files_size_mb,
-			 input_bad_records_count)
-			VALUES (1, $1, 'acme', 'myprocess', $2, $2, $3, $4, $5, 'x@y.z', 'step1', 10, 10, 1, 0)`,
-			peKey, sessionId, periodKey, i, st); err != nil {
+			 input_bad_records_count, error_message)
+			VALUES (1, $1, 'acme', 'myprocess', $2, $2, $3, $4, $5, 'x@y.z', 'step1', 10, 10, 1, 0, $6)`,
+			peKey, sessionId, periodKey, i, st, errMessage); err != nil {
 			t.Fatalf("pipeline_execution_details: %v", err)
 		}
 	}
@@ -150,13 +162,14 @@ func TestOnlyACompletedRunLeavesAManifest(t *testing.T) {
 		{"completed", "completed", []string{"completed", "completed"}, "completed", true},
 		{"recovered", "completed", []string{"completed", "failed"}, "recovered", false},
 		{"errors", "completed", []string{"completed", "errors"}, "errors", false},
-		{"interrupted", "completed", []string{"completed", "interrupted"}, "interrupted", false},
+		{"kill switch", "failed", []string{"completed", "interrupted"}, "failed", false},
+		{"kill switch on the success path", "completed", []string{"completed", "interrupted"}, "failed", false},
 		{"failed", "failed", []string{"failed"}, "failed", false},
 	}
 	manifests := 0
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			sessionId := "sess-" + c.name
+			sessionId := "sess-" + strings.ReplaceAll(c.name, " ", "-")
 			peKey := seedRun(t, pool, sessionId, c.workerStatuses)
 			ca := &StatusUpdate{
 				CpipesMode: true,
@@ -209,7 +222,7 @@ func TestOnlyACompletedRunLeavesAManifest(t *testing.T) {
 		})
 	}
 	if manifests != 1 {
-		t.Fatalf("%d of the five statuses left a manifest, want exactly 1", manifests)
+		t.Fatalf("%d of the six cases left a manifest, want exactly 1", manifests)
 	}
 }
 

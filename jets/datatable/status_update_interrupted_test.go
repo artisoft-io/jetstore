@@ -1,4 +1,4 @@
-// What an interrupted run reports and registers.
+// What a run whose node the kill switch stopped reports and registers.
 //
 // CoordinateWork's "interrupted" arm used to record "interrupted" in
 // pipeline_execution_status and leave ca.Status holding what the state machine
@@ -6,6 +6,12 @@
 // switch read ca.Status, so input_loader_status recorded an interrupted load as
 // completed, the loader registered its file, and a pipeline registered its
 // partial outputs as inputs for the next process.
+//
+// That arm is gone since release 4.1.26. A node the kill switch stops records
+// "interrupted" and returns ErrKillSwitch, so its worker fails and the state
+// machine passes "failed": the arm was reachable only from the success path,
+// which no such run takes. A run with such a node is failed, and its failure
+// details carry the node's error.
 //
 // These tests drive a run through each status CoordinateWork computes and read
 // back what each reader wrote. Needs JETS_TEST_DSN; skipped otherwise. Locally:
@@ -16,24 +22,33 @@ package datatable
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 )
 
-// statusCases are the five statuses CoordinateWork computes, each as the pair
-// (what the state machine passed in, what the workers recorded).
+// statusCases are the four statuses CoordinateWork computes, each as the pair
+// (what the state machine passed in, what the workers recorded), and want, the
+// status recorded. The kill switch's two cases are the run the state machine
+// reports failed, which is what happens, and the same run on the success path,
+// which does not and is failed all the same.
 var statusCases = []struct {
 	name           string
 	inStatus       string
 	workerStatuses []string
+	want           string
 }{
-	{"completed", "completed", []string{"completed", "completed"}},
-	{"recovered", "completed", []string{"completed", "failed"}},
-	{"errors", "completed", []string{"completed", "errors"}},
-	{"interrupted", "completed", []string{"completed", "interrupted"}},
-	{"failed", "failed", []string{"failed"}},
+	{"completed", "completed", []string{"completed", "completed"}, "completed"},
+	{"recovered", "completed", []string{"completed", "failed"}, "recovered"},
+	{"errors", "completed", []string{"completed", "errors"}, "errors"},
+	{"kill switch", "failed", []string{"completed", "interrupted"}, "failed"},
+	{"kill switch on the success path", "completed", []string{"completed", "interrupted"}, "failed"},
+	{"failed", "failed", []string{"failed"}, "failed"},
 }
+
+// caseId is a case's name as it goes into a session id or a request id.
+func caseId(name string) string { return strings.ReplaceAll(name, " ", "-") }
 
 // withNoManifestUpload stubs the run manifest's s3 upload, which a completed
 // run makes and which is not what these tests are about.
@@ -44,22 +59,22 @@ func withNoManifestUpload(t *testing.T) {
 	t.Cleanup(func() { compute_pipes.RunManifestUploader = restore })
 }
 
-// TestAnInterruptedLoadIsRecordedInterruptedAndRegistersNothing covers the
-// loader path, which records input_loader_status and
-// registers the loaded file in input_registry.
-func TestAnInterruptedLoadIsRecordedInterruptedAndRegistersNothing(t *testing.T) {
+// TestAKillSwitchedLoadIsRecordedFailed covers the loader path, which records
+// input_loader_status and registers the loaded file in input_registry.
+func TestAKillSwitchedLoadIsRecordedFailed(t *testing.T) {
 	pool := widenedTestPool(t, append(manifestRunTables, "input_loader_status")...)
 	ctx := context.Background()
 	withNoManifestUpload(t)
 
-	// A failed load has always registered its file, and still does.
+	// A failed load has always registered its file, and still does, the load
+	// the kill switch stopped among them.
 	wantRegistered := map[string]bool{
-		"completed": true, "recovered": true, "errors": true, "interrupted": false, "failed": true,
+		"completed": true, "recovered": true, "errors": true, "failed": true,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {
-			sessionId := "load-" + c.name
-			originSessionId := "origin-" + c.name
+			sessionId := "load-" + caseId(c.name)
+			originSessionId := "origin-" + caseId(c.name)
 			peKey := seedRun(t, pool, sessionId, c.workerStatuses)
 			var ilKey int
 			if err := pool.QueryRow(ctx, `INSERT INTO jetsapi.input_loader_status
@@ -94,8 +109,8 @@ func TestAnInterruptedLoadIsRecordedInterruptedAndRegistersNothing(t *testing.T)
 				Scan(&loaderStatus); err != nil {
 				t.Fatalf("reading input_loader_status: %v", err)
 			}
-			if loaderStatus != c.name {
-				t.Errorf("input_loader_status recorded %q, want %q", loaderStatus, c.name)
+			if loaderStatus != c.want {
+				t.Errorf("input_loader_status recorded %q, want %q", loaderStatus, c.want)
 			}
 			var registered int
 			if err := pool.QueryRow(ctx, `SELECT count(*) FROM jetsapi.input_registry
@@ -103,28 +118,28 @@ func TestAnInterruptedLoadIsRecordedInterruptedAndRegistersNothing(t *testing.T)
 				Scan(&registered); err != nil {
 				t.Fatalf("reading input_registry: %v", err)
 			}
-			if (registered > 0) != wantRegistered[c.name] {
+			if (registered > 0) != wantRegistered[c.want] {
 				t.Errorf("the %s load registered %d files, want registered = %v",
-					c.name, registered, wantRegistered[c.name])
+					c.name, registered, wantRegistered[c.want])
 			}
 		})
 	}
 }
 
-// TestAnInterruptedRunRegistersNoDbTable is the pipeline path's half: the
+// TestAKillSwitchedRunRegistersNoDbTable is the pipeline path's half: the
 // ${REGISTER_DB_TABLE} registration, which shares its guard with the output
 // tables' (outputsAreUsable).
-func TestAnInterruptedRunRegistersNoDbTable(t *testing.T) {
+func TestAKillSwitchedRunRegistersNoDbTable(t *testing.T) {
 	pool := widenedTestPool(t, manifestRunTables...)
 	ctx := context.Background()
 	withNoManifestUpload(t)
 
 	wantRegistered := map[string]bool{
-		"completed": true, "recovered": true, "errors": true, "interrupted": false, "failed": false,
+		"completed": true, "recovered": true, "errors": true, "failed": false,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {
-			sessionId := "dbt-" + c.name
+			sessionId := "dbt-" + caseId(c.name)
 			peKey := seedRun(t, pool, sessionId, c.workerStatuses)
 			ca := &StatusUpdate{
 				CpipesMode: true,
@@ -153,17 +168,18 @@ func TestAnInterruptedRunRegistersNoDbTable(t *testing.T) {
 				Scan(&registered); err != nil {
 				t.Fatalf("reading input_registry: %v", err)
 			}
-			if (registered > 0) != wantRegistered[c.name] {
+			if (registered > 0) != wantRegistered[c.want] {
 				t.Errorf("the %s run registered %d db tables, want registered = %v",
-					c.name, registered, wantRegistered[c.name])
+					c.name, registered, wantRegistered[c.want])
 			}
 		})
 	}
 }
 
-// outputsAreUsable is total over the five statuses and refuses anything else,
-// so a status added to CoordinateWork's switch registers nothing until it is
-// named here.
+// outputsAreUsable is total over the statuses and refuses anything else, so a
+// status added to CoordinateWork's switch registers nothing until it is named
+// here. "interrupted" is refused: no run is recorded so now, and one recorded
+// so by an earlier release is partial.
 func TestOutputsAreUsable(t *testing.T) {
 	for status, want := range map[string]bool{
 		"completed": true, "recovered": true, "errors": true,
@@ -172,5 +188,112 @@ func TestOutputsAreUsable(t *testing.T) {
 		if got := outputsAreUsable(status); got != want {
 			t.Errorf("outputsAreUsable(%q) = %v, want %v", status, got, want)
 		}
+	}
+}
+
+// TestAKillSwitchedRunIsFailedAndSaysWhy: what pipeline_execution_status holds
+// for a run whose node the kill switch stopped, as each worker reaches the
+// status update. Until release 4.1.26 the status update read the error of a
+// failed node only, so on an ECS task the run's failure said only that the
+// container exited; and a run on the success path was recorded interrupted
+// with failure details, class and source that said nothing.
+func TestAKillSwitchedRunIsFailedAndSaysWhy(t *testing.T) {
+	pool := widenedTestPool(t, manifestRunTables...)
+	ctx := context.Background()
+	withNoManifestUpload(t)
+
+	killSwitch := compute_pipes.ErrKillSwitch.Error()
+	cases := []struct {
+		name           string
+		inStatus       string
+		in             FailureInfo // what the state machine passed, decoded
+		workerStatuses []string
+		want           FailureInfo
+	}{
+		{
+			// A Lambda's error is the node's: the state machine has its errorMessage.
+			name:           "lambda",
+			inStatus:       "failed",
+			in:             FailureInfo{Details: killSwitch, Class: "errorString", Source: FailureSourceLambdaErrorMessage},
+			workerStatuses: []string{"completed", "interrupted"},
+			want: FailureInfo{Details: killSwitchNodeError, Class: "errorString",
+				Source: FailureSourceNodeErrorMessage},
+		},
+		{
+			// An ECS task's is not: the state machine has the task's stopped reason.
+			name:     "ecs task",
+			inStatus: "failed",
+			in: FailureInfo{Details: "Essential container in task exited", Class: "States.TaskFailed",
+				Source: FailureSourceEcsStoppedReason},
+			workerStatuses: []string{"completed", "interrupted"},
+			want: FailureInfo{Details: killSwitchNodeError + " (Essential container in task exited)",
+				Class: "States.TaskFailed", Source: FailureSourceNodeErrorMessage},
+		},
+		{
+			// The success path, which no such run takes; decoded from the empty
+			// string the success update passes.
+			name:           "success path",
+			inStatus:       "completed",
+			in:             FailureInfo{Source: FailureSourcePlainString},
+			workerStatuses: []string{"completed", "interrupted"},
+			want:           FailureInfo{Details: killSwitchNodeError, Source: FailureSourceNodeErrorMessage},
+		},
+		{
+			// A node that failed for another reason comes first.
+			name:     "and a failed node",
+			inStatus: "failed",
+			in: FailureInfo{Details: "Essential container in task exited", Class: "States.TaskFailed",
+				Source: FailureSourceEcsStoppedReason},
+			workerStatuses: []string{"interrupted", "failed"},
+			want: FailureInfo{Details: "the failed node's error (Essential container in task exited)",
+				Class: "States.TaskFailed", Source: FailureSourceNodeErrorMessage},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sessionId := "ks-" + caseId(c.name)
+			peKey := seedRun(t, pool, sessionId, c.workerStatuses)
+			if _, err := pool.Exec(ctx, `UPDATE jetsapi.pipeline_execution_details
+				SET error_message = 'the failed node''s error'
+				WHERE pipeline_execution_status_key = $1 AND status = 'failed'`, peKey); err != nil {
+				t.Fatalf("%v", err)
+			}
+			ca := &StatusUpdate{
+				CpipesMode:     true,
+				CpipesEnv:      map[string]any{},
+				Dbpool:         pool,
+				PeKey:          peKey,
+				Status:         c.inStatus,
+				FileKey:        "in/claims.csv",
+				FailureDetails: c.in.Details,
+				FailureClass:   c.in.Class,
+				FailureSource:  c.in.Source,
+			}
+			if err := ca.CoordinateWork(); err != nil {
+				t.Fatalf("CoordinateWork: %v", err)
+			}
+			var status string
+			var got FailureInfo
+			if err := pool.QueryRow(ctx, `SELECT status, failure_details, failure_class, failure_source
+				FROM jetsapi.pipeline_execution_status WHERE key = $1`, peKey).
+				Scan(&status, &got.Details, &got.Class, &got.Source); err != nil {
+				t.Fatalf("reading the run: %v", err)
+			}
+			if status != "failed" {
+				t.Errorf("the run was recorded %q, want failed", status)
+			}
+			if got != c.want {
+				t.Errorf("the run's failure is %+v,\n want %+v", got, c.want)
+			}
+			// The run's step totals are recorded as for any cpipes run.
+			var steps int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM jetsapi.cpipes_execution_status_details
+				WHERE session_id = $1`, sessionId).Scan(&steps); err != nil {
+				t.Fatalf("%v", err)
+			}
+			if steps != 1 {
+				t.Errorf("the run has %d cpipes_execution_status_details row(s), want 1", steps)
+			}
+		})
 	}
 }

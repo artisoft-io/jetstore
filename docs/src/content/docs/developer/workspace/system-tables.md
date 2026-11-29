@@ -399,15 +399,14 @@ are not provided, the latest `session_id` is taken from `input_registry` unless
 overriden by `input_session_id`.
 This applies to the case when the server process in not provided with a `pipeline_execution_key`.
 
-The `status` is one of eight values, written as follows:
+The `status` is one of seven values, written as follows:
 
 | `status` | Written by | When |
 |---|---|---|
 | `pending` | `InsertPipelineExecutionStatus` (`jets/datatable/pipeline_execution.go`) | the run is inserted while the installation's throttling limit is reached; `StartPendingTasks` starts it later |
 | `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started |
 | `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than the cpipes timeout |
-| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, its start failed, or a dev-mode command failed |
-| `interrupted` | `CoordinateWork` | a shard in `pipeline_execution_details` is `interrupted` (stopped by the kill switch) |
+| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, a shard in `pipeline_execution_details` is `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
 | `recovered` | `CoordinateWork` | a shard is `failed` and the run still went on to the end |
 | `errors` | `CoordinateWork` | a shard is `errors` |
 | `completed` | `CoordinateWork` | otherwise |
@@ -420,9 +419,20 @@ starter; a run whose last steps all have a false `when` lists every one of them.
 each entry when it skips the step (`recordSkippedSteps`, `jets/compute_pipes/step_record.go`), and
 on a database without the column it logs a warning and the run goes on. NULL when no step was skipped.
 
-`CoordinateWork` takes the worst shard status in that order: `interrupted`, then `recovered`, then
-`errors`, then `completed`. The outputs of a `completed`, `recovered` or `errors` run are registered in
-`input_registry` (`outputsAreUsable`); those of any other run are not.
+`CoordinateWork` takes the worst shard status in that order: `interrupted`, which makes the run
+`failed`, then `recovered`, then `errors`, then `completed`. The outputs of a `completed`, `recovered`
+or `errors` run are registered in `input_registry` (`outputsAreUsable`); those of any other run are
+not.
+
+**A run whose shard the kill switch stopped is `failed`.** The shard records `interrupted` and its
+worker returns the error, so the state machine reports a failure; the run's outputs are partial, and
+the steps after it do not run. Its `failure_details` lead with the error the shard recorded, which
+names `kill_switch_min`, followed in parentheses by what the state machine said of the worker when
+that adds something (an ECS task's stopped reason); `failure_source` is then `node_error_message`.
+Until release 4.1.26 this page listed `interrupted` as a run status, which no run reached:
+`CoordinateWork` recorded it only for a run that ended on the success path, and the kill switch fails
+the worker. A run recorded `interrupted` by an earlier release, if there is one, is treated as a
+`failed` run is: nothing registered, and its coordinator map failed.
 
 Depend on `pipeline_config` and `input_registry` tables
 
@@ -439,9 +449,10 @@ The table consist of:
 
 The `status` is `in progress` when the shard starts, then `completed`, `failed`, or `interrupted`
 when it was stopped by the kill switch (`ProcessFilesAndReportStatus`,
-`jets/compute_pipes/actions_process_file.go`). A shard that fails before it processes any file is
-inserted and set to `failed` at once, with its error in `error_message` and every count zero
-(`RegisterNodeError`), on the Go and the Python compute pipes nodes alike. `CoordinateWork` also reads
+`jets/compute_pipes/actions_process_file.go`), with the kill switch's error in `error_message`. An
+`interrupted` shard's worker fails all the same, and its run is `failed`. A shard that fails before
+it processes any file is inserted and set to `failed` at once, with its error in `error_message` and
+every count zero (`RegisterNodeError`), on the Go and the Python compute pipes nodes alike. `CoordinateWork` also reads
 `errors`, meaning some session got a rule execution error, though no current worker writes it.
 
 Each row names its step twice. `cpipes_step_index` is the step's position in the pipeline's list of

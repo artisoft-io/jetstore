@@ -80,8 +80,7 @@ what it wrote.
 | `completed` | finished without errors | registered |
 | `errors` | finished, but the rules raised errors for some members; the *Process Errors* screen lists them | registered |
 | `recovered` | a worker failed, and the run still went on to the end; check its output before relying on it | registered |
-| `interrupted` | stopped part way | not registered: it is partial |
-| `failed` | stopped by an error it could not recover from | not registered |
+| `failed` | stopped by an error it could not recover from, or by its time limit | not registered |
 | `timed_out` | stayed *submitted* longer than the installation allows | not registered |
 
 *Registered* means its tables were added to the input registry, so pipelines that read them can use

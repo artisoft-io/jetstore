@@ -27,11 +27,12 @@ not a deliverable, so it is not in the manifest.
 **It is whole or it is absent.** A manifest describes every declared deliverable of the whole
 run, across every step and every worker. There is no partial manifest and no per-step manifest.
 
-**It exists only for a run that completed.** `StatusUpdate.CoordinateWork` computes a five-way
-terminal status — `completed`, `recovered`, `errors`, `interrupted`, `failed` — and writes the
-manifest on the first of those alone. `recovered` in particular leaves none: a recovered run is
-one where a worker failed and the state machine took the success path anyway, which is exactly
-the half-written prefix the manifest exists to make detectable.
+**It exists only for a run that completed.** `StatusUpdate.CoordinateWork` computes a four-way
+terminal status — `completed`, `recovered`, `errors`, `failed` — and writes the manifest on the
+first of those alone. A run whose node the kill switch stopped is `failed`; until release 4.1.26
+this page listed a fifth status, `interrupted`, which no run reached. `recovered` in particular
+leaves none: a recovered run is one where a worker failed and the state machine took the success
+path anyway, which is exactly the half-written prefix the manifest exists to make detectable.
 
 **So an absent manifest means an incomplete run** — with one caveat stated plainly in §6.
 

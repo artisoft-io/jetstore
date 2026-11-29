@@ -144,7 +144,7 @@ automated pipeline configuration on each of its source's domain keys, so two run
 waits for all of them, and a map whose steps start no run starts its post map event when its
 registration ends. The map row is `registering` until its last step is registered, then
 `in_progress`, with `nbr_tasks` the number of runs started, then `completed` when its post map event
-starts; a run that fails, or ends interrupted, fails the map and the post map event does not start.
+starts; a run that fails fails the map and the post map event does not start.
 **The post map event starts once**, by the call that changes the map from `in_progress` to
 `completed` (`claimPostMapStart`), however many runs finish at once, and a run of the map that
 finishes later, such as a rerun on one of its inputs, starts nothing. A map with no `post_map_event`
@@ -159,9 +159,8 @@ the failed run's file key and error, with the notification overrides of the map'
 or, for a map with none, those of what failed the map (the failed run's schema provider, or the step
 that failed to register), and the deployment's templates and routing where those name none. For a
 map with no `post_map_event` whose failure is a run that ended `failed`, the map sends nothing more:
-that run's own failure notice has gone to the same place with the same overrides. An interrupted
-run, or a step that failed to register, sends no failure notice of its own, so the map announces
-those. Until
+that run's own failure notice has gone to the same place with the same overrides. A step that
+failed to register sends no failure notice of its own, so the map announces it. Until
 release 4.1.26 a map with no `post_map_event` announced no failure, and the failure was announced by
 the call that took the map's lock, so deleting that call's session while another run of the map was still
 running let that run's failure announce it a second time. Until release 4.1.25 the post map event started
