@@ -110,7 +110,12 @@ ones below.
 - **Shards.** The input is cut into shards of `default_shard_size_mb`, or the size the matching tier
   of `cluster_sharding_tiers` gives; a tier applies when the total input size is at least its
   `when_total_size_ge_mb`, and may be limited to one input format (`selectClusterShardingTier`,
-  `jets/compute_pipes/actions_shard_file_keys.go`). The tiers are read in order, so list them from the
+  `jets/compute_pipes/actions_shard_file_keys.go`). The format, and the compression below, are those
+  the sharding step's nodes read its input channel with: the channel's own, else those of the schema
+  provider it names, else, on a `stage` channel, the defaults `headerless_csv` and `snappy`
+  (`shardingFileSettingsOf`). Until release 4.1.26 the format was always the main input schema
+  provider's, which differs from the channel's when the sharding step is a later step (step 0
+  carries a `when` that does not hold), or when a `stage` channel names no format. The tiers are read in order, so list them from the
   largest threshold down. Without a shard size the pipeline does not start: the start fails with an
   invalid cluster config error, except for a pipeline that only merges files, whose input is one
   shard. With a `shard_offset`, a file larger than the shard's maximum size is split across shards: a
@@ -119,12 +124,13 @@ ones below.
   csv, headerless_csv or fixed-width file is never split, whatever its size: a byte range of a
   compressed file is not one a node can read, so the file is one shard, downloaded and read whole by
   one node, and a file too large for that node fails the pipeline there. Whether a file is compressed
-  is the main input channel's `compression` as its nodes read it: the channel's own, else its schema
-  provider's, else, on a `stage` channel, the default `snappy` (`splitsFilesOf`,
-  `jets/compute_pipes/actions_shard_file_keys.go`). Keep the input of a sharding step uncompressed
+  is the input channel's `compression` as its nodes read it (`splitsFilesOf`,
+  `jets/compute_pipes/actions_shard_file_keys.go`). A fixed-width file is read compressed as a csv
+  file is, `none` or `snappy`; until release 4.1.26 the fixed-width reader ignored the compression and
+  read a `snappy` file's compressed bytes as rows. Keep the input of a sharding step uncompressed
   (`"compression": "none"` on a `stage` channel) for its files to be split, and size
   `default_shard_size_mb` and the node so that the largest compressed file fits. A node handed a byte
-  range of a compressed file refuses it, naming the file (`ReadCsvFile`). Until release 4.1.26 a
+  range of a compressed file refuses it, naming the file (`ReadCsvFile`, `ReadFixedWidthFile`). Until release 4.1.26 a
   compressed file was split as an uncompressed one is, and each node decompressed its fragment as is,
   reading wrong rows or failing. Only the main
   input is sharded: the sharding step may not have a merge channel, and the start refuses one there,

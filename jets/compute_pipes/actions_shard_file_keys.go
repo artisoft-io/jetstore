@@ -51,6 +51,8 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 	var totalSizeMb int
 	var maxShardSize, shardSize, offset int64
 	envSettings := schemaProviderConfig.Env
+	// The format and compression the nodes read the channel with
+	format, compression := shardingFileSettingsOf(&inputChannelConfig, cpConfig, schemaProviderConfig)
 
 	result.clusterShardingInfo = &ClusterShardingInfo{}
 
@@ -139,8 +141,8 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		}
 		log.Printf("Merge file only, put all files in one shard with size %d MB", totalSizeMb)
 	} else {
-		// Determine the tier of sharding
-		result.clusterSpec = selectClusterShardingTier(totalSizeMb, schemaProviderConfig.Format, clusterConfig)
+		// Determine the tier of sharding, by the format the nodes read
+		result.clusterSpec = selectClusterShardingTier(totalSizeMb, format, clusterConfig)
 	}
 
 	if result.clusterSpec.ShardSizeBy > 0 {
@@ -177,8 +179,8 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 			return
 		}
 	} else {
-		shardRegistryRows, result.nbrShardingNodes = assignFileShards(s3Objects, schemaProviderConfig.Format,
-			shardingCompressionOf(&inputChannelConfig, schemaProviderConfig), shardSize, maxShardSize, offset, sessionId, 0)
+		shardRegistryRows, result.nbrShardingNodes = assignFileShards(s3Objects, format, compression,
+			shardSize, maxShardSize, offset, sessionId, 0)
 	}
 
 	columns := []string{"session_id", "file_key", "file_size", "shard_start", "shard_end", "shard_id", "channel_pos"}
@@ -517,9 +519,64 @@ func pruneIgnoredFileKeys(s3Objects []*awsi.S3Object, ignore string) []*awsi.S3O
 	return keptObjects
 }
 
-// shardingCompressionOf is the compression the sharding step's nodes read the
-// main input with: the input channel's, else its schema provider's (the start
-// syncs the two, the channel first), else a stage channel's default, snappy, as
+// shardingFileSettingsOf is the format and compression the sharding step's nodes
+// read their input channel ic with, which decide the cluster tier and how its
+// files are split (selectClusterShardingTier, splitsFilesOf): the channel's own,
+// else those of its schema provider (shardingSchemaProviderOf), else a stage
+// channel's defaults, as ValidatePipeSpecConfig applies them. mainSp is the main
+// input's schema provider.
+//
+// For step 0 the start syncs the channel with the main input's schema provider
+// (syncInputChannelWithSchemaProvider), so the two agree. They differ when step 0
+// carries a when that does not hold and a later step is the sharding step, whose
+// channel is not synced with it, and on a stage channel with no format anywhere,
+// which its nodes read as headerless_csv. Until 2026-11-29 the format was the
+// main input schema provider's in every case.
+func shardingFileSettingsOf(ic *InputChannelConfig, cpConfig *ComputePipesConfig,
+	mainSp *SchemaProviderSpec) (format, compression string) {
+	sp := shardingSchemaProviderOf(ic, cpConfig, mainSp)
+	return shardingFormatOf(ic, sp), shardingCompressionOf(ic, sp)
+}
+
+// shardingSchemaProviderOf is the schema provider ic is resolved with: the one it
+// names (step 0's names the main input's, _main_input_), else, for an input
+// channel, the main input's, whose settings come from the source configuration.
+// A stage channel naming none is resolved with its own settings and the stage
+// defaults only: nil.
+func shardingSchemaProviderOf(ic *InputChannelConfig, cpConfig *ComputePipesConfig,
+	mainSp *SchemaProviderSpec) *SchemaProviderSpec {
+	switch {
+	case ic.SchemaProvider != "":
+		if cpConfig != nil {
+			if sp := cpConfig.GetSchemaProviderSpec(ic.SchemaProvider); sp != nil {
+				return sp
+			}
+		}
+		return mainSp
+	case ic.Type == "stage":
+		return nil
+	}
+	return mainSp
+}
+
+// shardingFormatOf is the format the sharding step's nodes read ic with: the
+// channel's, else its schema provider's, else a stage channel's default,
+// headerless_csv, as ValidatePipeSpecConfig applies it.
+func shardingFormatOf(ic *InputChannelConfig, sp *SchemaProviderSpec) string {
+	switch {
+	case ic.Format != "":
+		return ic.Format
+	case sp != nil && sp.Format != "":
+		return sp.Format
+	case ic.Type == "stage":
+		return "headerless_csv"
+	}
+	return ""
+}
+
+// shardingCompressionOf is the compression the sharding step's nodes read ic
+// with: the input channel's, else its schema provider's (the start syncs the
+// two, the channel first), else a stage channel's default, snappy, as
 // ValidatePipeSpecConfig applies it, else none.
 func shardingCompressionOf(ic *InputChannelConfig, sp *SchemaProviderSpec) string {
 	switch {

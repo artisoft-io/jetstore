@@ -7,6 +7,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"github.com/golang/snappy"
 )
 
 func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
@@ -62,12 +64,26 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	if fwEncodingInfo == nil {
 		return 0, 0, fmt.Errorf("error: loading fixed_width file, no encodeding info available")
 	}
-	// Setup a fixed-width reader
-	//* TODO: No compression supported for fixed_width files, add support for it
-
-	// CHECK FOR OFFSET POSITIONING
-	// log.Println("*** InFileKeyInfo",filePath.InFileKeyInfo,"shard offset",shardOffset)
+	// Setup a fixed-width reader, of the compressions the csv reader reads. Until
+	// 2026-11-29 the compression was ignored and a snappy file was read raw.
 	var utfReader io.Reader = fileReader
+	switch compression := inputChannelConfig.Compression; compression {
+	case "none", "":
+	case "snappy":
+		// A compressed file is read whole, as the csv reader reads one
+		// (splitsFilesOf does not cut it into byte ranges).
+		if filePath.InFileKeyInfo.end > 0 {
+			return 0, 0, fmt.Errorf("error: file '%s' is compressed (%s) and this shard is its bytes %d to %d: "+
+				"a compressed file cannot be read from a byte range, only whole (ReadFixedWidthFile)",
+				filePath.InFileKeyInfo.key, compression, filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end)
+		}
+		utfReader = snappy.NewReader(fileReader)
+	default:
+		return 0, 0, fmt.Errorf("error: unknown compression in ReadFixedWidthFile: %s", compression)
+	}
+
+	// CHECK FOR OFFSET POSITIONING (an uncompressed file only: a compressed one is read whole)
+	// log.Println("*** InFileKeyInfo",filePath.InFileKeyInfo,"shard offset",shardOffset)
 	if filePath.InFileKeyInfo.start > 0 && shardOffset > 0 {
 		beOffset := 0
 		if strings.Contains(encoding, "BE") {
@@ -97,7 +113,7 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 			return 0, 0, fmt.Errorf("error while seeking to start of shard in ReadFixedWidthFile: %v", err)
 		}
 	}
-	utfReader, err = WrapReaderWithDecoder(fileReader, encoding)
+	utfReader, err = WrapReaderWithDecoder(utfReader, encoding)
 	if err != nil {
 		return 0, 0, fmt.Errorf("while4 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)
 	}
