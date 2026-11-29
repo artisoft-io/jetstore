@@ -517,7 +517,7 @@ func (k *mergeKeyEvaluator) keyOf(input *[]any) ([]any, error) {
 // records (cmpKeyValue: nil first, then numbers as numbers, then strings case
 // kept, then date-times, then any other value by its text), so a merge after a
 // sort_by on its columns walks them in the order they were sorted in. Until
-// 2026-11-28 a part was compared with CmpRecord where it orders values (strings,
+// 2026-11-28 a part was compared with CmpRecord where it ordered values (strings,
 // int, int64, float64, date-times) and as text otherwise, so int32 or float32
 // parts compared as text ("10" before "9") while sort_by left them unordered, and
 // a string part equalled a number with the same text ("10" and 10), which

@@ -65,8 +65,8 @@ func (ctx *SortTransformationPipe) Done() error {
 	// is). Until 2026-11-29 the sort was not stable, so records with equal keys
 	// came out in an order that depended on the sort's own working.
 	//
-	// Until 2026-11-28 the columns were compared with CmpRecord, which calls nil
-	// equal to any value and values of the types it does not handle ([]byte,
+	// Until 2026-11-28 the columns were compared with CmpRecord, which then called
+	// nil equal to any value and values of the types it did not handle ([]byte,
 	// bool, int32, float32, ...) equal to each other, and a record shorter than
 	// a sort column equal to any record: not an order, so the records came out
 	// in an order a merge or a group_by after the sort could not rely on.

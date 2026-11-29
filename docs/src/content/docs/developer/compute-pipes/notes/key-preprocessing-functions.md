@@ -129,11 +129,12 @@ of the sort's own making, and a `merge` or a `group_by` after it put them in its
 order. Which records share a key, and so which records a bundle holds, is unchanged; only their
 order within the run of equal keys is.
 
-**Until 2026-11-28 `sort_by` compared with the expression operators' comparison (`CmpRecord`), which
-is not an order.** It called a null equal to any value, every value of a type it does not handle (a
-byte string, a boolean, an `int32`, a `float32`) equal to any other, a record too short to have the
-column equal to any record, a string and a number by text one way and as numbers the other way,
-and an integer and a float by truncating the float. With such values in a sort column the records
+**Until 2026-11-28 `sort_by` compared with `CmpRecord` (`jets/compute_pipes/eval_operators.go`), which
+was not an order.** (No expression operator uses `CmpRecord`: they compare with code of their own.) It
+then called a null equal to any value, every value of a type it did not handle (a byte string, a
+boolean, an `int32`, a `float32`) equal to any other, a record too short to have the column equal to
+any record, a string and a number by text one way and as numbers the other way, and an integer and a
+float by truncating the float. With such values in a sort column the records
 came out in an order neither sorted nor grouped, so a `merge` or a `group_by` after the sort missed
 matches or split keys. **Where it was an order the output is the same, record for record**: a column
 of strings, of `int` and `int64` values (together or apart), of `float64` values (no `NaN`), or of
@@ -217,7 +218,7 @@ kept); a value that is not a string, or a null, which stopped the step, is now c
 type.
 
 **Later the same day the merge and `sort_by` were given one comparison** (*What sort_by orders*).
-Until then the merge compared a part with `CmpRecord` where that orders values and as text
+Until then the merge compared a part with `CmpRecord` where that ordered values and as text
 otherwise, so an `int32` or a `float32` part compared as text (`10` before `9`), and a string part
 equalled a number with the same text (`10` and 10). A number now comes before every string, so a
 merge whose sources hold the same key as a string in one and as a number in the other no longer
