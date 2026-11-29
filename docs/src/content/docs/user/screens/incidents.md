@@ -21,7 +21,7 @@ which properties were withheld.
 
 ## The list
 
-![The open incidents, each with its client, first seen, last seen and count (the object type blank, since neither run's input is a staged file): inc_20002 on session 1767949200304, step never started, triaged with no hypothesis, and inc_20001 on session 1767868200303, worker failed, diagnosed with two hypotheses; neither has a cause claimed.](../../../../assets/screenshots/user/screens/incidents/incidents-open.png)
+![The open incidents, each with its client, first seen, last seen and count (the object type blank, since neither run's input is a staged file): inc_20002 on session 1767949200304, step never started, triaged with no hypothesis, and inc_20001 on session 1767868200303, worker failed, diagnosed with three hypotheses; neither has a cause claimed, and both have severity info.](../../../../assets/screenshots/user/screens/incidents/incidents-open.png)
 
 The picker chooses **Open incidents** (the default), **Adjudicated**, or **All incidents**.
 **Refresh** reads the list again. **Find by session** takes a session id and opens the incidents
@@ -54,7 +54,7 @@ session was deleted or purged) has no client, so it is listed only when no clien
 **Adjudicated** lists the incidents a person has given a verdict on that settles them: *verified*,
 *reclassified* or *suppressed as benign*.
 
-![The adjudicated incidents: inc_20003 on session 1767778200302, per-record failures reported, its error code under the locus, with its client, first seen, last seen and count (the object type blank), and the cause Source content change, verified.](../../../../assets/screenshots/user/screens/incidents/incidents-adjudicated.png)
+![The adjudicated incidents: inc_20003 on session 1767778200302, per-record failures reported, its error code under the locus, with its client, first seen, last seen and count (the object type blank), the cause Source content change, severity info, verified.](../../../../assets/screenshots/user/screens/incidents/incidents-adjudicated.png)
 
 **An empty list is not evidence that nothing went wrong.** Incidents are written by shadow triage,
 which runs where the detection task is deployed; the Detection screen says whether it has run.
@@ -270,7 +270,7 @@ delivery before claiming a cause.
 
 ## An incident
 
-![The page of inc_20001: what the record evidences (locus Worker failed, with what it cannot see; session; source type and file key, nothing registered under this session; raised by run_20010; detected; no step; shard 0; no confounders), what has been claimed (no cause, severity high, model version), the Run condition heading with its note that the incident has no key to find a run condition by, and the first ranked hypothesis with its supporting and contradicting evidence.](../../../../assets/screenshots/user/screens/incidents/incident.png)
+![The page of inc_20001: what the record evidences (locus Worker failed, with what it cannot see; main input source, object type hc:Eligibility of client CI; session; source type and file key, nothing registered under this session; raised by no agent run, so corrections are not hash-chained; detected; step Eligibility.sharded, a stage label; shard 0; the confounder step_label_ambiguous), what has been claimed (no cause, severity info, model version 0.1.0), and the first ranked hypothesis, infrastructure failure, contradicted more than supported. No Run condition section: the condition holds this run only.](../../../../assets/screenshots/user/screens/incidents/incident.png)
 
 | Section | What it shows |
 |---|---|
@@ -404,7 +404,7 @@ When a summary cannot be built, for instance because the anomaly table is not in
 says so and gives the reason; the rest of the incident is shown as usual. A run incident has no
 summary.
 
-![Lower on the same page: the second hypothesis, the two transitions by shadow triage, and the verdict section with a reason box, a cause list and three buttons: Reclassified, Remediation proposed and Suppressed as benign.](../../../../assets/screenshots/user/screens/incidents/incident-verdict.png)
+![Lower on the same page: the end of the third hypothesis's contradicting evidence, the two transitions by the triage classifier, triage@1, each not hash-chained, with its rationale, and the verdict section with a reason box, a cause list and three buttons: Reclassified, Remediation proposed and Suppressed as benign.](../../../../assets/screenshots/user/screens/incidents/incident-verdict.png)
 
 ### An incident that has been purged
 
