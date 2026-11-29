@@ -210,7 +210,7 @@ class ClusterSpec(_Base):
     default_shard_size_by: float | None = Field(default=None, description="[DefaultShardSizeBy] is the default value (in bytes) when not specified at ClusterShardingSpec level.")
     default_shard_size_mb: float | None = Field(default=None, description="[DefaultShardSizeMb] is the default value (in MB) when not specified at ClusterShardingSpec level.")
     is_debug_mode: bool | None = Field(default=None, description="Log trace info.")
-    kill_switch_min: int | None = Field(default=None, description="Abort the pipeline after this many minutes.")
+    kill_switch_min: int | None = Field(default=None, description="Minutes a node running on a Lambda may read its input, counted from the start of its invocation; past it the node stops reading, records its shard interrupted and the run fails. Checked per row only while reading, so leave a margin below the 15-minute Lambda timeout; ECS tasks and local runs ignore it, and 0 or unset means no limit.")
     max_nbr_partitions: int | None = Field(default=None, description="Cap on the number of partitions.")
     multi_step_sharding_thresholds: int | None = Field(default=None, description="[MultiStepShardingThresholds] is the number of partitions to trigger the use of multi step sharding. When [MultiStepShardingThresholds] > 0 then [nbrPartitions] is sqrt(nbr of sharding nodes).")
     s3_worker_pool_size: int | None = Field(default=None, description="Worker pool size for s3 operations.")

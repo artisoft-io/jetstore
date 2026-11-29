@@ -1988,7 +1988,7 @@
             }
           ],
           "default": null,
-          "description": "Abort the pipeline after this many minutes.",
+          "description": "Minutes a node running on a Lambda may read its input, counted from the start of its invocation; past it the node stops reading, records its shard interrupted and the run fails. Checked per row only while reading, so leave a margin below the 15-minute Lambda timeout; ECS tasks and local runs ignore it, and 0 or unset means no limit.",
           "title": "Kill Switch Min"
         },
         "max_nbr_partitions": {
