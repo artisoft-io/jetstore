@@ -269,6 +269,9 @@ startStepId:
 	if err != nil {
 		return result, fmt.Errorf("while calling UseECSReducingTask: %v", err)
 	}
+	if !result.UseECSReducingTask {
+		warnKillSwitchMin(args.SessionId, stepId, clusterSpec.KillSwitchMin)
+	}
 
 	// Determine if using the Python cp_node for this stepId.
 	// This is the only live call site: the sharding starter's ECS sibling below is commented out,
