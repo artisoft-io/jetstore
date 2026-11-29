@@ -34,7 +34,7 @@ column the input does not have, refuses the step when it is built.
 
 | Function | What it writes |
 |---|---|
-| none | the value, upper-cased, except in a one-column domain key computed as a domain key (`compute_domain_key`, or a `sort` or `group_by` on the domain key) when the domain keys' `jets:hashing_override` is `none`, where it is the value as it is |
+| none | the value, upper-cased, except in a one-column domain key computed as a domain key (`compute_domain_key`, a `sort` or `group_by` on the domain key, or a `merge` keyed on it) when the domain keys' `jets:hashing_override` is `none`, where it is the value as it is |
 | `format_date(col)` | the date as `YYYYMMDD`. A string is read as a date as the rule engine reads one (`rdf.ParseDateComponents`, see [Values and operators](/docs/developer/engine/rule-engine/values-and-operators/)); a date-time value gives its date |
 | `remove_mi(col)` | the value without a trailing middle initial: the last two characters are dropped when the second to last is a space (`"martin f"` gives `"martin"`) |
 
@@ -153,9 +153,21 @@ its instant. Since 2026-11-28:
 
 ## The merge and the hashing override
 
-**The `merge` operator keys every source, the main one included, through its own copy of their domain
-keys spec, with `jets:hashing_override` set to `none` so that it compares its keys unhashed.** Until
-2026-11-28 the main source was keyed that way only when `main_group_by` named a `domain_key`: with
+**The `merge` operator compares every source's key unhashed, the main one included.** A source keyed
+on a `domain_key` is compared on its domain key value (see *Sort and group_by on a domain key*), made
+by the source's own domain keys spec, so upper-cased exactly when a `sort` on that domain key
+upper-cases it: every part, except a one-part key under `jets:hashing_override` `none`. A source keyed
+on columns in a merge keyed on a `domain_key` is read through the merge's own copy of its domain keys
+spec, with `jets:hashing_override` set to `none`.
+
+**Until 2026-11-29 a source keyed on a `domain_key` was read through that copy too**, so a one-part
+domain key whose own spec hashes (`sha1`, `md5`, or no override with `JETS_DOMAIN_KEY_HASH_ALGO`) was
+compared as it is, while a `sort` on it orders it upper-cased: `b`, `A`, `a`, `B` sort as `A`, `a`,
+`b`, `B`, and the merge, comparing them case kept, passed over `B`. Such a merge now finds `A` and `a`
+together, and `b` and `B`. A one-part domain key under `none`, and a domain key of several parts,
+compare as before.
+
+Until 2026-11-28 the main source was keyed unhashed only when `main_group_by` named a `domain_key`: with
 `group_by_name` or `group_by_pos` of several columns (or one with a function) the main source's key
 was hashed when its spec or `JETS_DOMAIN_KEY_HASH_ALGO` said so, and never matched the merge sources'
 unhashed text, and with neither set the step refused to build on the empty algorithm.
@@ -185,9 +197,22 @@ compares its key.** Since 2026-11-28 the key is one of two:
   source for the merge. A null part comes before any value and equals only a null. An entry with a
   function (`remove_mi(name)`) is its text, case kept.
 - **With a `domain_key` on any source**, the key is the domain key value as text, unhashed, the order
-  a `sort` on that domain key sorts in. A source keyed on columns in such a merge has its columns
-  made into a value as a domain key's are (upper-cased when there are several, joined by
-  `JETS_DOMAIN_KEY_SEPARATOR`), as before.
+  a `sort` on that domain key sorts in. A source keyed on columns in such a merge is compared as its
+  one column's text, case kept, the order a `sort_by` on that column puts it in.
+
+**A merge keyed on a `domain_key` on some sources and on columns on others refuses the step at
+build, naming the source and the merge, unless both sides compare the same text in the same order**,
+since 2026-11-29. That is the case only for one column against a one-part domain key under
+`jets:hashing_override` `none`, whose value is its column as it is. It refuses:
+
+- a source keyed on **several columns** (`group_by_name` or `group_by_pos`): they would be compared
+  upper-cased and joined by `JETS_DOMAIN_KEY_SEPARATOR`, an order no `sort_by` makes;
+- a source keyed on a **domain key of several parts**, or of one part that its own spec upper-cases
+  (any `jets:hashing_override` but `none`): its value is not the column as it is.
+
+To merge such sources, declare a domain key on the columns of the source keyed on columns, key that
+source on it with `domain_key`, and sort it on that domain key. Until 2026-11-29 such a merge was
+built and missed matches wherever the two orders differed.
 
 **Until 2026-11-28 a key of several columns was always their upper-cased text, joined by
 `JETS_DOMAIN_KEY_SEPARATOR`, and compared as text**, while `sort_by` orders column by column, case
