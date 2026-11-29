@@ -269,19 +269,28 @@ The possible values for `object_type` is defined in the workspace, see `process_
 
 Depends on `object_type_definition` (workspace) and `client_registry` tables
 
-## Table `source_loader_status`
+## Table `input_loader_status`
 
-This table is populated/updated by the loader utility when files, identified by `file_key` are
-loaded into `table_name`.
+One row per load of a file, identified by `file_key`, into the staging table `table_name`: what the
+*File Loader Status* screen lists. The *Load Files* flow inserts it as `submitted`, and its insert
+starts the loader, the `Jets_Loader` compute pipes run (`startLoader`,
+`jets/datatable/pipeline_execution.go`). When the run ends, `StatusUpdate.CoordinateWork`
+(`jets/datatable/status_update.go`) records its `status`, `completed` or `failed` as for the run in
+`pipeline_execution_status` (below), with `load_count` and `bad_row_count` from the run's
+`cpipes_execution_status_details` and the failure's message in `error_message`. A file with bad rows
+loads as `completed`, and `bad_row_count` counts them. A load registers its file in `input_registry`
+whether it completed or failed.
 
-The load `status` can be `pending` (waiting for the loader to complete), `completed`, or `errors`
-(when partly loaded) or `failed` when an unrecoverable error occurred.
+Until release 4.1.26 this page named the table `source_loader_status`, which is not in
+`jets_schema.json`, and listed an `errors` status, a partly loaded file. Only the loader utility wrote
+that status, and it was removed in release 3.1.0; a load recorded `errors` before then still shows as
+it did.
 
-Depends on `source_config` tables and an external `file_key`.
+Depends on `source_config` and `source_period` tables and an external `file_key`.
 
 ## Table `input_registry`
 
-This table records files loaded to table via the `source_loader_status` and domain entities saved in domain table as the result of rule execution pipelines.
+This table records files loaded to table via the `input_loader_status` and domain entities saved in domain table as the result of rule execution pipelines.
 
 The `source_type` is `file` or `domain_table`.
 The `file_key` is populated when `source_type` is `file`.

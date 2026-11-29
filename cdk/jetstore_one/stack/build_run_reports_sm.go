@@ -31,7 +31,7 @@ func (jsComp *JetStoreStackComponents) BuildRunReportsSM(scope constructs.Constr
 		ContainerOverrides: &[]*sfntask.ContainerOverride{
 			{
 				ContainerDefinition: jsComp.RunreportsContainerDef,
-				// Using same api as jsComp.ServerSM from apiserver point of view, taking reportsCommand,
+				// The apiserver passes the run_reports arguments as reportsCommand (startStateMachine, jets/datatable)
 				Command: sfn.JsonPath_ListAt(jsii.String("$.reportsCommand")),
 			},
 		},

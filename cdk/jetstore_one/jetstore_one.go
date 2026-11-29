@@ -457,10 +457,8 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		// Needed to use ALL resources to avoid circular depedency
 		Resources: jsii.Strings("*"),
 		// Resources: &[]*string{
-		// 	jsComp.LoaderSM.StateMachineArn(),
-		// 	jsComp.ServerSM.StateMachineArn(),
-		// 	jsComp.Serverv2SM.StateMachineArn(),
 		// 	jsComp.CpipesSM.StateMachineArn(),
+		// 	jsComp.CpipesNativeSM.StateMachineArn(),
 		// 	jsComp.ReportsSM.StateMachineArn(),
 		// },
 	}))
@@ -469,10 +467,8 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		// Needed to use ALL resources to avoid circular depedency
 		Resources: jsii.Strings("*"),
 		// Resources: &[]*string{
-		// 	jsComp.LoaderSM.StateMachineArn(),
-		// 	jsComp.ServerSM.StateMachineArn(),
-		// 	jsComp.Serverv2SM.StateMachineArn(),
 		// 	jsComp.CpipesSM.StateMachineArn(),
+		// 	jsComp.CpipesNativeSM.StateMachineArn(),
 		// 	jsComp.ReportsSM.StateMachineArn(),
 		// },
 	}))

@@ -25,7 +25,7 @@ func (jsComp *JetStoreStackComponents) BuildEcsTasks(scope constructs.Construct,
 
 func (jsComp *JetStoreStackComponents) buildRunreportTaskDefinition(stack awscdk.Stack) {
 
-	// Define the run_reports task, used in jsComp.ServerSM, and jsComp.LoaderSM
+	// Define the run_reports task, used in jsComp.ReportsSM
 	// Run Reports ECS Task Definition
 	// --------------------------------------------------------------------------------------------------------------
 	jsComp.RunreportTaskDefinition = awsecs.NewFargateTaskDefinition(stack, jsii.String("runreportTaskDefinition"), &awsecs.FargateTaskDefinitionProps{
