@@ -1104,7 +1104,7 @@
       {
         "columnName": "devmode_code",
         "dataType": "text",
-        "default": "'run_server_reports'",
+        "default": "'run_cpipes_reports'",
         "isNotNull": true
       },
       {

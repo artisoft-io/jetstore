@@ -361,6 +361,17 @@ default was `serverv2SM`, a state machine removed in release 3.1.0. A start whos
 other value is refused before the run is written, with an error naming the process and the value, on
 a workstation as well as in a deployment.
 
+Column `devmode_code` says what a workstation (the apiserver in dev mode) does when it runs the
+process itself, in place of a state machine: `run_cpipes_only` runs the pipeline with the local
+test driver, `run_cpipes_reports` runs it and then the process's reports, and `run_reports_only`
+runs the reports only. A deployment does not read it. It defaults to `run_cpipes_reports`, and the
+system-table migration sets that default on an existing table too. Before release 4.1.26 the
+default was `run_server_reports`, a code of the server path removed in release 3.1.0. On a
+workstation a start whose process holds any other value, `run_server_only` and
+`run_server_reports` included, is refused before the run is written, with an error naming the
+process and the value; before, a code of the server path failed the run after it was written, and
+any other value marked the run completed having run nothing.
+
 ## Table `rule_config`
 
 This table contains the rule configuration settings that are provided at runtime.
