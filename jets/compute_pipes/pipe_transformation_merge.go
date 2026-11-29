@@ -7,14 +7,14 @@ import (
 	"log"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Merge operator. Merge the input records from multiple input channels into one output channel.
 // The merge walks its sources side by side, so every source must arrive ordered
 // as the merge compares its key (see mergeKeyEvaluator): with group_by_name or
-// group_by_pos on every source, the columns part by part, in their own type and
-// case, as sort_by orders them; with a domain_key on any source, the domain key
+// group_by_pos on every source, the columns part by part, in the one total order
+// sort_by orders them in (cmpKeyValue: nil first, then numbers, then strings
+// case kept, then date-times); with a domain_key on any source, the domain key
 // value as text, unhashed, as a sort on that domain key orders it. A sort_by on
 // the merge's columns, in the same order, is therefore what orders a source
 // keyed on columns, and a sort on the domain key one keyed on a domain key.
@@ -503,38 +503,19 @@ func (k *mergeKeyEvaluator) keyOf(input *[]any) ([]any, error) {
 }
 
 // cmpMergeKeys compares two merge keys part by part, in the order sort_by orders
-// records (CmpRecord, so a string compares as a string, case kept, and a number as
-// a number), with two exceptions where CmpRecord does not order: a nil part comes
-// before any value and equals only nil, and two values of a type CmpRecord does
-// not compare (a []byte, a bool) compare as their text.
+// records (cmpKeyValue: nil first, then numbers as numbers, then strings case
+// kept, then date-times, then any other value by its text), so a merge after a
+// sort_by on its columns walks them in the order they were sorted in. Until
+// 2026-11-28 a part was compared with CmpRecord where it orders values (strings,
+// int, int64, float64, date-times) and as text otherwise, so int32 or float32
+// parts compared as text ("10" before "9") while sort_by left them unordered, and
+// a string part equalled a number with the same text ("10" and 10), which
+// cmpKeyValue puts apart: a number comes before every string.
 func cmpMergeKeys(lhs, rhs []any) int {
 	for i := range min(len(lhs), len(rhs)) {
-		if c := cmpMergePart(lhs[i], rhs[i]); c != 0 {
+		if c := cmpKeyValue(lhs[i], rhs[i]); c != 0 {
 			return c
 		}
 	}
 	return cmp.Compare(len(lhs), len(rhs))
-}
-
-func cmpMergePart(lhs, rhs any) int {
-	switch {
-	case lhs == nil && rhs == nil:
-		return 0
-	case lhs == nil:
-		return -1
-	case rhs == nil:
-		return 1
-	case cmpRecordOrders(lhs) && cmpRecordOrders(rhs):
-		return CmpRecord(lhs, rhs)
-	}
-	return strings.Compare(fmt.Sprint(lhs), fmt.Sprint(rhs))
-}
-
-// cmpRecordOrders reports whether CmpRecord orders values of v's type.
-func cmpRecordOrders(v any) bool {
-	switch v.(type) {
-	case string, int, int64, float64, time.Time:
-		return true
-	}
-	return false
 }

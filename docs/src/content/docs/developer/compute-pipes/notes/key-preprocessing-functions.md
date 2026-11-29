@@ -1,6 +1,6 @@
 ---
 title: "Key pre-processing functions: format_date and remove_mi"
-description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, how the merge keys its sources, and what it compares."
+description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, how the merge keys its sources, what it compares, and the one order sort_by and the merge share."
 kind: explanation
 sidebar:
   order: 18
@@ -105,6 +105,37 @@ refuses the step when it is built, as the `hash` operator refuses it.
 there is refused at build as a column that does not exist. A key with functions in it is written
 as a domain key.
 
+## What sort_by orders
+
+**`sort_config.sort_by` sorts the records column by column in one total order on every value a
+record can hold**, the order the `merge` operator compares a key of columns in (below), since
+2026-11-28 (`cmpKeyValue`, `jets/compute_pipes/key_value_order.go`):
+
+1. a null comes before any other value, and equals only a null; a record too short to have the
+   column reads as a null there;
+2. then the numbers, of any Go integer or floating-point type, compared as numbers, exactly: an
+   `int32` 2 equals a `float64` 2, and 2 comes before 2.5; a `NaN` comes before every other number;
+3. then the strings and the byte strings, byte by byte, case kept (`B` before `a`); a byte string
+   equals the string of the same bytes;
+4. then the date-times, by their instant;
+5. then any other value (a boolean, a list), by the name of its type and then by its text.
+
+Values of different kinds are never equal: the string `10` is not the number 10, and comes after
+every number.
+
+**Until 2026-11-28 `sort_by` compared with the expression operators' comparison (`CmpRecord`), which
+is not an order.** It called a null equal to any value, every value of a type it does not handle (a
+byte string, a boolean, an `int32`, a `float32`) equal to any other, a record too short to have the
+column equal to any record, a string and a number by text one way and as numbers the other way,
+and an integer and a float by truncating the float. With such values in a sort column the records
+came out in an order neither sorted nor grouped, so a `merge` or a `group_by` after the sort missed
+matches or split keys. **Where it was an order the output is the same, record for record**: a column
+of strings, of `int` and `int64` values (together or apart), of `float64` values (no `NaN`), or of
+date-times. What changes for a pipeline is where a sort column has empty values: records read from
+a CSV or a parquet file hold a string or, for an empty field, a null, so those records now sort
+first, together, where before they were scattered among the others and could leave them out of
+order.
+
 ## What group_by_name and group_by_pos compare
 
 **A `group_by` on `group_by_name` or `group_by_pos` compares the columns' values part by part**,
@@ -150,9 +181,9 @@ compares its key.** Since 2026-11-28 the key is one of two:
 - **With `group_by_name` or `group_by_pos` on every source** (`main_group_by`, and each
   `merge_group_by` entry when there is one per merge source), the key is the columns' values,
   compared part by part, each in its own type, case kept, in the order `sort_config.sort_by` sorts
-  them: a `sort_by` on the same columns, in the same order, orders a source for the merge. A null
-  part comes before any value and equals only a null. An entry with a function
-  (`remove_mi(name)`) is its text, case kept.
+  them (see *What sort_by orders*): a `sort_by` on the same columns, in the same order, orders a
+  source for the merge. A null part comes before any value and equals only a null. An entry with a
+  function (`remove_mi(name)`) is its text, case kept.
 - **With a `domain_key` on any source**, the key is the domain key value as text, unhashed, the order
   a `sort` on that domain key sorts in. A source keyed on columns in such a merge has its columns
   made into a value as a domain key's are (upper-cased when there are several, joined by
@@ -168,6 +199,13 @@ The parts are now compared as `group_by_name` compares them in a `group_by`, whi
 and to `group_by_name`. A key of one column compares as before when its values are strings (case
 kept); a value that is not a string, or a null, which stopped the step, is now compared in its own
 type.
+
+**Later the same day the merge and `sort_by` were given one comparison** (*What sort_by orders*).
+Until then the merge compared a part with `CmpRecord` where that orders values and as text
+otherwise, so an `int32` or a `float32` part compared as text (`10` before `9`), and a string part
+equalled a number with the same text (`10` and 10). A number now comes before every string, so a
+merge whose sources hold the same key as a string in one and as a number in the other no longer
+matches them; a byte string now equals the string of the same bytes.
 
 **One thing this note does not change.** An alternate key (`alternate_composite_expr`,
 `alternate_map_on`) is used only when the main key is null, which for a composite key means that

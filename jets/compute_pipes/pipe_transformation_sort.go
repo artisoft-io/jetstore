@@ -9,14 +9,14 @@ import (
 
 // sort operator.Sort the input records according to a composite key
 //
-// The key is either the columns of sort_by, compared column by column in their
-// own type (sortBy), or, for a domain_key, the record's domain key value
-// (domainKey, see domainKeyValue), computed once per record and compared as a
-// string, whatever the domain key's key_expr. The domain key value is what the
-// hash operator makes the domain key from (compute_domain_key), what group_by
-// groups a domain key on and what merge compares a domain key as, so a sort on a
-// domain key puts the records of one domain key together in the order merge
-// walks them in.
+// The key is either the columns of sort_by, compared column by column in one
+// total order (sortBy, see cmpKeyValue), or, for a domain_key, the record's
+// domain key value (domainKey, see domainKeyValue), computed once per record and
+// compared as a string, whatever the domain key's key_expr. The domain key value
+// is what the hash operator makes the domain key from (compute_domain_key), what
+// group_by groups a domain key on and what merge compares a domain key as, so a
+// sort on a domain key puts the records of one domain key together in the order
+// merge walks them in.
 type SortTransformationPipe struct {
 	cpConfig     *ComputePipesConfig
 	source       *InputChannel
@@ -57,21 +57,21 @@ func (ctx *SortTransformationPipe) Done() error {
 	if ctx.domainKey != nil {
 		return ctx.doneByDomainKeyValue()
 	}
-	// Sort the input records and send them
+	// Sort the input records and send them, column by column in cmpKeyValue's
+	// order, the order a merge on the same columns compares them in. It is a
+	// total order on every value a record can hold, a column past the end of a
+	// record reading as nil, so records with equal keys come out together.
+	//
+	// Until 2026-11-28 the columns were compared with CmpRecord, which calls nil
+	// equal to any value and values of the types it does not handle ([]byte,
+	// bool, int32, float32, ...) equal to each other, and a record shorter than
+	// a sort column equal to any record: not an order, so the records came out
+	// in an order a merge or a group_by after the sort could not rely on.
+	// Strings, int and int64 (together or apart), float64 and date-time values
+	// sort exactly as they did.
 	slices.SortFunc(ctx.inputRecords, func(lhs, rhs *[]any) int {
-		if lhs == nil || rhs == nil {
-			return 0
-		}
-		sz := len(*lhs)
-		r := len(*rhs)
-		if r < sz {
-			sz = r
-		}
 		for _, pos := range ctx.sortBy {
-			if pos >= sz {
-				return 0
-			}
-			c := CmpRecord((*lhs)[pos], (*rhs)[pos])
+			c := cmpKeyValue(sortKeyAt(lhs, pos), sortKeyAt(rhs, pos))
 			switch c {
 			case 0:
 				continue
