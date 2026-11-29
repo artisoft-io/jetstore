@@ -46,11 +46,11 @@ Most screens are built around one or more tables, and every table works the same
   Manifest* to a completed run for example, stays disabled for the others. **Hover over a disabled
   button to see why**: no row selected, the wrong kind of row, or a capability your account lacks.
 - **Sorting.** Each table opens sorted by one column, marked ▲ or ▼. Press a column heading to sort
-  by it, and press it again to reverse the order. Rows with the same value in that column are
-  ordered by the table's columns from left to right, hidden ones included and calculated ones
-  such as a duration left out, each by its kind of value: numbers as numbers, so 9 before 10,
-  dates as dates, and text as text. So the order is the same each time, and paging never shows a
-  row twice or skips one.
+  by it, and press it again to reverse the order. The column is sorted by its kind of value:
+  numbers as numbers, so 9 before 10, dates as dates, and text as text. Rows with the same value
+  in that column are ordered by the table's columns from left to right, hidden ones included and
+  calculated ones such as a duration left out, each by its kind of value too. So the order is the
+  same each time, and paging never shows a row twice or skips one.
 - **Copying a value.** Click a cell to copy its whole value to the clipboard, even when the cell
   shows it shortened: a file key shown as `.../eligibility.csv`, for example.
 - **Pages.** A table with more rows than fit on one page has a footer: *Rows per page*, the range
