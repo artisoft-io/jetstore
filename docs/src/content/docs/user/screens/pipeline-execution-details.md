@@ -8,9 +8,10 @@ kind: reference
 step the run reached, with its status, its error if it had one, and how many records it read and
 wrote. Open it to find the step where a run stopped, or where records went missing.
 
-A run is a sequence of steps, named by its pipeline definition: `sharding`, which splits the input
-across workers, then `reducing00`, `reducing01` and so on. A step runs on one or more shards at once;
-each shard is a row here. See [What happens in a run](/docs/user/concepts/pipelines-and-sessions/#what-happens-in-a-run).
+A run is a sequence of steps, in the order its pipeline definition lists them: first the sharding
+step, which splits the input across workers, then the steps after it. A row names its step twice, by
+its position in that list (*Step Index*) and by what it reads (*Step Id*). A step runs on one or more
+shards at once; each shard is a row here. See [What happens in a run](/docs/user/concepts/pipelines-and-sessions/#what-happens-in-a-run).
 
 **Capability:** `jetstore_read`.
 
@@ -19,7 +20,7 @@ opens in a pop-up over Home, headed with the run's session id; *Close* or Escape
 the run still selected. The screen also has an address of its own,
 `executionStatusDetails/<session id>`, for a link to one run's details.
 
-![The Pipeline Execution Details pop-up of the failed run of Patient_Profile_Template, headed with its session id: three steps completed on shard 0, step index 0 to 2, sharding, reducing00 and reducing01, then step 3, reducing02, failed with the error that stopped the run.](../../../../assets/screenshots/user/screens/pipeline-execution-details/failed-run.png)
+![The Pipeline Execution Details pop-up of the failed run of Patient_Profile_Template, headed with its session id: three steps completed on shard 0, step index 0 to 2, with step ids reducing00, PharmacyClaim and MedicalClaim, then step 3, Eligibility.sharded, failed with the error that stopped the run: a time-out reading the stage files of Eligibility.sharded.](../../../../assets/screenshots/user/screens/pipeline-execution-details/failed-run.png)
 
 The rows are sorted by shard. The table has no buttons.
 

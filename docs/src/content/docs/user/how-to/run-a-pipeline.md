@@ -54,7 +54,7 @@ A run that ended `failed`, `interrupted` or `timed_out` registered nothing, and 
 
 1. On **Pipelines Status**, tick the run, and press **View Failure Details** to read why it stopped.
 
-   ![The Pipeline Failure Details dialog of a failed Patient_Profile_Template run: step reducing03 failed on node 0 while reading the stage files of PharmacyClaim.sharded, the request timed out.](../../../../assets/screenshots/user/how-to/run-a-pipeline/failure-details.png)
+   ![The Pipeline Failure Details dialog of a failed Patient_Profile_Template run: while reading the stage files of Eligibility.sharded, the request timed out, and then the task's container exited.](../../../../assets/screenshots/user/how-to/run-a-pipeline/failure-details.png)
 
 2. Close the dialog. If the cause has passed, a timeout for example, press **Resubmit**. The run
    starts again on the same inputs, under a new session, as a new row.

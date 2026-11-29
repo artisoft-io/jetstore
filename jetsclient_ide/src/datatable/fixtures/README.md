@@ -63,6 +63,9 @@ mistakes made while sizing this task all came from reading those files with
 
 ## Regenerating — **not possible since the Flutter app was retired; see above**
 
+The procedure is kept as the record of how the file was made: the test it runs
+was deleted with `jetsclient/` on 2026-08-26.
+
 ```bash
 cd jetsclient
 CHROME_EXECUTABLE=/usr/bin/google-chrome \
@@ -78,9 +81,14 @@ that test. **Both, together.**
 corrected 2026-08-25.** The Dart assertion compares the app's configuration
 against the Dart constant, and the fixture is in neither operand; bumping the
 constant while leaving the fixture alone was green on both sides, which is what
-happened to the two screen fixtures. It is enforced now, by
-`jetsclient_ide/src/corpusFixtures.test.ts`, which hashes each of the five
-fixtures and asserts it against the `expectedChecksum` its corpus test declares.
+happened to the two screen fixtures. ~~It is enforced now, by
+`jetsclient_ide/src/corpusFixtures.test.ts`.~~ **It was enforced from 2026-08-25
+to 2026-08-26** by `jetsclient_ide/src/corpusFixtures.test.ts`, which hashed each
+of the five fixtures and asserted it against the `expectedChecksum` its corpus
+test declared. It was deleted with `jetsclient/`, because the constants it
+compared against were in the Dart tests deleted with it. Nothing checks this
+file against a checksum now; what keeps a document honest is `table.test.ts`
+(see above).
 
 Two things about that command are not incidental:
 
@@ -113,7 +121,12 @@ closures — reduced to a checklist of six.
 # `form_fields.json` — the user flows' forms, field by field
 
 Generated from the running Flutter app by
-`jetsclient/test/form_field_corpus_test.dart`. **Do not edit it by hand.**
+`jetsclient/test/form_field_corpus_test.dart`, deleted with `jetsclient/` on
+2026-08-26. **It cannot be regenerated, and it is not edited**: it is the record
+of the forms the Dart defined, and has not changed since 2026-08-25. Two tests
+read it as that record: `src/buttonFidelity.test.ts`, which holds every button
+the ported flows draw against the Dart form it was transcribed from, and
+`src/widgets/widgets.test.tsx`.
 
 **This section did not exist until 2026-08-25**, and the fixture had been in the
 repository since the corpus was built. Its Dart test said "update only together
@@ -177,7 +190,9 @@ comment says it uses V2 *specifically* so its rows can carry their own flex.
 turned up.** The next traversal question will not have a consumer standing there;
 this is the precedent for what to do then.
 
-## Regenerating
+## Regenerating — **not possible since the Flutter app was retired**
+
+The procedure is kept as the record of how the file was made.
 
 ```bash
 cd jetsclient
@@ -187,5 +202,5 @@ CHROME_EXECUTABLE=/usr/bin/google-chrome \
 
 Copy the JSON printed between `===BEGIN FORM FIELD CORPUS===` and
 `===END FORM FIELD CORPUS===` into this file, and put the printed checksum into
-`expectedChecksum` in that test. **Both, together** — enforced by
-`jetsclient_ide/src/corpusFixtures.test.ts`.
+`expectedChecksum` in that test. **Both, together** — enforced, from 2026-08-25
+until it was deleted the next day, by `jetsclient_ide/src/corpusFixtures.test.ts`.

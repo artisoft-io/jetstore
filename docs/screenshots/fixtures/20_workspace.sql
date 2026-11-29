@@ -169,6 +169,8 @@ INSERT INTO jetsapi.agent_audit (run_id, seq, event_type, actor, tier, tool_name
 -- ---------------------------------------------------------------------------
 -- 5. Incidents (Incidents screen), over the seeded Patient_Profile_Template
 -- runs of 00_base.sql: the failed, the interrupted and the one with errors.
+-- The failed run's worker of shard 0 failed at step 3, reading the stage files
+-- of Eligibility.sharded, and its two hypotheses argue from that record.
 INSERT INTO jetsapi.agent_run (run_id, agent_id, agent_version, model_id, prompt_version, tier,
                                started_at, ended_at, run_status, triggered_by, domain_model_version,
                                iteration_cap, wall_clock_cap_seconds, token_spend) VALUES
@@ -179,7 +181,7 @@ INSERT INTO jetsapi.incident (incident_id, incident_session_id, incident_run_ref
                               incident_locus, classification, severity, status, incident_step_ref,
                               incident_shard_ref, incident_confounders, incident_model_version) VALUES
   ('inc_20001', '1767868200303', 'run_20010', '2026-01-09 06:01:00+00',
-   'worker_failed', NULL, 'high', 'diagnosed', NULL, 2, ARRAY[]::text[], 'triage-v2'),
+   'worker_failed', NULL, 'high', 'diagnosed', NULL, 0, ARRAY[]::text[], 'triage-v2'),
   ('inc_20002', '1767949200304', 'run_20010', '2026-01-09 06:01:10+00',
    'worker_not_terminated', NULL, 'medium', 'triaged', NULL, NULL, ARRAY['stall_cause_unknown'], 'triage-v2'),
   ('inc_20003', '1767778200302', NULL, '2026-01-07 11:00:00+00',
@@ -194,14 +196,14 @@ INSERT INTO jetsapi.run_finding (session_id, locus, error_code, verdict, stored_
 
 INSERT INTO jetsapi.hypothesis (hypothesis_id, hypothesis_incident_ref, cause, cause_category, confidence, rank,
                                 supporting_evidence, contradicting_evidence, hypothesis_locus, basis) VALUES
-  ('hyp_20001', 'inc_20001', 'The rules worker of shard 2 ran out of memory', 'capacity_or_cost_deviation', 0.67, 1,
-   '[{"statement": "Shard 2 stopped while shards 0, 1 and 3 completed", "source": "cpipes_execution_status_details", "source_ref": "1767868200303"},
-     {"statement": "The run failed in the jetrules step", "source": "pipeline_execution_status", "source_ref": "1767868200303"}]',
-   '[{"statement": "The same input completed in run 1767608400301 two days earlier", "source": "pipeline_execution_status", "source_ref": "1767608400301"}]',
+  ('hyp_20001', 'inc_20001', 'Reading the stage files of Eligibility.sharded timed out on the storage side', 'infrastructure_failure', 0.67, 1,
+   '[{"statement": "The worker of step 3 failed on shard 0 with a request time-out while reading Eligibility.sharded", "source": "pipeline_execution_details", "source_ref": "1767868200303"},
+     {"statement": "The same input completed in run 1767608400301 two days earlier", "source": "pipeline_execution_status", "source_ref": "1767608400301"}]',
+   '[{"statement": "Steps 0 to 2 of the same run read and wrote the stage without error", "source": "pipeline_execution_details", "source_ref": "1767868200303"}]',
    'worker_failed', '{"supporting_count": 2, "contradicting_count": 1, "evidenceability": "conditional"}'),
-  ('hyp_20002', 'inc_20001', 'A rule loops on one member until the vertex visit limit', 'transformation_defect', 0.5, 2,
-   '[{"statement": "max_vertex_visits is set for this process", "source": "pipeline_config", "source_ref": "CI/Patient_Profile_Template"}]',
-   '[{"statement": "No process error names the vertex visit limit", "source": "process_errors", "source_ref": "1767868200303"}]',
+  ('hyp_20002', 'inc_20001', 'The sort worker of shard 0 ran out of memory and stopped answering', 'capacity_or_cost_deviation', 0.5, 2,
+   '[{"statement": "Step 3 sorts the whole of Eligibility on one node", "source": "cpipes_execution_status_details", "source_ref": "1767868200303"}]',
+   '[{"statement": "Step 3 read 22 records, as many as the completed run read", "source": "pipeline_execution_details", "source_ref": "1767868200303"}]',
    'worker_failed', '{"supporting_count": 1, "contradicting_count": 1, "evidenceability": "coarse"}');
 
 INSERT INTO jetsapi.incident_event (incident_event_id, event_incident_ref, from_status, to_status, event_actor,
