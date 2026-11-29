@@ -199,7 +199,8 @@ func TestMergeOnColumnsAgreesWithSortBy(t *testing.T) {
 }
 
 // A merge key part compares as sort_by orders it, a number as a number, and a
-// nil part only equals nil, before any value.
+// nil part only equals nil, before any value. A number is not the string of its
+// text: it comes before every string (until 2026-11-28 10 and "10" were equal).
 func TestCmpMergeKeys(t *testing.T) {
 	cases := []struct {
 		lhs, rhs []any
@@ -208,7 +209,11 @@ func TestCmpMergeKeys(t *testing.T) {
 		{[]any{"a", "b"}, []any{"a", "b"}, 0},
 		{[]any{"B"}, []any{"a"}, -1},
 		{[]any{9}, []any{10}, -1},
-		{[]any{int64(10)}, []any{"10"}, 0},
+		{[]any{int64(10)}, []any{"10"}, -1},
+		{[]any{int32(9)}, []any{int64(10)}, -1},
+		{[]any{int32(10)}, []any{10.0}, 0},
+		{[]any{1}, []any{1.5}, -1},
+		{[]any{[]byte("a")}, []any{"a"}, 0},
 		{[]any{nil}, []any{nil}, 0},
 		{[]any{nil}, []any{""}, -1},
 		{[]any{"x", nil}, []any{"x", "a"}, -1},
