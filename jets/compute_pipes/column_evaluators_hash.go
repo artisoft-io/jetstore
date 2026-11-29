@@ -224,7 +224,6 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 	inputPos := -1
 	var compositeInputKey []PreprocessingFunction
 	var ok bool
-	exprIsColumn := false
 	var domainKeyInfo *DomainKeyInfo
 	hashingAlgo := HashingAlgo
 	hashingEnum := HashingAlgo_None
@@ -235,10 +234,10 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 			// Not a column: assuming it's using a pre-processing function (will fail
 			// later if not). A column with compute_domain_key is a domain key of one
 			// column, computed as the composite_expr and domain_key paths compute
-			// theirs: the same hashing algorithm, a null read as an empty value.
-			// Until 2026-11-29 it was never hashed, and a value that was not a
-			// string (a null included) was an error.
-			exprIsColumn = ok
+			// theirs: the same hashing algorithm, upper-cased by domainKeyToUpper
+			// (unless the hashing override is none), a null read as an empty
+			// value. Until 2026-11-29 it was never hashed nor upper-cased, and a
+			// value that was not a string (a null included) was an error.
 			inputPos = -1
 			spec.CompositeExpr = []string{spec.Expr}
 			compositeLen = 1
@@ -289,11 +288,6 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 				return nil, fmt.Errorf(
 					"error: unknown hashing algo '%s' for computing domain key, expecting sha1, md5 or none, check JETS_DOMAIN_KEY_HASH_ALGO",
 					hashingAlgo)
-			}
-			if exprIsColumn {
-				// The expr column is upper-cased when it is hashed, as a one-part
-				// domain key that hashes is, and is the value as it is when not.
-				toUpper = hashingEnum != HashingAlgo_None
 			}
 		}
 

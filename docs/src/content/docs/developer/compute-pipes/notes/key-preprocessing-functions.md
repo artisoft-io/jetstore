@@ -34,7 +34,7 @@ column the input does not have, refuses the step when it is built.
 
 | Function | What it writes |
 |---|---|
-| none | the value, upper-cased, except in a one-column domain key computed as a domain key (`compute_domain_key`, a `sort` or `group_by` on the domain key, or a `merge` keyed on it) when the domain keys' `jets:hashing_override` is `none`, where it is the value as it is; and the `hash` operator's `expr` with `compute_domain_key`, which is upper-cased when it is hashed and is the value as it is when it is not |
+| none | the value, upper-cased, except in a one-column domain key computed as a domain key (`compute_domain_key`, the `hash` operator's `expr` included, a `sort` or `group_by` on the domain key, or a `merge` keyed on it) when the domain keys' `jets:hashing_override` is `none`, where it is the value as it is |
 | `format_date(col)` | the date as `YYYYMMDD`. A string is read as a date as the rule engine reads one (`rdf.ParseDateComponents`, see [Values and operators](/docs/developer/engine/rule-engine/values-and-operators/)); a date-time value gives its date |
 | `remove_mi(col)` | the value without a trailing middle initial: the last two characters are dropped when the second to last is a space (`"martin f"` gives `"martin"`) |
 
@@ -81,16 +81,17 @@ found among a table's columns; it no longer applies them.
 **Since 2026-11-29 the `hash` operator's `expr` with `compute_domain_key` is a domain key of one
 column, computed as the `composite_expr` and `domain_key` paths compute theirs.** The algorithm is the
 domain keys' `jets:hashing_override`, then `JETS_DOMAIN_KEY_HASH_ALGO`, then `none` when neither is
-set; with `sha1` or `md5` the value is upper-cased and hashed, so it is the domain key a one-column
-`composite_expr` or a one-part `domain_key` gives for the same column; with `none` it is the value as
-it is. A null in the column is an empty value, as a null part of a composite key is (an empty domain
+set, and the value is upper-cased as a one-part domain key is: always, except when the hashing
+override is `none`, where it is the value as it is. So it is the domain key a one-column
+`composite_expr` or a one-part `domain_key` gives for the same column, hashed or not; under
+`JETS_DOMAIN_KEY_HASH_ALGO` `none` with no override it is the value upper-cased, not hashed. A null in the column is an empty value, as a null part of a composite key is (an empty domain
 key, or the hash of an empty value), and it is not a row issue, the column being in the record; a
 value that is not a string is its text (a date-time its Unix seconds), as in the other paths. An
 `expr` that is not a column of the input (`format_date(dob)`) is read as a one-column
 `composite_expr`, as before.
 
-Until 2026-11-29 an `expr` naming a column was never hashed with `compute_domain_key`: it was the
-value as it is, whatever the override or `JETS_DOMAIN_KEY_HASH_ALGO` said, and a null or any value
+Until 2026-11-29 an `expr` naming a column was never hashed nor upper-cased with
+`compute_domain_key`: it was the value as it is, whatever the override or `JETS_DOMAIN_KEY_HASH_ALGO` said, and a null or any value
 that was not a string stopped the step (*ComputeDomainKey expected string value*). And with neither
 an override nor `JETS_DOMAIN_KEY_HASH_ALGO`, a `hash` computing a domain key from a `composite_expr`
 or a `domain_key`, the rules operator's grouping key, and a splitter's `shard_on` computing a domain

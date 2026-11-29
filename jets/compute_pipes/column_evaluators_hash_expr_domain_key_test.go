@@ -9,7 +9,8 @@ import (
 // Tests for the hash operator's expr with compute_domain_key: the domain key of
 // one column, hashed by the algorithm the composite_expr and domain_key paths use
 // (the domain keys' hashing override, then JETS_DOMAIN_KEY_HASH_ALGO, then none),
-// upper-cased before it is hashed, and a null read as an empty value.
+// upper-cased as a one-part domain key is (unless the hashing override is none),
+// and a null read as an empty value.
 
 // exprDomainKeySource is a source with columns seq, a and b, whose domain keys
 // spec has the hashing override given ("" for none).
@@ -52,8 +53,9 @@ func domainKeyOf(t *testing.T, source *InputChannel, expr *HashExpression, recor
 }
 
 // The expr is hashed as the other domain-key paths hash: by the override, then
-// the environment, then none; upper-cased before hashing; and with none, the
-// value as it is.
+// the environment, then none; upper-cased unless the hashing override is none,
+// where it is the value as it is; and it is the key a one-column composite_expr
+// and a one-part domain_key give for the same column.
 func TestHashExprComputeDomainKeyHashes(t *testing.T) {
 	record := []any{"r1", "x", "Smith"}
 	sha1Of := func(s string) string { return uuid.NewSHA1(HashingSeed, []byte(s)).String() }
@@ -67,17 +69,14 @@ func TestHashExprComputeDomainKeyHashes(t *testing.T) {
 		{"environment sha1", "", "sha1", func() string { return sha1Of("SMITH") }},
 		{"environment md5", "", "md5", func() string { return md5Of("SMITH") }},
 		{"override none", "none", "sha1", func() string { return "Smith" }},
-		{"environment none", "", "none", func() string { return "Smith" }},
-		{"no algorithm: none", "", "", func() string { return "Smith" }},
+		{"environment none", "", "none", func() string { return "SMITH" }},
+		{"no algorithm: none", "", "", func() string { return "SMITH" }},
 	} {
 		withHashingEnv(t, tc.env)
 		source := exprDomainKeySource(tc.override)
 		got := domainKeyOf(t, source, &HashExpression{Expr: "b", ComputeDomainKey: true}, record)
 		if got != tc.want() {
 			t.Errorf("%s: expr domain key %v, want %v", tc.name, got, tc.want())
-		}
-		if tc.want() == "Smith" {
-			continue
 		}
 		// The same key as a one-column composite_expr and a one-part domain_key.
 		for _, other := range []*HashExpression{
