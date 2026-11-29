@@ -363,8 +363,11 @@ func withHashingOverrideNone(source *InputChannel) *InputChannel {
 // makes) or when a source keyed on a domain_key has a domain key of several
 // parts, one its own spec upper-cases (any hashing override but none), or one
 // whose one part wraps its column in a function (format_date, remove_mi), so
-// that its value is the function's output and not the column. Until 2026-11-29
-// such a merge was built and missed matches (the last case until later that
+// that its value is the function's output and not the column; or, the mirror
+// of that, when a source keyed on columns has one group_by_name entry that is a
+// function of its column (remove_mi(k)), compared as the function's output
+// against a domain key that is its column as it is. Until 2026-11-29 such a
+// merge was built and missed matches (the last two cases until later that
 // day). A source whose key is otherwise wrong (no domain keys spec, an unknown
 // domain key, a null merge_group_by entry) is left to the build of its key,
 // which refuses it.
@@ -383,6 +386,21 @@ func refuseMixedMergeKeys(mainSource *InputChannel, mergeSources []*InputChannel
 					"error: %s is keyed on a domain_key and source %s on %d columns, which it would compare "+
 						"upper-cased and joined, an order no sort_by makes: %s",
 					merge, source.Name, n, advice)
+			}
+			// A group_by_pos entry is always a column; a group_by_name entry that
+			// is not one is read as a function of its column. One that does not
+			// parse is left to the build of the key, which refuses it.
+			if len(gb.GroupByName) == 1 && source.Columns != nil {
+				parts, err := ParsePreprocessingExpressions(gb.GroupByName, false, source.Columns)
+				if err != nil {
+					return nil
+				}
+				if _, isColumn := parts[0].(*DefaultPF); !isColumn {
+					return fmt.Errorf(
+						"error: %s is keyed on a domain_key and source %s on '%s', the output of a function "+
+							"of its column, not the column, while the domain key is compared as its column: %s",
+						merge, source.Name, gb.GroupByName[0], advice)
+				}
 			}
 			return nil
 		}

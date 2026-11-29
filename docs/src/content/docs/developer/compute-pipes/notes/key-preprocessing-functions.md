@@ -45,6 +45,13 @@ refuses an impossible day (`2025-02-30`) and a year below 1400 (`03/07/25`), so 
 write an empty part too, where before 2026-11-28 they wrote the wrong date. An empty or null value
 also writes nothing.
 
+**A column past the end of a record reads as a null**, in every function and with no function, so a
+record too short to have a key column writes what a null in that column writes: nothing, an empty
+part. That holds for a `sort` or a `group_by` on a domain key, the `hash` operator's keys, a `merge`
+key entry with a function, and `map_reduce`'s `alternate_map_on`, since 2026-11-29. Until then such a
+record stopped the step (index out of range). A `sort_by`, and a `group_by` or a `merge` on plain
+columns, read it so since earlier on 2026-11-29 (*What sort_by orders*).
+
 **This is now the only `format_date`.** Until 2026-11-28 `jets/schema` had a second implementation,
 in `ComputeGroupingKey` and `ComputeGroupingKeyI`, that refused an unparsable date with an error.
 Nothing called it outside its own package, so it was deleted rather than aligned. `jets/schema` still
@@ -165,7 +172,8 @@ string and the same string, were two groups though the sort had put them togethe
 
 **A group column past the end of a record reads as a null**, as it does to `sort_by`, so the record
 groups with the records whose value is null; since 2026-11-29. Until then such a record stopped the
-step. The same holds for a key column of a `merge` on columns.
+step. The same holds for a key column of a `merge` on columns, whether the entry names the column or
+wraps it in a function.
 
 ## The merge and the hashing override
 
@@ -227,9 +235,9 @@ compares its key.** Since 2026-11-28 the key is one of two:
 
 **A merge keyed on a `domain_key` on some sources and on columns on others refuses the step at
 build, naming the source and the merge, unless both sides compare the same text in the same order**,
-since 2026-11-29. That is the case only for one column against a one-part domain key under
-`jets:hashing_override` `none` whose one part is a column, so that its value is that column as it is.
-It refuses:
+since 2026-11-29. That is the case only for one column, named as it is, against a one-part domain key
+under `jets:hashing_override` `none` whose one part is a column, so that its value is that column as
+it is. It refuses:
 
 - a source keyed on **several columns** (`group_by_name` or `group_by_pos`): they would be compared
   upper-cased and joined by `JETS_DOMAIN_KEY_SEPARATOR`, an order no `sort_by` makes;
@@ -237,7 +245,10 @@ It refuses:
   (any `jets:hashing_override` but `none`): its value is not the column as it is;
 - a source keyed on a **domain key whose one part wraps its column in a function** (`format_date`,
   `remove_mi`): its value is the function's output, not the column. This one since later on
-  2026-11-29.
+  2026-11-29;
+- a source keyed on **one `group_by_name` entry that wraps its column in a function**
+  (`remove_mi(k)`), the mirror of the last: its key is the function's output, while the domain key
+  side is its column as it is. This one since later still on 2026-11-29.
 
 To merge such sources, declare a domain key on the columns of the source keyed on columns, key that
 source on it with `domain_key`, and sort it on that domain key. Until 2026-11-29 such a merge was

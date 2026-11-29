@@ -31,6 +31,12 @@ import (
 // day and a year below 1400) writes an empty part and is not an error, so the
 // key is still made from its other parts. This is the only format_date: jets/schema
 // had a second one, which refused such a value, until 2026-11-28.
+//
+// Each function reads a column past the end of the record as a null (sortKeyAt,
+// as sort_by reads it), so a record too short to have the column writes what a
+// null writes: nothing. Until 2026-11-29 such a record panicked (index out of
+// range) wherever a key went through these functions: a sort or a group_by on a
+// domain key, the hash operator, and a merge key entry with a function.
 
 var preprocessingFncRe *regexp.Regexp
 
@@ -97,7 +103,7 @@ type DefaultPF struct {
 }
 
 func (pf *DefaultPF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
-	switch vv := (*input)[pf.inputPos].(type) {
+	switch vv := sortKeyAt(input, pf.inputPos).(type) {
 	case string:
 		if pf.toUpper {
 			buf.WriteString(strings.ToUpper(vv))
@@ -127,7 +133,7 @@ type FormatDatePF struct {
 }
 
 func (pf *FormatDatePF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
-	switch vv := (*input)[pf.inputPos].(type) {
+	switch vv := sortKeyAt(input, pf.inputPos).(type) {
 	case string:
 		y, m, d, err := rdf.ParseDateComponents(vv)
 		if err != nil {
@@ -164,7 +170,7 @@ func init() {
 }
 
 func (pf *RemoveMiPF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
-	v := (*input)[pf.inputPos]
+	v := sortKeyAt(input, pf.inputPos)
 	if v == nil {
 		return nil
 	}
