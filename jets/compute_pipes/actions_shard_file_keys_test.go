@@ -316,7 +316,7 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 	// func pruneIgnoredFileKeys(s3Objects []*awsi.S3Object, ignore string) []*awsi.S3Object
 
 	sentinel := "client/period/_COMPLETE"
-	property := "client/period/test_harness_filters.txt"
+	property := "client/period/run_properties.txt"
 	part1 := "client/period/claims_part1.csv"
 	part2 := "client/period/claims_part2.csv"
 
@@ -339,12 +339,12 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "one entry, the case this was built for",
-			ignore:   "test_harness_filters.txt",
+			ignore:   "run_properties.txt",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
 			name:     "several entries",
-			ignore:   "test_harness_filters.txt|_COMPLETE|claims_part2.csv",
+			ignore:   "run_properties.txt|_COMPLETE|claims_part2.csv",
 			wantKeys: []string{part1},
 		},
 		{
@@ -354,7 +354,7 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "entries matching every object",
-			ignore:   "_COMPLETE|test_harness_filters.txt|claims_part1.csv|claims_part2.csv",
+			ignore:   "_COMPLETE|run_properties.txt|claims_part1.csv|claims_part2.csv",
 			wantKeys: []string{},
 		},
 		{
@@ -364,17 +364,17 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "a path-bearing entry, matched against the whole key",
-			ignore:   "period/test_harness_filters.txt",
+			ignore:   "period/run_properties.txt",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
 			name:     "a path-bearing entry whose path does not match prunes nothing",
-			ignore:   "other/test_harness_filters.txt",
+			ignore:   "other/run_properties.txt",
 			wantKeys: []string{sentinel, property, part1, part2},
 		},
 		{
 			name:     "an empty entry prunes nothing, it does not match every key",
-			ignore:   "test_harness_filters.txt||",
+			ignore:   "run_properties.txt||",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
@@ -384,12 +384,12 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "entries padded with whitespace are trimmed, not matched as written",
-			ignore:   " test_harness_filters.txt | _COMPLETE\t",
+			ignore:   " run_properties.txt | _COMPLETE\t",
 			wantKeys: []string{part1, part2},
 		},
 		{
 			name:     "a whitespace-only entry is empty, it does not match keys ending in a space",
-			ignore:   "test_harness_filters.txt|  ",
+			ignore:   "run_properties.txt|  ",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
@@ -413,7 +413,7 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 	}
 
 	// A nil slice is not a special case
-	if got := pruneIgnoredFileKeys(nil, "test_harness_filters.txt"); len(got) != 0 {
+	if got := pruneIgnoredFileKeys(nil, "run_properties.txt"); len(got) != 0 {
 		t.Errorf("error: expecting an empty result for a nil input, got %v", keysOf(got))
 	}
 }
@@ -428,9 +428,9 @@ func TestPruneIgnoredFileKeysEmptyFolder(t *testing.T) {
 
 	// Everything pruned: len(s3Objects) is 0, which is the len(s3Objects) == 0 guard
 	folder := []*awsi.S3Object{
-		{Key: "client/period/test_harness_filters.txt", Size: 120},
+		{Key: "client/period/run_properties.txt", Size: 120},
 	}
-	pruned := pruneIgnoredFileKeys(folder, "test_harness_filters.txt")
+	pruned := pruneIgnoredFileKeys(folder, "run_properties.txt")
 	if len(pruned) != 0 {
 		t.Errorf("error: expecting an empty folder, so that the len(s3Objects) == 0 guard is reached, got %v",
 			keysOf(pruned))
@@ -441,9 +441,9 @@ func TestPruneIgnoredFileKeysEmptyFolder(t *testing.T) {
 	// the sum of the sizes is 0 because the sentinel is a 0-byte file.
 	folder = []*awsi.S3Object{
 		{Key: "client/period/_COMPLETE", Size: 0},
-		{Key: "client/period/test_harness_filters.txt", Size: 120},
+		{Key: "client/period/run_properties.txt", Size: 120},
 	}
-	pruned = pruneIgnoredFileKeys(folder, "test_harness_filters.txt")
+	pruned = pruneIgnoredFileKeys(folder, "run_properties.txt")
 	if len(pruned) != 1 {
 		t.Errorf("error: expecting the sentinel to survive the prune, got %v", keysOf(pruned))
 	}
@@ -465,8 +465,8 @@ func TestPruneIgnoredFileKeysLogsSkippedEntries(t *testing.T) {
 	log.SetOutput(&buf)
 	defer log.SetOutput(os.Stderr)
 
-	folder := []*awsi.S3Object{{Key: "client/period/test_harness_filters.txt", Size: 120}}
-	pruneIgnoredFileKeys(folder, "test_harness_filters.txt| |")
+	folder := []*awsi.S3Object{{Key: "client/period/run_properties.txt", Size: 120}}
+	pruneIgnoredFileKeys(folder, "run_properties.txt| |")
 	out := buf.String()
 	for _, want := range []string{"Skipping empty entry 2 of ${JETS_IGNORE_FILE}",
 		"Skipping empty entry 3 of ${JETS_IGNORE_FILE}"} {

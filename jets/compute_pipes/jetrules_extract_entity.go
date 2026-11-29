@@ -25,8 +25,8 @@ func (ce *JrSpecialColumnEncoding) EncodeColumnData(rdfSession JetRdfSession, su
 		// The deterministic briefing: the same entity
 		// map the toon and json arms encode, rendered as the briefing itself.
 		//
-		// **It hangs here rather than beside the operator on purpose.** Plan
-		// The recommendation is "render from extractAsEntity's map with an
+		// **It hangs here rather than beside the operator on purpose.** The
+		// design rule is "render from extractAsEntity's map with an
 		// empty exclusion set - one function, two callers, and the exclusion list
 		// the only difference between what the template sees and what the model
 		// sees", which is what a control needs: the template arm and the model
