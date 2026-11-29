@@ -115,7 +115,18 @@ ones below.
   invalid cluster config error, except for a pipeline that only merges files, whose input is one
   shard. With a `shard_offset`, a file larger than the shard's maximum size is split across shards: a
   csv, headerless_csv or fixed-width file into byte ranges, a parquet file into shares of its rows;
-  any other file, or any file without a `shard_offset`, is read whole by one node. Only the main
+  any other file, or any file without a `shard_offset`, is read whole by one node. A **compressed**
+  csv, headerless_csv or fixed-width file is never split, whatever its size: a byte range of a
+  compressed file is not one a node can read, so the file is one shard, downloaded and read whole by
+  one node, and a file too large for that node fails the pipeline there. Whether a file is compressed
+  is the main input channel's `compression` as its nodes read it: the channel's own, else its schema
+  provider's, else, on a `stage` channel, the default `snappy` (`splitsFilesOf`,
+  `jets/compute_pipes/actions_shard_file_keys.go`). Keep the input of a sharding step uncompressed
+  (`"compression": "none"` on a `stage` channel) for its files to be split, and size
+  `default_shard_size_mb` and the node so that the largest compressed file fits. A node handed a byte
+  range of a compressed file refuses it, naming the file (`ReadCsvFile`). Until release 4.1.26 a
+  compressed file was split as an uncompressed one is, and each node decompressed its fragment as is,
+  reading wrong rows or failing. Only the main
   input is sharded: the sharding step may not have a merge channel, and the start refuses one there,
   naming the step and the channel (`validateMergeChannelPlacement`,
   `jets/compute_pipes/merge_channel_placement.go`). Shards are cut by size, not by key, so no shard

@@ -66,10 +66,14 @@ built, so a feed's override that is not a non-negative integer stops the run at 
 #### Merge channels, splitters and bundles
 
 A step's merge channels are read from its first pipe's `input_channel.merge_channels`, by that pipe's
-operators: `merge`, and `jetrules`, which asserts their classes. Two placements are not defined, and the
+operators: `merge`, and `jetrules`, which asserts their classes. Three placements are not defined, and the
 start refuses them, naming the step and the channel; the workspace IDE refuses to save the configuration
 too (`validateMergeChannelPlacement`, `merge_channel_placement.go`):
 
+- **A merge channel on any pipe but the first.** Every reader of merge channels, from the listing of their
+  files to the `merge` and `jetrules` operators, reads the first pipe's, so one on a later pipe would be
+  read by nothing, and a `merge` in that pipe would merge only the first pipe's merge channels. The
+  refusal names the pipe too. Put the merge channels and the `merge` in the first pipe.
 - **A merge channel on the sharding step.** The sharding step cuts its main input into shards by size,
   not by key, so no node holds every row of a key, and a merge channel's files cut the same way would
   not meet the main input rows of their keys. A step after the sharding step reads each merge channel
@@ -90,7 +94,14 @@ A `splitter` may not read **grouped rows**: a channel whose records are bundles,
 record as one row, so on a bundle its column or `shard_on` key is taken by position among the bundle's
 rows, and the split is not by any value of the rows. Split the rows before they are grouped.
 
-All three were accepted until release 4.1.26.
+All four were accepted until release 4.1.26; a merge channel on a later pipe was ignored.
+
+A `splitter` of `splitter_config.type` `ext_count` cuts each split value's rows into partitions of
+`partition_row_count` rows, and each partition's operators read their rows as the first partition's do,
+with the input channel's domain keys: a `group_by` or `sort` on a domain key works in every partition.
+Until release 4.1.26 the partitions after the first read their rows without the domain keys: an
+operator on a domain key failed to build in them, and a `hash` computing a domain key ignored the
+domain keys' hashing override (`jets:hashing_override`) there (`splitInputChannel`, `pipe_executor_splitter.go`).
 
 ### Run rules
 

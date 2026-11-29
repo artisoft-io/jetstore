@@ -44,15 +44,20 @@ func documentSteps(cpConfig *ComputePipesConfig) []documentStep {
 
 // validateMergeChannelPlacement refuses a merge channel where a merge is not
 // defined. A node reads merge channels from its step's first pipe only (pipe 0's
-// input channel), and refuses them there:
+// input channel): every reader of them, from the file listing to the merge and
+// jetrules operators, reads PipesConfig[0]. So it refuses:
 //
-//   - on the sharding step, or a step that may be it. The sharding start splits
+//   - a merge channel on any later pipe, which nothing would read: its files
+//     would not be listed, and a merge operator in that pipe would merge only
+//     the merge channels of pipe 0. Refused since 2026-11-29; until then it
+//     was ignored.
+//   - on pipe 0 of the sharding step, or of a step that may be it. The sharding start splits
 //     the main input's files across nodes by size, not by key, so no node holds
 //     every row of a key, and a merge channel's files would be split the same
 //     way and numbered on their own. A step after the sharding step reads each
 //     merge channel by the same partition (jets_partition) as its main input,
 //     which the step before wrote by key.
-//   - when pipe 0 is a splitter. A splitter builds its operators once per split
+//   - on pipe 0 when it is a splitter. A splitter builds its operators once per split
 //     value (startSplitterChannelHandler), and a node reads each merge channel
 //     into one channel, so each split's merge would take some of the merge
 //     channel's rows and none would see them all.
@@ -62,6 +67,14 @@ func documentSteps(cpConfig *ComputePipesConfig) []documentStep {
 // channel, and only pipe 0's operators read the merge channels.
 func validateMergeChannelPlacement(cpConfig *ComputePipesConfig) error {
 	for _, step := range documentSteps(cpConfig) {
+		for i := 1; i < len(step.pipes); i++ {
+			if ic := &step.pipes[i].InputChannel; len(ic.MergeChannels) > 0 {
+				return fmt.Errorf("configuration error: %s, pipe %d's input_channel '%s' has merge channel '%s': "+
+					"a step reads merge channels on its first pipe only (pipe 0), so this one would be read by "+
+					"nothing; put the merge channels and the merge operator in pipe 0", step.name, i, ic.Name,
+					ic.MergeChannels[0].Name)
+			}
+		}
 		if len(step.pipes) == 0 || len(step.pipes[0].InputChannel.MergeChannels) == 0 {
 			continue
 		}
