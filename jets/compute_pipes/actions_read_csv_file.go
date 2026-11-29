@@ -29,7 +29,7 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	if !mainInput {
 		inputChannelConfig = filePath.ReadChannel
 	}
-	samplingRate := inputChannelConfig.SamplingRate
+	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
 	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
 	inputFormat := inputChannelConfig.Format
 	shardOffset := cpCtx.CpConfig.ClusterConfig.ShardOffset
@@ -293,8 +293,8 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		if inputRowCount > 0 {
 			if samplingRate > 0 {
-				cpCtx.SamplingCount += 1
-				if cpCtx.SamplingCount < samplingRate {
+				samplingCount += 1
+				if samplingCount < samplingRate {
 					continue
 				}
 			}
@@ -304,7 +304,7 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				return inputRowCount, badRowCount, err
 			}
 		}
-		cpCtx.SamplingCount = 0
+		samplingCount = 0
 		// log.Println("*** CSV.READ:", inRow)
 		var errCol error
 		rowLen := len(inRow)

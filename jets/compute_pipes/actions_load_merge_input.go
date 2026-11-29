@@ -79,6 +79,7 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 	gotMaxRecordCount := false
 
 	for localInFile := range fileNamesCh {
+		count, badRowCount = 0, 0 // this file's, not the previous file's when this one fails to open
 		localInFile.StageColumns, localInFile.StageChannel = stageColumns, inputChannelConfig.Name
 		// Read with the merge channel's own settings, not the main input's
 		localInFile.ReadChannel = inputChannelConfig
@@ -96,10 +97,8 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 			var fileHd *os.File
 			fileHd, err = os.Open(localInFile.LocalFileName)
 			if err != nil {
-				err = fmt.Errorf("while opening temp file '%s' (LoadFiles): %v", localInFile.LocalFileName, err)
-				log.Println(err)
-				cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount, Err: err}
-				return err
+				// Reported to the node once, below
+				return fmt.Errorf("while opening temp file '%s' (LoadFiles): %v", localInFile.LocalFileName, err)
 			}
 			defer func() {
 				fileHd.Close()
@@ -113,9 +112,6 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 
 			default:
 				err = fmt.Errorf("%s node %d, error: unsupported file format: %s", cpCtx.SessionId, cpCtx.NodeId, inputFormat)
-				log.Println(err)
-				cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount, Err: err}
-				return err
 			}
 			// The reader's error, ErrKillSwitch included, is the node's: until
 			// 2026-11-28 this returned nil, so a merge channel that failed to
