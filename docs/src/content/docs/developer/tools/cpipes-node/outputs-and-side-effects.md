@@ -21,19 +21,31 @@ than inventing one, and the resolution is narrower than it looks.
 
 Go resolves the bucket in **one** place, and it is not the top of the destination switch: it is
 inside `case "output":`, inside that case's `default:` arm, in
-`jets/compute_pipes/pipe_transformation_partition_writer.go`. So:
+`jets/compute_pipes/pipe_transformation_partition_writer.go`, which calls `outputBucket`
+(`jets/compute_pipes/bucket_resolution.go`), the function the merge calls too. So:
 
 | output channel | authored `bucket` | where the file lands |
 |---|---|---|
 | `type: "stage"` | anything | **the node's own bucket**: Go never reads the field |
 | `type: "output"`, `output_location: "jetstore_s3_schema_events"` | anything | **the node's own bucket**: the arm returns first |
 | `type: "output"`, any other location | unset or `jetstore_bucket` | the node's own bucket |
-| `type: "output"`, any other location | a name | that bucket, after `ReplaceEnvVars` |
+| `type: "output"`, any other location | a name | that bucket, after `ReplaceEnvVars` and trimming; the node's own if it substitutes to `jetstore_bucket` or to nothing |
+| `type: "output"`, any other location | a name still holding a `$` after substitution | **refused**, in Go and here |
 | `type: "output"`, `output_location: "jetstore_s3_input"`, no bucket | none | the **schema provider's** bucket, which this node does not read |
 
-The sentinel is spelled twice in Go, once in the builder's `Bucket != "jetstore_bucket"` guard and
-again at the upload (`jets/awsi/awsi.go`, `jets/compute_pipes/s3_device_worker.go`), so an empty value
-and the literal both mean *the node's own*, and `store.is_own_bucket` honours both.
+The sentinel is tested by one Go function, `awsi.IsJetStoreBucket`, in `ClassifyBucket` and again at
+the upload (`jets/awsi/awsi.go`, `jets/compute_pipes/s3_device_worker.go`), so an empty value and the
+literal both mean *the node's own*, and `store.is_own_bucket` honours both.
+
+**Substitution comes before that test**, in Go since 2026-11-10 and in this node since 2026-11-28
+(`store.output_bucket`, which both the partition writer and the merge call). The node used to test
+for the sentinel first and substitute second, and so passed a name the environment did not resolve,
+such as `${CORPUS_OUT_BUCKET}` with no such variable set, to the store, where an S3 store would have
+written to a bucket literally so named. Go refuses that name (`ClassifyBucket`, and before the step
+starts `ValidateResolvedBuckets`), and the node now refuses it with `UnresolvedBucket`, a startup
+error: the partition writer when the graph is built, the merge before it reads its parts. The
+node makes no document-wide check of its own: when a Go starter dispatches it, that starter has
+made `ValidateResolvedBuckets`' check already.
 
 **The first two rows are refused here rather than reproduced**, by name, at this node's startup. Over
 the 51 authored `.pc.json` files, **no partition writer authored a bucket on a `stage` channel**, so

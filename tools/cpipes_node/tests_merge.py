@@ -1196,18 +1196,23 @@ def test_the_schema_providers_bucket_arm_is_refused_by_name(tmp_path: Path):
 
 
 def test_the_two_readings_of_gos_bucket_switch_agree_on_every_input():
-    """One Go switch, two models, and an instrument that holds them together.
+    """One Go function, two models, and Go's answer pinned on every input.
 
     `merge.external_bucket` reads an `OutputFileSpec` and
     `transformations._external_bucket` reads an `OutputChannelConfig`; they
-    transcribe one switch, which Go spelled out in both writers
-    (`pipe_transformation_partition_writer.go`, `pipe_executor_merge_files.go`)
-    until 2026-11-10 and now has once, in `outputBucket`
-    (`bucket_resolution.go`). Two transcriptions are two chances to disagree, so
-    this drives both over the same table and asserts they answer the same thing
-    — including that both *refuse* the schema-provider arm rather than one
-    refusing and one resolving.
+    transcribe one function, `outputBucket` (`bucket_resolution.go`), which
+    both Go writers call since 2026-11-10. Two transcriptions are two chances to
+    disagree, so this drives both over one table and asserts each answers what
+    Go answers, written as a literal: `""` for the node's own bucket, the
+    external name, `<refused>` for the schema-provider arm this node cannot
+    take, and `<unresolved>` for a name substitution did not reach, which Go
+    refuses (`ClassifyBucket`) and both models used to hand to the store.
+
+    The rows that separate Go's order (substitute, then classify) from the
+    order both models had until 2026-11-28 (classify, then substitute) are the
+    `${SENTINEL}` row, the unresolved rows and the whitespace rows.
     """
+    from cpipes_node.errors import UnresolvedBucket
     from cpipes_node.operators.transformations import _external_bucket
 
     class Spec:
@@ -1219,35 +1224,73 @@ def test_the_two_readings_of_gos_bucket_switch_agree_on_every_input():
             self.file_name = None
             self.name = None
 
-    environment = {"${OUT}": "resolved-bucket"}
+    environment = {
+        "${OUT}": "resolved-bucket",
+        "${SENTINEL}": "jetstore_bucket",
+        "${EMPTY}": "",
+    }
     table = [
-        (None, None, "jetstore_s3_output"),
-        ("", None, "jetstore_s3_output"),
-        ("jetstore_bucket", None, "jetstore_s3_output"),
-        ("jetstore_bucket", "main", "jetstore_s3_input"),
-        ("named", None, "jetstore_s3_output"),
-        ("${OUT}", None, "jetstore_s3_output"),
-        ("${OUT}", "main", "jetstore_s3_input"),
-        (None, "main", "jetstore_s3_output"),
-        (None, None, "jetstore_s3_input"),
-        (None, "main", "jetstore_s3_input"),
+        # (bucket, schema provider, output location, Go's answer)
+        (None, None, "jetstore_s3_output", ""),
+        ("", None, "jetstore_s3_output", ""),
+        ("jetstore_bucket", None, "jetstore_s3_output", ""),
+        ("jetstore_bucket", "main", "jetstore_s3_input", ""),
+        ("named", None, "jetstore_s3_output", "named"),
+        ("  named  ", None, "jetstore_s3_output", "named"),
+        (" jetstore_bucket ", None, "jetstore_s3_output", ""),
+        ("   ", "main", "jetstore_s3_input", ""),
+        ("${OUT}", None, "jetstore_s3_output", "resolved-bucket"),
+        ("${OUT}", "main", "jetstore_s3_input", "resolved-bucket"),
+        ("${SENTINEL}", None, "jetstore_s3_output", ""),
+        ("${EMPTY}", None, "jetstore_s3_output", ""),
+        ("${MISSING}", None, "jetstore_s3_output", "<unresolved>"),
+        ("out-$MISSING", None, "jetstore_s3_output", "<unresolved>"),
+        ("${MISSING}", "main", "jetstore_s3_input", "<unresolved>"),
+        (None, "main", "jetstore_s3_output", ""),
+        (None, None, "jetstore_s3_input", ""),
+        (None, "main", "jetstore_s3_input", "<refused>"),
     ]
-    refused = 0
-    for bucket, provider, location in table:
+    answers = []
+    for bucket, provider, location, go in table:
         spec = Spec(bucket, provider, location)
         try:
             mine = merge.external_bucket(spec, environment)
         except MergeRefused:
             mine = "<refused>"
+        except UnresolvedBucket:
+            mine = "<unresolved>"
         try:
             theirs = _external_bucket(spec, location, environment)
         except WriterUnsupported:  # the same arm, the other model's error class
             theirs = "<refused>"
-        assert mine == theirs, (bucket, provider, location, mine, theirs)
-        refused += mine == "<refused>"
-    # The table must actually reach the refusing arm, or this proves nothing:
-    # one row does -- a schema provider, `jetstore_s3_input`, and no bucket.
-    assert refused == 1
+        except UnresolvedBucket:
+            theirs = "<unresolved>"
+        assert mine == theirs == go, (bucket, provider, location, mine, theirs, go)
+        answers.append(go)
+    # The table must reach every arm, or this proves less than it says.
+    assert answers.count("<refused>") == 1
+    assert answers.count("<unresolved>") == 3
+
+
+def test_a_merge_naming_an_unresolved_bucket_is_refused_before_it_writes(
+    tmp_path: Path,
+):
+    """Go refuses the name (`ClassifyBucket`); so does the node, and writes nothing.
+
+    Before 2026-11-28 the node handed `${MISSING}` to the store as a bucket
+    name. The local store refused it there only because no directory stands in
+    for it; an S3 store would have written to it.
+    """
+    from cpipes_node.errors import UnresolvedBucket
+
+    other = tmp_path / "other"
+    document = merge_document(output_file={"bucket": "${MISSING}"})
+    refusal = r"output file .*\$\{MISSING\}.*is unresolved"
+    with pytest.raises(UnresolvedBucket, match=refusal):
+        run_merge(
+            tmp_path, document, {"p0": b"a,b\n1,2\n"}, buckets={"corpus-out": other}
+        )
+    assert Local(other).list("") == ()
 
 
 # --- the partition a merge is reading ----------------------

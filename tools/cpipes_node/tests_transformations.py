@@ -1405,6 +1405,32 @@ def test_an_env_variable_in_the_bucket_is_substituted(tmp_path: Path):
     assert Local(other).list("") == ("corpus/0000P/part0000-0000001.csv",)
 
 
+def test_an_unresolved_bucket_refuses_the_run_before_any_row(tmp_path: Path):
+    """Go's `ClassifyBucket` refusal, made where the node builds the writer.
+
+    The environment supplies no `$CORPUS_OUT_BUCKET`, so the name still holds a
+    `$` after substitution. Go refuses it at startup and again at the writer;
+    this node refuses it when the graph is built, so nothing is written to
+    either store. Before 2026-11-28 the name was handed to the store.
+    """
+    from cpipes_node.errors import StartupError, UnresolvedBucket
+
+    own, other = tmp_path / "own", tmp_path / "other"
+    doc = partition_writer_document(output_channel_block(bucket="$CORPUS_OUT_BUCKET"))
+    path = tmp_path / "pw.pc.json"
+    path.write_text(json.dumps(doc))
+    refusal = r"output channel .*\$CORPUS_OUT_BUCKET.*is unresolved"
+    with pytest.raises(UnresolvedBucket, match=refusal):
+        coordinate(
+            NodeArgs(id=0, pe=1),
+            FileConfigSource(path),
+            store=Local(own, buckets={"corpus-out": other}),
+            site_operators=Registry(),
+        )
+    assert issubclass(UnresolvedBucket, StartupError)
+    assert Local(other).list("") == ()
+
+
 def test_a_bucket_on_a_stage_channel_is_refused(tmp_path: Path):
     """The bucket refusal, on the arm Go never consults a bucket on.
 

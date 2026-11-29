@@ -871,62 +871,55 @@ def run_merge(ctx: Any, spec: Any) -> MergeResult:
 
 
 def external_bucket(out_spec: Any, env: Mapping[str, Any]) -> str:
-    """`StartMergeFiles`' two-case bucket switch — Go's `externalBucket`.
+    """`StartMergeFiles`' destination bucket — Go's `outputBucket`.
 
     Empty means *the node's own bucket*, which is what Go's own variable means
     and what `awsi.UploadToS3FromReader` substitutes for at the write
-    (`awsi.IsJetStoreBucket`, tested in `uploadToS3`, `awsi.go`). The two cases,
-    as `StartMergeFiles` spelled them in `pipe_executor_merge_files.go` when
-    this function was written:
+    (`awsi.IsJetStoreBucket`, tested in `uploadToS3`, `awsi.go`). Go has had
+    one definition since 2026-11-10, `outputBucket` in `bucket_resolution.go`,
+    which both writers call:
 
         switch {
-        case len(outputFileConfig.Bucket) > 0:
-            if outputFileConfig.Bucket != "jetstore_bucket" { externalBucket = … }
-        case inputSp != nil && OutputLocation() == "jetstore_s3_input":
-            externalBucket = inputSp.Bucket()
+        case len(configured) > 0:
+        case inputSp != nil && outputLocation == "jetstore_s3_input":
+            configured = inputSp.Bucket()
         }
+        if len(configured) > 0 { configured = utils.ReplaceEnvVars(configured, env) }
+        return ResolveBucket(configured, "")
 
     It is `_external_bucket` in `operators/transformations.py` one model over,
     down to the arm this node cannot take, and the two read the same way for the
     same reason: **the first case wins even when it assigns nothing**, so an
     authored `jetstore_bucket` beside a schema provider takes the node's own
-    bucket rather than the provider's.
+    bucket rather than the provider's. What follows the switch is
+    `store.output_bucket`, shared by both: substitute first, then classify, so
+    `${X}` with `X` set to `jetstore_bucket` is the node's own bucket and a name
+    still holding a `$` is refused (`UnresolvedBucket`) rather than handed to
+    the store. Until 2026-11-28 this function tested for the sentinel first and
+    substituted second, the order Go had before 2026-11-10.
 
     The second case is refused by name rather than passed over, because this
     node reads no schema provider and would resolve to its own bucket where Go
     resolves to somebody else's — the same file, the wrong account, and nothing
     reporting it. That is the partition writer's bucket judgement one pipe kind over.
-
-    **Go no longer spells the switch this way (2026-11-28).** Since 2026-11-10
-    both writers call `outputBucket` (`bucket_resolution.go`), which keeps the
-    two cases, and the first still wins when it assigns nothing, but substitutes
-    environment variables *before* testing for the sentinel and refuses a name
-    still carrying a `$` (`ClassifyBucket`; at startup,
-    `ValidateResolvedBuckets`). This function still tests first and substitutes
-    second. The orders agree except in two cases: `${X}` with `X` set to
-    `jetstore_bucket`, returned here as that name and read by
-    `store.is_own_bucket` as the node's own bucket, the same destination Go
-    reaches; and a bucket that substitution did not resolve, which Go refuses
-    and this node passes to the store.
     """
     declared = str(getattr(out_spec, "bucket", None) or "")
-    if declared:
-        if declared == store_module.JETSTORE_BUCKET:
-            return ""
-        return expressions.substitute(declared, env)
-    provider = getattr(out_spec, "schema_provider", None)
-    if provider and output_file_location(out_spec) == "jetstore_s3_input":
-        raise MergeRefused(
-            f"this output_files entry names schema provider {provider!r} with "
-            "output_location 'jetstore_s3_input' and no 'bucket'. "
-            "StartMergeFiles takes the destination bucket from the *input* "
-            "schema provider there (`inputSp.Bucket()`, outputBucket in "
-            "bucket_resolution.go) and this node reads no schema "
-            "provider, so it would write to its own bucket instead — the same "
-            "file, the wrong account. Name the bucket on the output_files "
-            "entry, which is the arm this node does implement."
-        )
-    return ""
+    if not declared:
+        provider = getattr(out_spec, "schema_provider", None)
+        if provider and output_file_location(out_spec) == "jetstore_s3_input":
+            raise MergeRefused(
+                f"this output_files entry names schema provider {provider!r} with "
+                "output_location 'jetstore_s3_input' and no 'bucket'. "
+                "StartMergeFiles takes the destination bucket from the *input* "
+                "schema provider there (`inputSp.Bucket()`, outputBucket in "
+                "bucket_resolution.go) and this node reads no schema "
+                "provider, so it would write to its own bucket instead — the same "
+                "file, the wrong account. Name the bucket on the output_files "
+                "entry, which is the arm this node does implement."
+            )
+    return store_module.output_bucket(
+        declared, env, f"output file {getattr(out_spec, 'key', '') or ''}"
+    )
 
 
 def _reported_bucket(external: str, ctx: Any) -> str:

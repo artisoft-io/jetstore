@@ -65,6 +65,16 @@ class OperatorNotImplemented(ScopeError):
     """
 
 
+class UnresolvedBucket(StartupError):
+    """A bucket name still carries a variable reference after substitution.
+
+    The environment supplied no value for it, so the name is not a bucket name
+    at all, and a write to it would go to a bucket literally so named. Go
+    refuses the same name (`ClassifyBucket`, `bucket_resolution.go`); this is
+    that refusal, made before the node writes a byte.
+    """
+
+
 class ObjectStoreError(NodeError):
     """The object store refused or could not answer."""
 
