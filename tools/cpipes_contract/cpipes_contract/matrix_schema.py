@@ -61,8 +61,8 @@ ANY_TOKEN = "*"
 # The prefix of a *virtual* token: a variant not identified by a value of the
 # discriminator but by the shape of the node, as `variant_when` states. The engine
 # contains two such discriminations and the seed's grammar could express neither:
-# an ExpressionNode is unary when `arg` is set and binary when `lhs` is
-# (eval_expression.go:208, tested in that order, before `type` is consulted), and a
+# an ExpressionNode is unary when `arg` is set and binary when `lhs` is, tested in that
+# order before `type` is consulted (BuildExprNodeEvaluator, eval_expression.go), and a
 # TransformationSpec inside conditional_config.then with no `type` at all is a field
 # override rather than an operator (ApplyAllConditionalTransformationSpec,
 # actions_start_common.go). The `~` keeps the

@@ -109,7 +109,7 @@ func columnExists(t *testing.T, pool *pgxpool.Pool, table, column string) bool {
 // TestFreshInstallOmitsDeletedColumns is the direct assertion: one migration pass
 // on a virgin database produces the same columns the second pass used to produce.
 func TestFreshInstallOmitsDeletedColumns(t *testing.T) {
-	pool := schemaTestPool(t, "ah1_deleted_columns")
+	pool := schemaTestPool(t, "fresh_install_deleted_columns")
 	defs := loadAllTableDefinitions(t)
 	freshInstall(t, pool, defs)
 
@@ -140,7 +140,7 @@ func TestFreshInstallOmitsDeletedColumns(t *testing.T) {
 // the flag on columns alone would make the fresh install fail outright rather than
 // leave it wrong -- which is why both are one change.
 func TestFreshInstallOmitsDeletedIndexes(t *testing.T) {
-	pool := schemaTestPool(t, "ah1_deleted_indexes")
+	pool := schemaTestPool(t, "fresh_install_deleted_indexes")
 	defs := loadAllTableDefinitions(t)
 	freshInstall(t, pool, defs)
 
@@ -180,7 +180,7 @@ func TestFreshInstallOmitsDeletedIndexes(t *testing.T) {
 // The statement is copied column for column from StartShardingComputePipes
 // (`jets/compute_pipes/actions_start_sharding_cp.go`).
 func TestFreshInstallAcceptsTheRunConfigurationInsert(t *testing.T) {
-	pool := schemaTestPool(t, "ah1_run_config_insert")
+	pool := schemaTestPool(t, "fresh_install_run_config_insert")
 	freshInstall(t, pool, loadAllTableDefinitions(t))
 
 	_, err := pool.Exec(context.Background(),
@@ -188,7 +188,7 @@ func TestFreshInstallAcceptsTheRunConfigurationInsert(t *testing.T) {
 			(pipeline_execution_status_key, session_id, cpipes_config_json, input_parquet_schema_json,
 			 cpipes_startup_json, input_row_columns_json)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		1, "AH1-session", "{}", "{}", "{}", "{}")
+		1, "fresh-install-session", "{}", "{}", "{}", "{}")
 	if err != nil {
 		t.Fatalf("the sharding start's own insert failed on a fresh install: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestFreshInstallAcceptsTheRunConfigurationInsert(t *testing.T) {
 // and an existing deployment would diverge, which is a worse defect than the one
 // being fixed.
 func TestFreshInstallIsIdempotentWithTheSecondPass(t *testing.T) {
-	pool := schemaTestPool(t, "ah1_idempotent")
+	pool := schemaTestPool(t, "fresh_install_idempotent")
 	defs := loadAllTableDefinitions(t)
 	ctx := context.Background()
 
@@ -254,10 +254,10 @@ func schemaFingerprint(t *testing.T, pool *pgxpool.Pool) string {
 // cause; the guard says what is actually wrong. No shipped table is in this state
 // and the test constructs one rather than waiting for it.
 func TestCreateTableRefusesAnAllDeletedDefinition(t *testing.T) {
-	pool := schemaTestPool(t, "ah1_all_deleted")
+	pool := schemaTestPool(t, "create_table_all_deleted")
 	def := TableDefinition{
 		SchemaName: "jetsapi",
-		TableName:  "ah1_all_deleted_probe",
+		TableName:  "all_deleted_probe",
 		Columns: []ColumnDefinition{
 			{ColumnName: "gone", DataType: "text", Deleted: true},
 		},
