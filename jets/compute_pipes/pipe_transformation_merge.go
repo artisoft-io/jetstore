@@ -17,7 +17,9 @@ import (
 // case kept, then date-times); with a domain_key on any source, the domain key
 // value as text, unhashed, as a sort on that domain key orders it. A sort_by on
 // the merge's columns, in the same order, is therefore what orders a source
-// keyed on columns, and a sort on the domain key one keyed on a domain key.
+// keyed on columns, and a sort on the domain key one keyed on a domain key. A
+// merge keyed on a domain_key on some sources and on columns on others is
+// accepted only where the two compare the same text (refuseMixedMergeKeys).
 type MergeTransformationPipe struct {
 	cpConfig           *ComputePipesConfig
 	mainSource         *InputChannel
@@ -228,17 +230,16 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 	outCh *OutputChannel,
 	spec *TransformationSpec) (PipeTransformationEvaluator, error) {
 
-	// Every source is keyed the same way, through its own copy of its domain keys
-	// spec with hashing override none, so that the keys compared are the key
-	// values as text and not their hashes. Until 2026-11-28 the main source was
-	// keyed through its own spec unless main_group_by named a domain_key, so with
-	// group_by_name or group_by_pos of several columns a main source whose spec
-	// hashes compared hashes with the merge sources' text, and with no override
-	// and no JETS_DOMAIN_KEY_HASH_ALGO the build failed on the empty algorithm.
+	// Every source is keyed the same way, so that the keys compared are the key
+	// values as text and not their hashes (see newMergeKeyEvaluator). Until
+	// 2026-11-28 the main source was keyed through its own spec unless
+	// main_group_by named a domain_key, so with group_by_name or group_by_pos of
+	// several columns a main source whose spec hashes compared hashes with the
+	// merge sources' text, and with no override and no JETS_DOMAIN_KEY_HASH_ALGO
+	// the build failed on the empty algorithm.
 	if len(spec.MergeConfig.MainGroupBy.DomainKey) > 0 && mainSource.DomainKeySpec == nil {
 		return nil, fmt.Errorf("error: MergeTransformationPipe main source does not have DomainKeySpec")
 	}
-	mainKeySource := withHashingOverrideNone(mainSource)
 	mainHashExpression, err := MakeHashExpressionFromGroupByConfig(mainSource, &spec.MergeConfig.MainGroupBy)
 	if err != nil {
 		return nil, fmt.Errorf("while creating main HashExpression for MergeTransformationPipe: %v", err)
@@ -249,7 +250,12 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 
 	// Keyed on columns unless a source is keyed on a domain_key (see MergeTransformationPipe).
 	byColumns := mergeKeyedOnColumns(&spec.MergeConfig.MainGroupBy, spec.MergeConfig.MergeGroupBy, len(mergeSources))
-	mainKey, err := ctx.newMergeKeyEvaluator(mainKeySource, mainHashExpression, byColumns)
+	if !byColumns {
+		if err := refuseMixedMergeKeys(mainSource, mergeSources, spec.MergeConfig, outCh); err != nil {
+			return nil, err
+		}
+	}
+	mainKey, err := ctx.newMergeKeyEvaluator(mainSource, mainHashExpression, byColumns)
 	if err != nil {
 		return nil, fmt.Errorf("while creating main HashEvaluator for MergeTransformationPipe: %v", err)
 	}
@@ -264,9 +270,8 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		if mergeSource.DomainKeySpec == nil {
 			return nil, fmt.Errorf("error: MergeTransformationPipe merge source %d does not have DomainKeySpec", i)
 		}
-		mergeKeySource := withHashingOverrideNone(mergeSource)
 		if len(spec.MergeConfig.MergeGroupBy) < l {
-			mergeKey, err = ctx.newMergeKeyEvaluator(mergeKeySource, mainHashExpression, byColumns)
+			mergeKey, err = ctx.newMergeKeyEvaluator(mergeSource, mainHashExpression, byColumns)
 		} else {
 			// A null entry is refused rather than read (it made the build panic until
 			// 2026-11-29): it names no key, and taking main_group_by for it would make
@@ -280,7 +285,7 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 			if err2 != nil {
 				return nil, fmt.Errorf("while creating merge HashExpression for MergeTransformationPipe: %v", err2)
 			}
-			mergeKey, err = ctx.newMergeKeyEvaluator(mergeKeySource, mergeHashExpression, byColumns)
+			mergeKey, err = ctx.newMergeKeyEvaluator(mergeSource, mergeHashExpression, byColumns)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("while creating merge HashEvaluator for MergeTransformationPipe: %v", err)
@@ -311,15 +316,20 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 	return mergePipe, nil
 }
 
-// withHashingOverrideNone returns source as the merge computes its keys on it:
-// the same channel with its own copy of the domain keys spec, whose hashing
-// override is none, so the key is the domain key's text rather than its hash.
-// A source with no domain keys spec gets a spec of its own with only that
-// override (a key of columns needs no domain keys). The spec itself is not
-// changed: every channel of the same channel spec holds it, and an operator
-// built on one of them after the merge (a hash computing the domain key, a sort
-// or a group_by on it) keeps the spec's own hashing override. Until 2026-11-28
-// the merge set the override on the shared spec.
+// withHashingOverrideNone returns source as the merge computes the key of a
+// source keyed on columns in a merge keyed on a domain_key: the same channel
+// with its own copy of the domain keys spec, whose hashing override is none, so
+// the key is the column's text rather than its hash. A source with no domain
+// keys spec gets a spec of its own with only that override (a key of columns
+// needs no domain keys). The spec itself is not changed: every channel of the
+// same channel spec holds it, and an operator built on one of them after the
+// merge (a hash computing the domain key, a sort or a group_by on it) keeps the
+// spec's own hashing override. Until 2026-11-28 the merge set the override on
+// the shared spec. Until 2026-11-29 every source was keyed through such a copy,
+// a source keyed on a domain_key included, so a one-part domain key whose own
+// spec hashes was compared case kept, while a sort on that domain key, through
+// the spec itself, upper-cases it: the merge missed matches the sort had put
+// together (b A a B sorts as A a b B, and B was passed over).
 func withHashingOverrideNone(source *InputChannel) *InputChannel {
 	keySource := *source
 	var dk DomainKeysSpec
@@ -329,6 +339,90 @@ func withHashingOverrideNone(source *InputChannel) *InputChannel {
 	dk.HashingOverride = "none"
 	keySource.DomainKeySpec = &dk
 	return &keySource
+}
+
+// refuseMixedMergeKeys refuses a merge keyed on a domain_key on some sources and
+// on columns on others (the merge then keyed on a domain_key, see
+// newMergeKeyEvaluator) unless both sides compare the same text in the same
+// order. A source keyed on columns is then compared as its column's text, case
+// kept, the order a sort_by on that one column puts it in; the only domain key
+// that compares like that is one of one part under hashing override none,
+// whose value is its column as it is. So the merge is refused, naming the
+// source and the merge, when a source keyed on columns has several of them
+// (the merge would compare them upper-cased and joined, an order no sort_by
+// makes) or when a source keyed on a domain_key has a domain key of several
+// parts or one its own spec upper-cases (any hashing override but none).
+// Until 2026-11-29 such a merge was built and missed matches. A source whose
+// key is otherwise wrong (no domain keys spec, an unknown domain key, a null
+// merge_group_by entry) is left to the build of its key, which refuses it.
+func refuseMixedMergeKeys(mainSource *InputChannel, mergeSources []*InputChannel,
+	config *MergeSpec, outCh *OutputChannel) error {
+	merge := "the merge"
+	if outCh != nil && len(outCh.Name) > 0 {
+		merge = "the merge into " + outCh.Name
+	}
+	advice := "declare a domain key on the columns of the source keyed on columns, key that source " +
+		"on it with domain_key, and sort it on that domain key"
+	check := func(source *InputChannel, gb *GroupBySpec) error {
+		if gb == nil {
+			return nil
+		}
+		if len(gb.DomainKey) == 0 {
+			if n := len(gb.GroupByName) + len(gb.GroupByPos); n > 1 {
+				return fmt.Errorf(
+					"error: %s is keyed on a domain_key and source %s on %d columns, which it would compare "+
+						"upper-cased and joined, an order no sort_by makes: %s",
+					merge, source.Name, n, advice)
+			}
+			return nil
+		}
+		if source.DomainKeySpec == nil {
+			return nil
+		}
+		info, ok := source.DomainKeySpec.DomainKeys[gb.DomainKey]
+		if !ok {
+			return nil
+		}
+		var why string
+		switch {
+		case len(info.KeyExpr) > 1:
+			why = fmt.Sprintf("has %d parts, upper-cased and joined", len(info.KeyExpr))
+		case domainKeyToUpper(source.DomainKeySpec, info.KeyExpr):
+			why = "is upper-cased (its domain keys' hashing override is not none)"
+		default:
+			return nil
+		}
+		return fmt.Errorf(
+			"error: %s is keyed on columns on one source and source %s on domain key '%s' (key_expr %v), "+
+				"whose value %s, while the column is compared as it is: %s",
+			merge, source.Name, gb.DomainKey, info.KeyExpr, why, advice)
+	}
+	var columns, domainKeys []func() error
+	add := func(source *InputChannel, gb *GroupBySpec) {
+		f := func() error { return check(source, gb) }
+		if gb != nil && len(gb.DomainKey) > 0 {
+			domainKeys = append(domainKeys, f)
+		} else if gb != nil {
+			columns = append(columns, f)
+		}
+	}
+	add(mainSource, &config.MainGroupBy)
+	for i, mergeSource := range mergeSources {
+		if len(config.MergeGroupBy) < len(mergeSources) {
+			add(mergeSource, &config.MainGroupBy)
+		} else {
+			add(mergeSource, config.MergeGroupBy[i])
+		}
+	}
+	if len(columns) == 0 || len(domainKeys) == 0 {
+		return nil
+	}
+	for _, f := range append(columns, domainKeys...) {
+		if err := f(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // mergeKeyedOnColumns reports whether no source is keyed on a domain_key.
@@ -433,26 +527,53 @@ func columnNameAt(source *InputChannel, pos int) (string, error) {
 //     from parts, one part per column, the column's value, so the columns compare
 //     part by part in their own type and case, as sort_by orders them (an entry
 //     with a function, e.g. remove_mi(name), is its text, case kept); or
-//   - with a domain_key on any source, from hash, the domain key value as text,
-//     unhashed, as a sort on that domain key orders it (a source keyed on columns
-//     then has its columns joined as a domain key value is, upper-cased when
-//     there are several).
+//   - with a domain_key on any source, for a source keyed on a domain_key, from
+//     domainKey, the domain key value as text, unhashed, made by the source's
+//     own domain keys spec as a sort on that domain key makes it (upper-cased
+//     unless it is of one part under hashing override none); and for a source
+//     keyed on columns, from hash, its one column as text, case kept (several
+//     columns are refused, see refuseMixedMergeKeys).
 //
 // Until 2026-11-28 a key of several columns was always their upper-cased joined
 // text, while sort_by orders column by column, case kept, so a merge after a
 // sort_by on those columns could miss matches at a case or part boundary.
 type mergeKeyEvaluator struct {
-	hash  *HashEvaluator
-	parts []PreprocessingFunction
+	domainKey *domainKeyValue
+	hash      *HashEvaluator
+	parts     []PreprocessingFunction
 }
 
 // newMergeKeyEvaluator returns the key of expr on source: by its columns, when
-// byColumns, otherwise its value as text through a hash evaluator (source has
-// hashing override none, see withHashingOverrideNone).
+// byColumns; otherwise, for a domain_key, its domain key value through the
+// source's own domain keys spec (newDomainKeyValue, as a sort on the domain key
+// makes it); otherwise its columns' value as text through a hash evaluator on
+// the source with hashing override none (withHashingOverrideNone).
 func (ctx *BuilderContext) newMergeKeyEvaluator(source *InputChannel, expr *HashExpression,
 	byColumns bool) (*mergeKeyEvaluator, error) {
+	if !byColumns && len(expr.DomainKey) > 0 {
+		if len(expr.Expr) > 0 || len(expr.CompositeExpr) > 0 {
+			return nil, fmt.Errorf("error: HashExpression cannot have both Expr and CompositeExpr/DomainKey")
+		}
+		dk := source.DomainKeySpec
+		if dk == nil {
+			return nil, fmt.Errorf(
+				"error: merge is configured with domain key '%s' but no domain key spec is available on source %s",
+				expr.DomainKey, source.Name)
+		}
+		info, ok := dk.DomainKeys[expr.DomainKey]
+		if !ok {
+			return nil, fmt.Errorf("error: merge is configured with domain key '%s', not defined on source %s",
+				expr.DomainKey, source.Name)
+		}
+		dkv, err := newDomainKeyValue(source, info.KeyExpr)
+		if err != nil {
+			return nil, fmt.Errorf("error: merge domain key '%s' (key_expr %v) on source %s: %v",
+				expr.DomainKey, info.KeyExpr, source.Name, err)
+		}
+		return &mergeKeyEvaluator{domainKey: dkv}, nil
+	}
 	if !byColumns {
-		h, err := ctx.NewHashEvaluator(source, expr)
+		h, err := ctx.NewHashEvaluator(withHashingOverrideNone(source), expr)
 		if err != nil {
 			return nil, err
 		}
@@ -470,6 +591,18 @@ func (ctx *BuilderContext) newMergeKeyEvaluator(source *InputChannel, expr *Hash
 }
 
 func (k *mergeKeyEvaluator) String() string {
+	if k.domainKey != nil {
+		var b strings.Builder
+		b.WriteString("mergeDomainKey(")
+		for i, pf := range k.domainKey.parts {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(pf.String())
+		}
+		fmt.Fprintf(&b, ", delimit='%s')", k.domainKey.delimit)
+		return b.String()
+	}
 	if k.hash != nil {
 		return k.hash.String()
 	}
@@ -487,6 +620,13 @@ func (k *mergeKeyEvaluator) String() string {
 
 // keyOf returns the record's merge key.
 func (k *mergeKeyEvaluator) keyOf(input *[]any) ([]any, error) {
+	if k.domainKey != nil {
+		v, err := k.domainKey.value(input)
+		if err != nil {
+			return nil, err
+		}
+		return []any{v}, nil
+	}
 	if k.hash != nil {
 		v, err := k.hash.ComputeHash(*input)
 		if err != nil {

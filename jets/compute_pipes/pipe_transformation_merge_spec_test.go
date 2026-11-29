@@ -4,10 +4,10 @@ import (
 	"testing"
 )
 
-// The merge reads its sources' domain keys unhashed (hashing override none), and
-// does so on its own copy of their domain keys spec: the spec is shared by every
-// channel of the same channel spec, and an operator built after the merge on
-// one of them keeps the spec's own hashing override.
+// The merge reads its sources' domain keys unhashed, and leaves their domain keys
+// spec as it is: the spec is shared by every channel of the same channel spec,
+// and an operator built after the merge on one of them keeps the spec's own
+// hashing override.
 func TestMergeLeavesSharedDomainKeysSpecUnchanged(t *testing.T) {
 	columns := map[string]int{"k": 0, "v": 1}
 	shared := &DomainKeysSpec{
@@ -31,16 +31,14 @@ func TestMergeLeavesSharedDomainKeysSpecUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The merge itself compares the domain keys unhashed.
+	// The merge itself compares the domain keys unhashed, upper-cased as the
+	// spec's own rule says (a one-part key of a spec that hashes is upper-cased),
+	// as a sort on the domain key orders them.
 	m := merge.(*MergeTransformationPipe)
-	if m.mainKey.hash.hashingAlgo != HashingAlgo_None {
-		t.Errorf("merge main key hashed with %s, want none", m.mainKey.hash.hashingAlgo)
-	}
-	if m.mergeKeys[0].hash.hashingAlgo != HashingAlgo_None {
-		t.Errorf("merge source key hashed with %s, want none", m.mergeKeys[0].hash.hashingAlgo)
-	}
-	if v, err := m.mainKey.hash.ComputeHash([]any{"abc", "x"}); err != nil || v != "abc" {
-		t.Errorf("merge main key %v (%v), want abc", v, err)
+	for name, k := range map[string]*mergeKeyEvaluator{"main": m.mainKey, "merge source": m.mergeKeys[0]} {
+		if v, err := k.keyOf(&[]any{"abc", "x"}); err != nil || len(v) != 1 || v[0] != "ABC" {
+			t.Errorf("merge %s key %v (%v), want [ABC], unhashed", name, v, err)
+		}
 	}
 
 	// The shared spec, and the channels that hold it, are as they were.

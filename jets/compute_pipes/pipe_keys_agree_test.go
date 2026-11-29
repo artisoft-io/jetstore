@@ -137,16 +137,26 @@ func TestParenthesisedColumnIsAColumn(t *testing.T) {
 		}
 	}
 	// A main source keyed on the domain key and a merge source on its columns:
-	// both are the domain key value as text, the columns upper-cased and joined.
-	pair := func() *InputChannel {
-		return dkTestSource("none", map[string][]string{"Pair": {"last", "amount (usd)"}})
+	// refused since 2026-11-29 (two columns compare upper-cased and joined, an
+	// order no sort_by makes). One column against a one-part domain key under
+	// hashing override none is accepted, the column read as a column.
+	keyed := func() *InputChannel {
+		return dkTestSource("none", map[string][]string{
+			"Pair": {"last", "amount (usd)"}, "Amount": {"amount (usd)"}})
 	}
-	got := runMergeOn(t, pair(), []*InputChannel{pair()},
-		&MergeSpec{MainGroupBy: GroupBySpec{DomainKey: "Pair"},
-			MergeGroupBy: []*GroupBySpec{{GroupByName: []string{"last", "amount (usd)"}}}},
+	mctx := &BuilderContext{done: make(chan struct{})}
+	if _, err := mctx.MakeMergeTransformationPipe(keyed(), []*InputChannel{keyed()},
+		&OutputChannel{Channel: make(chan []any)},
+		&TransformationSpec{Type: "merge", MergeConfig: &MergeSpec{MainGroupBy: GroupBySpec{DomainKey: "Pair"},
+			MergeGroupBy: []*GroupBySpec{{GroupByName: []string{"last", "amount (usd)"}}}}}); err == nil {
+		t.Errorf("merge on a domain key and on two columns: built, want refused")
+	}
+	got := runMergeOn(t, keyed(), []*InputChannel{keyed()},
+		&MergeSpec{MainGroupBy: GroupBySpec{DomainKey: "Amount"},
+			MergeGroupBy: []*GroupBySpec{{GroupByName: []string{"amount (usd)"}}}},
 		[][]any{{"a", "x", "", "m1", "10"}}, [][][]any{{{"c", "X", "", "s1", "10"}}}, 3)
 	if want := "[[m1 s1]]"; fmt.Sprint(got) != want {
-		t.Errorf("merge on a domain key and on columns: bundles %v, want %s", got, want)
+		t.Errorf("merge on a domain key and on its one column: bundles %v, want %s", got, want)
 	}
 }
 
