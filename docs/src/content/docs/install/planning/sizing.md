@@ -132,8 +132,10 @@ ones below.
   is `failed` (see [System tables](/docs/developer/workspace/system-tables/)). It is not checked once a
   node has finished reading, while it writes its output, runs rules or merges files, so it needs a
   margin below the Lambda's fifteen minutes for what the node does after it stops reading: 13 leaves
-  two minutes, and 15 or more never fires before the timeout. It does not apply on the ECS task, which
-  has no such limit. The Python node applies it the same way on its Lambda, to its generator source
+  two minutes, and 15 or more never fires before the timeout. Saving a pipeline definition whose
+  `kill_switch_min` is 15 or more shows a warning in the Workspace IDE, and each step that runs on a
+  Lambda logs the same warning at its start. The time limit does not apply on the ECS task, which has
+  no such limit. The Python node applies it the same way on its Lambda, to its generator source
   (`tools/cpipes_node/cpipes_node/kill_switch.py`); a merge step reads no rows and is not checked on
   either node. Until release 4.1.26 the setting reached no node, so it never stopped one, and the
   Python node did not read it.
