@@ -194,9 +194,14 @@ func TestOutputsAreUsable(t *testing.T) {
 // TestAKillSwitchedRunIsFailedAndSaysWhy: what pipeline_execution_status holds
 // for a run whose node the kill switch stopped, as each worker reaches the
 // status update. Until release 4.1.26 the status update read the error of a
-// failed node only, so on an ECS task the run's failure said only that the
-// container exited; and a run on the success path was recorded interrupted
-// with failure details, class and source that said nothing.
+// failed node only, so the run's failure did not say the kill switch stopped
+// it; and a run on the success path was recorded interrupted with failure
+// details, class and source that said nothing.
+//
+// The kill switch applies on a Lambda only, so a node it stopped ran on a
+// Lambda, whose error the state machine has. An ECS task's stopped reason comes
+// with a node that failed for another reason, and that node's own error leads
+// it, which is the case beside them.
 func TestAKillSwitchedRunIsFailedAndSaysWhy(t *testing.T) {
 	pool := widenedTestPool(t, manifestRunTables...)
 	ctx := context.Background()
@@ -220,13 +225,14 @@ func TestAKillSwitchedRunIsFailedAndSaysWhy(t *testing.T) {
 				Source: FailureSourceNodeErrorMessage},
 		},
 		{
-			// An ECS task's is not: the state machine has the task's stopped reason.
-			name:     "ecs task",
+			// An ECS task that failed for another reason: the state machine has
+			// only the task's stopped reason, and the node's own error leads it.
+			name:     "ecs task that failed",
 			inStatus: "failed",
 			in: FailureInfo{Details: "Essential container in task exited", Class: "States.TaskFailed",
 				Source: FailureSourceEcsStoppedReason},
-			workerStatuses: []string{"completed", "interrupted"},
-			want: FailureInfo{Details: killSwitchNodeError + " (Essential container in task exited)",
+			workerStatuses: []string{"completed", "failed"},
+			want: FailureInfo{Details: "the failed node's error (Essential container in task exited)",
 				Class: "States.TaskFailed", Source: FailureSourceNodeErrorMessage},
 		},
 		{
@@ -239,14 +245,15 @@ func TestAKillSwitchedRunIsFailedAndSaysWhy(t *testing.T) {
 			want:           FailureInfo{Details: killSwitchNodeError, Source: FailureSourceNodeErrorMessage},
 		},
 		{
-			// A node that failed for another reason comes first.
-			name:     "and a failed node",
-			inStatus: "failed",
-			in: FailureInfo{Details: "Essential container in task exited", Class: "States.TaskFailed",
-				Source: FailureSourceEcsStoppedReason},
+			// A node of the same Lambda step that failed for another reason
+			// comes first, ahead of the kill switch's error the state machine
+			// had from the node it stopped.
+			name:           "and a failed node",
+			inStatus:       "failed",
+			in:             FailureInfo{Details: killSwitch, Class: "errorString", Source: FailureSourceLambdaErrorMessage},
 			workerStatuses: []string{"interrupted", "failed"},
-			want: FailureInfo{Details: "the failed node's error (Essential container in task exited)",
-				Class: "States.TaskFailed", Source: FailureSourceNodeErrorMessage},
+			want: FailureInfo{Details: "the failed node's error (" + killSwitch + ")", Class: "errorString",
+				Source: FailureSourceNodeErrorMessage},
 		},
 	}
 	for _, c := range cases {

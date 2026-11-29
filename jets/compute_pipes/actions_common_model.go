@@ -184,6 +184,13 @@ type FileName struct {
 	// and StageChannel the channel reading it (stage_columns_check.go).
 	StageColumns []string
 	StageChannel string
+	// ReadChannel, when set, is the channel whose file settings (format,
+	// delimiter, compression, encoding, quoting, sampling) read the file: a
+	// merge channel's. Unset, the file is the main input's and is read with
+	// pipes_config[0].input_channel's settings, and only then are the main
+	// input's own columns (part file key components, added input columns)
+	// appended to its rows.
+	ReadChannel *InputChannelConfig
 }
 
 type CompiledPartFileComponent struct {
@@ -206,7 +213,6 @@ type ComputePipesContext struct {
 	// in every stock build, and it travels exactly the route JetRules does.
 	SiteOperators      map[string]SiteOperatorFactory
 	ChResults          *ChannelResults
-	KillSwitch         chan struct{}
 	MainMergeDone      *chan struct{}
 	Done               chan struct{}
 	ErrCh              chan error

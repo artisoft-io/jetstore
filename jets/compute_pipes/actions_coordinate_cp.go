@@ -205,7 +205,6 @@ func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, db
 		InputFileKeys:      fileKeys,
 		JetRules:           jrProxy,
 		SiteOperators:      cpOpts.siteOperators,
-		KillSwitch:         make(chan struct{}),
 		Done:               make(chan struct{}),
 		ErrCh:              make(chan error, 1000),
 		DownloadS3ResultCh: make(chan DownloadS3Result, 1000),

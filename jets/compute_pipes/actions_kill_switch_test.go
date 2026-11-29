@@ -182,7 +182,8 @@ func TestTheKillSwitchStopsAMergeChannel(t *testing.T) {
 	close(fileNamesCh)
 
 	ch := make(chan []any, 50)
-	mergeChannel := &InputChannelConfig{Name: "merge_in", Type: "stage", FileConfig: FileConfig{Format: "csv"}}
+	mergeChannel := &InputChannelConfig{Name: "merge_in", Type: "stage",
+		FileConfig: FileConfig{Format: "csv", Compression: "none"}}
 	if err := cpCtx.loadMergeInput(ch, mergeChannel, fileNamesCh); err != ErrKillSwitch {
 		t.Fatalf("loadMergeInput returned %v, want ErrKillSwitch", err)
 	}

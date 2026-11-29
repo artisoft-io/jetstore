@@ -69,6 +69,10 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 		}
 	}
 
+	// The start resolved the channel (resolveMergeChannels); a config written by
+	// an earlier release did not, and the defaults are the same either way.
+	applyMergeChannelDefaults(inputChannelConfig)
+
 	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
 	var count, totalRowCount, badRowCount, totalBadRowCount int64
 	inputFormat := inputChannelConfig.Format
@@ -76,6 +80,8 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 
 	for localInFile := range fileNamesCh {
 		localInFile.StageColumns, localInFile.StageChannel = stageColumns, inputChannelConfig.Name
+		// Read with the merge channel's own settings, not the main input's
+		localInFile.ReadChannel = inputChannelConfig
 		if gotMaxRecordCount {
 			// Don't read more records
 			os.Remove(localInFile.LocalFileName)
@@ -130,4 +136,53 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 	}
 	cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount}
 	return
+}
+
+// resolveMergeChannels settles the file settings each merge channel of the
+// step's input channel (pipeConfig[0]'s, the only one a node reads merge
+// channels from) is read with, as the start does for a main input channel of
+// type stage: what the merge channel sets, then what its schema_provider sets,
+// then the stage defaults (applyMergeChannelDefaults). The node reads a merge
+// channel's files with these and nothing of the main input channel's.
+//
+// The schema provider is read, not written: a main input channel's settings are
+// also written back onto its schema provider (syncInputChannelWithSchemaProvider),
+// and a merge channel's are not, so a setting authored on a merge channel does
+// not reach the output channels that share its schema provider.
+func resolveMergeChannels(cpConfig *ComputePipesConfig, pipeConfig []PipeSpec) error {
+	if len(pipeConfig) == 0 {
+		return nil
+	}
+	ic := &pipeConfig[0].InputChannel
+	for i := range ic.MergeChannels {
+		mc := &ic.MergeChannels[i]
+		if len(mc.SchemaProvider) > 0 {
+			sp := cpConfig.GetSchemaProviderSpec(mc.SchemaProvider)
+			if sp == nil {
+				return fmt.Errorf("configuration error: merge channel '%s' of input_channel '%s' has reference to "+
+					"schema_provider %s, which does not exist", mc.Name, ic.Name, mc.SchemaProvider)
+			}
+			readOnly := *sp
+			syncInputChannelWithSchemaProvider(mc, &readOnly)
+		}
+		applyMergeChannelDefaults(mc)
+	}
+	return nil
+}
+
+// applyMergeChannelDefaults gives a merge channel the defaults of a stage
+// channel, which is what a merge channel reads: ',' delimited, headerless_csv,
+// snappy compressed, as a stage output channel writes by default. Until
+// 2026-11-28 a merge channel had no defaults of its own, and its files were
+// read with the main input channel's settings whatever it set.
+func applyMergeChannelDefaults(mc *InputChannelConfig) {
+	if mc.Delimiter == 0 {
+		mc.Delimiter = ','
+	}
+	if len(mc.Format) == 0 {
+		mc.Format = "headerless_csv"
+	}
+	if len(mc.Compression) == 0 {
+		mc.Compression = "snappy"
+	}
 }

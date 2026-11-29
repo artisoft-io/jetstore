@@ -113,8 +113,8 @@ func GetOutputTables(dbpool *pgxpool.Pool, pipelineExecutionKey int) ([]string, 
 
 // getNodeErrorMessage returns the error message recorded by the first node that failed,
 // or, when none did, by the first node the kill switch stopped; empty when no such node
-// recorded one. Until release 4.1.26 it read failed nodes only, so a run whose node the
-// kill switch stopped on an ECS task said only that the task's container exited.
+// recorded one. Until release 4.1.26 it read failed nodes only, and a node the kill
+// switch stops records "interrupted".
 func getNodeErrorMessage(dbpool *pgxpool.Pool, pipelineExecutionKey int) (string, error) {
 	var errMessage string
 	err := dbpool.QueryRow(context.Background(),
