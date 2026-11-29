@@ -244,6 +244,16 @@ func (ctx *DataTableContext) InsertPipelineExecutionStatus(dataTableAction *Data
 				return
 			}
 		}
+		// Likewise a run a workstation is to start names a devmode code it
+		// runs. Before, a code of the removed server path inserted the row and
+		// then failed the run, and any other value marked it completed having
+		// run nothing.
+		if ctx.DevMode && status == "submitted" {
+			if err = checkDevModeCode(processName, devModeCode); err != nil {
+				httpStatus = http.StatusBadRequest
+				return
+			}
+		}
 
 		// Check for pipeline throttling
 		fileKey, ok := dataTableAction.Data[irow]["file_key"].(string)
@@ -708,6 +718,32 @@ func checkStateMachineName(processName, stateMachineName string) error {
 		processName, stateMachineName, why, strings.Join(stateMachines, ", "))
 }
 
+// devModeCodes are what a workstation run (runPipelineLocally) does for a
+// process, and so the values process_config.devmode_code may take there: run
+// the pipeline, run it and then its reports, or run the reports only.
+var devModeCodes = []string{"run_cpipes_only", "run_cpipes_reports", "run_reports_only"}
+
+// removedDevModeCodes ran the server path, removed in release 3.1.0 with its
+// state machines; a process row of an older workspace may still hold one, or
+// have taken run_server_reports, the column's default until 2026-11-29.
+var removedDevModeCodes = []string{"run_server_only", "run_server_reports"}
+
+// checkDevModeCode refuses a devmode code that is not one of devModeCodes,
+// naming the process and the value. Only a workstation reads the code; a
+// deployment starts the process's state machine whatever it holds.
+func checkDevModeCode(processName, devModeCode string) error {
+	if slices.Contains(devModeCodes, devModeCode) {
+		return nil
+	}
+	why := "a workstation run has no such code"
+	if slices.Contains(removedDevModeCodes, devModeCode) {
+		why = "that code ran the server path, removed in release 3.1.0"
+	}
+	return fmt.Errorf("error: process %q has devmode_code %q in process_config, and %s; "+
+		"the pipeline is not run (devmode_code must be one of %s)",
+		processName, devModeCode, why, strings.Join(devModeCodes, ", "))
+}
+
 func (ctx *DataTableContext) startPipeline(devModeCode string, task *PendingTask, results *map[string]any) error {
 	if ctx.DevMode {
 		return ctx.runPipelineLocally(devModeCode, task, results)
@@ -824,6 +860,14 @@ func (ctx *DataTableContext) runPipelineLocally(devModeCode string, task *Pendin
 
 	var err error
 
+	// The start refuses any other code before the run is written
+	// (InsertPipelineExecutionStatus); this keeps another caller from marking a
+	// run completed having run nothing.
+	if err = checkDevModeCode(task.ProcessName, devModeCode); err != nil {
+		log.Println(err)
+		return err
+	}
+
 	// Guard against option-style argument injection before building command args.
 	if err = task.validateForCommand(); err != nil {
 		log.Printf("while validating task for runPipelineLocally: %v", err)
@@ -850,44 +894,29 @@ func (ctx *DataTableContext) runPipelineLocally(devModeCode string, task *Pendin
 		CpipesMode:     true,
 		CpipesEnv:      ctx.CpipesEnv,
 	}
-	if devModeCode == "run_server_only" || devModeCode == "run_server_reports" ||
-		devModeCode == "run_cpipes_only" || devModeCode == "run_cpipes_reports" {
-		// DevMode: Lock session id & register run on last shard (unless error)
-		// loop over every chard to exec in succession
-		var lable string
-		var cmd *exec.Cmd
-		switch devModeCode {
-
-		case "run_cpipes_only", "run_cpipes_reports":
-			// State Machine input for new cpipesSM all-in-one
-			// Using the local test driver
-			cpipesArgs := []string{
-				"-pipeline_execution_key", peKey,
-				"-file_key", task.MainInputFileKey.String,
-				"-session_id", task.SessionId,
-			}
-			// Sanitize the arguments to prevent injection of options/flags
-			cpipesArgs = utils.SanitizeArgs(cpipesArgs)
-			log.Printf("Run local cpipes driver: %s", cpipesArgs)
-			lable = "CPIPES"
-			cmd = exec.Command(utils.JetsBinPath("local_test_driver"), cpipesArgs...)
-			cmd.Env = append(os.Environ(),
-				fmt.Sprintf("WORKSPACE=%s", workspaceName),
-				"JETSTORE_DEV_MODE=1", "USING_SSH_TUNNEL=1",
-			)
-			cmd.Stdout = &buf
-			cmd.Stderr = &buf
-			log.Printf("Executing cpipes command '%v'", cpipesArgs)
-			err = cmd.Run()
-			(*results)["log"] = buf.String()
-
-		default:
-			log.Printf("error: unknown devModeCode: %s", devModeCode)
-			err = fmt.Errorf("error: unknown devModeCode: %s", devModeCode)
-			return err
+	if devModeCode == "run_cpipes_only" || devModeCode == "run_cpipes_reports" {
+		// The pipeline, all its steps in succession, by the local test driver
+		cpipesArgs := []string{
+			"-pipeline_execution_key", peKey,
+			"-file_key", task.MainInputFileKey.String,
+			"-session_id", task.SessionId,
 		}
+		// Sanitize the arguments to prevent injection of options/flags
+		cpipesArgs = utils.SanitizeArgs(cpipesArgs)
+		log.Printf("Run local cpipes driver: %s", cpipesArgs)
+		lable := "CPIPES"
+		cmd := exec.Command(utils.JetsBinPath("local_test_driver"), cpipesArgs...)
+		cmd.Env = append(os.Environ(),
+			fmt.Sprintf("WORKSPACE=%s", workspaceName),
+			"JETSTORE_DEV_MODE=1", "USING_SSH_TUNNEL=1",
+		)
+		cmd.Stdout = &buf
+		cmd.Stderr = &buf
+		log.Printf("Executing cpipes command '%v'", cpipesArgs)
+		err = cmd.Run()
+		(*results)["log"] = buf.String()
 		if err != nil {
-			log.Printf("while executing server command: %v", err)
+			log.Printf("while executing the local cpipes driver: %v", err)
 			log.Println("=*=*=*=*=*=*=*=*=*=*=*=*=*=*")
 			log.Printf("%s CAPTURED OUTPUT BEGIN", lable)
 			log.Println("=*=*=*=*=*=*=*=*=*=*=*=*=*=*")

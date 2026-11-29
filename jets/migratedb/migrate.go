@@ -105,9 +105,12 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 // existing table takes it too.
 //
 // process_config.state_machine_name defaulted to a state machine removed in
-// release 3.1.0, and defaults to cpipesSM since 2026-11-29.
+// release 3.1.0, and defaults to cpipesSM since 2026-11-29; devmode_code
+// defaulted to a code of the server path removed with it, and defaults to
+// run_cpipes_reports since 2026-11-29.
 var syncedDefaults = []struct{ schema, table, column string }{
 	{"jetsapi", "process_config", "state_machine_name"},
+	{"jetsapi", "process_config", "devmode_code"},
 }
 
 // syncColumnDefaults sets each of syncedDefaults' columns' default to the one

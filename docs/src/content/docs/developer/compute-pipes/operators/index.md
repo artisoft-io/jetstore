@@ -107,7 +107,7 @@ domain keys' hashing override (`jets:hashing_override`) there (`splitInputChanne
 
 | Type | What it does |
 |---|---|
-| [`jetrules`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecjetrules) | Runs each input record or bundle as a rule session on a pool of workers, and extracts the output records from the session by type, one output channel per type; it has no single `output_channel` (`pipe_transformation_jetrules.go`). |
+| [`jetrules`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecjetrules) | Runs each input record or bundle as a rule session on a pool of workers, and extracts the output records from the session by type, one output channel per type; it has no single `output_channel` (`pipe_transformation_jetrules.go`). Its `jetrules_config.process_name`, once the run's variables are substituted, names a rule sequence of the workspace or a rule set (a main rule file), as `workspace_control.json` lists them, the rule sequence taken first. The start refuses a step whose name is neither, or that has none, naming the process, the step and the value: the pipeline does not start. Until release 4.1.26 the start accepted it and every node of the step failed. A name holding a variable the start does not have, or any variable when the document has an `addl_env`, is left to the run. |
 
 ### Profile and protect data
 

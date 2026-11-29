@@ -519,10 +519,10 @@ wrapUp:
 	// Last, once the main input schema provider is resolved, so that a refusal reaches
 	// the starter's failure notification like any other start error.
 	err = validateNoRulesOnCpipesSM(&cpipesStartup.CpConfig, cpipesStartup.ProcessName, row.stateMachine.String)
-	if err != nil {
-		return cpipesStartup, err
+	if err == nil {
+		err = validateJetrulesProcessNames(&cpipesStartup.CpConfig, cpipesStartup.ProcessName, cpipesStartup.EnvSettings, loadStartWorkspaceControl)
 	}
-	return cpipesStartup, nil
+	return cpipesStartup, err
 }
 
 // pipelineConfigStmt reads what the sharding start needs about a pipeline execution:
