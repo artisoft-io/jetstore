@@ -214,6 +214,7 @@ type ComputePipesContext struct {
 	DownloadS3ResultCh chan DownloadS3Result // avoid to modify ChannelResult for now...
 	S3DeviceMgr        *S3DeviceManager
 	SchemaManager      *SchemaManager
+	killSwitch         killSwitch // when the readers stop (actions_kill_switch.go)
 }
 
 func (cpCtx *ComputePipesContext) DoneAll(err error) {

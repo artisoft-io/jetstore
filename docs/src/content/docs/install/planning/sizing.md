@@ -85,8 +85,8 @@ Only the compute-pipes node Lambdas have a configurable size. The rest are fixed
 
 Sources: `stack/build_cpipes_lambdas.go`, `stack/build_lambdas.go`, `stack/build_registerkey_lambdas.go`
 and `stack/build_api_lambdas.go`. Fifteen minutes is Lambda's maximum, so a step that cannot finish
-within it belongs on the ECS task. The `kill_switch_min` cluster setting (below) stops a node's reading
-before the timeout, so the step fails with a message rather than a timeout.
+within it belongs on the ECS task. The `kill_switch_min` cluster setting (below) stops a Lambda node's
+reading before the timeout, so the step fails with a message naming the setting rather than a timeout.
 
 ## The state machines
 
@@ -122,7 +122,17 @@ ones below.
   the starter and node Lambdas; a value that is not a number gives 10.
 - **S3 workers.** `s3_worker_pool_size` is the number of concurrent S3 transfers in a node. Unset for
   the sharding step, it is the number of partitions, at most 20 (`actions_start_sharding_cp.go`).
-- **Time limit.** `kill_switch_min`, when set, stops a node reading its input after that many minutes.
+- **Time limit.** `kill_switch_min`, in whole minutes, is how long a node running on a Lambda may read
+  its input, measured from the start of that node's invocation (`newKillSwitch`,
+  `jets/compute_pipes/actions_kill_switch.go`). Every reader checks it once per row: csv, fixed width,
+  xlsx and parquet files, and a generator, in the main input and in merge channels. Past it, the reader
+  stops, the node records its shard `interrupted` with an error naming `kill_switch_min`, and the run
+  is `failed` (see [System tables](/docs/developer/workspace/system-tables/)). It is not checked once a
+  node has finished reading, while it writes its output, runs rules or merges files, so it needs a
+  margin below the Lambda's fifteen minutes for what the node does after it stops reading: 13 leaves
+  two minutes, and 15 or more never fires before the timeout. It does not apply on the ECS task, which
+  has no such limit, nor on the Python node, which does not read it. Until release 4.1.26 the setting
+  reached no node, so it never stopped one.
 
 **Pipelines at once.** Separately from the cluster, the apiserver and the register-key Lambda hold a
 new pipeline as *pending* when too many are running (`checkThrottling`,

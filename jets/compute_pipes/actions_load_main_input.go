@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/utils"
@@ -127,6 +128,10 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 				return
 			}
 			for range nbrRows {
+				if cpCtx.killSwitch.reached(time.Now()) {
+					err = ErrKillSwitch
+					goto done
+				}
 				select {
 				case computePipesInputCh <- make([]any, len(mainInput.InputColumns)):
 

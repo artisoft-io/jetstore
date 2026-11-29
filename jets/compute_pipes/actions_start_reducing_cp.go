@@ -257,6 +257,8 @@ startStepId:
 		DefaultMaxConcurrency: cpipesStartup.CpConfig.ClusterConfig.DefaultMaxConcurrency,
 		S3WorkerPoolSize:      cpipesStartup.CpConfig.ClusterConfig.S3WorkerPoolSize,
 		IsDebugMode:           cpipesStartup.CpConfig.ClusterConfig.IsDebugMode,
+		// The node's time limit on a Lambda (actions_kill_switch.go).
+		KillSwitchMin: cpipesStartup.CpConfig.ClusterConfig.KillSwitchMin,
 	}
 	if clusterSpec.S3WorkerPoolSize == 0 {
 		clusterSpec.S3WorkerPoolSize = min(len(partitions), 20)

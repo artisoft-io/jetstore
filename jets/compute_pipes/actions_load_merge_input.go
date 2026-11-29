@@ -111,7 +111,10 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 				cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount, Err: err}
 				return err
 			}
-			return nil
+			// The reader's error, ErrKillSwitch included, is the node's: until
+			// 2026-11-28 this returned nil, so a merge channel that failed to
+			// read stopped feeding the node and the node went on as if complete.
+			return err
 		}()
 
 		totalRowCount += count
