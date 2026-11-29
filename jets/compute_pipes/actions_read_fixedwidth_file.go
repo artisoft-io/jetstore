@@ -21,7 +21,7 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	var err error
 	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
 	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
-	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
+	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 	encoding := inputChannelConfig.Encoding
 	nbrColumns := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns)
 	shardOffset := cpCtx.CpConfig.ClusterConfig.ShardOffset
@@ -121,7 +121,10 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 
 	var inputRowCount, badRowCount int64
 	var record []any
-	var line, nextLine string
+	// line is the line sampled and parsed. Reading a range, pending is the line
+	// read last, held until the next read shows it is not the range's partial
+	// last record.
+	var line, pending string
 	var recordTypeOffset int
 	// CHECK FOR OFFSET POSITIONING -- check if we drop the last record
 	dropLastRow := false
@@ -141,29 +144,34 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 				return 0, 0, fmt.Errorf("error while reading first input record (ReadFixedWidthFile): %v", err)
 			}
 		}
-		line = fwScanner.Text()
-		// log.Println("***FIRST LINE:", line[0:int(math.Min(40, float64(len(line))))],"size:",len(line))
+		pending = fwScanner.Text()
 	}
 loop_record:
 	for {
 		// read and put the rows into computePipesInputCh
 		ok := fwScanner.Scan()
 		if ok {
+			// Reading a range, the line sampled is the pending one, and the line
+			// just read is pending whether that one is kept or not: the range keeps
+			// the sample a whole read of its lines keeps. Until 2026-11-29 a line
+			// the sample skipped left the pending line in place, and a range kept
+			// lines 0, 1, 4, 7 at sampling_rate 3 where a whole read keeps 0, 3, 6, 9.
+			if dropLastRow {
+				line, pending = pending, fwScanner.Text()
+			} else {
+				line = fwScanner.Text()
+			}
 			samplingCount += 1
 			if inputRowCount > 0 && samplingRate > 0 && samplingCount < samplingRate {
 				continue
 			}
 			if samplingMaxCount > 0 && inputRowCount >= samplingMaxCount {
-				continue
+				// The sample is complete, as the csv reader's is. Until 2026-11-29
+				// the rest of the file was read for its lines to be dropped here.
+				return inputRowCount, badRowCount, nil
 			}
 			samplingCount = 0
 			record = make([]any, nbrColumns)
-			if dropLastRow {
-				nextLine = fwScanner.Text()
-				// log.Println("NEXT LINE:", nextLine,"size:",len(nextLine))
-			} else {
-				line = fwScanner.Text()
-			}
 			// log.Println("***CURRENT LINE:", line[:int(math.Min(40, float64(len(line))))],"size:",len(line))
 			ll := len(line)
 			// split the line into the record according to the record type
@@ -181,7 +189,6 @@ loop_record:
 					log.Printf("%s node %d No record info for record type '%s' in read fixed_width record, skipping record.",
 						cpCtx.SessionId, cpCtx.NodeId, recordType)
 				}
-				line = nextLine
 				continue loop_record
 			} else {
 				recordTypeOffset, ok = fwEncodingInfo.ColumnsOffsetMap[recordType]
@@ -220,7 +227,6 @@ loop_record:
 								return inputRowCount, badRowCount, nil
 							}
 							badRowCount += 1
-							line = nextLine
 							continue loop_record
 						} else {
 							return inputRowCount, badRowCount + 1,
@@ -244,7 +250,6 @@ loop_record:
 							return inputRowCount, badRowCount, nil
 						}
 						badRowCount += 1
-						line = nextLine
 						continue loop_record
 					} else {
 						return inputRowCount, badRowCount + 1,
@@ -252,7 +257,6 @@ loop_record:
 					}
 				}
 			}
-			line = nextLine
 		} else {
 			err = fwScanner.Err()
 			if err == nil {

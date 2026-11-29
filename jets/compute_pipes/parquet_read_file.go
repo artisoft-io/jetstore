@@ -24,7 +24,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	var inputColumns []string
 	var err error
 	samplingRate := int64(cpCtx.CpConfig.PipesConfig[0].InputChannel.SamplingRate)
-	samplingMaxCount := int64(cpCtx.CpConfig.PipesConfig[0].InputChannel.SamplingMaxCount)
+	samplingMaxCount := filePath.samplingMaxCountOf(cpCtx.CpConfig.PipesConfig[0].InputChannel.SamplingMaxCount)
 
 	// Here nbrColumns is the nbr of columns in the parquet file (excluding the extra columns added by the process)
 	nbrColumns := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -

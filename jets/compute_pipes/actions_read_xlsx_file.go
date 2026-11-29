@@ -24,7 +24,7 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 	var err error
 	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
 	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
-	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
+	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 	inputFormat := inputChannelConfig.Format
 	multiColumns := inputChannelConfig.MultiColumnsInput
 

@@ -30,7 +30,7 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		inputChannelConfig = filePath.ReadChannel
 	}
 	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
-	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
+	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 	inputFormat := inputChannelConfig.Format
 	shardOffset := cpCtx.CpConfig.ClusterConfig.ShardOffset
 	multiColumns := inputChannelConfig.MultiColumnsInput
@@ -298,6 +298,15 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 					fmt.Errorf("unexpected error while reading input records (ReadCsvFile-2): %v", err)
 			}
 		}
+		// The row sampled, and sent if kept (fields). Reading a range, it is the row read
+		// before (the row just read stays pending until the next read shows it is
+		// not the range's partial last record), and the row just read is pending
+		// whether this one is kept or not: the range keeps the sample a whole read
+		// of its rows keeps. Until 2026-11-29 a row the sample skipped left the
+		// pending row in place, and a range kept rows 0, 1, 4, 7 at sampling_rate
+		// 3 where a whole read keeps 0, 3, 6, 9.
+		fields := inRow
+		inRow = nextInRow
 		if inputRowCount > 0 {
 			if samplingRate > 0 {
 				samplingCount += 1
@@ -312,9 +321,8 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 			}
 		}
 		samplingCount = 0
-		// log.Println("*** CSV.READ:", inRow)
 		var errCol error
-		rowLen := len(inRow)
+		rowLen := len(fields)
 		nCol := rowLen
 		if dropExcedentHeaders || nCol < expectedNbrColumnsInFile {
 			nCol = expectedNbrColumnsInFile
@@ -324,12 +332,12 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 			value = nil
 			if i < rowLen {
 				if trimColumns {
-					inRow[i] = strings.TrimSpace(inRow[i])
+					fields[i] = strings.TrimSpace(fields[i])
 				}
-				if len(inRow[i]) > 0 {
-					value = inRow[i]
+				if len(fields[i]) > 0 {
+					value = fields[i]
 					if i < len(castToRdfTxtTypeFncs) && castToRdfTxtTypeFncs[i] != nil {
-						value, errCol = castToRdfTxtTypeFncs[i].Cast(inRow[i])
+						value, errCol = castToRdfTxtTypeFncs[i].Cast(fields[i])
 						if errCol != nil {
 							// Got a bad conversion, make it a bad row? - need to capture the error message...
 							// This is not expected since the cast function are based on the expected data type
@@ -354,7 +362,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				record = append(record, nil)
 			}
 		}
-		inRow = nextInRow
 
 		// Kill Switch - prevent lambda timeout
 		if cpCtx.killSwitch.reached(time.Now()) {

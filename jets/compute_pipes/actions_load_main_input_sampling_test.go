@@ -15,9 +15,9 @@ import (
 
 // The csv and parquet readers keep the same sample of the same rows, read as a
 // node reads its main input (loadMainInput): several files, each sampled from its
-// own first row and then every sampling_rate-th row, each read stopping once it
-// holds sampling_max_count rows, and no file read after the node's rows reach
-// sampling_max_count. The two readers count differently (the parquet reader
+// own first row and then every sampling_rate-th row, the node keeping at most
+// sampling_max_count rows in all: each read stops once the node's rows reach the
+// count, and no file is read after. The two readers count differently (the parquet reader
 // carries its count from batch to batch of a file, here batches of 4 rows), and
 // keep the same rows. Checked 2026-11-29.
 func TestTheCsvAndParquetReadersKeepTheSameSample(t *testing.T) {
@@ -65,11 +65,11 @@ func TestTheCsvAndParquetReadersKeepTheSameSample(t *testing.T) {
 
 	// Which rows both keep, when the count is reached part way through the
 	// second file: the first file's rows 0, 2, 4 and 6 (4 rows, under the count),
-	// the second file's rows 0 to 8 (its read stops at its own 5th row), and
-	// nothing of the third, read after the node's rows reached the count. The
-	// count caps each file's read, so the node keeps 9 rows.
-	want := [][]any{{"a", "0"}, {"a", "2"}, {"a", "4"}, {"a", "6"},
-		{"b", "0"}, {"b", "2"}, {"b", "4"}, {"b", "6"}, {"b", "8"}}
+	// the second file's row 0 (the node's 5th row, where its read stops), and
+	// nothing of the third. The count caps the node's rows: until 2026-11-29 it
+	// capped each file's read, and the node kept the second file's rows 0 to 8,
+	// 9 rows in all.
+	want := [][]any{{"a", "0"}, {"a", "2"}, {"a", "4"}, {"a", "6"}, {"b", "0"}}
 	for _, format := range []string{"csv", "parquet"} {
 		if got := read(format, 2, 5); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s, sampling_rate 2, sampling_max_count 5: kept %v, want %v", format, got, want)
