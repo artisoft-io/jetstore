@@ -556,8 +556,11 @@ export class IncidentStateConflictError extends ApiError {
 /**
  * A row of the incident list: the incident, with what the list adds to it.
  *
- * `client` and `objectType` are the registration of the incident's session,
- * "" when no registry names it (a purged session, say). `count`, `firstSeen`
+ * `client` is the registration of the incident's session, "" when no registry
+ * names it (a purged session, say). `objectType` is the file object type: the
+ * object type of the session's file (a run's main input file, or the delivered
+ * file) from its staging record, "" when the file has no staging record or no
+ * registration remains. It is not the domain key a `MainInputSource` names. `count`, `firstSeen`
  * and `lastSeen` are what the incident stands for: for a feed incident, the
  * deliveries its condition places in it, dated by arrival
  * (`fromCondition`); for a run incident, the runs of its run condition still
