@@ -33,13 +33,13 @@ func TestMergeLeavesSharedDomainKeysSpecUnchanged(t *testing.T) {
 	}
 	// The merge itself compares the domain keys unhashed.
 	m := merge.(*MergeTransformationPipe)
-	if m.mainHashEvaluator.hashingAlgo != HashingAlgo_None {
-		t.Errorf("merge main key hashed with %s, want none", m.mainHashEvaluator.hashingAlgo)
+	if m.mainKey.hash.hashingAlgo != HashingAlgo_None {
+		t.Errorf("merge main key hashed with %s, want none", m.mainKey.hash.hashingAlgo)
 	}
-	if m.mergeHashEvaluators[0].hashingAlgo != HashingAlgo_None {
-		t.Errorf("merge source key hashed with %s, want none", m.mergeHashEvaluators[0].hashingAlgo)
+	if m.mergeKeys[0].hash.hashingAlgo != HashingAlgo_None {
+		t.Errorf("merge source key hashed with %s, want none", m.mergeKeys[0].hash.hashingAlgo)
 	}
-	if v, err := m.mainHashEvaluator.ComputeHash([]any{"abc", "x"}); err != nil || v != "abc" {
+	if v, err := m.mainKey.hash.ComputeHash([]any{"abc", "x"}); err != nil || v != "abc" {
 		t.Errorf("merge main key %v (%v), want abc", v, err)
 	}
 
