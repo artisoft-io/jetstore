@@ -13,7 +13,7 @@ import (
 // The main input and a merge channel are read at the same time, each by its own
 // goroutine, and each samples on its own count. Until 2026-11-29 the csv,
 // fixed-width and xlsx readers counted on one count shared by the node
-// (ComputePipesContext.SamplingCount), so a main input and a merge channel that
+// (a SamplingCount on ComputePipesContext, since removed), so a main input and a merge channel that
 // both set sampling_rate moved each other's count: a data race, and rows kept
 // or skipped that the channel's own rate would not have. Run with -race to see
 // the race itself; without it the rows read differ often enough to fail.

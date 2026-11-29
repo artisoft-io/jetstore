@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -476,5 +477,70 @@ func TestPruneIgnoredFileKeysLogsSkippedEntries(t *testing.T) {
 	}
 	if strings.Contains(out, "Skipping empty entry 1 ") {
 		t.Errorf("entry 1 is not empty and must not be reported as skipped, got %q", out)
+	}
+}
+
+// A merge channel's files are assigned to shards by the merge channel's own
+// format, as a main input of that format would be, whatever the main input's
+// format. A merge channel reads csv or headerless_csv, so with a shard_offset a
+// file larger than the shard's maximum is split into byte ranges, which the
+// download and the csv reader read as such. Until 2026-11-29 they were assigned
+// by the main input's format: beside a parquet main input a merge channel's file
+// got shares of its rows (0 to 4 of 5), which the download read as the byte
+// ranges 0-5, 1-5 and so on, and the csv reader read almost nothing of the file.
+func TestAMergeChannelIsShardedByItsOwnFormat(t *testing.T) {
+	mergeObjects := func() [][]*awsi.S3Object {
+		return [][]*awsi.S3Object{{{Key: "stage/merge/part0001", Size: 100}}}
+	}
+	// The byte ranges of a 100-byte csv file in shards of 20 to 35 bytes, each
+	// range after the first starting shard_offset (5) bytes early.
+	want := [][]any{
+		{"012345", "stage/merge/part0001", int64(100), int64(0), int64(20), 0, 1},
+		{"012345", "stage/merge/part0001", int64(100), int64(16), int64(41), 1, 1},
+		{"012345", "stage/merge/part0001", int64(100), int64(37), int64(62), 2, 1},
+		{"012345", "stage/merge/part0001", int64(100), int64(58), int64(83), 3, 1},
+		{"012345", "stage/merge/part0001", int64(100), int64(79), int64(99), 4, 1},
+	}
+	// The merge channel's own format, csv, headerless_csv, or none (the stage
+	// default, headerless_csv): the main input's is not an input of the
+	// assignment.
+	for _, mergeFormat := range []string{"csv", "headerless_csv", ""} {
+		got := assignMergeChannelShards(mergeObjects(),
+			[]InputChannelConfig{{Name: "merge_in", FileConfig: FileConfig{Format: mergeFormat}}},
+			20, 35, 5, "012345")
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("a %q merge channel: shards %v, want %v", mergeFormat, got, want)
+		}
+	}
+}
+
+// The main input's files are assigned as before: a parquet file's shards are
+// shares of its rows, a csv or fixed-width file's are byte ranges, and without a
+// shard_offset no file is split.
+func TestTheMainInputIsShardedByItsFormat(t *testing.T) {
+	objects := func() []*awsi.S3Object { return []*awsi.S3Object{{Key: "in/f1", Size: 100}} }
+	for _, c := range []struct {
+		format     string
+		offset     int64
+		wantShards int
+		wantSecond []any // shard_start and shard_end of the second row, nil for one row
+	}{
+		{"parquet", 5, 3, []any{int64(1), int64(3)}},
+		{"parquet_select", 5, 3, []any{int64(1), int64(3)}},
+		{"csv", 5, 3, []any{int64(36), int64(81)}},
+		{"headerless_csv", 5, 3, []any{int64(36), int64(81)}},
+		{"fixed_width", 5, 3, []any{int64(36), int64(81)}},
+		{"xlsx", 5, 1, nil},
+		{"parquet", 0, 1, nil},
+		{"csv", 0, 1, nil},
+	} {
+		rows, nShards := assignFileShards(objects(), c.format, 40, 50, c.offset, "s", 0)
+		if nShards != c.wantShards || len(rows) != c.wantShards {
+			t.Errorf("%s, shard_offset %d: %d shards in %d rows, want %d", c.format, c.offset, nShards, len(rows), c.wantShards)
+			continue
+		}
+		if c.wantSecond != nil && !reflect.DeepEqual(rows[1][3:5], c.wantSecond) {
+			t.Errorf("%s, shard_offset %d: second shard %v, want %v", c.format, c.offset, rows[1][3:5], c.wantSecond)
+		}
 	}
 }

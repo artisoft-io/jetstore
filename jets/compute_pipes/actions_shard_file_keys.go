@@ -29,15 +29,16 @@ type ShardFileKeyResult struct {
 	clusterSpec         *ClusterShardingSpec
 }
 
-// ShardFileKeys: assign file keys to nodes for sharding mode according to inputChannelConfig and clusterConfig.
+// ShardFileKeys: assign file keys to nodes for sharding mode according to inputChannelConfig and the
+// cluster config of cpConfig, whose schema providers settle each merge channel's format.
 func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey string, sessionId string,
-	inputChannelConfig InputChannelConfig, clusterConfig *ClusterSpec, isMergeFileOnly bool,
+	inputChannelConfig InputChannelConfig, cpConfig *ComputePipesConfig, isMergeFileOnly bool,
 	schemaProviderConfig *SchemaProviderSpec) (result ShardFileKeyResult, cpErr error) {
 
+	clusterConfig := cpConfig.ClusterConfig
 	var err error
 	var totalSizeMb int
 	var maxShardSize, shardSize, offset int64
-	var doSplitFiles bool
 	envSettings := schemaProviderConfig.Env
 
 	result.clusterShardingInfo = &ClusterShardingInfo{}
@@ -152,24 +153,11 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 	}
 
 	// Allocate file keys to nodes
-	doSplitFiles = false
-	isParquet := false
 	offset = int64(clusterConfig.ShardOffset)
-	if offset > 0 {
-		// Determine if we can split large files
-		switch schemaProviderConfig.Format {
-		case "csv", "headerless_csv", "fixed_width":
-			doSplitFiles = true
-		case "parquet", "parquet_select":
-			doSplitFiles = true
-			isParquet = true
-		}
-	}
 
 	// shardRegistryRow row of jetsapi.compute_pipes_shard_registry
 	var shardRegistryRows [][]any
-	switch {
-	case isMergeFileOnly:
+	if isMergeFileOnly {
 		shardRegistryRows, result.nbrShardingNodes = assignShardInfo(s3Objects, shardSize, maxShardSize,
 			0, false, sessionId, 0)
 		if result.nbrShardingNodes > 1 {
@@ -177,17 +165,18 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 				result.nbrShardingNodes)
 			return
 		}
-
-	case isParquet:
-		shardRegistryRows, result.nbrShardingNodes = assignShardInfoParquet(s3Objects, shardSize, maxShardSize,
-			doSplitFiles, sessionId, 0)
-
-	default:
-		shardRegistryRows, result.nbrShardingNodes = assignShardInfo(s3Objects, shardSize, maxShardSize,
-			offset, doSplitFiles, sessionId, 0)
+	} else {
+		shardRegistryRows, result.nbrShardingNodes = assignFileShards(s3Objects, schemaProviderConfig.Format,
+			shardSize, maxShardSize, offset, sessionId, 0)
 	}
 
-	// Need to get the merge channels files as well
+	// Need to get the merge channels files as well. Each merge channel's files
+	// are assigned to shards by its own format: its settings are resolved on a
+	// copy (the step's own are resolved when the step is validated).
+	inputChannelConfig.MergeChannels = slices.Clone(inputChannelConfig.MergeChannels)
+	if cpErr = resolveMergeChannels(cpConfig, []PipeSpec{{InputChannel: inputChannelConfig}}); cpErr != nil {
+		return
+	}
 	var mergeS3Objects [][]*awsi.S3Object
 	mergeS3Objects = make([][]*awsi.S3Object, len(inputChannelConfig.MergeChannels))
 	for i := range inputChannelConfig.MergeChannels {
@@ -201,17 +190,8 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 	}
 
 	// Add merge channel files to shardRegistryRows
-	for i, mergeObjects := range mergeS3Objects {
-		var mergeShardRows [][]any
-		if isParquet {
-			mergeShardRows, _ = assignShardInfoParquet(mergeObjects, shardSize, maxShardSize,
-				doSplitFiles, sessionId, i+1)
-		} else {
-			mergeShardRows, _ = assignShardInfo(mergeObjects, shardSize, maxShardSize,
-				offset, doSplitFiles, sessionId, i+1)
-		}
-		shardRegistryRows = append(shardRegistryRows, mergeShardRows...)
-	}
+	shardRegistryRows = append(shardRegistryRows, assignMergeChannelShards(mergeS3Objects,
+		inputChannelConfig.MergeChannels, shardSize, maxShardSize, offset, sessionId)...)
 
 	columns := []string{"session_id", "file_key", "file_size", "shard_start", "shard_end", "shard_id", "channel_pos"}
 	if clusterConfig.IsDebugMode {
@@ -269,6 +249,53 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		return
 	}
 	return
+}
+
+// splitsFilesOf reports how a channel's files of format are assigned to shards
+// when the cluster's shard_offset is offset: whether a file larger than the
+// shard's maximum size is split across shards, and whether its shards are shares
+// of its rows (a parquet file) rather than byte ranges. Without a shard_offset no
+// file is split.
+func splitsFilesOf(format string, offset int64) (doSplitFiles, byRows bool) {
+	if offset <= 0 {
+		return false, false
+	}
+	switch format {
+	case "csv", "headerless_csv", "fixed_width":
+		return true, false
+	case "parquet", "parquet_select":
+		return true, true
+	}
+	return false, false
+}
+
+// assignFileShards assigns a channel's files, of format, to shards, numbering
+// them from 0, and records chanPos as their channel_pos.
+func assignFileShards(s3Objects []*awsi.S3Object, format string, shardSize, maxShardSize, offset int64,
+	sessionId string, chanPos int) ([][]any, int) {
+	doSplitFiles, byRows := splitsFilesOf(format, offset)
+	if byRows {
+		return assignShardInfoParquet(s3Objects, shardSize, maxShardSize, doSplitFiles, sessionId, chanPos)
+	}
+	return assignShardInfo(s3Objects, shardSize, maxShardSize, offset, doSplitFiles, sessionId, chanPos)
+}
+
+// assignMergeChannelShards assigns each merge channel's files to shards, the
+// i-th channel's with channel_pos i+1, by the merge channel's own format, as
+// ShardFileKeys resolved it (resolveMergeChannels), or the stage default
+// (applyMergeChannelDefaults). Until 2026-11-29 they were assigned by the main
+// input's format, so beside a parquet main input a merge channel's csv file got
+// shares of its rows, which the download and the csv reader take as byte ranges.
+func assignMergeChannelShards(mergeS3Objects [][]*awsi.S3Object, mergeChannels []InputChannelConfig,
+	shardSize, maxShardSize, offset int64, sessionId string) [][]any {
+	var rows [][]any
+	for i, mergeObjects := range mergeS3Objects {
+		mc := mergeChannels[i]
+		applyMergeChannelDefaults(&mc)
+		mergeShardRows, _ := assignFileShards(mergeObjects, mc.Format, shardSize, maxShardSize, offset, sessionId, i+1)
+		rows = append(rows, mergeShardRows...)
+	}
+	return rows
 }
 
 func assignShardInfoParquet(s3Objects []*awsi.S3Object, shardSize, maxShardSize int64,

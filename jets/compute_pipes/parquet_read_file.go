@@ -143,12 +143,16 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	var inputRowCount int64
 	var currentRow int64
 	var done bool
+	// This file's sample count, carried from batch to batch: the sample restarts
+	// at each file, as the csv, fixed-width and xlsx readers' does. Until
+	// 2026-11-29 it was the node's, carried from one file to the next.
+	var samplingCount int64
 	for !done && recordReader.Next() {
 		// read and put the rows into computePipesInputCh
 		currentRow, inputRowCount, done, err = cpCtx.processRecord(computePipesInputCh,
 			recordReader.Record(), parquetSchemaInfo,
 			nbrColumns, extColumns, trimColumns, castToRdfTxtTypeFncs, reorderColumnsOnRead,
-			firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, currentRow, inputRowCount)
+			firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, &samplingCount, currentRow, inputRowCount)
 		if err != nil {
 			return inputRowCount, err
 		}
@@ -162,7 +166,8 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any, arrowRecord arrow.Record,
 	parquetSchemaInfo *ParquetSchemaInfo, nbrColumns int, extColumns []string,
 	trimColumns bool, castToRdfTxtTypeFncs []*CastToRdfTxtFnc, reorderColumnsOnRead []int,
-	firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, currentRow, inputRowCount int64) (int64, int64, bool, error) {
+	firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount int64, samplingCount *int64,
+	currentRow, inputRowCount int64) (int64, int64, bool, error) {
 	defer arrowRecord.Release()
 	var castFnc *CastToRdfTxtFnc
 	var errCol error
@@ -187,14 +192,14 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 		}
 		currentRow++
 		// Build a record and send it to computePipesInputCh
-		cpCtx.SamplingCount += 1
-		if samplingRate > 0 && int64(cpCtx.SamplingCount) < samplingRate {
+		*samplingCount += 1
+		if samplingRate > 0 && *samplingCount < samplingRate {
 			continue
 		}
 		if samplingMaxCount > 0 && inputRowCount >= samplingMaxCount {
 			return currentRow, inputRowCount, false, nil
 		}
-		cpCtx.SamplingCount = 0
+		*samplingCount = 0
 		record := make([]any, nbrColumns+nbrPartFileKeyColumns, nbrColumns+nbrPartFileKeyColumns+len(cpCtx.AddionalInputHeaders))
 		for jcol, col := range arrowRecord.Columns() {
 			if col.IsValid(irow) {

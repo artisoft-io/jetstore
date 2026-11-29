@@ -110,8 +110,16 @@ ones below.
 - **Shards.** The input is cut into shards of `default_shard_size_mb`, or the size the matching tier
   of `cluster_sharding_tiers` gives; a tier applies when the total input size is at least its
   `when_total_size_ge_mb`, and may be limited to one input format (`selectClusterShardingTier`,
-  `jets/compute_pipes/actions_shard_file_keys.go`). The tiers are read in order, so list them from
-  the largest threshold down. Without a shard size, the input is not sharded.
+  `jets/compute_pipes/actions_shard_file_keys.go`). The tiers are read in order, so list them from the
+  largest threshold down. Without a shard size the pipeline does not start: the start fails with an
+  invalid cluster config error, except for a pipeline that only merges files, whose input is one
+  shard. With a `shard_offset`, a file larger than the shard's maximum size is split across shards: a
+  csv, headerless_csv or fixed-width file into byte ranges, a parquet file into shares of its rows;
+  any other file, or any file without a `shard_offset`, is read whole by one node. A merge channel's
+  files are split by the merge channel's own format, csv or headerless_csv, whatever the main input's
+  (`assignFileShards`, same file). Until release 4.1.26 they were split by the main input's format, so
+  beside a parquet main input a merge channel's large file was split into shares of its rows, which a
+  csv reader cannot read as such.
 - **Partitions.** The number of partitions for the reducing steps is the number of sharding nodes,
   capped at `max_nbr_partitions`. From `multi_step_sharding_thresholds` nodes up, it is the square root
   of the node count plus one, so a large input is reduced in two levels.
