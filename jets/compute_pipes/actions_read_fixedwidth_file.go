@@ -18,7 +18,7 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	var fwScanner *bufio.Scanner
 	var err error
 	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
-	samplingRate := inputChannelConfig.SamplingRate
+	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
 	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
 	encoding := inputChannelConfig.Encoding
 	nbrColumns := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns)
@@ -133,14 +133,14 @@ loop_record:
 		// read and put the rows into computePipesInputCh
 		ok := fwScanner.Scan()
 		if ok {
-			cpCtx.SamplingCount += 1
-			if inputRowCount > 0 && samplingRate > 0 && cpCtx.SamplingCount < samplingRate {
+			samplingCount += 1
+			if inputRowCount > 0 && samplingRate > 0 && samplingCount < samplingRate {
 				continue
 			}
 			if samplingMaxCount > 0 && inputRowCount >= samplingMaxCount {
 				continue
 			}
-			cpCtx.SamplingCount = 0
+			samplingCount = 0
 			record = make([]any, nbrColumns)
 			if dropLastRow {
 				nextLine = fwScanner.Text()

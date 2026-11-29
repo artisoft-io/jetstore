@@ -109,6 +109,7 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 	gotMaxRecordCount := false
 
 	for localInFile := range cpCtx.FileNamesCh[0] {
+		count, badRowCount = 0, 0 // this file's, not the previous file's when this one fails to open
 		localInFile.StageColumns, localInFile.StageChannel = stageColumns, inputChannelConfig.Name
 		if gotMaxRecordCount {
 			// Don't read more records
@@ -157,9 +158,8 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 					var fileHd *os.File
 					fileHd, err = os.Open(localInFile.LocalFileName)
 					if err != nil {
+						// Reported to the node once, below
 						err = fmt.Errorf("while opening temp file '%s' (LoadMainInput): %v", localInFile.LocalFileName, err)
-						log.Println(err)
-						cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount, Err: err}
 						return
 					}
 					defer func() {
@@ -184,8 +184,6 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 
 					default:
 						err = fmt.Errorf("%s node %d, error: unsupported file format: %s", cpCtx.SessionId, cpCtx.NodeId, inputFormat)
-						log.Println(err)
-						cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount, Err: err}
 						return
 					}
 				}

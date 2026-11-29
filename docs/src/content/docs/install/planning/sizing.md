@@ -124,8 +124,10 @@ ones below.
   the sharding step, it is the number of partitions, at most 20 (`actions_start_sharding_cp.go`).
 - **Time limit.** `kill_switch_min`, in whole minutes, is how long a node running on a Lambda may read
   its input, measured from the start of that node's invocation (`newKillSwitch`,
-  `jets/compute_pipes/actions_kill_switch.go`). Every reader checks it once per row: csv, fixed width,
-  xlsx and parquet files, and a generator, in the main input and in merge channels. Past it, the reader
+  `jets/compute_pipes/actions_kill_switch.go`). Every reader checks it once per row: the main input's
+  csv, fixed-width, xlsx and parquet files and its generator, and a merge channel's files, which are csv
+  or headerless_csv, the only formats a merge channel reads (`loadMergeInput`,
+  `jets/compute_pipes/actions_load_merge_input.go`). Past it, the reader
   stops, the node records its shard `interrupted` with an error naming `kill_switch_min`, and the run
   is `failed` (see [System tables](/docs/developer/workspace/system-tables/)). It is not checked once a
   node has finished reading, while it writes its output, runs rules or merges files, so it needs a

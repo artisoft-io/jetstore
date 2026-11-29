@@ -23,7 +23,7 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 	var currentSheetPos int
 	var err error
 	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
-	samplingRate := inputChannelConfig.SamplingRate
+	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
 	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
 	inputFormat := inputChannelConfig.Format
 	multiColumns := inputChannelConfig.MultiColumnsInput
@@ -139,8 +139,8 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 
 		if inputRowCount > 0 {
 			if samplingRate > 0 {
-				cpCtx.SamplingCount += 1
-				if cpCtx.SamplingCount < samplingRate {
+				samplingCount += 1
+				if samplingCount < samplingRate {
 					continue
 				}
 			}
@@ -149,7 +149,7 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 				return inputRowCount, badRowCount, nil
 			}
 		}
-		cpCtx.SamplingCount = 0
+		samplingCount = 0
 
 		record = make([]any, recordLength)
 		var errCol error
