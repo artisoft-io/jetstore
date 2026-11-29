@@ -77,7 +77,8 @@ func mergeKeyChannel(name, override string) *InputChannel {
 func TestMergeMainKeyedAsMergeSources(t *testing.T) {
 	saved := HashingAlgo
 	defer func() { HashingAlgo = saved }()
-	// Both streams in the merge's order: the key text, upper-cased and joined.
+	// Both streams in the merge's order: the columns part by part, case kept, as
+	// sort_by orders them.
 	main := [][]any{{"ann", "lee", "m1"}, {"bob", "ray", "m2"}}
 	merged := [][][]any{{{"ann", "lee", "s1"}, {"bob", "ray", "s2"}}}
 	want := [][]string{{"m1", "s1"}, {"m2", "s2"}}
@@ -114,8 +115,8 @@ func TestMergeMainKeyedAsMergeSources(t *testing.T) {
 }
 
 // One main key with a function, reused for the merge sources (no
-// merge_group_by): each hash evaluator gets its own copy of the expression, so
-// the main's evaluator rewriting it does not refuse the merge sources'.
+// merge_group_by): the main source's key is built from the expression without
+// changing it, so the merge sources' keys are built from it too.
 func TestMergeMainKeyReusedForMergeSources(t *testing.T) {
 	main := [][]any{{"ann f", "lee", "m1"}, {"bob", "ray", "m2"}}
 	merged := [][][]any{{{"ann", "x", "s1"}, {"bob q", "y", "s2"}}}

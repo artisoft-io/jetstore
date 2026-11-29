@@ -1,6 +1,7 @@
 package compute_pipes
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"math/rand"
@@ -73,18 +74,52 @@ func TestSortByTotalOrder(t *testing.T) {
 	}
 }
 
-// sortByCmpRecord is sort_by as it sorted until 2026-11-28, made stable as
-// sort_by is since 2026-11-29 (until then records with equal keys came out in an
-// order of the sort's own making, so no reference could predict it).
-func sortByCmpRecord(records []*[]any, sortBy []int) {
+// sortByEarlierOrder is sort_by as it sorted until 2026-11-28 on the values
+// where that comparison was a total order (strings, int and int64 together or
+// apart, float64, date-times), made stable as sort_by is since 2026-11-29
+// (until then records with equal keys came out in an order of the sort's own
+// making, so no reference could predict it). The comparison itself, CmpRecord,
+// was removed on 2026-11-29 with nothing calling it; earlierOrder is what it did
+// on those values.
+func sortByEarlierOrder(records []*[]any, sortBy []int) {
 	slices.SortStableFunc(records, func(lhs, rhs *[]any) int {
 		for _, pos := range sortBy {
-			if c := CmpRecord((*lhs)[pos], (*rhs)[pos]); c != 0 {
+			if c := earlierOrder((*lhs)[pos], (*rhs)[pos]); c != 0 {
 				return c
 			}
 		}
 		return 0
 	})
+}
+
+// earlierOrder compares two values of the types TestSortByOrderUnchangedWhereTotal
+// generates as the comparison sort_by used until 2026-11-28 compared them:
+// strings as strings, int and int64 as int64, float64 as float64, date-times
+// by their instant.
+func earlierOrder(lhs, rhs any) int {
+	asInt := func(v any) (int64, bool) {
+		switch n := v.(type) {
+		case int:
+			return int64(n), true
+		case int64:
+			return n, true
+		}
+		return 0, false
+	}
+	if l, ok := asInt(lhs); ok {
+		if r, ok := asInt(rhs); ok {
+			return cmp.Compare(l, r)
+		}
+	}
+	switch l := lhs.(type) {
+	case string:
+		return strings.Compare(l, rhs.(string))
+	case float64:
+		return cmp.Compare(l, rhs.(float64))
+	case time.Time:
+		return l.Compare(rhs.(time.Time))
+	}
+	panic(fmt.Sprintf("earlierOrder: %T against %T", lhs, rhs))
 }
 
 // Where the earlier comparison was a total order, sort_by gives the same output,
@@ -127,7 +162,7 @@ func TestSortByOrderUnchangedWhereTotal(t *testing.T) {
 				if len(cols) == 2 {
 					sortBy = []int{0, 1}
 				}
-				sortByCmpRecord(old, sortBy)
+				sortByEarlierOrder(old, sortBy)
 				_, out := runSort(t, mergeKeyChannel("in", "none"), &SortSpec{SortByColumn: cols}, in)
 				for i := range out {
 					if out[i][2] != (*old[i])[2] {
