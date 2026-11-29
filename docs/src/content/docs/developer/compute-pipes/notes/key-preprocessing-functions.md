@@ -1,6 +1,6 @@
 ---
 title: "Key pre-processing functions: format_date and remove_mi"
-description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, and how the merge keys its sources."
+description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, how the merge keys its sources, and what it compares."
 kind: explanation
 sidebar:
   order: 18
@@ -10,7 +10,7 @@ sidebar:
 
 A key expression may name a column bare (`dob`) or wrapped in a pre-processing function
 (`format_date(dob)`, `remove_mi(name)`). One parser reads them, `ParsePreprocessingExpressions`
-(`jets/compute_pipes/pipes_preprocessing_fnc.go`), and two column evaluators and two operators
+(`jets/compute_pipes/pipes_preprocessing_fnc.go`), and two column evaluators and three operators
 call it:
 
 | Caller | The keys it parses |
@@ -18,6 +18,14 @@ call it:
 | the `hash` column evaluator (`NewHashEvaluator`, `jets/compute_pipes/column_evaluators_hash.go`) | `hash_expr.composite_expr` and `hash_expr.alternate_composite_expr`; and, when `hash_expr.domain_key` names an object type, the columns of that object type's domain key from the source's domain keys, which `compute_domain_key` then hashes as a domain key |
 | the `map_reduce` column evaluator (`BuildMapReduceTCEvaluator`, `jets/compute_pipes/column_evaluators_map_reduce.go`) | `map_reduce.alternate_map_on` |
 | the `sort` and `group_by` operators (`NewSortTransformationPipe`, `NewGroupByTransformationPipe`, through `newDomainKeyValue`), since 2026-11-28 | the domain key that `sort_config.domain_key` or `group_by_config.domain_key` names, whatever its expressions (see below) |
+| the `merge` operator (`MakeMergeTransformationPipe`, `jets/compute_pipes/pipe_transformation_merge.go`) | `main_group_by` and each `merge_group_by`: its `group_by_name` entries, the columns at its `group_by_pos` positions, or the domain key its `domain_key` names (see the last section) |
+
+**An expression that names a column of the input is that column, even when its name has parentheses
+in it** (`amount (usd)`); any other expression is read as `function(column)`. Every caller above
+follows this one rule, since 2026-11-28. Until then the parser looked the column up only when the
+expression did not read as a function, so a `hash` key or a `compute_domain_key` on a domain key
+naming such a column refused the step (*column usd not found, taken from amount (usd)*), while a
+`sort` or a `group_by` on the same domain key, which looked the column up first, accepted it.
 
 So a function in a domain key definition (`source_config.domain_keys_json`, or a class's entry in
 `domain_keys_registry`) is applied wherever that domain key is computed or used, and a function in a
@@ -89,9 +97,9 @@ order as before, except that records with the same value now keep their arrival 
 sort was not stable), a null value sorts first, as an empty one does, and a value that is not a
 string (a number, a date) sorts as its text, as the `merge` operator compares it.
 
-In a `sort` or a `group_by` on a domain key, an expression that is a column of the input is that
-column, even when its name has parentheses in it. A domain key with no expressions refuses the step
-when it is built, as the `hash` operator refuses it.
+In a `sort` or a `group_by` on a domain key, as everywhere else, an expression that is a column of
+the input is that column, even when its name has parentheses in it. A domain key with no expressions
+refuses the step when it is built, as the `hash` operator refuses it.
 
 `sort_config.sort_by` and `group_by_config.group_by_name` still name columns only: a function
 there is refused at build as a column that does not exist. A key with functions in it is written
@@ -133,6 +141,33 @@ override on the spec itself, which every channel of the same channel spec holds,
 operator built after the merge on one of them (a `hash` computing the domain key, the rules
 operator's grouping key, a `sort` or a `group_by` on the domain key) read the override as `none`
 whatever the spec said.
+
+## What the merge compares
+
+**The `merge` walks its sources side by side, so each source must arrive ordered as the merge
+compares its key.** Since 2026-11-28 the key is one of two:
+
+- **With `group_by_name` or `group_by_pos` on every source** (`main_group_by`, and each
+  `merge_group_by` entry when there is one per merge source), the key is the columns' values,
+  compared part by part, each in its own type, case kept, in the order `sort_config.sort_by` sorts
+  them: a `sort_by` on the same columns, in the same order, orders a source for the merge. A null
+  part comes before any value and equals only a null. An entry with a function
+  (`remove_mi(name)`) is its text, case kept.
+- **With a `domain_key` on any source**, the key is the domain key value as text, unhashed, the order
+  a `sort` on that domain key sorts in. A source keyed on columns in such a merge has its columns
+  made into a value as a domain key's are (upper-cased when there are several, joined by
+  `JETS_DOMAIN_KEY_SEPARATOR`), as before.
+
+**Until 2026-11-28 a key of several columns was always their upper-cased text, joined by
+`JETS_DOMAIN_KEY_SEPARATOR`, and compared as text**, while `sort_by` orders column by column, case
+kept. So a merge after a `sort_by` on its columns could miss matches: a key whose case put it in
+another order than its upper-cased text (`Bob` before `ann`) was passed over in the merge source,
+and the keys of two records whose parts run together the same (`ab`,`c` and `a`,`bc`) were one key.
+The parts are now compared as `group_by_name` compares them in a `group_by`, which has done so since
+2026-11-28, and as `sort_by` orders them; `ann` and `ANN` are now two keys, as they are to `sort_by`
+and to `group_by_name`. A key of one column compares as before when its values are strings (case
+kept); a value that is not a string, or a null, which stopped the step, is now compared in its own
+type.
 
 **One thing this note does not change.** An alternate key (`alternate_composite_expr`,
 `alternate_map_on`) is used only when the main key is null, which for a composite key means that

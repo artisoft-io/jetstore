@@ -13,7 +13,7 @@ import (
 
 // This file contains the pre-processing functions a key expression may wrap a
 // column in, e.g. format_date(dob) or remove_mi(name). ParsePreprocessingExpressions
-// is their one parser and has three callers:
+// is their one parser and has four callers:
 //
 //   - the hash column evaluator (NewHashEvaluator, column_evaluators_hash.go):
 //     its composite_expr and alternate_composite_expr, and, when it names a
@@ -22,7 +22,9 @@ import (
 //   - the map_reduce column evaluator (BuildMapReduceTCEvaluator,
 //     column_evaluators_map_reduce.go): its alternate_map_on;
 //   - the sort and group_by operators, through newDomainKeyValue (below),
-//     whenever they sort or group on a domain_key.
+//     whenever they sort or group on a domain_key;
+//   - the merge operator (newMergeKeyEvaluator, pipe_transformation_merge.go),
+//     for a merge keyed on group_by_name or group_by_pos columns.
 //
 // format_date writes a date as YYYYMMDD. A value that is not a date (anything
 // rdf.ParseDateComponents refuses, which since 2026-11-28 includes an impossible
@@ -41,39 +43,48 @@ type PreprocessingFunction interface {
 	String() string
 }
 
+// ParsePreprocessingExpressions reads each entry of inputExprs as a part of a key
+// on columns. An entry that names a column is that column, even when its name has
+// parentheses in it (amount (usd)); any other entry is read as fnc(column), where
+// fnc is format_date or remove_mi. This is the one rule every key follows: the
+// hash operator's composite_expr, alternate_composite_expr and domain keys, the
+// map_reduce alternate_map_on, and the domain key value sort and group_by use.
+// Until 2026-11-28 the column was looked up only when the entry did not read as
+// fnc(column), so a column whose name has parentheses was refused here, while
+// sort and group_by, which looked the column up first, accepted it.
 func ParsePreprocessingExpressions(inputExprs []string, toUpper bool, columns *map[string]int) ([]PreprocessingFunction, error) {
 	preprocessingFncs := make([]PreprocessingFunction, len(inputExprs))
 	for i := range inputExprs {
-		// Get the processing function, if any, and the column name
-		v := preprocessingFncRe.FindStringSubmatch(inputExprs[i])
-		if len(v) < 3 {
-			pos, ok := (*columns)[inputExprs[i]]
-			if !ok {
-				return nil, fmt.Errorf("error in ParsePreprocessingExpressions: column %s not found", inputExprs[i])
-			}
+		// An entry that names a column is that column.
+		if pos, ok := (*columns)[inputExprs[i]]; ok {
 			preprocessingFncs[i] = &DefaultPF{
 				inputPos: pos,
 				toUpper:  toUpper,
 			}
-		} else {
-			pos, ok := (*columns)[v[2]]
-			if !ok {
-				return nil,
-					fmt.Errorf("error in ParsePreprocessingExpressions: column %s not found, taken from %s", v[2], inputExprs[i])
+			continue
+		}
+		// Otherwise the processing function and its column
+		v := preprocessingFncRe.FindStringSubmatch(inputExprs[i])
+		if len(v) < 3 {
+			return nil, fmt.Errorf("error in ParsePreprocessingExpressions: column %s not found", inputExprs[i])
+		}
+		pos, ok := (*columns)[v[2]]
+		if !ok {
+			return nil,
+				fmt.Errorf("error in ParsePreprocessingExpressions: column %s not found, taken from %s", v[2], inputExprs[i])
+		}
+		switch strings.ToLower(v[1]) {
+		case "format_date":
+			preprocessingFncs[i] = &FormatDatePF{inputPos: pos}
+		case "remove_mi":
+			preprocessingFncs[i] = &RemoveMiPF{
+				inputPos: pos,
+				toUpper:  toUpper,
 			}
-			switch strings.ToLower(v[1]) {
-			case "format_date":
-				preprocessingFncs[i] = &FormatDatePF{inputPos: pos}
-			case "remove_mi":
-				preprocessingFncs[i] = &RemoveMiPF{
-					inputPos: pos,
-					toUpper:  toUpper,
-				}
-			default:
-				return nil,
-					fmt.Errorf("error in ParsePreprocessingExpressions: key definition has an unknown preprocessing function %s",
-						inputExprs[i])
-			}
+		default:
+			return nil,
+				fmt.Errorf("error in ParsePreprocessingExpressions: key definition has an unknown preprocessing function %s",
+					inputExprs[i])
 		}
 	}
 	return preprocessingFncs, nil
@@ -204,26 +215,18 @@ func domainKeyToUpper(spec *DomainKeysSpec, keyExpr []string) bool {
 }
 
 // newDomainKeyValue builds the domainKeyValue of keyExpr on source, upper-cased
-// by domainKeyToUpper as NewHashEvaluator does for compute_domain_key. An entry
+// by domainKeyToUpper as NewHashEvaluator does for compute_domain_key, its parts
+// read by ParsePreprocessingExpressions as NewHashEvaluator reads them (an entry
 // that is a column of source is that column, even when its name has parentheses
-// in it; any other entry is read by ParsePreprocessingExpressions, as fnc(column).
-// A key_expr with no entries is refused, as the hash operator refuses it.
+// in it). A key_expr with no entries is refused, as the hash operator refuses it.
 func newDomainKeyValue(source *InputChannel, keyExpr []string) (*domainKeyValue, error) {
 	if len(keyExpr) == 0 {
 		return nil, fmt.Errorf("the domain key has no columns")
 	}
 	toUpper := domainKeyToUpper(source.DomainKeySpec, keyExpr)
-	parts := make([]PreprocessingFunction, 0, len(keyExpr))
-	for _, expr := range keyExpr {
-		if pos, ok := (*source.Columns)[expr]; ok {
-			parts = append(parts, &DefaultPF{inputPos: pos, toUpper: toUpper})
-			continue
-		}
-		pf, err := ParsePreprocessingExpressions([]string{expr}, toUpper, source.Columns)
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, pf[0])
+	parts, err := ParsePreprocessingExpressions(keyExpr, toUpper, source.Columns)
+	if err != nil {
+		return nil, err
 	}
 	return &domainKeyValue{parts: parts, delimit: DomainKeyDelimit}, nil
 }

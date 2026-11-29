@@ -1,31 +1,43 @@
 package compute_pipes
 
 import (
+	"bytes"
+	"cmp"
 	"fmt"
 	"log"
 	"slices"
+	"strings"
+	"time"
 )
 
 // Merge operator. Merge the input records from multiple input channels into one output channel.
+// The merge walks its sources side by side, so every source must arrive ordered
+// as the merge compares its key (see mergeKeyEvaluator): with group_by_name or
+// group_by_pos on every source, the columns part by part, in their own type and
+// case, as sort_by orders them; with a domain_key on any source, the domain key
+// value as text, unhashed, as a sort on that domain key orders it. A sort_by on
+// the merge's columns, in the same order, is therefore what orders a source
+// keyed on columns, and a sort on the domain key one keyed on a domain key.
 type MergeTransformationPipe struct {
-	cpConfig            *ComputePipesConfig
-	mainSource          *InputChannel
-	mainHashEvaluator   *HashEvaluator
-	mergeSources        []*InputChannel
-	mergeHashEvaluators []*HashEvaluator
-	outputCh            *OutputChannel
-	currentValue        any
-	currentBundle       []any
-	mergeCurrentValues  []*MergeCurrentValue
-	spec                *TransformationSpec
-	env                 map[string]any
-	doneCh              chan struct{}
-	mainMergeDoneCh     *chan struct{}
+	cpConfig           *ComputePipesConfig
+	mainSource         *InputChannel
+	mainKey            *mergeKeyEvaluator
+	mergeSources       []*InputChannel
+	mergeKeys          []*mergeKeyEvaluator
+	outputCh           *OutputChannel
+	currentValue       []any
+	currentBundle      []any
+	mergeCurrentValues []*MergeCurrentValue
+	spec               *TransformationSpec
+	env                map[string]any
+	doneCh             chan struct{}
+	mainMergeDoneCh    *chan struct{}
 }
 
+// MergeCurrentValue is a merge source's pending row, read past the main key, and
+// its key (nil when there is none).
 type MergeCurrentValue struct {
-	value      any
-	valueTxt   string
+	value      []any
 	pendingRow []any
 }
 
@@ -34,18 +46,18 @@ func (ctx *MergeTransformationPipe) Apply(input *[]any) error {
 	if input == nil {
 		return fmt.Errorf("error: unexpected null input arg in MergeTransformationPipe")
 	}
-	// Compute the main hash key
-	mainKey, err := mergeKeyOf(ctx.mainHashEvaluator, input)
+	// Compute the main key
+	mainKey, err := ctx.mainKey.keyOf(input)
 	if err != nil {
 		return fmt.Errorf("while computing main merge key in MergeTransformationPipe: %v", err)
 	}
 	if ctx.spec.MergeConfig.IsDebug {
-		log.Printf("mainKey=%v (%T), currentValue=%v", mainKey, mainKey, ctx.currentValue)
+		log.Printf("mainKey=%v, currentValue=%v", mainKey, ctx.currentValue)
 	}
 
 	switch {
 
-	case ctx.currentValue == nil || ctx.currentValue != mainKey:
+	case ctx.currentValue == nil || cmpMergeKeys(ctx.currentValue, mainKey) != 0:
 		// Got value past end of bundle
 		ctx.sendBundle()
 		// Start new bundle
@@ -57,10 +69,6 @@ func (ctx *MergeTransformationPipe) Apply(input *[]any) error {
 		}
 
 		// Add from merge sources
-		mainKeyTxt, ok := mainKey.(string)
-		if !ok {
-			return fmt.Errorf("error: MergeTransformationPipe mainKey is not a string: %v", mainKey)
-		}
 	nextMergeSource:
 		for i, mergeSource := range ctx.mergeSources {
 			currentValue := ctx.mergeCurrentValues[i]
@@ -70,24 +78,25 @@ func (ctx *MergeTransformationPipe) Apply(input *[]any) error {
 
 			// Check if have a pending value from previous iteration
 			if currentValue.value != nil {
-				if currentValue.valueTxt > mainKeyTxt {
+				c := cmpMergeKeys(currentValue.value, mainKey)
+				if c > 0 {
 					// Pending value is past the main key, so no matching row in merge source
 					if ctx.spec.MergeConfig.IsDebug {
 						log.Printf("mergeSource=%s, pending mergeKey=%v > mainKey=%v (waiting pending)", mergeSource.Name, currentValue.value, mainKey)
 					}
 					continue nextMergeSource
 				}
-				if currentValue.valueTxt == mainKeyTxt {
+				if c == 0 {
 					// Matching row found in merge source
 					if ctx.spec.MergeConfig.IsDebug {
 						log.Printf("mergeSource=%s, mergeKey=%v == %v (adding pending)", mergeSource.Name, currentValue.value, mainKey)
 					}
 					// Consume the pending row
 					ctx.currentBundle = append(ctx.currentBundle, currentValue.pendingRow)
-					currentValue.value = nil
-					currentValue.valueTxt = ""
-					currentValue.pendingRow = nil
 				}
+				// The pending row is consumed or, before the main key, has no main row
+				currentValue.value = nil
+				currentValue.pendingRow = nil
 			}
 			// Advance merge source until we find a matching row or pass the main key
 			for {
@@ -96,25 +105,21 @@ func (ctx *MergeTransformationPipe) Apply(input *[]any) error {
 					// End of merge source
 					continue nextMergeSource
 				}
-				mergeKey, err := mergeKeyOf(ctx.mergeHashEvaluators[i], mergeInput)
+				mergeKey, err := ctx.mergeKeys[i].keyOf(mergeInput)
 				if err != nil {
 					return fmt.Errorf("while computing merge key in MergeTransformationPipe: %v", err)
 				}
 				if ctx.spec.MergeConfig.IsDebug {
 					log.Printf("mergeSource=%s, mergeKey=%v", mergeSource.Name, mergeKey)
 				}
-				mergeKeyTxt, ok := mergeKey.(string)
-				if !ok {
-					return fmt.Errorf("error: MergeTransformationPipe mergeKey is not a string: %v", mergeKey)
-				}
-				switch {
-				case mergeKeyTxt < mainKeyTxt:
+				switch c := cmpMergeKeys(mergeKey, mainKey); {
+				case c < 0:
 					// Advance merge source
 					if ctx.spec.MergeConfig.IsDebug {
 						log.Printf("mergeSource=%s, mergeKey=%v < %v (skipping)", mergeSource.Name, mergeKey, mainKey)
 					}
 
-				case mergeKeyTxt == mainKeyTxt:
+				case c == 0:
 					// Matching row found in merge source
 					ctx.currentBundle = append(ctx.currentBundle, *mergeInput)
 					if ctx.spec.MergeConfig.IsDebug {
@@ -127,7 +132,6 @@ func (ctx *MergeTransformationPipe) Apply(input *[]any) error {
 						log.Printf("mergeSource=%s, mergeKey=%v > %v (storing pending)", mergeSource.Name, mergeKey, mainKey)
 					}
 					currentValue.value = mergeKey
-					currentValue.valueTxt = mergeKeyTxt
 					currentValue.pendingRow = *mergeInput
 					continue nextMergeSource
 				}
@@ -154,10 +158,6 @@ func (ctx *MergeTransformationPipe) Done() error {
 }
 
 func (ctx *MergeTransformationPipe) Finally() {}
-
-func mergeKeyOf(hashEval *HashEvaluator, input *[]any) (any, error) {
-	return hashEval.ComputeHash(*input)
-}
 
 func (ctx *MergeTransformationPipe) sendBundle() {
 	// Send the bundle out
@@ -247,39 +247,39 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		log.Printf("**MergeTransformationPipe: main HashExpression: %s", mainHashExpression.String())
 	}
 
-	// NewHashEvaluator may rewrite the expression it is given (a key that is not a
-	// column becomes a composite key), so each evaluator gets its own copy.
-	mainHashEvaluator, err := ctx.NewHashEvaluator(mainKeySource, copyHashExpression(mainHashExpression))
+	// Keyed on columns unless a source is keyed on a domain_key (see MergeTransformationPipe).
+	byColumns := mergeKeyedOnColumns(&spec.MergeConfig.MainGroupBy, spec.MergeConfig.MergeGroupBy, len(mergeSources))
+	mainKey, err := ctx.newMergeKeyEvaluator(mainKeySource, mainHashExpression, byColumns)
 	if err != nil {
 		return nil, fmt.Errorf("while creating main HashEvaluator for MergeTransformationPipe: %v", err)
 	}
 	if spec.MergeConfig.IsDebug {
-		log.Printf("**MergeTransformationPipe: main HashEvaluator: %s", mainHashEvaluator.String())
+		log.Printf("**MergeTransformationPipe: main key: %s", mainKey.String())
 	}
 
 	l := len(mergeSources)
-	mergeHashEvaluators := make([]*HashEvaluator, 0, l)
+	mergeKeys := make([]*mergeKeyEvaluator, 0, l)
 	for i, mergeSource := range mergeSources {
-		var mergeHashEvaluator *HashEvaluator
+		var mergeKey *mergeKeyEvaluator
 		if mergeSource.DomainKeySpec == nil {
 			return nil, fmt.Errorf("error: MergeTransformationPipe merge source %d does not have DomainKeySpec", i)
 		}
 		mergeKeySource := withHashingOverrideNone(mergeSource)
 		if len(spec.MergeConfig.MergeGroupBy) < l {
-			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeKeySource, copyHashExpression(mainHashExpression))
+			mergeKey, err = ctx.newMergeKeyEvaluator(mergeKeySource, mainHashExpression, byColumns)
 		} else {
 			mergeHashExpression, err2 := MakeHashExpressionFromGroupByConfig(mergeSource, spec.MergeConfig.MergeGroupBy[i])
 			if err2 != nil {
 				return nil, fmt.Errorf("while creating merge HashExpression for MergeTransformationPipe: %v", err2)
 			}
-			mergeHashEvaluator, err = ctx.NewHashEvaluator(mergeKeySource, mergeHashExpression)
+			mergeKey, err = ctx.newMergeKeyEvaluator(mergeKeySource, mergeHashExpression, byColumns)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("while creating merge HashEvaluator for MergeTransformationPipe: %v", err)
 		}
-		mergeHashEvaluators = append(mergeHashEvaluators, mergeHashEvaluator)
+		mergeKeys = append(mergeKeys, mergeKey)
 		if spec.MergeConfig.IsDebug {
-			log.Printf("**MergeTransformationPipe: merge source %d HashEvaluator: %s", i, mergeHashEvaluator.String())
+			log.Printf("**MergeTransformationPipe: merge source %d key: %s", i, mergeKey.String())
 		}
 	}
 
@@ -288,17 +288,17 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		mergeCurrentValues[i] = &MergeCurrentValue{}
 	}
 	mergePipe := &MergeTransformationPipe{
-		cpConfig:            ctx.cpConfig,
-		mainSource:          mainSource,
-		mainHashEvaluator:   mainHashEvaluator,
-		mergeSources:        mergeSources,
-		mergeHashEvaluators: mergeHashEvaluators,
-		mergeCurrentValues:  mergeCurrentValues,
-		outputCh:            outCh,
-		spec:                spec,
-		env:                 ctx.env,
-		doneCh:              ctx.done,
-		mainMergeDoneCh:     ctx.mainMergeDone,
+		cpConfig:           ctx.cpConfig,
+		mainSource:         mainSource,
+		mainKey:            mainKey,
+		mergeSources:       mergeSources,
+		mergeKeys:          mergeKeys,
+		mergeCurrentValues: mergeCurrentValues,
+		outputCh:           outCh,
+		spec:               spec,
+		env:                ctx.env,
+		doneCh:             ctx.done,
+		mainMergeDoneCh:    ctx.mainMergeDone,
 	}
 	return mergePipe, nil
 }
@@ -323,13 +323,13 @@ func withHashingOverrideNone(source *InputChannel) *InputChannel {
 	return &keySource
 }
 
-// copyHashExpression returns a copy of expr that NewHashEvaluator may rewrite
-// without changing expr.
-func copyHashExpression(expr *HashExpression) *HashExpression {
-	c := *expr
-	c.CompositeExpr = slices.Clone(expr.CompositeExpr)
-	c.AlternateCompositeExpr = slices.Clone(expr.AlternateCompositeExpr)
-	return &c
+// mergeKeyedOnColumns reports whether no source is keyed on a domain_key.
+func mergeKeyedOnColumns(main *GroupBySpec, perSource []*GroupBySpec, nbrSources int) bool {
+	keyed := len(main.DomainKey) > 0
+	for i := 0; len(perSource) >= nbrSources && i < nbrSources; i++ {
+		keyed = keyed || (perSource[i] != nil && len(perSource[i].DomainKey) > 0)
+	}
+	return !keyed
 }
 
 // MakeHashExpressionFromGroupByConfig returns the hash expression the merge keys
@@ -414,4 +414,127 @@ func columnNameAt(source *InputChannel, pos int) (string, error) {
 	}
 	slices.Sort(names)
 	return names[0], nil
+}
+
+// mergeKeyEvaluator makes the key the merge compares a record of one source on,
+// as its parts, compared by cmpMergeKeys. The key is either:
+//   - with group_by_name or group_by_pos on every source (mergeKeyedOnColumns),
+//     from parts, one part per column, the column's value, so the columns compare
+//     part by part in their own type and case, as sort_by orders them (an entry
+//     with a function, e.g. remove_mi(name), is its text, case kept); or
+//   - with a domain_key on any source, from hash, the domain key value as text,
+//     unhashed, as a sort on that domain key orders it (a source keyed on columns
+//     then has its columns joined as a domain key value is, upper-cased when
+//     there are several).
+//
+// Until 2026-11-28 a key of several columns was always their upper-cased joined
+// text, while sort_by orders column by column, case kept, so a merge after a
+// sort_by on those columns could miss matches at a case or part boundary.
+type mergeKeyEvaluator struct {
+	hash  *HashEvaluator
+	parts []PreprocessingFunction
+}
+
+// newMergeKeyEvaluator returns the key of expr on source: by its columns, when
+// byColumns, otherwise its value as text through a hash evaluator (source has
+// hashing override none, see withHashingOverrideNone).
+func (ctx *BuilderContext) newMergeKeyEvaluator(source *InputChannel, expr *HashExpression,
+	byColumns bool) (*mergeKeyEvaluator, error) {
+	if !byColumns {
+		h, err := ctx.NewHashEvaluator(source, expr)
+		if err != nil {
+			return nil, err
+		}
+		return &mergeKeyEvaluator{hash: h}, nil
+	}
+	names := expr.CompositeExpr
+	if len(expr.Expr) > 0 {
+		names = []string{expr.Expr}
+	}
+	parts, err := ParsePreprocessingExpressions(names, false, source.Columns)
+	if err != nil {
+		return nil, fmt.Errorf("while calling ParsePreprocessingExpressions (input channel name %s): %v", source.Name, err)
+	}
+	return &mergeKeyEvaluator{parts: parts}, nil
+}
+
+func (k *mergeKeyEvaluator) String() string {
+	if k.hash != nil {
+		return k.hash.String()
+	}
+	var b strings.Builder
+	b.WriteString("mergeKey(")
+	for i, pf := range k.parts {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(pf.String())
+	}
+	b.WriteString(")")
+	return b.String()
+}
+
+// keyOf returns the record's merge key.
+func (k *mergeKeyEvaluator) keyOf(input *[]any) ([]any, error) {
+	if k.hash != nil {
+		v, err := k.hash.ComputeHash(*input)
+		if err != nil {
+			return nil, err
+		}
+		txt, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("error: MergeTransformationPipe key is not a string: %v", v)
+		}
+		return []any{txt}, nil
+	}
+	key := make([]any, len(k.parts))
+	for i, pf := range k.parts {
+		if col, ok := pf.(*DefaultPF); ok {
+			key[i] = (*input)[col.inputPos]
+			continue
+		}
+		var buf bytes.Buffer
+		if err := pf.ApplyPF(&buf, input); err != nil {
+			return nil, err
+		}
+		key[i] = buf.String()
+	}
+	return key, nil
+}
+
+// cmpMergeKeys compares two merge keys part by part, in the order sort_by orders
+// records (CmpRecord, so a string compares as a string, case kept, and a number as
+// a number), with two exceptions where CmpRecord does not order: a nil part comes
+// before any value and equals only nil, and two values of a type CmpRecord does
+// not compare (a []byte, a bool) compare as their text.
+func cmpMergeKeys(lhs, rhs []any) int {
+	for i := range min(len(lhs), len(rhs)) {
+		if c := cmpMergePart(lhs[i], rhs[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(lhs), len(rhs))
+}
+
+func cmpMergePart(lhs, rhs any) int {
+	switch {
+	case lhs == nil && rhs == nil:
+		return 0
+	case lhs == nil:
+		return -1
+	case rhs == nil:
+		return 1
+	case cmpRecordOrders(lhs) && cmpRecordOrders(rhs):
+		return CmpRecord(lhs, rhs)
+	}
+	return strings.Compare(fmt.Sprint(lhs), fmt.Sprint(rhs))
+}
+
+// cmpRecordOrders reports whether CmpRecord orders values of v's type.
+func cmpRecordOrders(v any) bool {
+	switch v.(type) {
+	case string, int, int64, float64, time.Time:
+		return true
+	}
+	return false
 }

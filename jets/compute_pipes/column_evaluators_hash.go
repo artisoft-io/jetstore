@@ -176,7 +176,7 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 	if spec == nil {
 		return nil, fmt.Errorf("error: HashEvaluator must have HashExpr != nil")
 	}
-	// Do validation
+	spec = new(*spec) // its own copy: the expression it is given is left as it is
 	exprLen := len(spec.Expr)
 	compositeLen := len(spec.CompositeExpr)
 	domainKeyLen := len(spec.DomainKey)
