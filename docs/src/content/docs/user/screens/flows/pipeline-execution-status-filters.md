@@ -44,6 +44,9 @@ a run can have, as described in
 | **Failed** | `failed` |
 | **Timed Out** | `timed_out` |
 
+**Interrupted** selects no run written by release 4.1.26 or later: a run stopped by its time limit
+(`kill_switch_min`) is `failed`, and no release wrote `interrupted` for a run in practice.
+
 ### 3. Select file key filter
 
 | Field | What it does |
@@ -70,7 +73,7 @@ The table of runs, as on Home's *Pipelines Status* tab and with its buttons, sho
 the filters select. **Save & Done** keeps the filters and returns to Home; *Previous* goes back to
 change one.
 
-![Home after Save & Done: the Pipelines Status tab showing only the failed run of Patient_Profile_Template, with Clear Filters now enabled.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/filtered-home.png)
+![Home after Save & Done: the Pipelines Status tab showing only the two failed runs of Patient_Profile_Template, with Clear Filters now enabled.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/filtered-home.png)
 
 ## What each filter reaches
 

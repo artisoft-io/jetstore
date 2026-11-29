@@ -112,13 +112,16 @@ func GetOutputTables(dbpool *pgxpool.Pool, pipelineExecutionKey int) ([]string, 
 }
 
 // getNodeErrorMessage returns the error message recorded by the first node that failed,
-// empty when no node recorded one.
+// or, when none did, by the first node the kill switch stopped; empty when no such node
+// recorded one. Until release 4.1.26 it read failed nodes only, so a run whose node the
+// kill switch stopped on an ECS task said only that the task's container exited.
 func getNodeErrorMessage(dbpool *pgxpool.Pool, pipelineExecutionKey int) (string, error) {
 	var errMessage string
 	err := dbpool.QueryRow(context.Background(),
 		`SELECT error_message FROM jetsapi.pipeline_execution_details
-		 WHERE pipeline_execution_status_key = $1 AND status = 'failed' AND error_message <> ''
-		 ORDER BY last_update, key LIMIT 1`,
+		 WHERE pipeline_execution_status_key = $1 AND status IN ('failed', 'interrupted')
+		   AND error_message <> ''
+		 ORDER BY status = 'failed' DESC, last_update, key LIMIT 1`,
 		pipelineExecutionKey).Scan(&errMessage)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -182,7 +185,9 @@ func updateStatus(dbpool *pgxpool.Pool, pipelineExecutionKey int, status string,
 // outputsAreUsable reports whether a run that ended with status, as
 // CoordinateWork computes it, produced outputs the next process may read, and
 // so whether they are registered in input_registry. A failed run's outputs are
-// not; nor are an interrupted run's, which are partial.
+// not, and that is also what a run whose node the kill switch stopped is.
+// "interrupted" is refused as well: CoordinateWork no longer records it, and a
+// run recorded so by an earlier release is partial.
 func outputsAreUsable(status string) bool {
 	switch status {
 	case "completed", "recovered", "errors":
@@ -280,8 +285,27 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	log.Printf("%s Status '%s' for %s with notification override '%s'\n", sessionId, ca.Status, ca.FileKey,
 		ca.NotifyApiGatewayOverride)
 
-	// Report the error of the failed node rather than only what the state machine got,
-	// before the notification so it carries it as well
+	// The workers' statuses, read before the notification so that it and every
+	// reader after it see the run's outcome. An error is returned once the
+	// notification is sent, as it was when the read came after it.
+	statusCountMap, countErr := getStatusCount(ca.Dbpool, ca.PeKey)
+
+	// A node the kill switch stopped recorded "interrupted" and returned
+	// ErrKillSwitch, so its worker failed and the state machine passes "failed".
+	// The run is failed: its outputs are partial and the next step did not run.
+	// Should a run reach here on the success path with such a node, it is
+	// failed all the same. Until release 4.1.26 the switch below had an
+	// "interrupted" arm that only the success path could reach, so no run
+	// ended interrupted and the arm recorded no failure.
+	if countErr == nil && statusCountMap["interrupted"] > 0 && ca.Status != "failed" {
+		log.Printf("%s %d node(s) stopped by the kill switch: the run is failed\n", sessionId,
+			statusCountMap["interrupted"])
+		ca.Status = "failed"
+	}
+
+	// Report the error of the failed node, or of the node the kill switch
+	// stopped, rather than only what the state machine got, before the
+	// notification so it carries it as well
 	if ca.Status == "failed" {
 		nodeErrMessage, err := getNodeErrorMessage(ca.Dbpool, ca.PeKey)
 		if err != nil {
@@ -297,9 +321,8 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	ca.notifyApiGateway(schemaProvider)
 
 	// Update the pipeline_execution_status based on worst case status
-	statusCountMap, err := getStatusCount(ca.Dbpool, ca.PeKey)
-	if err != nil {
-		return err
+	if countErr != nil {
+		return countErr
 	}
 	// runStatus is the status this function computed and recorded. Until
 	// 2026-10-27 it was not always ca.Status: the "interrupted" arm recorded
@@ -308,16 +331,12 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// recorded an interrupted run as completed and its partial outputs were
 	// registered. Every arm now sets ca.Status, so the two agree and the
 	// readers below see the run's outcome. The manifest branch reads runStatus.
+	// A run whose node the kill switch stopped is "failed" (above).
 	var runStatus string
 	switch {
 	case ca.Status == "failed":
 		runStatus = "failed"
 		err = updateStatus(ca.Dbpool, ca.PeKey, "failed", ca.failureInfo())
-
-	case statusCountMap["interrupted"] > 0:
-		ca.Status = "interrupted"
-		runStatus = "interrupted"
-		err = updateStatus(ca.Dbpool, ca.PeKey, "interrupted", ca.failureInfo())
 
 	case statusCountMap["failed"] > 0:
 		ca.Status = "recovered"
@@ -349,7 +368,7 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// runSuccessStatusLambdaTask are the same object (build_cpipes_sm.go) -- so
 	// a producer that writes before branching writes a manifest for a run that
 	// failed, which is the one outcome a manifest exists to make impossible.
-	// Four of the five statuses this switch computes leave no manifest at all,
+	// Three of the four statuses this switch computes leave no manifest at all,
 	// "recovered" among them: a recovered run is one where a worker failed and
 	// the state machine took the success path anyway, which is exactly the
 	// half-written prefix the manifest is meant to make detectable.
@@ -407,8 +426,8 @@ func (ca *StatusUpdate) CoordinateWork() error {
 				return err
 			}
 			// Register origin file to input_registry since process is "Jets_Loader".
-			// A failed load has always registered its file and still does; an
-			// interrupted one registers nothing.
+			// A failed load has always registered its file and still does, the
+			// load the kill switch stopped among them.
 			isJetsLoader = true
 			if outputsAreUsable(ca.Status) || ca.Status == "failed" {
 				err = ca.RegisterFileInputSource()

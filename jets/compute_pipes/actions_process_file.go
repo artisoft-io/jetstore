@@ -266,6 +266,9 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 
 	// registering the load
 	// ---------------------------------------
+	// A node the kill switch stopped is "interrupted" here and returns
+	// ErrKillSwitch below, as every other error, so its worker fails and the
+	// run is failed (StatusUpdate.CoordinateWork).
 	var status string
 	switch err {
 	case nil:

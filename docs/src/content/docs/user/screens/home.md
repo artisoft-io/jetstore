@@ -36,14 +36,14 @@ session of its own, of source type `job` on the *Session Registry* tab. A file t
 is listed once, however many times it is retried; a purge that goes wrong is listed once per run. A
 `purge_data` row has no client, so filtering on a client hides it.
 
-![The Pipelines Status tab: nine runs of the CI client's pipelines, three completed Map runs and six runs of Patient_Profile_Template, pending, submitted, interrupted, failed, errors and completed, with the tab's buttons above them; the runs that ended show an input count, and two Map runs a dropped count, 13 and 0; the span columns are further right.](../../../../assets/screenshots/user/screens/home/pipelines-status.png)
+![The Pipelines Status tab: nine runs of the CI client's pipelines, three completed Map runs and six runs of Patient_Profile_Template, pending, submitted, two failed, errors and completed, with the tab's buttons above them; the runs that ended show an input count, and two Map runs a dropped count, 13 and 0; the span columns are further right.](../../../../assets/screenshots/user/screens/home/pipelines-status.png)
 
 | Column | What it holds |
 |---|---|
 | Client | the client the run is for |
 | Process Name | the process run, such as `Patient_Profile_Template` |
 | Year, Month, Day | the source period of the run's main input: the date its data is for, not the date the run took place |
-| Status | `pending`, `submitted`, `completed`, `errors`, `failed`, `interrupted`, and the others the concept page lists |
+| Status | `pending`, `submitted`, `completed`, `errors`, `failed`, and the others the concept page lists |
 | Main Input File Key | the file key of the run's main input, shortened to its file name; click to copy it whole |
 | Session ID | the run's own session: every row it writes carries it |
 | Input Session | the session of the main input the run read |

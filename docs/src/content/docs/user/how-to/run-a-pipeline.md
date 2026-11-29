@@ -32,7 +32,7 @@ page describes each step's columns.
 
 1. On **Pipelines Status**, press **Refresh** to follow the run's status: `pending` while it waits
    for a place, `submitted` while it runs, then the status it ended with: `completed`, `errors`,
-   `recovered`, `interrupted`, `failed` or `timed_out`
+   `recovered`, `failed` or `timed_out`
    ([what each means](/docs/user/concepts/pipelines-and-sessions/#what-a-runs-status-means)). A run
    takes from a few minutes upward, depending on its data.
 
@@ -50,7 +50,7 @@ the **Data Registry** tab under its session id.
 
 ## Run it again
 
-A run that ended `failed`, `interrupted` or `timed_out` registered nothing, and can be run again.
+A run that ended `failed` or `timed_out` registered nothing, and can be run again.
 
 1. On **Pipelines Status**, tick the run, and press **View Failure Details** to read why it stopped.
 
