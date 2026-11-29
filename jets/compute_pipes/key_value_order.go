@@ -29,7 +29,7 @@ import (
 //
 // Values of different kinds are never equal: the string "10" is not the number
 // 10, and comes after every number. Until 2026-11-28 sort_by compared with
-// CmpRecord, which then called nil equal to any value, every value of a type it
+// CmpRecord (a comparison removed on 2026-11-29), which then called nil equal to any value, every value of a type it
 // did not handle equal to any other ([]byte, bool, int32, float32, ...), compared
 // a string with a number one way as text and the other way as a number, and an
 // int with a float64 by truncating the float; none of those is an order, so the

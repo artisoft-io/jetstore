@@ -16,7 +16,7 @@ import (
 //     same domain key; or
 //   - for group_by_name or group_by_pos, the values of those columns, compared
 //     part by part (groupValuesEqual), case kept, in the order sort_by sorts
-//     them in (cmpKeyValue).
+//     them in (cmpKeyValue), a column past the end of a record reading as nil.
 //
 // A nil value is a value: records whose value is nil are a bundle of their own.
 type GroupByTransformationPipe struct {
@@ -44,9 +44,12 @@ func (ctx *GroupByTransformationPipe) groupValueOf(input *[]any) ([]any, error) 
 		}
 		return []any{v}, nil
 	}
+	// A column past the end of the record reads as nil, as sort_by reads it
+	// (sortKeyAt), so the record groups with the records whose value is nil.
+	// Until 2026-11-29 such a record stopped the step (index out of range).
 	parts := make([]any, len(ctx.groupByPos))
 	for i, pos := range ctx.groupByPos {
-		parts[i] = (*input)[pos]
+		parts[i] = sortKeyAt(input, pos)
 	}
 	return parts, nil
 }

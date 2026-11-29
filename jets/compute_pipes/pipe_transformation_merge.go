@@ -248,6 +248,16 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		log.Printf("**MergeTransformationPipe: main HashExpression: %s", mainHashExpression.String())
 	}
 
+	// merge_group_by is either empty (every source keyed on main_group_by) or
+	// one entry per merge source. Until 2026-11-29 a list of another length was
+	// ignored without a word, every source keyed on main_group_by.
+	if n, l := len(spec.MergeConfig.MergeGroupBy), len(mergeSources); n > 0 && n != l {
+		return nil, fmt.Errorf(
+			"error: %s has %d merge_group_by entries and %d merge sources: give one entry per merge source, "+
+				"or none to key every source on main_group_by",
+			mergeName(outCh), n, l)
+	}
+
 	// Keyed on columns unless a source is keyed on a domain_key (see MergeTransformationPipe).
 	byColumns := mergeKeyedOnColumns(&spec.MergeConfig.MainGroupBy, spec.MergeConfig.MergeGroupBy, len(mergeSources))
 	if !byColumns {
@@ -270,7 +280,7 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		if mergeSource.DomainKeySpec == nil {
 			return nil, fmt.Errorf("error: MergeTransformationPipe merge source %d does not have DomainKeySpec", i)
 		}
-		if len(spec.MergeConfig.MergeGroupBy) < l {
+		if len(spec.MergeConfig.MergeGroupBy) == 0 {
 			mergeKey, err = ctx.newMergeKeyEvaluator(mergeSource, mainHashExpression, byColumns)
 		} else {
 			// A null entry is refused rather than read (it made the build panic until
@@ -351,16 +361,16 @@ func withHashingOverrideNone(source *InputChannel) *InputChannel {
 // source and the merge, when a source keyed on columns has several of them
 // (the merge would compare them upper-cased and joined, an order no sort_by
 // makes) or when a source keyed on a domain_key has a domain key of several
-// parts or one its own spec upper-cases (any hashing override but none).
-// Until 2026-11-29 such a merge was built and missed matches. A source whose
-// key is otherwise wrong (no domain keys spec, an unknown domain key, a null
-// merge_group_by entry) is left to the build of its key, which refuses it.
+// parts, one its own spec upper-cases (any hashing override but none), or one
+// whose one part wraps its column in a function (format_date, remove_mi), so
+// that its value is the function's output and not the column. Until 2026-11-29
+// such a merge was built and missed matches (the last case until later that
+// day). A source whose key is otherwise wrong (no domain keys spec, an unknown
+// domain key, a null merge_group_by entry) is left to the build of its key,
+// which refuses it.
 func refuseMixedMergeKeys(mainSource *InputChannel, mergeSources []*InputChannel,
 	config *MergeSpec, outCh *OutputChannel) error {
-	merge := "the merge"
-	if outCh != nil && len(outCh.Name) > 0 {
-		merge = "the merge into " + outCh.Name
-	}
+	merge := mergeName(outCh)
 	advice := "declare a domain key on the columns of the source keyed on columns, key that source " +
 		"on it with domain_key, and sort it on that domain key"
 	check := func(source *InputChannel, gb *GroupBySpec) error {
@@ -389,6 +399,8 @@ func refuseMixedMergeKeys(mainSource *InputChannel, mergeSources []*InputChannel
 			why = fmt.Sprintf("has %d parts, upper-cased and joined", len(info.KeyExpr))
 		case domainKeyToUpper(source.DomainKeySpec, info.KeyExpr):
 			why = "is upper-cased (its domain keys' hashing override is not none)"
+		case len(info.KeyExpr) == 1 && !isColumnOf(source, info.KeyExpr[0]):
+			why = "is the output of a function of its column, not the column"
 		default:
 			return nil
 		}
@@ -408,7 +420,7 @@ func refuseMixedMergeKeys(mainSource *InputChannel, mergeSources []*InputChannel
 	}
 	add(mainSource, &config.MainGroupBy)
 	for i, mergeSource := range mergeSources {
-		if len(config.MergeGroupBy) < len(mergeSources) {
+		if len(config.MergeGroupBy) == 0 {
 			add(mergeSource, &config.MainGroupBy)
 		} else {
 			add(mergeSource, config.MergeGroupBy[i])
@@ -423,6 +435,25 @@ func refuseMixedMergeKeys(mainSource *InputChannel, mergeSources []*InputChannel
 		}
 	}
 	return nil
+}
+
+// isColumnOf reports whether name is a column of source (an entry of a key that
+// is a column is that column, even when its name has parentheses in it, as
+// ParsePreprocessingExpressions reads it).
+func isColumnOf(source *InputChannel, name string) bool {
+	if source.Columns == nil {
+		return false
+	}
+	_, ok := (*source.Columns)[name]
+	return ok
+}
+
+// mergeName names the merge in a build error: by its output channel when it has one.
+func mergeName(outCh *OutputChannel) string {
+	if outCh != nil && len(outCh.Name) > 0 {
+		return "the merge into " + outCh.Name
+	}
+	return "the merge"
 }
 
 // mergeKeyedOnColumns reports whether no source is keyed on a domain_key.
@@ -531,7 +562,8 @@ func columnNameAt(source *InputChannel, pos int) (string, error) {
 //     domainKey, the domain key value as text, unhashed, made by the source's
 //     own domain keys spec as a sort on that domain key makes it (upper-cased
 //     unless it is of one part under hashing override none); and for a source
-//     keyed on columns, from hash, its one column as text, case kept (several
+//     keyed on columns, also from domainKey, its one column as text, case kept,
+//     as a one-part domain key under hashing override none reads it (several
 //     columns are refused, see refuseMixedMergeKeys).
 //
 // Until 2026-11-28 a key of several columns was always their upper-cased joined
@@ -539,15 +571,18 @@ func columnNameAt(source *InputChannel, pos int) (string, error) {
 // sort_by on those columns could miss matches at a case or part boundary.
 type mergeKeyEvaluator struct {
 	domainKey *domainKeyValue
-	hash      *HashEvaluator
 	parts     []PreprocessingFunction
 }
 
 // newMergeKeyEvaluator returns the key of expr on source: by its columns, when
 // byColumns; otherwise, for a domain_key, its domain key value through the
 // source's own domain keys spec (newDomainKeyValue, as a sort on the domain key
-// makes it); otherwise its columns' value as text through a hash evaluator on
-// the source with hashing override none (withHashingOverrideNone).
+// makes it); otherwise its column's value as text, read as newDomainKeyValue
+// reads a one-part domain key under hashing override none
+// (withHashingOverrideNone): a string as it is, a nil as empty, a date-time as
+// its Unix seconds, any other value as its text. Until 2026-11-29 that column
+// was read through a hash evaluator computing the domain key, which stopped the
+// step on a value that was not a string.
 func (ctx *BuilderContext) newMergeKeyEvaluator(source *InputChannel, expr *HashExpression,
 	byColumns bool) (*mergeKeyEvaluator, error) {
 	if !byColumns && len(expr.DomainKey) > 0 {
@@ -572,16 +607,16 @@ func (ctx *BuilderContext) newMergeKeyEvaluator(source *InputChannel, expr *Hash
 		}
 		return &mergeKeyEvaluator{domainKey: dkv}, nil
 	}
-	if !byColumns {
-		h, err := ctx.NewHashEvaluator(withHashingOverrideNone(source), expr)
-		if err != nil {
-			return nil, err
-		}
-		return &mergeKeyEvaluator{hash: h}, nil
-	}
 	names := expr.CompositeExpr
 	if len(expr.Expr) > 0 {
 		names = []string{expr.Expr}
+	}
+	if !byColumns {
+		dkv, err := newDomainKeyValue(withHashingOverrideNone(source), names)
+		if err != nil {
+			return nil, fmt.Errorf("error: merge key %v on source %s: %v", names, source.Name, err)
+		}
+		return &mergeKeyEvaluator{domainKey: dkv}, nil
 	}
 	parts, err := ParsePreprocessingExpressions(names, false, source.Columns)
 	if err != nil {
@@ -602,9 +637,6 @@ func (k *mergeKeyEvaluator) String() string {
 		}
 		fmt.Fprintf(&b, ", delimit='%s')", k.domainKey.delimit)
 		return b.String()
-	}
-	if k.hash != nil {
-		return k.hash.String()
 	}
 	var b strings.Builder
 	b.WriteString("mergeKey(")
@@ -627,21 +659,12 @@ func (k *mergeKeyEvaluator) keyOf(input *[]any) ([]any, error) {
 		}
 		return []any{v}, nil
 	}
-	if k.hash != nil {
-		v, err := k.hash.ComputeHash(*input)
-		if err != nil {
-			return nil, err
-		}
-		txt, ok := v.(string)
-		if !ok {
-			return nil, fmt.Errorf("error: MergeTransformationPipe key is not a string: %v", v)
-		}
-		return []any{txt}, nil
-	}
 	key := make([]any, len(k.parts))
 	for i, pf := range k.parts {
 		if col, ok := pf.(*DefaultPF); ok {
-			key[i] = (*input)[col.inputPos]
+			// A column past the end of the record reads as nil, as sort_by reads
+			// it (sortKeyAt). Until 2026-11-29 such a record stopped the step.
+			key[i] = sortKeyAt(input, col.inputPos)
 			continue
 		}
 		var buf bytes.Buffer
@@ -657,11 +680,12 @@ func (k *mergeKeyEvaluator) keyOf(input *[]any) ([]any, error) {
 // records (cmpKeyValue: nil first, then numbers as numbers, then strings case
 // kept, then date-times, then any other value by its text), so a merge after a
 // sort_by on its columns walks them in the order they were sorted in. Until
-// 2026-11-28 a part was compared with CmpRecord where it ordered values (strings,
-// int, int64, float64, date-times) and as text otherwise, so int32 or float32
-// parts compared as text ("10" before "9") while sort_by left them unordered, and
-// a string part equalled a number with the same text ("10" and 10), which
-// cmpKeyValue puts apart: a number comes before every string.
+// 2026-11-28 a part was compared with CmpRecord (a comparison removed on
+// 2026-11-29) where it ordered values (strings, int, int64, float64,
+// date-times) and as text otherwise, so int32 or float32 parts compared as text
+// ("10" before "9") while sort_by left them unordered, and a string part
+// equalled a number with the same text ("10" and 10), which cmpKeyValue puts
+// apart: a number comes before every string.
 func cmpMergeKeys(lhs, rhs []any) int {
 	for i := range min(len(lhs), len(rhs)) {
 		if c := cmpKeyValue(lhs[i], rhs[i]); c != 0 {

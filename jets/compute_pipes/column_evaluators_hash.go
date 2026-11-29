@@ -219,7 +219,7 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 			dk := source.DomainKeySpec
 			if dk == nil {
 				return nil, fmt.Errorf(
-					"error: hash operator is configured with domain key but no domain key spec available on source '%s'", source.Config.Name)
+					"error: hash operator is configured with domain key but no domain key spec available on source '%s'", source.Name)
 			}
 			domainKeyInfo, ok = dk.DomainKeys[spec.DomainKey]
 			if ok {

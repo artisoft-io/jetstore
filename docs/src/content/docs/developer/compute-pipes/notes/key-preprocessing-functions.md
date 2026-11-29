@@ -129,9 +129,8 @@ of the sort's own making, and a `merge` or a `group_by` after it put them in its
 order. Which records share a key, and so which records a bundle holds, is unchanged; only their
 order within the run of equal keys is.
 
-**Until 2026-11-28 `sort_by` compared with `CmpRecord` (`jets/compute_pipes/eval_operators.go`), which
-was not an order.** (No expression operator uses `CmpRecord`: they compare with code of their own.) It
-then called a null equal to any value, every value of a type it did not handle (a byte string, a
+**Until 2026-11-28 `sort_by` compared with `CmpRecord`, which was not an order.** (No expression
+operator used it, and with nothing else calling it, it was removed on 2026-11-29.) It then called a null equal to any value, every value of a type it did not handle (a byte string, a
 boolean, an `int32`, a `float32`) equal to any other, a record too short to have the column equal to
 any record, a string and a number by text one way and as numbers the other way, and an integer and a
 float by truncating the float. With such values in a sort column the records
@@ -164,6 +163,10 @@ string and the same string, were two groups though the sort had put them togethe
 - **A byte string value no longer stops the step.** Until then two byte string values in one
   column were compared with `==`, which panics in Go.
 
+**A group column past the end of a record reads as a null**, as it does to `sort_by`, so the record
+groups with the records whose value is null; since 2026-11-29. Until then such a record stopped the
+step. The same holds for a key column of a `merge` on columns.
+
 ## The merge and the hashing override
 
 **The `merge` operator compares every source's key unhashed, the main one included.** A source keyed
@@ -192,9 +195,11 @@ configuration's `group_by_name`, so a second build from the same configuration w
 set), and it resolved a position by walking the column map, so where two names shared a position the
 one taken was arbitrary.
 
-**A `merge_group_by` entry that is `null` refuses the step**, naming the entry and its merge source,
-when the list has an entry for every merge source (a shorter list is not read: every source is then
-keyed on `main_group_by`). Until 2026-11-29 such an entry made the build panic.
+**`merge_group_by` is either empty, every source then keyed on `main_group_by`, or one entry per merge
+source.** A list of any other length refuses the step, naming the number of entries and of merge
+sources, since 2026-11-29; until then it was ignored without a word and every source keyed on
+`main_group_by`. **A `merge_group_by` entry that is `null` refuses the step**, naming the entry and its
+merge source. Until 2026-11-29 such an entry made the build panic.
 
 **The copy is the merge's own: the spec itself is not changed.** Until 2026-11-28 the merge set the
 override on the spec itself, which every channel of the same channel spec holds, so an
@@ -215,17 +220,24 @@ compares its key.** Since 2026-11-28 the key is one of two:
   function (`remove_mi(name)`) is its text, case kept.
 - **With a `domain_key` on any source**, the key is the domain key value as text, unhashed, the order
   a `sort` on that domain key sorts in. A source keyed on columns in such a merge is compared as its
-  one column's text, case kept, the order a `sort_by` on that column puts it in.
+  one column's text, case kept, the order a `sort_by` on that column puts it in. That column is read
+  as a one-part domain key under `jets:hashing_override` `none` reads its column: a string as it is, a
+  null as empty, a date-time as its Unix seconds, any other value as its text. Until 2026-11-29 a
+  value that was not a string stopped the step.
 
 **A merge keyed on a `domain_key` on some sources and on columns on others refuses the step at
 build, naming the source and the merge, unless both sides compare the same text in the same order**,
 since 2026-11-29. That is the case only for one column against a one-part domain key under
-`jets:hashing_override` `none`, whose value is its column as it is. It refuses:
+`jets:hashing_override` `none` whose one part is a column, so that its value is that column as it is.
+It refuses:
 
 - a source keyed on **several columns** (`group_by_name` or `group_by_pos`): they would be compared
   upper-cased and joined by `JETS_DOMAIN_KEY_SEPARATOR`, an order no `sort_by` makes;
 - a source keyed on a **domain key of several parts**, or of one part that its own spec upper-cases
-  (any `jets:hashing_override` but `none`): its value is not the column as it is.
+  (any `jets:hashing_override` but `none`): its value is not the column as it is;
+- a source keyed on a **domain key whose one part wraps its column in a function** (`format_date`,
+  `remove_mi`): its value is the function's output, not the column. This one since later on
+  2026-11-29.
 
 To merge such sources, declare a domain key on the columns of the source keyed on columns, key that
 source on it with `domain_key`, and sort it on that domain key. Until 2026-11-29 such a merge was
@@ -243,8 +255,8 @@ kept); a value that is not a string, or a null, which stopped the step, is now c
 type.
 
 **Later the same day the merge and `sort_by` were given one comparison** (*What sort_by orders*).
-Until then the merge compared a part with `CmpRecord` where that ordered values and as text
-otherwise, so an `int32` or a `float32` part compared as text (`10` before `9`), and a string part
+Until then the merge compared a part with `CmpRecord` (removed on 2026-11-29) where that ordered
+values and as text otherwise, so an `int32` or a `float32` part compared as text (`10` before `9`), and a string part
 equalled a number with the same text (`10` and 10). A number now comes before every string, so a
 merge whose sources hold the same key as a string in one and as a number in the other no longer
 matches them; a byte string now equals the string of the same bytes.
