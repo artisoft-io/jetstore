@@ -586,7 +586,7 @@ class InferSpec(_Base):
 class InputChannelConfigBase(_Base):
     """InputChannelConfig: In memory channel chaining two compute pipes."""
     comment: str | None = Field(default=None, description="Free text for the reader; ignored by JetStore.")
-    has_grouped_rows: bool | None = Field(default=None, description="HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator.")
+    has_grouped_rows: bool | None = Field(default=None, description="HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.")
     name: str = Field(description="The channel name; must be unique across the pipes of a step.")
 
 
@@ -626,7 +626,7 @@ class InputChannelConfigInput(InputChannelConfigBase):
     read_date_layout: str | None = Field(default=None, description="Date layout used to parse dates on read.")
     reorder_columns_on_read: list[int] | None = Field(default=None, description="Column positions used to reorder the input columns on read.")
     sampling_max_count: int | None = Field(default=None, description="Cap on the sampled rows.")
-    sampling_rate: int | None = Field(default=None, description="Read one row in n.")
+    sampling_rate: int | None = Field(default=None, description="Read one row in n: each file's first row, then every n-th.")
     trim_columns: bool | None = Field(default=None, description="Trim whitespace around column values.")
     use_lazy_quotes: bool | None = Field(default=None, description="Tolerant csv quote handling; see csv.NewReader.")
     use_lazy_quotes_special: bool | None = Field(default=None, description="Variant of use_lazy_quotes; see csv.NewReader.")
@@ -659,7 +659,7 @@ class InputChannelConfigStage(InputChannelConfigBase):
     is_part_files: bool | None = Field(default=None, description="The file key is a directory of part files rather than a single file.")
     latest_session_only: bool | None = Field(default=None, description="For a stage channel read through file_key: keeps, in each period folder of the read, only the latest session whose run completed, and skips the other session folders (duplicates, and sessions mapped before a model change). A period whose session folders hold data and none of them a completed run is refused. For a feed with one delivery per period.")
     lookback_periods: str | None = Field(default=None, description="Reads earlier source periods when the input is selected by explicit file_key from the stage area: the key is expanded once per period, substituting ${PERIOD_ID}, and the file listings are concatenated. Format: 'N' reads the current period plus N periods back; 'offset:last' reads current-offset back through current-last ('1:1' is the previous period only). Values may reference env vars; ${PERIOD_ID_TYPE} must name the current period id in the env.")
-    merge_channels: list[InputChannelConfig] | None = Field(default=None, description="Input channels merged into this one.")
+    merge_channels: list[InputChannelConfig] | None = Field(default=None, description="Input channels merged into this one. Read only from the input channel of a step's first pipe, on a step after the sharding step, and that pipe may not be a splitter: the start refuses a merge channel on a step that is or may be the sharding step, and under a splitter. A splitter on a later pipe of the step is valid.")
     multi_columns_input: bool | None = Field(default=None, description="MultiColumnsInput: Indicate that input file must have multiple columns, this is used to detect if the wrong delimiter is used (csv,headerless_csv)")
     no_quotes: bool | None = Field(default=None, description="Never quote records on the csv writer, even when a record contains a quote.")
     parquet_schema: ParquetSchemaInfo | None = Field(default=None, description="Schema of the parquet file; typically populated by JetStore from the input file.")
@@ -670,7 +670,7 @@ class InputChannelConfigStage(InputChannelConfigBase):
     read_step_id: str | None = Field(default=None, description="Step id under the stage location to read from.")
     reorder_columns_on_read: list[int] | None = Field(default=None, description="Column positions used to reorder the input columns on read.")
     sampling_max_count: int | None = Field(default=None, description="Cap on the sampled rows.")
-    sampling_rate: int | None = Field(default=None, description="Read one row in n.")
+    sampling_rate: int | None = Field(default=None, description="Read one row in n: each file's first row, then every n-th.")
     schema_provider: str | None = Field(default=None, description="Key of a schema_providers entry; its settings are synced onto this channel.")
     source_object_type: str | None = Field(default=None, description="Names the source_config object type whose staged deliveries the channel reads with lookback_periods. When the run's client declares that object type cumulative (source_config.is_cumulative), only the latest delivery across the lookback is read: the most recent period folder holding data, and its latest session. Env vars are substituted.")
     trim_columns: bool | None = Field(default=None, description="Trim whitespace around column values.")

@@ -191,10 +191,15 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 			}
 		}
 		currentRow++
-		// Build a record and send it to computePipesInputCh
-		*samplingCount += 1
-		if samplingRate > 0 && *samplingCount < samplingRate {
-			continue
+		// Build a record and send it to computePipesInputCh. The sample keeps the
+		// read's first row and then every samplingRate-th, as the csv, fixed-width
+		// and xlsx readers do; until 2026-11-29 it skipped the first row and kept
+		// rows samplingRate-1, 2*samplingRate-1 and so on.
+		if samplingRate > 0 && inputRowCount > 0 {
+			*samplingCount += 1
+			if *samplingCount < samplingRate {
+				continue
+			}
 		}
 		if samplingMaxCount > 0 && inputRowCount >= samplingMaxCount {
 			return currentRow, inputRowCount, false, nil

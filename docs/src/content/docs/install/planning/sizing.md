@@ -115,11 +115,16 @@ ones below.
   invalid cluster config error, except for a pipeline that only merges files, whose input is one
   shard. With a `shard_offset`, a file larger than the shard's maximum size is split across shards: a
   csv, headerless_csv or fixed-width file into byte ranges, a parquet file into shares of its rows;
-  any other file, or any file without a `shard_offset`, is read whole by one node. A merge channel's
-  files are split by the merge channel's own format, csv or headerless_csv, whatever the main input's
-  (`assignFileShards`, same file). Until release 4.1.26 they were split by the main input's format, so
-  beside a parquet main input a merge channel's large file was split into shares of its rows, which a
-  csv reader cannot read as such.
+  any other file, or any file without a `shard_offset`, is read whole by one node. Only the main
+  input is sharded: the sharding step may not have a merge channel, and the start refuses one there,
+  naming the step and the channel (`validateMergeChannelPlacement`,
+  `jets/compute_pipes/merge_channel_placement.go`). Shards are cut by size, not by key, so no shard
+  holds every row of a key and a merge there is not defined. A merge channel is read by a step after
+  the sharding step, by the same partition as that step's main input. Until release 4.1.26 the
+  sharding start accepted a merge channel and split its files across shards beside the main input's,
+  numbered on their own: a shard past the main input's count was never read, and with a
+  `shard_offset` a large merge channel file, compressed by default, was split into byte ranges that
+  its reader cannot read.
 - **Partitions.** The number of partitions for the reducing steps is the number of sharding nodes,
   capped at `max_nbr_partitions`. From `multi_step_sharding_thresholds` nodes up, it is the square root
   of the node count plus one, so a large input is reduced in two levels.
