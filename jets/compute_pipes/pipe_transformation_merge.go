@@ -273,6 +273,14 @@ func (ctx *BuilderContext) MakeMergeTransformationPipe(
 		if len(spec.MergeConfig.MergeGroupBy) < l {
 			mergeKey, err = ctx.newMergeKeyEvaluator(mergeSource, mainHashExpression, byColumns)
 		} else {
+			// A null entry is refused rather than read (it made the build panic until
+			// 2026-11-29): it names no key, and taking main_group_by for it would make
+			// one source of the list keyed otherwise than the list says.
+			if spec.MergeConfig.MergeGroupBy[i] == nil {
+				return nil, fmt.Errorf(
+					"error: MergeTransformationPipe merge_group_by entry %d (merge source %s) is null: give it group_by_name, group_by_pos or domain_key",
+					i, mergeSource.Name)
+			}
 			mergeHashExpression, err2 := MakeHashExpressionFromGroupByConfig(mergeSource, spec.MergeConfig.MergeGroupBy[i])
 			if err2 != nil {
 				return nil, fmt.Errorf("while creating merge HashExpression for MergeTransformationPipe: %v", err2)
@@ -438,6 +446,9 @@ func MakeHashExpressionFromGroupByConfig(source *InputChannel, config *GroupBySp
 	var expr string
 	var compositeExpr []string
 
+	if config == nil {
+		return nil, fmt.Errorf("error: MergeTransformationPipe group by is null: requires GroupByName, GroupByPos, or DomainKey")
+	}
 	if len(config.GroupByPos) > 0 && len(config.GroupByName) > 0 {
 		return nil, fmt.Errorf("error: MergeTransformationPipe cannot have both GroupByPos and GroupByName")
 	}
@@ -646,7 +657,7 @@ func (k *mergeKeyEvaluator) keyOf(input *[]any) ([]any, error) {
 // records (cmpKeyValue: nil first, then numbers as numbers, then strings case
 // kept, then date-times, then any other value by its text), so a merge after a
 // sort_by on its columns walks them in the order they were sorted in. Until
-// 2026-11-28 a part was compared with CmpRecord where it orders values (strings,
+// 2026-11-28 a part was compared with CmpRecord where it ordered values (strings,
 // int, int64, float64, date-times) and as text otherwise, so int32 or float32
 // parts compared as text ("10" before "9") while sort_by left them unordered, and
 // a string part equalled a number with the same text ("10" and 10), which
