@@ -90,7 +90,7 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	inputConfigPeek := pc[0].InputChannel
 	inputConfigPeek.schemaProviderConfig = mainInputSchemaProvider
 	shardResult, err := ShardFileKeys(ctx, dbpool, args.FileKey, args.SessionId, inputConfigPeek,
-		cpipesStartup.CpConfig.ClusterConfig, cpipesStartup.IsMergeFileOnly, mainInputSchemaProvider)
+		&cpipesStartup.CpConfig, cpipesStartup.IsMergeFileOnly, mainInputSchemaProvider)
 	if err != nil {
 		return result, mainInputSchemaProvider, err
 	}

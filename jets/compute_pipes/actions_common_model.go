@@ -205,7 +205,6 @@ type ComputePipesContext struct {
 	PartFileKeyComponents []CompiledPartFileComponent
 	AddionalInputHeaders  []string
 	EnvSettings           map[string]any
-	SamplingCount         int // the parquet reader's alone, carried from batch to batch; the other readers count their own
 	JetStoreTempFolder    string
 	InputFileKeys         [][]*FileKeyInfo
 	JetRules              JetRulesProxy
