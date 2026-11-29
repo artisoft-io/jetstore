@@ -87,7 +87,8 @@ type DataTableAction struct {
 	SkipThrottling bool             `json:"skipThrottling"`
 	Data           []map[string]any `json:"data"`
 	// columnTypes holds the type OID of each selected column, read by
-	// describeColumnTypes for the tiebreaker; nil until then.
+	// describeColumnTypes for the sort column and the tiebreaker; nil until
+	// then.
 	columnTypes []uint32
 }
 type Column struct {
@@ -221,8 +222,18 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 // column, so a numeric column sorted as text (10 before 8). A plain selected
 // column is therefore qualified: by the table the request names, else by the
 // column's own table, else by the only FROM entry. A calculated column keeps
-// its bare name, which is its output name and the only one it has. A query
-// with several FROM entries and no table to name stays as it was.
+// its bare name, which is its output name and the only one it has.
+//
+// A read with several FROM entries has no only entry, so a plain column that
+// names no table has no table to qualify it with. Since 2026-11-29 such a
+// column is cast to its own type, as describeColumnTypes read it, when the type
+// is one tiebreakTypes orders (`"n"::int4`): the cast makes the term an
+// expression, which PostgreSQL resolves against the FROM columns, so a number
+// sorts as a number and a date as a date. Any other type, text among them,
+// keeps the bare name and its text order, which is its own order already. So
+// does a read whose types were not read (the workspace's SQLite database, whose
+// query has no text casts), and a DISTINCT ON read, whose leading ORDER BY term
+// must be the DISTINCT ON expression as written.
 func (dtq *DataTableAction) sortColumnIdentifier() string {
 	if len(dtq.SortColumnTable) > 0 {
 		return pgx.Identifier{dtq.SortColumnTable, dtq.SortColumn}.Sanitize()
@@ -242,6 +253,11 @@ func (dtq *DataTableAction) sortColumnIdentifier() string {
 			}
 			if len(table) > 0 {
 				return pgx.Identifier{table, dtq.SortColumn}.Sanitize()
+			}
+		}
+		if i < len(dtq.columnTypes) && len(dtq.DistinctOnClauses) == 0 {
+			if typ, ok := tiebreakTypes[dtq.columnTypes[i]]; ok {
+				return dtq.plainColumnIdentifier(i) + "::" + typ.cast
 			}
 		}
 	}
@@ -339,8 +355,9 @@ type statementDescriber interface {
 }
 
 // describeColumnTypes reads the type of each plain selected column, for the
-// tiebreaker (sortTiebreaker), by describing a statement that selects them from
-// the request's FROM entries, and its WITH clauses, without the text cast:
+// sort column (sortColumnIdentifier) and the tiebreaker (sortTiebreaker), by
+// describing a statement that selects them from the request's FROM entries,
+// and its WITH clauses, without the text cast:
 // PostgreSQL parses it and returns the columns' types, and runs nothing. So
 // it serves a view, a join and a WITH name as it does a table, with no
 // catalogue lookup. A read with no sort has no tiebreaker and reads nothing.
@@ -389,8 +406,8 @@ func (dtq *DataTableAction) describeColumnTypes(ctx context.Context, db statemen
 }
 
 // buildReadQuery is buildQuery for a read on PostgreSQL, in db: it reads the
-// types of the selected columns first (describeColumnTypes), so the
-// tiebreaker orders each column in its own type.
+// types of the selected columns first (describeColumnTypes), so the sort
+// column and the tiebreaker order each column in its own type.
 func (dtq *DataTableAction) buildReadQuery(ctx context.Context, db statementDescriber) (string, string, error) {
 	if err := dtq.describeColumnTypes(ctx, db); err != nil {
 		return "", "", err
@@ -529,19 +546,20 @@ func (dtq *DataTableAction) makeDistinctOnClauses() string {
 	return buf.String()
 }
 
+// makeWithClause writes the request's WITH clauses as one WITH list:
+// `WITH a AS (...), b AS (...)`. Until 2026-11-29 each clause had its own
+// WITH, which PostgreSQL refuses for a second clause.
 func (dtq *DataTableAction) makeWithClause() string {
 	if len(dtq.WithClauses) == 0 {
 		return ""
 	}
 	var buf strings.Builder
-	isFirst := true
+	buf.WriteString("WITH ")
 	for i := range dtq.WithClauses {
 		wc := &dtq.WithClauses[i]
-		if !isFirst {
+		if i > 0 {
 			buf.WriteString(", ")
 		}
-		isFirst = false
-		buf.WriteString("WITH ")
 		buf.WriteString(wc.Name)
 		buf.WriteString(" AS (")
 		buf.WriteString(wc.Stmt)
