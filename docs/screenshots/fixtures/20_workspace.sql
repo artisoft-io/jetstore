@@ -169,8 +169,17 @@ INSERT INTO jetsapi.agent_audit (run_id, seq, event_type, actor, tier, tool_name
 -- ---------------------------------------------------------------------------
 -- 5. Incidents (Incidents screen), over the seeded Patient_Profile_Template
 -- runs of 00_base.sql: the two failed (one stopped by the kill switch) and the one with errors.
--- The failed run's worker of shard 0 failed at step 3, reading the stage files
--- of Eligibility.sharded, and its two hypotheses argue from that record.
+-- Run 113's worker of shard 0 failed at step 3, reading the stage files of
+-- Eligibility.sharded: locus worker_failed, and its two hypotheses argue from
+-- that record. Run 114 was stopped at step 2 by the kill switch, so its node is
+-- interrupted, which is terminal and is not failed: neither worker_failed nor
+-- worker_not_terminated is present. What its record does show is that step 3,
+-- Eligibility.sharded, which the three runs before it ran, has no worker row:
+-- locus step_never_started, naming that step (and so step_label_ambiguous),
+-- with history_truncated because its 30 day baseline reaches back before the
+-- oldest worker row. No cause class maps that locus, so the incident has no
+-- hypothesis and stays at triaged; the triage classifier finds just this over
+-- these rows (shadow_triage -session 1767949200304 -dry-run).
 -- The two failed runs' incidents are raised by the shadow
 -- triage of the scheduled detection task of section 6, at 12:00 UTC on
 -- 2026-01-09: a 26 hour window from 10:00 the day before, which holds both
@@ -189,7 +198,7 @@ INSERT INTO jetsapi.incident (incident_id, incident_session_id, incident_run_ref
   ('inc_20001', '1767868200303', 'run_20010', '2026-01-09 12:01:00+00',
    'worker_failed', NULL, 'high', 'diagnosed', NULL, 0, ARRAY[]::text[], 'triage-v2'),
   ('inc_20002', '1767949200304', 'run_20010', '2026-01-09 12:01:10+00',
-   'worker_not_terminated', NULL, 'medium', 'triaged', NULL, NULL, ARRAY['stall_cause_unknown'], 'triage-v2'),
+   'step_never_started', NULL, 'medium', 'triaged', 'Eligibility.sharded', NULL, ARRAY['history_truncated', 'step_label_ambiguous'], 'triage-v2'),
   ('inc_20003', '1767778200302', NULL, '2026-01-07 11:00:00+00',
    'per_record_failures_reported', 'source_content_change', 'low', 'verified', NULL, NULL, ARRAY[]::text[], 'triage-v2');
 
@@ -220,7 +229,7 @@ INSERT INTO jetsapi.incident_event (incident_event_id, event_incident_ref, from_
   ('ie_20002', 'inc_20001', 'triaged', 'diagnosed', 'shadow_triage', 'agent', '2026-01-09 12:01:15+00', 'run_20010', NULL, NULL,
    'Two hypotheses ranked by evidence for and against'),
   ('ie_20003', 'inc_20002', 'detected', 'triaged', 'shadow_triage', 'agent', '2026-01-09 12:01:12+00', 'run_20010', NULL, NULL,
-   'Locus worker_not_terminated is present in the execution record'),
+   'Locus step_never_started is present in the execution record'),
   ('ie_20004', 'inc_20003', 'detected', 'triaged', 'admin@localhost.test', 'human', '2026-01-07 11:30:00+00', NULL, NULL, NULL,
    '27 process errors, each a diagnosis code missing from the lookup'),
   ('ie_20005', 'inc_20003', 'triaged', 'diagnosed', 'admin@localhost.test', 'human', '2026-01-07 11:35:00+00', NULL, NULL, 'source_content_change',
@@ -238,31 +247,50 @@ INSERT INTO jetsapi.incident_event (incident_event_id, event_incident_ref, from_
 -- 6. Detection task runs (Detection screen): one scheduled, one started from
 -- the screen. Each task runs anomaly detection, then the feed checks, then
 -- shadow triage. The schedule is at 12:00 UTC (section 5 says why).
+--
+-- Each summary is what its command writes over these fixtures' rows for its
+-- window, which starts the window's length before the command started (since):
+--   - the scheduled task, from 2026-01-08 10:00: runs 113 and 114, whose 7
+--     worker rows anomaly detection reads, against 13 step baselines from the 30
+--     days before; shadow triage classifies the 2 runs and raises inc_20001 and
+--     inc_20002;
+--   - the manual task, from 2026-01-03 08:31: the three Map runs and runs 111 to
+--     114 (115 and 116 start later that day), 27 worker rows and no baseline,
+--     since nothing ran in the 30 days before; shadow triage classifies the 7
+--     runs and finds the three incidents of section 5 already raised.
+-- Neither anomaly detection finds an anomaly, and the feed checks find the six
+-- feeds of the three clients' source configurations unprofiled. The census has
+-- every locus, as the command writes it. Three things are not what the command
+-- would write: the feed checks' per-detector coverage is left empty (the screen
+-- does not show it); the ranker would write three hypotheses for inc_20001
+-- where section 5 has two, so hypothesesWritten counts section 5's; and the
+-- attestation is shown holding, where over these rows it does not, because a
+-- person moved inc_20003 through remediation to verified.
 INSERT INTO jetsapi.agentic_detection_run (key, task_ref, command, trigger, requested_by, status, since_window,
                                            requested_at, started_at, finished_at, summary, error_message, last_update) VALUES
   (20001, 'task-20001', 'anomaly_detect', 'schedule', '', 'ok', '26h',
    NULL, '2026-01-09 12:00:05', '2026-01-09 12:00:40',
-   '{"dryRun": false, "purgeRegime": "none", "channelDetails": true, "workerRows": 48, "headerlessWorkerRows": 0, "truncated": false, "baselineRead": true, "baselines": 6, "anomaliesFound": 2, "anomaliesWritten": 2, "anomaliesAlreadyRecorded": 0, "byDetector": {"worker_stall": 1, "duration": 1}}',
+   '{"dryRun": false, "since": "2026-01-08T10:00:05Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "workerRows": 7, "headerlessWorkerRows": 0, "truncated": false, "baselineRead": true, "baselines": 13, "volumeSteps": 0, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "byDetector": {}}',
    '', '2026-01-09 12:00:40'),
   (20005, 'task-20001', 'feed_detect', 'schedule', '', 'ok', '26h',
    NULL, '2026-01-09 12:00:40', '2026-01-09 12:00:41',
-   '{"dryRun": false, "mode": "window", "asOf": "2026-01-09T12:00:40Z", "steps": 1, "clients": 1, "profiledFeeds": 0, "unprofiledFeeds": 2, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "byDetector": {}, "coverage": []}',
+   '{"dryRun": false, "mode": "window", "since": "2026-01-08T10:00:40Z", "asOf": "2026-01-09T12:00:40Z", "steps": 1, "clients": 3, "profiledFeeds": 0, "unprofiledFeeds": 6, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "claimSetSummariesWritten": 0, "claimSetDeliveriesMarkedJudged": 0, "lateSince": "2025-12-09T10:00:40Z", "byDetector": {}, "coverage": []}',
    '', '2026-01-09 12:00:41'),
   (20002, 'task-20001', 'shadow_triage', 'schedule', '', 'ok', '26h',
    NULL, '2026-01-09 12:00:41', '2026-01-09 12:01:20',
-   '{"dryRun": false, "attestOnly": false, "purgeRegime": "none", "channelDetails": true, "runsClassified": 3, "incidentsWritten": 2, "hypothesesWritten": 2, "alreadyRaised": 0, "unmappedLoci": [], "census": {"worker_failed": {"present": 1, "absent": 2, "notEvaluable": 0}, "worker_not_terminated": {"present": 1, "absent": 2, "notEvaluable": 0}, "rows_lost_silently": {"present": 0, "absent": 2, "notEvaluable": 1}}, "attestationRead": true, "attestationHeld": true, "attestation": "Shadow mode holds: no incident has passed diagnosed, and no remediation has been written."}',
+   '{"dryRun": false, "attestOnly": false, "since": "2026-01-08T10:00:41Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "runsClassified": 2, "feedSessionsSelected": 0, "incidentsWritten": 2, "hypothesesWritten": 2, "alreadyRaised": 0, "groupedIntoABurst": 0, "sentinelSkipped": 0, "unmappedLoci": ["step_never_started"], "census": {"delivery_departs_profile": {"present": 0, "absent": 0, "notEvaluable": 2}, "delivery_overdue": {"present": 0, "absent": 0, "notEvaluable": 2}, "job_failed": {"present": 0, "absent": 0, "notEvaluable": 2}, "main_input_empty": {"present": 0, "absent": 2, "notEvaluable": 0}, "per_record_failures_reported": {"present": 0, "absent": 2, "notEvaluable": 0}, "per_record_failures_unreportable": {"present": 0, "absent": 0, "notEvaluable": 2}, "rows_lost_silently": {"present": 0, "absent": 2, "notEvaluable": 0}, "run_not_started": {"present": 0, "absent": 2, "notEvaluable": 0}, "sink_failed_under_completed_worker": {"present": 0, "absent": 0, "notEvaluable": 2}, "step_never_started": {"present": 1, "absent": 0, "notEvaluable": 1}, "worker_failed": {"present": 1, "absent": 1, "notEvaluable": 0}, "worker_not_terminated": {"present": 0, "absent": 2, "notEvaluable": 0}, "written_not_arrived": {"present": 0, "absent": 0, "notEvaluable": 2}}, "feedsAssessedForProposals": 0, "proposalsDrafted": 0, "proposalsAlreadyRecorded": 0, "attestationRead": true, "attestationHeld": true, "attestation": "Shadow mode holds: no incident has passed diagnosed, and no remediation has been written."}',
    '', '2026-01-09 12:01:20'),
   (20003, 'task-20003', 'anomaly_detect', 'manual', 'admin@localhost.test', 'ok', '168h',
    '2026-01-10 08:30:00', '2026-01-10 08:31:10', '2026-01-10 08:31:50',
-   '{"dryRun": false, "purgeRegime": "none", "channelDetails": true, "workerRows": 61, "headerlessWorkerRows": 0, "truncated": false, "baselineRead": true, "baselines": 6, "anomaliesFound": 2, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 2, "byDetector": {"worker_stall": 1, "duration": 1}}',
+   '{"dryRun": false, "since": "2026-01-03T08:31:10Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "workerRows": 27, "headerlessWorkerRows": 0, "truncated": false, "baselineRead": true, "baselines": 0, "volumeSteps": 0, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "byDetector": {}}',
    '', '2026-01-10 08:31:50'),
   (20006, 'task-20003', 'feed_detect', 'manual', 'admin@localhost.test', 'ok', '168h',
    '2026-01-10 08:30:00', '2026-01-10 08:31:50', '2026-01-10 08:31:51',
-   '{"dryRun": false, "mode": "window", "asOf": "2026-01-10T08:31:50Z", "steps": 1, "clients": 1, "profiledFeeds": 0, "unprofiledFeeds": 2, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "byDetector": {}, "coverage": []}',
+   '{"dryRun": false, "mode": "window", "since": "2026-01-03T08:31:50Z", "asOf": "2026-01-10T08:31:50Z", "steps": 1, "clients": 3, "profiledFeeds": 0, "unprofiledFeeds": 6, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "claimSetSummariesWritten": 0, "claimSetDeliveriesMarkedJudged": 0, "lateSince": "2025-12-04T08:31:50Z", "byDetector": {}, "coverage": []}',
    '', '2026-01-10 08:31:51'),
   (20004, 'task-20003', 'shadow_triage', 'manual', 'admin@localhost.test', 'ok', '168h',
    '2026-01-10 08:30:00', '2026-01-10 08:31:51', '2026-01-10 08:32:30',
-   '{"dryRun": false, "attestOnly": false, "purgeRegime": "none", "channelDetails": true, "runsClassified": 5, "incidentsWritten": 0, "hypothesesWritten": 0, "alreadyRaised": 2, "unmappedLoci": [], "census": {"worker_failed": {"present": 1, "absent": 4, "notEvaluable": 0}, "worker_not_terminated": {"present": 1, "absent": 4, "notEvaluable": 0}}, "attestationRead": true, "attestationHeld": true, "attestation": "Shadow mode holds: no incident has passed diagnosed, and no remediation has been written."}',
+   '{"dryRun": false, "attestOnly": false, "since": "2026-01-03T08:31:51Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "runsClassified": 7, "feedSessionsSelected": 0, "incidentsWritten": 0, "hypothesesWritten": 0, "alreadyRaised": 3, "groupedIntoABurst": 0, "sentinelSkipped": 0, "unmappedLoci": ["step_never_started"], "census": {"delivery_departs_profile": {"present": 0, "absent": 0, "notEvaluable": 7}, "delivery_overdue": {"present": 0, "absent": 0, "notEvaluable": 7}, "job_failed": {"present": 0, "absent": 0, "notEvaluable": 7}, "main_input_empty": {"present": 0, "absent": 7, "notEvaluable": 0}, "per_record_failures_reported": {"present": 1, "absent": 6, "notEvaluable": 0}, "per_record_failures_unreportable": {"present": 0, "absent": 0, "notEvaluable": 7}, "rows_lost_silently": {"present": 0, "absent": 7, "notEvaluable": 0}, "run_not_started": {"present": 0, "absent": 7, "notEvaluable": 0}, "sink_failed_under_completed_worker": {"present": 0, "absent": 2, "notEvaluable": 5}, "step_never_started": {"present": 1, "absent": 0, "notEvaluable": 6}, "worker_failed": {"present": 1, "absent": 6, "notEvaluable": 0}, "worker_not_terminated": {"present": 0, "absent": 7, "notEvaluable": 0}, "written_not_arrived": {"present": 0, "absent": 0, "notEvaluable": 7}}, "feedsAssessedForProposals": 0, "proposalsDrafted": 0, "proposalsAlreadyRecorded": 0, "attestationRead": true, "attestationHeld": true, "attestation": "Shadow mode holds: no incident has passed diagnosed, and no remediation has been written."}',
    '', '2026-01-10 08:32:30');
 
 -- ---------------------------------------------------------------------------

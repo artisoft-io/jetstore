@@ -21,7 +21,7 @@ which properties were withheld.
 
 ## The list
 
-![The open incidents, each with its client, first seen, last seen and count (the object type blank, since neither run's input is a staged file): inc_20002 on session 1767949200304, worker not terminated, triaged with no hypothesis, and inc_20001 on session 1767868200303, worker failed, diagnosed with two hypotheses; neither has a cause claimed.](../../../../assets/screenshots/user/screens/incidents/incidents-open.png)
+![The open incidents, each with its client, first seen, last seen and count (the object type blank, since neither run's input is a staged file): inc_20002 on session 1767949200304, step never started, triaged with no hypothesis, and inc_20001 on session 1767868200303, worker failed, diagnosed with two hypotheses; neither has a cause claimed.](../../../../assets/screenshots/user/screens/incidents/incidents-open.png)
 
 The picker chooses **Open incidents** (the default), **Adjudicated**, or **All incidents**.
 **Refresh** reads the list again. **Find by session** takes a session id and opens the incidents

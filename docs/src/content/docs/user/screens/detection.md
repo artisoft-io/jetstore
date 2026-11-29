@@ -14,7 +14,7 @@ on whose request and with what result, and can start it now.
 
 **Reach it** from *Detection* in the top bar. It needs the `agent_supervision` capability.
 
-![The Detection screen: the task is not part of this deployment, so Run detection now is disabled; two tasks are listed, a manual one over 168 hours and a scheduled one over 26 hours, each with its anomaly detection, feed checks and shadow triage results, all ok; the feed checks judged no feed, because neither of the two has a profile.](../../../../assets/screenshots/user/screens/detection/detection.png)
+![The Detection screen: the task is not part of this deployment, so Run detection now is disabled; two tasks are listed, a manual one over 168 hours and a scheduled one over 26 hours, each with its anomaly detection, feed checks and shadow triage results, all ok: no anomaly over 27 and 7 worker rows, 7 and 2 runs classified; the feed checks judged no feed, because none of the six has a profile.](../../../../assets/screenshots/user/screens/detection/detection.png)
 
 ## The bar
 
@@ -47,7 +47,7 @@ itself, so a task's three commands are always on one row.
 **Show census and attestation** opens, under the row, the census of each locus over the runs
 classified (*present*, *absent*, *not evaluable*) and the text of the attestation:
 
-![A task's shadow triage opened: the census of the loci worker failed and worker not terminated, and the attestation that no incident has passed diagnosed and no remediation has been written.](../../../../assets/screenshots/user/screens/detection/detection-triage-open.png)
+![The manual task's shadow triage opened: the census of every locus over its 7 runs (worker failed, step never started and per-record failures reported each present once), and the attestation that no incident has passed diagnosed and no remediation has been written.](../../../../assets/screenshots/user/screens/detection/detection-triage-open.png)
 
 ## What anomaly detection looks for
 
