@@ -371,7 +371,7 @@ type SchemaProviderSpec struct {
 	// (actions_start_common.go) and a schema event may carry any others. One key is read by
 	// JetStore rather than substituted:
 	// ${JETS_IGNORE_FILE}: a '|'-delimited list of path suffixes, extension included
-	// (e.g. "test_harness_filters.txt|notes/readme.txt"), excluded from the input folder
+	// (e.g. "run_properties.txt|notes/readme.txt"), excluded from the input folder
 	// listing by ShardFileKeys so that a control or property file dropped beside the data is
 	// neither loaded nor counted towards the sharding tier. It applies to the "input"
 	// channel type only, the stage folder being JetStore's own, and absent or empty

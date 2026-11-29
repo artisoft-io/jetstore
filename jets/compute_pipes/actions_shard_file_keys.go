@@ -465,7 +465,7 @@ func selectClusterShardingTier(totalSizeMb int, inputFormat string, clusterConfi
 // pruneIgnoredFileKeys removes from s3Objects every object whose key ends with one of
 // the path suffixes listed in ignore, which is the value of the schema provider's
 // ${JETS_IGNORE_FILE} env var: a '|'-delimited list of path suffixes, extension
-// included (e.g. "test_harness_filters.txt|notes/readme.txt").
+// included (e.g. "run_properties.txt|notes/readme.txt").
 //
 // The match is strings.HasSuffix against the whole object key, so an entry may carry a
 // path portion. Each entry is trimmed of surrounding whitespace first, so a list
