@@ -169,67 +169,171 @@ INSERT INTO jetsapi.agent_audit (run_id, seq, event_type, actor, tier, tool_name
 -- ---------------------------------------------------------------------------
 -- 5. Incidents (Incidents screen), over the seeded Patient_Profile_Template
 -- runs of 00_base.sql: the two failed (one stopped by the kill switch) and the one with errors.
+-- Each row is what shadow triage writes over these rows (jets/agentic/shadow),
+-- but for its key, its times and the walk-through of inc_20003 below.
 -- Run 113's worker of shard 0 failed at step 3, reading the stage files of
--- Eligibility.sharded: locus worker_failed, and its two hypotheses argue from
--- that record. Run 114 was stopped at step 2 by the kill switch, so its node is
--- interrupted, which is terminal and is not failed: neither worker_failed nor
--- worker_not_terminated is present. What its record does show is that step 3,
--- Eligibility.sharded, which the three runs before it ran, has no worker row:
--- locus step_never_started, naming that step (and so step_label_ambiguous),
--- with history_truncated because its 30 day baseline reaches back before the
--- oldest worker row. No cause class maps that locus, so the incident has no
--- hypothesis and stays at triaged; the triage classifier finds just this over
--- these rows (shadow_triage -session 1767949200304 -dry-run).
+-- Eligibility.sharded: locus worker_failed, localised to that step and shard,
+-- and so step_label_ambiguous. The ranker writes three hypotheses for it, one
+-- for each cause class the cause mapping lets worker_failed carry. Run 114 was
+-- stopped at step 2 by the kill switch, so its node is interrupted, which is
+-- terminal and is not failed: neither worker_failed nor worker_not_terminated is
+-- present. What its record does show is that step 3, Eligibility.sharded, which
+-- the three runs before it ran, has no worker row: locus step_never_started,
+-- naming that step (and so step_label_ambiguous), with history_truncated because
+-- its 30 day baseline reaches back before the oldest worker row. No cause class
+-- maps that locus, so the incident has no hypothesis and stays at triaged; the
+-- triage classifier finds just this over these rows (shadow_triage -session
+-- 1767949200304 -dry-run). Run 112 stored 27 process errors under one code:
+-- locus per_record_failures_reported, one incident for that code.
+-- Every incident has shadow_triage's defaults, severity info and model version
+-- 0.1.0, and the key of its run condition: client, process, main input source
+-- and the start of its run. Each condition holds its own run only, since the
+-- next run has the finding absent. The classifier is no agent run, so no
+-- incident names one, and its transitions are recorded as triage@1, rationale
+-- the finding's basis, then the ranking's.
+-- inc_20003 is not as triage left it. Triage would have triaged it and
+-- diagnosed it with four hypotheses; here a person triaged it, diagnosed it,
+-- and took it through remediation to verified, so the screen has an
+-- adjudicated incident. That walk-through is also why the shadow-mode
+-- attestation does not hold (section 6).
 -- The two failed runs' incidents are raised by the shadow
 -- triage of the scheduled detection task of section 6, at 12:00 UTC on
 -- 2026-01-09: a 26 hour window from 10:00 the day before, which holds both
 -- runs (started 2026-01-08 10:30 and 2026-01-09 09:00), so each incident is
 -- detected after its run ended. The run with errors' incident is detected at
 -- 11:00 on 2026-01-07, after that run ended at 09:34.
-INSERT INTO jetsapi.agent_run (run_id, agent_id, agent_version, model_id, prompt_version, tier,
-                               started_at, ended_at, run_status, triggered_by, domain_model_version,
-                               iteration_cap, wall_clock_cap_seconds, token_spend) VALUES
-  ('run_20010', 'shadow_triage', '1.0.0', 'rules', 'triage-v2', 'T0',
-   '2026-01-09 12:00:41+00', '2026-01-09 12:01:20+00', 'completed', 'schedule', 'jets_ws@789dd9b2', 1, 600, 0);
-
 INSERT INTO jetsapi.incident (incident_id, incident_session_id, incident_run_ref, incident_detected_at,
                               incident_locus, classification, severity, status, incident_step_ref,
-                              incident_shard_ref, incident_confounders, incident_model_version) VALUES
-  ('inc_20001', '1767868200303', 'run_20010', '2026-01-09 12:01:00+00',
-   'worker_failed', NULL, 'high', 'diagnosed', NULL, 0, ARRAY[]::text[], 'triage-v2'),
-  ('inc_20002', '1767949200304', 'run_20010', '2026-01-09 12:01:10+00',
-   'step_never_started', NULL, 'medium', 'triaged', 'Eligibility.sharded', NULL, ARRAY['history_truncated', 'step_label_ambiguous'], 'triage-v2'),
+                              incident_shard_ref, incident_confounders, incident_model_version,
+                              incident_error_code, incident_client, incident_process_name, incident_anchor_start_time,
+                              incident_source_client, incident_source_org, incident_source_object_type) VALUES
+  ('inc_20001', '1767868200303', NULL, '2026-01-09 12:01:00+00',
+   'worker_failed', NULL, 'info', 'diagnosed', 'Eligibility.sharded', 0, ARRAY['step_label_ambiguous'], '0.1.0',
+   NULL, 'CI', 'Patient_Profile_Template', '2026-01-08 10:30:00+00', 'CI', '', 'hc:Eligibility'),
+  ('inc_20002', '1767949200304', NULL, '2026-01-09 12:01:10+00',
+   'step_never_started', NULL, 'info', 'triaged', 'Eligibility.sharded', NULL, ARRAY['history_truncated', 'step_label_ambiguous'], '0.1.0',
+   NULL, 'CI', 'Patient_Profile_Template', '2026-01-09 09:00:00+00', 'CI', '', 'hc:Eligibility'),
   ('inc_20003', '1767778200302', NULL, '2026-01-07 11:00:00+00',
-   'per_record_failures_reported', 'source_content_change', 'low', 'verified', NULL, NULL, ARRAY[]::text[], 'triage-v2');
+   'per_record_failures_reported', 'source_content_change', 'info', 'verified', NULL, NULL, ARRAY[]::text[], '0.1.0',
+   'jetrules: uncatalogued', 'CI', 'Patient_Profile_Template', '2026-01-07 09:30:00+00', 'CI', '', 'hc:Eligibility');
 
--- inc_20003 is for one error code: the code the 27 process errors of its run read
--- as (the rule's message is in no catalogue), and the run's stored rows for it.
-UPDATE jetsapi.incident SET incident_error_code = 'jetrules: uncatalogued' WHERE incident_id = 'inc_20003';
+-- Triage stores the verdict of every run locus, and of every error code, for
+-- each live run it classifies: run 112 at 11:00 on 2026-01-07, runs 113 and 114
+-- in the scheduled task, and the three Map runs and run 111 in the manual task
+-- (section 6), which leaves the rows of runs 112 to 114 as they were. Run 112's
+-- code reads as jetrules: uncatalogued (the rule's message is in no catalogue).
 INSERT INTO jetsapi.run_finding (session_id, locus, error_code, verdict, stored_rows, classifier_ref, classified_at) VALUES
+  ('1767778200302', 'main_input_empty', '', 'absent', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
   ('1767778200302', 'per_record_failures_reported', '', 'present', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
-  ('1767778200302', 'per_record_failures_reported', 'jetrules: uncatalogued', 'present', 27, 'triage@1', '2026-01-07 11:00:00+00');
+  ('1767778200302', 'per_record_failures_reported', 'jetrules: uncatalogued', 'present', 27, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'per_record_failures_unreportable', '', 'not_evaluable', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'rows_lost_silently', '', 'absent', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'run_not_started', '', 'absent', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'sink_failed_under_completed_worker', '', 'absent', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'step_never_started', '', 'not_evaluable', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'worker_failed', '', 'absent', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'worker_not_terminated', '', 'absent', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767778200302', 'written_not_arrived', '', 'not_evaluable', NULL, 'triage@1', '2026-01-07 11:00:00+00'),
+  ('1767868200303', 'main_input_empty', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'per_record_failures_reported', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'per_record_failures_unreportable', '', 'not_evaluable', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'rows_lost_silently', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'run_not_started', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'sink_failed_under_completed_worker', '', 'not_evaluable', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'step_never_started', '', 'not_evaluable', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'worker_failed', '', 'present', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'worker_not_terminated', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767868200303', 'written_not_arrived', '', 'not_evaluable', NULL, 'triage@1', '2026-01-09 12:01:00+00'),
+  ('1767949200304', 'main_input_empty', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'per_record_failures_reported', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'per_record_failures_unreportable', '', 'not_evaluable', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'rows_lost_silently', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'run_not_started', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'sink_failed_under_completed_worker', '', 'not_evaluable', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'step_never_started', '', 'present', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'worker_failed', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'worker_not_terminated', '', 'absent', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767949200304', 'written_not_arrived', '', 'not_evaluable', NULL, 'triage@1', '2026-01-09 12:01:10+00'),
+  ('1767604500201', 'main_input_empty', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'per_record_failures_reported', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'per_record_failures_unreportable', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'rows_lost_silently', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'run_not_started', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'sink_failed_under_completed_worker', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'step_never_started', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'worker_failed', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'worker_not_terminated', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604500201', 'written_not_arrived', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'main_input_empty', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'per_record_failures_reported', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'per_record_failures_unreportable', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'rows_lost_silently', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'run_not_started', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'sink_failed_under_completed_worker', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'step_never_started', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'worker_failed', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'worker_not_terminated', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604560202', 'written_not_arrived', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'main_input_empty', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'per_record_failures_reported', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'per_record_failures_unreportable', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'rows_lost_silently', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'run_not_started', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'sink_failed_under_completed_worker', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'step_never_started', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'worker_failed', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'worker_not_terminated', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767604620203', 'written_not_arrived', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'main_input_empty', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'per_record_failures_reported', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'per_record_failures_unreportable', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'rows_lost_silently', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'run_not_started', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'sink_failed_under_completed_worker', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'step_never_started', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'worker_failed', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'worker_not_terminated', '', 'absent', NULL, 'triage@1', '2026-01-10 08:32:00+00'),
+  ('1767608400301', 'written_not_arrived', '', 'not_evaluable', NULL, 'triage@1', '2026-01-10 08:32:00+00');
 
 INSERT INTO jetsapi.hypothesis (hypothesis_id, hypothesis_incident_ref, cause, cause_category, confidence, rank,
                                 supporting_evidence, contradicting_evidence, hypothesis_locus, basis) VALUES
-  ('hyp_20001', 'inc_20001', 'Reading the stage files of Eligibility.sharded timed out on the storage side', 'infrastructure_failure', 0.67, 1,
-   '[{"statement": "The worker of step 3 failed on shard 0 with a request time-out while reading Eligibility.sharded", "source": "pipeline_execution_details", "source_ref": "1767868200303"},
-     {"statement": "The same input completed in run 1767608400301 three days earlier", "source": "pipeline_execution_status", "source_ref": "1767608400301"}]',
-   '[{"statement": "Steps 0 to 2 of the same run read and wrote the stage without error", "source": "pipeline_execution_details", "source_ref": "1767868200303"}]',
-   'worker_failed', '{"supporting_count": 2, "contradicting_count": 1, "evidenceability": "conditional"}'),
-  ('hyp_20002', 'inc_20001', 'The sort worker of shard 0 ran out of memory and stopped answering', 'capacity_or_cost_deviation', 0.5, 2,
-   '[{"statement": "Step 3 sorts the whole of Eligibility on one node", "source": "cpipes_execution_status_details", "source_ref": "1767868200303"}]',
-   '[{"statement": "Step 3 read 22 records, as many as the completed run read", "source": "pipeline_execution_details", "source_ref": "1767868200303"}]',
-   'worker_failed', '{"supporting_count": 1, "contradicting_count": 1, "evidenceability": "coarse"}');
+  ('hyp_20001', 'inc_20001', 'infrastructure_failure, inferred from locus worker_failed — the cause mapping lists worker_failed among the loci that can carry this class',
+   'infrastructure_failure', 0.3333333333333333, 1,
+   '[{"statement": "triage found locus worker_failed present for session 1767868200303: 1 of 4 worker rows of session \"1767868200303\" are at ''failed''; 1 carry an error_message. That column is strings.Join(processingErrors, \",\") with eight append sites feeding it and no escaping, and the messages contain commas, so it cannot be split back into the errors that made it: 1 comma-separated segments is an upper bound on how many things went wrong and not a count of them. No column of the row carries a class, and jets/compute_pipes constructs 984 distinct errors that all arrive here as text", "source": "run_telemetry", "source_ref": "1767868200303/worker_failed (triage@1)"},
+     {"statement": "the run header carries 112 characters of failure_details, one of whose four undeclared shapes is the decoded ECS StoppedReason; which of the decoder''s arms produced it is not recorded", "source": "run_telemetry", "source_ref": "1767868200303: pipeline_execution_status.failure_details"}]',
+   '[{"statement": "the execution record''s ability to evidence infrastructure_failure is \"coarse\": the ECS StoppedReason arm of the decoder is real and which of its four arms fired is not recorded, and locus worker_not_terminated collapses a killed task, an out-of-memory kill, a lost node and a hung read into one observation", "source": "code_inspection", "source_ref": "jets/agentic/rca cause mapping"},
+     {"statement": "step_label_ambiguous: the comparison behind this locus is bounded, so it does not exclude an explanation other than infrastructure_failure", "source": "detector_confounder", "source_ref": "triage finding triage@1: step_label_ambiguous at 1767868200303/worker_failed"},
+     {"statement": "the cause mapping says this class can also be carried by locus run_not_started, and that locus was evaluated and does not hold: the run header of session \"1767868200303\" is terminal at \"failed\" and the run has 4 worker rows, so it started", "source": "run_telemetry", "source_ref": "1767868200303/run_not_started"},
+     {"statement": "the cause mapping says this class can also be carried by locus worker_not_terminated, and that locus was evaluated and does not hold: all 4 worker rows of session \"1767868200303\" reached a terminal state under a header at \"failed\"", "source": "run_telemetry", "source_ref": "1767868200303/worker_not_terminated"}]',
+   'worker_failed', '{"supporting_count": 2, "contradicting_count": 4, "evidenceability": "coarse"}'),
+  ('hyp_20002', 'inc_20001', 'transport_failure, inferred from locus worker_failed — the cause mapping lists worker_failed among the loci that can carry this class',
+   'transport_failure', 0.16666666666666666, 2,
+   '[{"statement": "triage found locus worker_failed present for session 1767868200303: 1 of 4 worker rows of session \"1767868200303\" are at ''failed''; 1 carry an error_message. That column is strings.Join(processingErrors, \",\") with eight append sites feeding it and no escaping, and the messages contain commas, so it cannot be split back into the errors that made it: 1 comma-separated segments is an upper bound on how many things went wrong and not a count of them. No column of the row carries a class, and jets/compute_pipes constructs 984 distinct errors that all arrive here as text", "source": "run_telemetry", "source_ref": "1767868200303/worker_failed (triage@1)"}]',
+   '[{"statement": "the execution record''s ability to evidence transport_failure is \"coarse\": the text reaches failure_details or an error_message and the class does not, and the one machine-readable class the platform computes is discarded before the database; locus written_not_arrived is the only structural instrument and it is a check against S3 or Postgres rather than a query", "source": "code_inspection", "source_ref": "jets/agentic/rca cause mapping"},
+     {"statement": "step_label_ambiguous: the comparison behind this locus is bounded, so it does not exclude an explanation other than transport_failure", "source": "detector_confounder", "source_ref": "triage finding triage@1: step_label_ambiguous at 1767868200303/worker_failed"},
+     {"statement": "the cause mapping says this class can also be carried by locus run_not_started, and that locus was evaluated and does not hold: the run header of session \"1767868200303\" is terminal at \"failed\" and the run has 4 worker rows, so it started", "source": "run_telemetry", "source_ref": "1767868200303/run_not_started"},
+     {"statement": "the cause mapping says this class can also be carried by locus sink_failed_under_completed_worker, and that locus could not be evaluated at all, so the case for this class is bounded rather than complete: jetsapi.pipeline_execution_channel_details is deployed and holds no row for session \"1767868200303\". Three things produce that and the record separates none of them: a run whose workers reported no writer results at all, a child insert whose error InsertChannelExecutionDetails logged while its caller carried on, and a run that predates the migration. Only the third is ruled out here", "source": "run_telemetry", "source_ref": "1767868200303/sink_failed_under_completed_worker"},
+     {"statement": "the cause mapping says this class can also be carried by locus written_not_arrived, and that locus could not be evaluated at all, so the case for this class is bounded rather than complete: session \"1767868200303\" has 0 channel-detail rows naming a physical output_location and 0 naming none. Whether the data is there is a check against S3 or a database rather than a query over jetsapi, and this package does not make it. Two things would qualify the check if it were made: an empty output_location under a known output_type means the sink has no physical location — a memory channel never leaves the process — and must not be read as a lost write; and a later run of the same session overwrites the stage prefix, so *absent* and *superseded* are the same observation", "source": "run_telemetry", "source_ref": "1767868200303/written_not_arrived"}]',
+   'worker_failed', '{"supporting_count": 1, "contradicting_count": 5, "evidenceability": "coarse"}'),
+  ('hyp_20003', 'inc_20001', 'transformation_defect, inferred from locus worker_failed — the cause mapping lists worker_failed among the loci that can carry this class',
+   'transformation_defect', 0.16666666666666666, 3,
+   '[{"statement": "triage found locus worker_failed present for session 1767868200303: 1 of 4 worker rows of session \"1767868200303\" are at ''failed''; 1 carry an error_message. That column is strings.Join(processingErrors, \",\") with eight append sites feeding it and no escaping, and the messages contain commas, so it cannot be split back into the errors that made it: 1 comma-separated segments is an upper bound on how many things went wrong and not a count of them. No column of the row carries a class, and jets/compute_pipes constructs 984 distinct errors that all arrive here as text", "source": "run_telemetry", "source_ref": "1767868200303/worker_failed (triage@1)"}]',
+   '[{"statement": "the execution record''s ability to evidence transformation_defect is \"coarse\": the locus yes, the cause coarsely: the StepRegression detector establishes that this step used to work, and a run now names a workspace and a compiled version, which that version now pairs with a commit — so two runs of the same step under different versions are distinguishable and what changed inside a version is not. **The join is through a read that is known wrong**: four call sites resolve the workspace version as MAX(version) with no workspace predicate, so a deployment with two workspaces can stamp a run with the other one''s version", "source": "code_inspection", "source_ref": "jets/agentic/rca cause mapping"},
+     {"statement": "step_label_ambiguous: the comparison behind this locus is bounded, so it does not exclude an explanation other than transformation_defect", "source": "detector_confounder", "source_ref": "triage finding triage@1: step_label_ambiguous at 1767868200303/worker_failed"},
+     {"statement": "the cause mapping says this class can also be carried by locus worker_not_terminated, and that locus was evaluated and does not hold: all 4 worker rows of session \"1767868200303\" reached a terminal state under a header at \"failed\"", "source": "run_telemetry", "source_ref": "1767868200303/worker_not_terminated"},
+     {"statement": "the cause mapping says this class can also be carried by locus rows_lost_silently, and that locus was evaluated and does not hold: 3 of 4 worker rows of session \"1767868200303\" completed with both counts set, and none that read at least 1000 rows emitted less than 50% of its step''s median ratio over the step''s last 10 runs, or, for a step with fewer than 3 prior runs, less than 50% of what it read (volume_collapse@2)", "source": "run_telemetry", "source_ref": "1767868200303/rows_lost_silently"},
+     {"statement": "the cause mapping says this class can also be carried by locus per_record_failures_reported, and that locus was evaluated and does not hold: jetsapi.process_errors holds no row for session \"1767868200303\". That is a weaker statement than it looks: the table is optional, and locus per_record_failures_unreportable is the case where a failing operator had no error channel to report through at all", "source": "run_telemetry", "source_ref": "1767868200303/per_record_failures_reported"}]',
+   'worker_failed', '{"supporting_count": 1, "contradicting_count": 5, "evidenceability": "coarse"}');
 
 INSERT INTO jetsapi.incident_event (incident_event_id, event_incident_ref, from_status, to_status, event_actor,
                                     event_actor_kind, transitioned_at, event_run_ref, classification_before,
                                     classification_after, transition_rationale) VALUES
-  ('ie_20001', 'inc_20001', 'detected', 'triaged', 'shadow_triage', 'agent', '2026-01-09 12:01:05+00', 'run_20010', NULL, NULL,
-   'Locus worker_failed is present in the execution record'),
-  ('ie_20002', 'inc_20001', 'triaged', 'diagnosed', 'shadow_triage', 'agent', '2026-01-09 12:01:15+00', 'run_20010', NULL, NULL,
-   'Two hypotheses ranked by evidence for and against'),
-  ('ie_20003', 'inc_20002', 'detected', 'triaged', 'shadow_triage', 'agent', '2026-01-09 12:01:12+00', 'run_20010', NULL, NULL,
-   'Locus step_never_started is present in the execution record'),
+  ('ie_20001', 'inc_20001', 'detected', 'triaged', 'triage@1', 'agent', '2026-01-09 12:01:00+00', NULL, NULL, NULL,
+   '1 of 4 worker rows of session "1767868200303" are at ''failed''; 1 carry an error_message. That column is strings.Join(processingErrors, ",") with eight append sites feeding it and no escaping, and the messages contain commas, so it cannot be split back into the errors that made it: 1 comma-separated segments is an upper bound on how many things went wrong and not a count of them. No column of the row carries a class, and jets/compute_pipes constructs 984 distinct errors that all arrive here as text'),
+  ('ie_20002', 'inc_20001', 'triaged', 'diagnosed', 'triage@1', 'agent', '2026-01-09 12:01:00.001+00', NULL, NULL, NULL,
+   'rca@1 ranked 3 hypotheses for session 1767868200303. 1 locus/loci are present (worker_failed), and each was mapped to the cause classes the cause mapping lists as able to carry it. 6 of the loci could not be evaluated (step_never_started, sink_failed_under_completed_worker, per_record_failures_unreportable, written_not_arrived, delivery_overdue, delivery_departs_profile), so every class whose only evidence position is among them has not been ruled out — it has not been looked at. 2 of the ten cause classes are attached to no locus at all in the cause mapping (dependency_failure, capacity_or_cost_deviation) and can therefore never be emitted by this floor, whatever the run did. A further 1 are attached to a locus and answered "no" in the cause mapping''s evidenceability column (source_delivery_failure at run_not_started): those are emitted where their locus fires and carry the cause mapping''s own reason as evidence against themselves, which is how a class the record cannot support is put in front of a reader rather than hidden from one. No anomaly rows were supplied for this session, so no detector''s confounders entered the case against; jetsapi.anomaly is deployed only where `update_db -migrateDb` has run. No model was consulted.'),
+  ('ie_20003', 'inc_20002', 'detected', 'triaged', 'triage@1', 'agent', '2026-01-09 12:01:10+00', NULL, NULL, NULL,
+   '1 of the 4 steps of CI/Patient_Profile_Template/hc:Eligibility, main input source CI//hc:Eligibility, with at least 3 prior runs, and on at least one of the source''s last 3, have no worker row in session "1767949200304": Eligibility.sharded (3 prior runs, last seen 2026-01-08T10:31:49Z). The record cannot tell that from three other things: a conditional step whose `when` did not fire, a step that is not in the configuration this run used, and a step whose label collides with another''s. The second is not checked here: the run''s header records the workspace version it ran under, stamped when the run was inserted, but a version marks the whole workspace rather than this step''s configuration, the baseline does not compare it, and the confounder vocabulary has no member for it'),
   ('ie_20004', 'inc_20003', 'detected', 'triaged', 'admin@localhost.test', 'human', '2026-01-07 11:30:00+00', NULL, NULL, NULL,
    '27 process errors, each a diagnosis code missing from the lookup'),
   ('ie_20005', 'inc_20003', 'triaged', 'diagnosed', 'admin@localhost.test', 'human', '2026-01-07 11:35:00+00', NULL, NULL, 'source_content_change',
@@ -260,12 +364,12 @@ INSERT INTO jetsapi.incident_event (incident_event_id, event_incident_ref, from_
 --     runs and finds the three incidents of section 5 already raised.
 -- Neither anomaly detection finds an anomaly, and the feed checks find the six
 -- feeds of the three clients' source configurations unprofiled. The census has
--- every locus, as the command writes it. Three things are not what the command
--- would write: the feed checks' per-detector coverage is left empty (the screen
--- does not show it); the ranker would write three hypotheses for inc_20001
--- where section 5 has two, so hypothesesWritten counts section 5's; and the
--- attestation is shown holding, where over these rows it does not, because a
--- person moved inc_20003 through remediation to verified.
+-- every locus, as the command writes it. The shadow-mode attestation does not
+-- hold over these rows, because a person moved inc_20003 through remediation to
+-- verified: so each shadow triage writes its summary with the attestation's
+-- report, then exits failed, which is the task's exit. One thing is not what the
+-- command would write: the feed checks' per-detector coverage is left empty (the
+-- screen does not show it).
 INSERT INTO jetsapi.agentic_detection_run (key, task_ref, command, trigger, requested_by, status, since_window,
                                            requested_at, started_at, finished_at, summary, error_message, last_update) VALUES
   (20001, 'task-20001', 'anomaly_detect', 'schedule', '', 'ok', '26h',
@@ -276,10 +380,10 @@ INSERT INTO jetsapi.agentic_detection_run (key, task_ref, command, trigger, requ
    NULL, '2026-01-09 12:00:40', '2026-01-09 12:00:41',
    '{"dryRun": false, "mode": "window", "since": "2026-01-08T10:00:40Z", "asOf": "2026-01-09T12:00:40Z", "steps": 1, "clients": 3, "profiledFeeds": 0, "unprofiledFeeds": 6, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "claimSetSummariesWritten": 0, "claimSetDeliveriesMarkedJudged": 0, "lateSince": "2025-12-09T10:00:40Z", "byDetector": {}, "coverage": []}',
    '', '2026-01-09 12:00:41'),
-  (20002, 'task-20001', 'shadow_triage', 'schedule', '', 'ok', '26h',
+  (20002, 'task-20001', 'shadow_triage', 'schedule', '', 'failed', '26h',
    NULL, '2026-01-09 12:00:41', '2026-01-09 12:01:20',
-   '{"dryRun": false, "attestOnly": false, "since": "2026-01-08T10:00:41Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "runsClassified": 2, "feedSessionsSelected": 0, "incidentsWritten": 2, "hypothesesWritten": 2, "alreadyRaised": 0, "groupedIntoABurst": 0, "sentinelSkipped": 0, "unmappedLoci": ["step_never_started"], "census": {"delivery_departs_profile": {"present": 0, "absent": 0, "notEvaluable": 2}, "delivery_overdue": {"present": 0, "absent": 0, "notEvaluable": 2}, "job_failed": {"present": 0, "absent": 0, "notEvaluable": 2}, "main_input_empty": {"present": 0, "absent": 2, "notEvaluable": 0}, "per_record_failures_reported": {"present": 0, "absent": 2, "notEvaluable": 0}, "per_record_failures_unreportable": {"present": 0, "absent": 0, "notEvaluable": 2}, "rows_lost_silently": {"present": 0, "absent": 2, "notEvaluable": 0}, "run_not_started": {"present": 0, "absent": 2, "notEvaluable": 0}, "sink_failed_under_completed_worker": {"present": 0, "absent": 0, "notEvaluable": 2}, "step_never_started": {"present": 1, "absent": 0, "notEvaluable": 1}, "worker_failed": {"present": 1, "absent": 1, "notEvaluable": 0}, "worker_not_terminated": {"present": 0, "absent": 2, "notEvaluable": 0}, "written_not_arrived": {"present": 0, "absent": 0, "notEvaluable": 2}}, "feedsAssessedForProposals": 0, "proposalsDrafted": 0, "proposalsAlreadyRecorded": 0, "attestationRead": true, "attestationHeld": true, "attestation": "Shadow mode holds: no incident has passed diagnosed, and no remediation has been written."}',
-   '', '2026-01-09 12:01:20'),
+   '{"dryRun": false, "attestOnly": false, "since": "2026-01-08T10:00:41Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "runsClassified": 2, "feedSessionsSelected": 0, "incidentsWritten": 2, "hypothesesWritten": 3, "alreadyRaised": 0, "groupedIntoABurst": 0, "sentinelSkipped": 0, "unmappedLoci": ["step_never_started"], "census": {"delivery_departs_profile": {"present": 0, "absent": 0, "notEvaluable": 2}, "delivery_overdue": {"present": 0, "absent": 0, "notEvaluable": 2}, "job_failed": {"present": 0, "absent": 0, "notEvaluable": 2}, "main_input_empty": {"present": 0, "absent": 2, "notEvaluable": 0}, "per_record_failures_reported": {"present": 0, "absent": 2, "notEvaluable": 0}, "per_record_failures_unreportable": {"present": 0, "absent": 0, "notEvaluable": 2}, "rows_lost_silently": {"present": 0, "absent": 2, "notEvaluable": 0}, "run_not_started": {"present": 0, "absent": 2, "notEvaluable": 0}, "sink_failed_under_completed_worker": {"present": 0, "absent": 0, "notEvaluable": 2}, "step_never_started": {"present": 1, "absent": 0, "notEvaluable": 1}, "worker_failed": {"present": 1, "absent": 1, "notEvaluable": 0}, "worker_not_terminated": {"present": 0, "absent": 2, "notEvaluable": 0}, "written_not_arrived": {"present": 0, "absent": 0, "notEvaluable": 2}}, "feedsAssessedForProposals": 0, "proposalsDrafted": 0, "proposalsAlreadyRecorded": 0, "attestationRead": true, "attestationHeld": false, "attestation": "shadow-mode attestation: DOES NOT HOLD\n  population: 3 incidents, 10 recorded transitions\n      triaged                1\n      diagnosed              1\n      verified               1\n  no remediation exists:                  0 rows in jetsapi.remediation\n  no incident ever entered an acting status: 5 transitions into [remediation_proposed awaiting_approval remediating resolved verified closed]\n  no incident is at one now:              1\n  every status is explained by its own history: 0 unexplained\n  no agent adjudicated its own work:      0 agent transitions into [verified reclassified suppressed_as_benign]\n  change proposals an incident triggered: 0, of which 0 still in draft\n  every such proposal''s state is explained by a recorded decision: 0 unexplained\n  bound: jetsapi.incident_event has no append-only trigger, and a transition is hash-chained only where the incident names an AgentRun. A deterministic classifier is not one, so these rows are durable and attributable and are not tamper-evident.\n"}',
+   'the record does not show that nothing acted', '2026-01-09 12:01:20'),
   (20003, 'task-20003', 'anomaly_detect', 'manual', 'admin@localhost.test', 'ok', '168h',
    '2026-01-10 08:30:00', '2026-01-10 08:31:10', '2026-01-10 08:31:50',
    '{"dryRun": false, "since": "2026-01-03T08:31:10Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "workerRows": 27, "headerlessWorkerRows": 0, "truncated": false, "baselineRead": true, "baselines": 0, "volumeSteps": 0, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "byDetector": {}}',
@@ -288,10 +392,10 @@ INSERT INTO jetsapi.agentic_detection_run (key, task_ref, command, trigger, requ
    '2026-01-10 08:30:00', '2026-01-10 08:31:50', '2026-01-10 08:31:51',
    '{"dryRun": false, "mode": "window", "since": "2026-01-03T08:31:50Z", "asOf": "2026-01-10T08:31:50Z", "steps": 1, "clients": 3, "profiledFeeds": 0, "unprofiledFeeds": 6, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "claimSetSummariesWritten": 0, "claimSetDeliveriesMarkedJudged": 0, "lateSince": "2025-12-04T08:31:50Z", "byDetector": {}, "coverage": []}',
    '', '2026-01-10 08:31:51'),
-  (20004, 'task-20003', 'shadow_triage', 'manual', 'admin@localhost.test', 'ok', '168h',
+  (20004, 'task-20003', 'shadow_triage', 'manual', 'admin@localhost.test', 'failed', '168h',
    '2026-01-10 08:30:00', '2026-01-10 08:31:51', '2026-01-10 08:32:30',
-   '{"dryRun": false, "attestOnly": false, "since": "2026-01-03T08:31:51Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "runsClassified": 7, "feedSessionsSelected": 0, "incidentsWritten": 0, "hypothesesWritten": 0, "alreadyRaised": 3, "groupedIntoABurst": 0, "sentinelSkipped": 0, "unmappedLoci": ["step_never_started"], "census": {"delivery_departs_profile": {"present": 0, "absent": 0, "notEvaluable": 7}, "delivery_overdue": {"present": 0, "absent": 0, "notEvaluable": 7}, "job_failed": {"present": 0, "absent": 0, "notEvaluable": 7}, "main_input_empty": {"present": 0, "absent": 7, "notEvaluable": 0}, "per_record_failures_reported": {"present": 1, "absent": 6, "notEvaluable": 0}, "per_record_failures_unreportable": {"present": 0, "absent": 0, "notEvaluable": 7}, "rows_lost_silently": {"present": 0, "absent": 7, "notEvaluable": 0}, "run_not_started": {"present": 0, "absent": 7, "notEvaluable": 0}, "sink_failed_under_completed_worker": {"present": 0, "absent": 2, "notEvaluable": 5}, "step_never_started": {"present": 1, "absent": 0, "notEvaluable": 6}, "worker_failed": {"present": 1, "absent": 6, "notEvaluable": 0}, "worker_not_terminated": {"present": 0, "absent": 7, "notEvaluable": 0}, "written_not_arrived": {"present": 0, "absent": 0, "notEvaluable": 7}}, "feedsAssessedForProposals": 0, "proposalsDrafted": 0, "proposalsAlreadyRecorded": 0, "attestationRead": true, "attestationHeld": true, "attestation": "Shadow mode holds: no incident has passed diagnosed, and no remediation has been written."}',
-   '', '2026-01-10 08:32:30');
+   '{"dryRun": false, "attestOnly": false, "since": "2026-01-03T08:31:51Z", "purgeRegime": "header-outlives-detail", "channelDetails": true, "runsClassified": 7, "feedSessionsSelected": 0, "incidentsWritten": 0, "hypothesesWritten": 0, "alreadyRaised": 3, "groupedIntoABurst": 0, "sentinelSkipped": 0, "unmappedLoci": ["step_never_started"], "census": {"delivery_departs_profile": {"present": 0, "absent": 0, "notEvaluable": 7}, "delivery_overdue": {"present": 0, "absent": 0, "notEvaluable": 7}, "job_failed": {"present": 0, "absent": 0, "notEvaluable": 7}, "main_input_empty": {"present": 0, "absent": 7, "notEvaluable": 0}, "per_record_failures_reported": {"present": 1, "absent": 6, "notEvaluable": 0}, "per_record_failures_unreportable": {"present": 0, "absent": 0, "notEvaluable": 7}, "rows_lost_silently": {"present": 0, "absent": 7, "notEvaluable": 0}, "run_not_started": {"present": 0, "absent": 7, "notEvaluable": 0}, "sink_failed_under_completed_worker": {"present": 0, "absent": 2, "notEvaluable": 5}, "step_never_started": {"present": 1, "absent": 0, "notEvaluable": 6}, "worker_failed": {"present": 1, "absent": 6, "notEvaluable": 0}, "worker_not_terminated": {"present": 0, "absent": 7, "notEvaluable": 0}, "written_not_arrived": {"present": 0, "absent": 0, "notEvaluable": 7}}, "feedsAssessedForProposals": 0, "proposalsDrafted": 0, "proposalsAlreadyRecorded": 0, "attestationRead": true, "attestationHeld": false, "attestation": "shadow-mode attestation: DOES NOT HOLD\n  population: 3 incidents, 10 recorded transitions\n      triaged                1\n      diagnosed              1\n      verified               1\n  no remediation exists:                  0 rows in jetsapi.remediation\n  no incident ever entered an acting status: 5 transitions into [remediation_proposed awaiting_approval remediating resolved verified closed]\n  no incident is at one now:              1\n  every status is explained by its own history: 0 unexplained\n  no agent adjudicated its own work:      0 agent transitions into [verified reclassified suppressed_as_benign]\n  change proposals an incident triggered: 0, of which 0 still in draft\n  every such proposal''s state is explained by a recorded decision: 0 unexplained\n  bound: jetsapi.incident_event has no append-only trigger, and a transition is hash-chained only where the incident names an AgentRun. A deterministic classifier is not one, so these rows are durable and attributable and are not tamper-evident.\n"}',
+   'the record does not show that nothing acted', '2026-01-10 08:32:30');
 
 -- ---------------------------------------------------------------------------
 -- 7. Rules unit test runs (Rules Unit Tests flow) of three of jets_ws's tests.

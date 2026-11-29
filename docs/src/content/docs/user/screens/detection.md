@@ -14,7 +14,7 @@ on whose request and with what result, and can start it now.
 
 **Reach it** from *Detection* in the top bar. It needs the `agent_supervision` capability.
 
-![The Detection screen: the task is not part of this deployment, so Run detection now is disabled; two tasks are listed, a manual one over 168 hours and a scheduled one over 26 hours, each with its anomaly detection, feed checks and shadow triage results, all ok: no anomaly over 27 and 7 worker rows, 7 and 2 runs classified; the feed checks judged no feed, because none of the six has a profile.](../../../../assets/screenshots/user/screens/detection/detection.png)
+![The Detection screen: the task is not part of this deployment, so Run detection now is disabled; two tasks are listed, a manual one over 168 hours and a scheduled one over 26 hours, each with its anomaly detection, feed checks and shadow triage results: anomaly detection and the feed checks ok, no anomaly over 27 and 7 worker rows, and the feed checks judged no feed, because none of the six has a profile; shadow triage failed, with the record does not show that nothing acted, after classifying 7 and 2 runs (the scheduled one wrote 2 incidents and 3 hypotheses, the manual one found 3 already raised), and the shadow-mode attestation does not hold.](../../../../assets/screenshots/user/screens/detection/detection.png)
 
 ## The bar
 
@@ -45,9 +45,17 @@ itself, so a task's three commands are always on one row.
 | **Shadow triage** | Its status and duration, how many runs it classified, the incidents and hypotheses it wrote, and how many incidents were already raised; how many failures on the old shared session, `F000000000000`, it skipped, shown only when there are some (see [Incidents](/docs/user/screens/incidents/)); and whether the shadow-mode attestation holds. |
 
 **Show census and attestation** opens, under the row, the census of each locus over the runs
-classified (*present*, *absent*, *not evaluable*) and the text of the attestation:
+classified (*present*, *absent*, *not evaluable*) and the text of the attestation.
 
-![The manual task's shadow triage opened: the census of every locus over its 7 runs (worker failed, step never started and per-record failures reported each present once), and the attestation that no incident has passed diagnosed and no remediation has been written.](../../../../assets/screenshots/user/screens/detection/detection-triage-open.png)
+**An attestation that does not hold fails shadow triage.** The attestation holds while the incident
+record shows that nothing acted: no remediation, and no incident ever moved past *diagnosed*. Once a
+person moves an incident to *remediation proposed* or beyond, every later shadow triage still
+classifies its runs and writes its incidents, hypotheses and census, then reports that the
+attestation does not hold and ends *failed*, with *the record does not show that nothing acted*. It
+does so for as long as that incident is held. The attestation's text says which of its checks
+failed. In the tasks below, a person took one incident through remediation to *verified*:
+
+![The manual task's shadow triage opened: the census of every locus over its 7 runs (worker failed, step never started and per-record failures reported each present once), and the attestation, which does not hold: of 3 incidents and 10 recorded transitions, 5 transitions are into acting statuses and one incident is at one now, verified; there is no remediation, every status is explained by its own history, and no agent adjudicated its own work.](../../../../assets/screenshots/user/screens/detection/detection-triage-open.png)
 
 ## What anomaly detection looks for
 
