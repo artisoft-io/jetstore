@@ -16,8 +16,9 @@ import (
 // The expr of the hash operator reads a column past the end of the record as a
 // null: as a hash, the hash of a null (here with no partitions, 0), and as a
 // domain key, an empty domain key value, as a null part of a composite key
-// writes (an expr domain key is its value, not hashed). Until 2026-11-29 both
-// were an error, which stopped the step.
+// writes (with none, the empty value; otherwise its hash, as a one-column
+// composite_expr gives). Until 2026-11-29 both were an error, which stopped the
+// step.
 func TestHashExprShortRecordReadsANull(t *testing.T) {
 	ctx := &BuilderContext{done: make(chan struct{})}
 	for _, override := range []string{"none", "sha1"} {
@@ -44,8 +45,13 @@ func TestHashExprShortRecordReadsANull(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: expr domain key of a short record: %v", override, err)
 		}
-		if got != "" {
-			t.Errorf("%s: expr domain key of a short record %q, want an empty value", override, got)
+		comp, err := ctx.NewHashEvaluator(source, &HashExpression{CompositeExpr: []string{"b"}, ComputeDomainKey: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ = comp.ComputeHash([]any{"r2"})
+		if got != want || (override == "none" && got != "") {
+			t.Errorf("%s: expr domain key of a short record %q, want %q", override, got, want)
 		}
 	}
 }
