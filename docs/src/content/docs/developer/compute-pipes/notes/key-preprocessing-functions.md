@@ -1,6 +1,6 @@
 ---
 title: "Key pre-processing functions: format_date and remove_mi"
-description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, what value a sort or group_by on a domain key compares, how the merge keys its sources, what it compares, and the one order sort_by, group_by_name and the merge share."
+description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, how a record too short for a key column is read and reported, when an alternate key is used, what value a sort or group_by on a domain key compares, how the merge keys its sources, what it compares, and the one order sort_by, group_by_name and the merge share."
 kind: explanation
 sidebar:
   order: 18
@@ -51,6 +51,24 @@ part. That holds for a `sort` or a `group_by` on a domain key, the `hash` operat
 key entry with a function, and `map_reduce`'s `alternate_map_on`, since 2026-11-29. Until then such a
 record stopped the step (index out of range). A `sort_by`, and a `group_by` or a `merge` on plain
 columns, read it so since earlier on 2026-11-29 (*What sort_by orders*).
+
+**The `hash` operator's `expr` and `map_reduce`'s `map_on` read such a column as a null too**, later
+on 2026-11-29, so every key path of the two column evaluators agrees. A `hash` on an `expr` the record
+is too short for gives the hash of a null (or, with an `alternate_composite_expr`, the hash of the
+alternate key), and with `compute_domain_key` an empty domain key value, as a null part of a composite
+key does. A `map_reduce` maps the record on its `alternate_map_on`, or, with none, does not map it, as
+it does a record whose `map_on` is null. Until then the `expr` stopped the step with an error, and the
+`map_on` panicked (index out of range).
+
+**Such a record is a row issue.** The record goes on, with the null, and when the operator has an
+error channel, the issue is written to it as an error row naming the column and the record's length
+(*hash: no key column dob (position 3) in a record of length 2; read as null*), with the column in
+`input_column`. That holds for every key path above, of a `hash` or a `map_reduce` column, and of one
+inside a `case` column. A `map_record` writes it, prefixed `map_record: `, under its
+`max_error_count`, and does not apply its `on_error` to it: the record was not refused, so it is not
+dropped, and the step does not fail. In an operator with no error channel (`aggregate`,
+`partition_writer`, the splitter's `shard_on`), the record goes on with the null and nothing is
+written.
 
 **This is now the only `format_date`.** Until 2026-11-28 `jets/schema` had a second implementation,
 in `ComputeGroupingKey` and `ComputeGroupingKeyI`, that refused an unparsable date with an error.
@@ -272,7 +290,10 @@ equalled a number with the same text (`10` and 10). A number now comes before ev
 merge whose sources hold the same key as a string in one and as a number in the other no longer
 matches them; a byte string now equals the string of the same bytes.
 
-**One thing this note does not change.** An alternate key (`alternate_composite_expr`,
+**When the alternate key is used.** An alternate key (`alternate_composite_expr`,
 `alternate_map_on`) is used only when the main key is null, which for a composite key means that
 every part wrote nothing; a key with only its date part empty is not, so the alternate key is not
-used for it.
+used for it. Behind a `composite_expr` the alternate key is used so since 2026-11-29. Until then it
+was never used there: a composite key every part of which wrote nothing was kept as an empty value,
+which is not null, so every such record hashed as the empty key. With no alternate key, an empty
+composite key is still hashed as the empty key; an `expr` behind an alternate key is unchanged.

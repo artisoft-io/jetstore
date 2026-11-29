@@ -44,6 +44,14 @@ func (ctx *hashColumnEval) Done(currentValue *[]any) error {
 	return nil
 }
 
+// setRowIssueSink: a record too short to have a key column is reported to sink
+// (see column_evaluators_row_issues.go).
+func (ctx *hashColumnEval) setRowIssueSink(sink rowIssueSink) {
+	if ctx.hashEvaluator != nil {
+		ctx.hashEvaluator.rowIssues = sink
+	}
+}
+
 // The Hash operator example (dw_rawfilename is string):
 //
 //		Case hash function:
@@ -113,6 +121,14 @@ type HashEvaluator struct {
 	computeDomainKey  bool
 	hashingAlgo       HashingAlgoEnum
 	delimit           string
+	// The columns the keys read, to name a column a record is too short to have:
+	// the expr column, and the columns of compositeInputKey and altInputKey.
+	exprColumn       keyColumn
+	compositeColumns []keyColumn
+	altColumns       []keyColumn
+	// rowIssues receives a record too short to have a key column; nil reports
+	// nothing (see column_evaluators_row_issues.go).
+	rowIssues rowIssueSink
 	// debugCount int
 }
 
@@ -283,6 +299,10 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 	// 	debugCount = 100
 	// }
 
+	var exprColumn keyColumn
+	if inputPos > -1 {
+		exprColumn = keyColumn{name: spec.Expr, pos: inputPos}
+	}
 	return &HashEvaluator{
 		inputPos:          inputPos,
 		compositeInputKey: compositeInputKey,
@@ -291,6 +311,9 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 		computeDomainKey:  spec.ComputeDomainKey,
 		hashingAlgo:       hashingEnum,
 		delimit:           DomainKeyDelimit,
+		exprColumn:        exprColumn,
+		compositeColumns:  keyColumnsOf(compositeInputKey, source.Columns),
+		altColumns:        keyColumnsOf(altInputKey, source.Columns),
 		// debugCount: debugCount,
 	}, nil
 }
@@ -369,35 +392,46 @@ func (ctx *HashEvaluator) ComputeHash(input []any) (any, error) {
 		return ctx.ComputeDomainKey(input)
 	}
 
-	// compute the hash of value @ inputPos or using compositeInputKey, if it's nil use the alternate (composite) key
+	// Compute the hash of the value at inputPos, or of the composite key; when that
+	// is null, or the composite key is empty, use the alternate (composite) key.
+	// A column past the end of the record reads as a null, a row issue (see
+	// column_evaluators_row_issues.go).
 	var inputVal, hashedValue any
+	var missing []keyColumn
 	switch {
 	case ctx.inputPos > -1:
-		if ctx.inputPos < len(input) {
-			inputVal = input[ctx.inputPos]
-		} else {
-			return nil, fmt.Errorf("error: HashEvaluator.ComputeHash called with invalid read key position of %d for len of %d", ctx.inputPos, len(input))
+		inputVal = sortKeyAt(&input, ctx.inputPos)
+		if ctx.inputPos >= len(input) {
+			missing = append(missing, ctx.exprColumn)
 		}
 	case len(ctx.compositeInputKey) > 0:
+		missing = missingKeyColumns(input, ctx.compositeColumns, missing)
 		var buf bytes.Buffer
 		err = makeAlternateKey(&buf, &ctx.compositeInputKey, "", &input)
 		if err != nil {
 			return nil, fmt.Errorf("while making composite key for HashEvaluator.ComputeHash: %v", err)
 		}
-		inputVal = buf.Bytes()
+		// An empty composite key (every part wrote nothing) takes the alternate
+		// key. Until 2026-11-29 it was kept as an empty value, which is not nil,
+		// so the alternate key was never used behind a composite_expr. With no
+		// alternate key, the empty key is hashed, as before.
+		if buf.Len() > 0 || len(ctx.altInputKey) == 0 {
+			inputVal = buf.Bytes()
+		}
 	}
 
 	// If the input value is null and we have an alternate key, use the alternate key to compute the hash
 	if inputVal == nil && len(ctx.altInputKey) > 0 {
+		missing = missingKeyColumns(input, ctx.altColumns, missing)
 		// Make the alternate key to hash
 		var buf bytes.Buffer
 		err = makeAlternateKey(&buf, &ctx.altInputKey, "", &input)
-		// log.Printf("##### # makeAlternateKey: %v\n", inputVal)
 		if err != nil {
 			return nil, err
 		}
 		inputVal = buf.Bytes()
 	}
+	reportShortRecord(ctx.rowIssues, "hash", input, missing)
 
 	h := EvalHash(inputVal, ctx.partitions)
 	if h != nil {
@@ -417,7 +451,17 @@ func (ctx *HashEvaluator) ComputeDomainKey(input []any) (any, error) {
 	var err error
 	var data []byte
 	if ctx.inputPos > -1 {
-		if ctx.inputPos < len(input) {
+		if ctx.inputPos >= len(input) {
+			// A column past the end of the record reads as a null, which writes an
+			// empty domain key value, as a null part of a composite key does: a row
+			// issue (see column_evaluators_row_issues.go). Until 2026-11-29 it
+			// was an error.
+			reportShortRecord(ctx.rowIssues, "hash", input, []keyColumn{ctx.exprColumn})
+			if ctx.hashingAlgo == HashingAlgo_None {
+				return "", nil
+			}
+			data = []byte{}
+		} else {
 			inputVal, ok := input[ctx.inputPos].(string)
 			if !ok {
 				return nil, fmt.Errorf("error: ComputeDomainKey expected string value at position %d but got %T: %v", ctx.inputPos, input[ctx.inputPos], input[ctx.inputPos])
@@ -426,11 +470,11 @@ func (ctx *HashEvaluator) ComputeDomainKey(input []any) (any, error) {
 				return inputVal, nil
 			}
 			data = []byte(inputVal)
-		} else {
-			return nil, fmt.Errorf("error: ComputeDomainKey called with invalid read key position of %d for len of %d", ctx.inputPos, len(input))
 		}
 	} else {
-		// Use the composite key
+		// Use the composite key. A column past the end of the record reads as a
+		// null, a row issue.
+		reportShortRecord(ctx.rowIssues, "hash", input, missingKeyColumns(input, ctx.compositeColumns, nil))
 		var buf bytes.Buffer
 		err = makeAlternateKey(&buf, &ctx.compositeInputKey, ctx.delimit, &input)
 		if err != nil {
