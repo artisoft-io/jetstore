@@ -55,22 +55,18 @@ func (ca *StatusUpdate) updatePipelineCoordinator(sessionId string, schemaProvid
 		log.Printf("%s Found pipeline_coordinator_map with status %s, nbr_tasks %d for request_id %s\n", sessionId, mapStatus, nbrTasks, schemaProvider.RequestID)
 	}
 	// A task whose outputs are not usable fails the map, so the post map pipeline
-	// never starts on a partial output. That is "failed" and, since 2026-10-27,
-	// "interrupted", which counted as a completed task before.
+	// never starts on a partial output. The one such status CoordinateWork
+	// computes is "failed", a run with a worker that failed or that the kill
+	// switch stopped among them. Until release 4.1.26 it also computed
+	// "interrupted", which no run reached, and the map's own failure notice
+	// for such a task said that it ended interrupted.
 	switch {
 	case !outputsAreUsable(ca.Status):
 		log.Printf("%s Task %s for request_id %s, updating pipeline_coordinator_map to failed\n", sessionId, ca.Status, schemaProvider.RequestID)
-		// The map failed whichever status failed it, so the notification is
-		// a failure's: notifyApiGateway chooses its template on "failed".
-		notice := *ca
-		notice.Status = "failed"
-		if len(notice.FailureDetails) == 0 && ca.Status != "failed" {
-			notice.FailureDetails = fmt.Sprintf("task %s of the map ended %s", sessionId, ca.Status)
-		}
-		// A run that ended failed has sent its own failure notice already
-		// (UpdateStatus, before this), with the same schema provider.
+		// The failed run has sent its own failure notice already
+		// (notifyApiGateway, before this), with the same schema provider.
 		return failPipelineCoordinatorMap(ca.Dbpool, schemaProvider.RequestID, sessionId, schemaEventJson,
-			schemaProvider, &notice, ca.Status == "failed")
+			schemaProvider, ca, true)
 	default:
 		// Record the task, then start the post map pipeline if this was the
 		// map's last run to finish. Whether it was is read from the runs'
@@ -105,8 +101,8 @@ func (ca *StatusUpdate) updatePipelineCoordinator(sessionId string, schemaProvid
 // nothing waits on it.
 //
 // A run of the map has finished when its completion is recorded, as its
-// pipeline_coordinator_map_items row, or when it failed or ended interrupted,
-// which fails the map. Its status alone is not enough: CoordinateWork writes a
+// pipeline_coordinator_map_items row, or when it failed, which fails the map.
+// Its status alone is not enough: CoordinateWork writes a
 // run's status first and registers its outputs after, and an output registered
 // with the run's schema provider (${REGISTER_DB_TABLE}) starts a chained run of
 // the same map. Until release 4.1.25 the run was finished once its status was,
@@ -156,21 +152,22 @@ func mapRuns(dbpool *pgxpool.Pool, requestId string) ([]mapRun, error) {
 }
 
 // finished reports whether the run has ended for its map: its completion is
-// recorded (updatePipelineCoordinator), or it failed or ended interrupted.
+// recorded (updatePipelineCoordinator), or it failed.
 func (r mapRun) finished() bool {
 	return r.recorded || r.unusable()
 }
 
-// unusable reports whether the run failed or ended interrupted, which fails the
-// map. Its status is written before the map hears of it (CoordinateWork), so
-// for a moment the map is in_progress with such a run.
+// unusable reports whether the run failed, which fails the map. Its status is
+// written before the map hears of it (CoordinateWork), so for a moment the map
+// is in_progress with such a run. Until release 4.1.26 a run that ended
+// "interrupted" was unusable too; no run ended so.
 func (r mapRun) unusable() bool {
-	return r.status == "failed" || r.status == "interrupted"
+	return r.status == "failed"
 }
 
 // startPostMapWhenDone starts the post map pipeline of the map requestId when
 // its registration has ended (status in_progress) and every run of the map has
-// finished, none of them failed or interrupted, once: the caller that changes
+// finished, none of them failed, once: the caller that changes
 // the map to completed starts it (claimPostMapStart). It is
 // called when a run of the map finishes and when the map's registration ends, so
 // a run that finished while the steps were still registering is not missed, and
@@ -213,11 +210,11 @@ func startPostMapWhenDone(dbpool *pgxpool.Pool, requestId, sessionId string) err
 	if running > 0 {
 		return nil
 	}
-	// A run that failed or ended interrupted is failing the map: its own status
-	// update fails it and announces it (failPipelineCoordinatorMap). Until
+	// A run that failed is failing the map: its own status update fails it and
+	// announces it (failPipelineCoordinatorMap). Until
 	// release 4.1.26 a run completing in between started the post map pipeline.
 	if unusable > 0 {
-		log.Printf("%s Coordinator map %s: %d of its runs failed or ended interrupted; its post map pipeline is not started\n",
+		log.Printf("%s Coordinator map %s: %d of its runs failed; its post map pipeline is not started\n",
 			sessionId, requestId, unusable)
 		return nil
 	}
@@ -325,9 +322,9 @@ func claimPostMapStart(dbpool *pgxpool.Pool, requestId, sessionId string) (bool,
 // none, as a run's own notice does. **Unless that notice was sent already**:
 // with no post map event, the map's notice goes where the failed run's own does,
 // with the same overrides, so when the failure is a run that ended failed
-// (runNoticeSent) the requester has had it and the map sends nothing more. An
-// interrupted run sends no failure notice of its own, nor does a step that fails
-// to register, so those are announced by the map. The map is failed and its lock
+// (runNoticeSent) the requester has had it and the map sends nothing more. A
+// step that fails to register sends no failure notice of its own, so that is
+// announced by the map. The map is failed and its lock
 // taken either way, so its later failures are not announced.
 func failPipelineCoordinatorMap(dbpool *pgxpool.Pool, requestId, sessionId, postMapEventJson string,
 	failed *SchemaProviderShort, notice *StatusUpdate, runNoticeSent bool) error {

@@ -185,12 +185,12 @@ func updateStatus(dbpool *pgxpool.Pool, pipelineExecutionKey int, status string,
 // outputsAreUsable reports whether a run that ended with status, as
 // CoordinateWork computes it, produced outputs the next process may read, and
 // so whether they are registered in input_registry. A failed run's outputs are
-// not, and that is also what a run whose node the kill switch stopped is.
-// "interrupted" is refused as well: CoordinateWork no longer records it, and a
-// run recorded so by an earlier release is partial.
+// not, and that is also what a run with a worker that failed or that the kill
+// switch stopped is. Until release 4.1.26 it accepted "recovered" and refused
+// "interrupted", two statuses CoordinateWork no longer computes.
 func outputsAreUsable(status string) bool {
 	switch status {
-	case "completed", "recovered", "errors":
+	case "completed", "errors":
 		return true
 	}
 	return false
@@ -290,16 +290,22 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// notification is sent, as it was when the read came after it.
 	statusCountMap, countErr := getStatusCount(ca.Dbpool, ca.PeKey)
 
-	// A node the kill switch stopped recorded "interrupted" and returned
-	// ErrKillSwitch, so its worker failed and the state machine passes "failed".
-	// The run is failed: its outputs are partial and the next step did not run.
-	// Should a run reach here on the success path with such a node, it is
-	// failed all the same. Until release 4.1.26 the switch below had an
-	// "interrupted" arm that only the success path could reach, so no run
-	// ended interrupted and the arm recorded no failure.
-	if countErr == nil && statusCountMap["interrupted"] > 0 && ca.Status != "failed" {
-		log.Printf("%s %d node(s) stopped by the kill switch: the run is failed\n", sessionId,
-			statusCountMap["interrupted"])
+	// A worker that recorded "failed", or "interrupted" when the kill switch
+	// stopped its node, returned its error, so its Lambda or ECS task failed
+	// and the state machine passes "failed": no map of build_cpipes_sm.go
+	// tolerates a failed item or retries one. A dev-mode run passes "failed"
+	// too, the local driver exiting on the node's error. The run is failed: its
+	// outputs are partial and the next step did not run. Should a run reach
+	// here on the success path with such a worker, it is failed all the same.
+	// Until release 4.1.26 the switch below had an "interrupted" arm and a
+	// "recovered" arm, a failed worker on the success path, which only that
+	// path could reach. "recovered" was a map retrying a failed item and the
+	// retry succeeding, and no map has retried one since 2024-07-08; a run
+	// recorded so before then still displays and filters as it did.
+	if countErr == nil && ca.Status != "failed" &&
+		(statusCountMap["failed"] > 0 || statusCountMap["interrupted"] > 0) {
+		log.Printf("%s %d node(s) failed and %d stopped by the kill switch on the success path: the run is failed\n",
+			sessionId, statusCountMap["failed"], statusCountMap["interrupted"])
 		ca.Status = "failed"
 	}
 
@@ -331,17 +337,13 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// recorded an interrupted run as completed and its partial outputs were
 	// registered. Every arm now sets ca.Status, so the two agree and the
 	// readers below see the run's outcome. The manifest branch reads runStatus.
-	// A run whose node the kill switch stopped is "failed" (above).
+	// A run with a worker that failed or that the kill switch stopped is
+	// "failed" (above).
 	var runStatus string
 	switch {
 	case ca.Status == "failed":
 		runStatus = "failed"
 		err = updateStatus(ca.Dbpool, ca.PeKey, "failed", ca.failureInfo())
-
-	case statusCountMap["failed"] > 0:
-		ca.Status = "recovered"
-		runStatus = "recovered"
-		err = updateStatus(ca.Dbpool, ca.PeKey, "recovered", ca.failureInfo())
 
 	case statusCountMap["errors"] > 0:
 		ca.Status = "errors"
@@ -368,10 +370,10 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// runSuccessStatusLambdaTask are the same object (build_cpipes_sm.go) -- so
 	// a producer that writes before branching writes a manifest for a run that
 	// failed, which is the one outcome a manifest exists to make impossible.
-	// Three of the four statuses this switch computes leave no manifest at all,
-	// "recovered" among them: a recovered run is one where a worker failed and
-	// the state machine took the success path anyway, which is exactly the
-	// half-written prefix the manifest is meant to make detectable.
+	// Two of the three statuses this switch computes leave no manifest at all.
+	// A run with a worker that failed is "failed" whichever path the state
+	// machine took (above), and such a run is exactly the half-written prefix
+	// the manifest is meant to make detectable.
 	//
 	// **Additive, in InsertChannelExecutionDetails' own shape**: the error is
 	// logged and the run is not failed for it, because a pipeline that ran

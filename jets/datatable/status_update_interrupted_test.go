@@ -13,6 +13,11 @@
 // which no such run takes. A run with such a node is failed, and its failure
 // details carry the node's error.
 //
+// The "recovered" arm, a worker that failed on the success path, went with it
+// for the same reason: a failed worker returns its error, so the state machine
+// passes "failed". A run with a failed worker is failed whichever path it
+// takes.
+//
 // These tests drive a run through each status CoordinateWork computes and read
 // back what each reader wrote. Needs JETS_TEST_DSN; skipped otherwise. Locally:
 //
@@ -28,11 +33,12 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 )
 
-// statusCases are the four statuses CoordinateWork computes, each as the pair
+// statusCases are the three statuses CoordinateWork computes, each as the pair
 // (what the state machine passed in, what the workers recorded), and want, the
 // status recorded. The kill switch's two cases are the run the state machine
 // reports failed, which is what happens, and the same run on the success path,
-// which does not and is failed all the same.
+// which does not and is failed all the same; so is a worker that failed for
+// another reason, on the success path.
 var statusCases = []struct {
 	name           string
 	inStatus       string
@@ -40,7 +46,7 @@ var statusCases = []struct {
 	want           string
 }{
 	{"completed", "completed", []string{"completed", "completed"}, "completed"},
-	{"recovered", "completed", []string{"completed", "failed"}, "recovered"},
+	{"failed worker on the success path", "completed", []string{"completed", "failed"}, "failed"},
 	{"errors", "completed", []string{"completed", "errors"}, "errors"},
 	{"kill switch", "failed", []string{"completed", "interrupted"}, "failed"},
 	{"kill switch on the success path", "completed", []string{"completed", "interrupted"}, "failed"},
@@ -69,7 +75,7 @@ func TestAKillSwitchedLoadIsRecordedFailed(t *testing.T) {
 	// A failed load has always registered its file, and still does, the load
 	// the kill switch stopped among them.
 	wantRegistered := map[string]bool{
-		"completed": true, "recovered": true, "errors": true, "failed": true,
+		"completed": true, "errors": true, "failed": true,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -135,7 +141,7 @@ func TestAKillSwitchedRunRegistersNoDbTable(t *testing.T) {
 	withNoManifestUpload(t)
 
 	wantRegistered := map[string]bool{
-		"completed": true, "recovered": true, "errors": true, "failed": false,
+		"completed": true, "errors": true, "failed": false,
 	}
 	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -176,13 +182,13 @@ func TestAKillSwitchedRunRegistersNoDbTable(t *testing.T) {
 	}
 }
 
-// outputsAreUsable is total over the statuses and refuses anything else, so a
-// status added to CoordinateWork's switch registers nothing until it is named
-// here. "interrupted" is refused: no run is recorded so now, and one recorded
-// so by an earlier release is partial.
+// outputsAreUsable is total over the statuses CoordinateWork computes and
+// refuses anything else, so a status added to its switch registers nothing
+// until it is named here. "recovered" and "interrupted" are refused: the switch
+// computes neither since release 4.1.26.
 func TestOutputsAreUsable(t *testing.T) {
 	for status, want := range map[string]bool{
-		"completed": true, "recovered": true, "errors": true,
+		"completed": true, "errors": true, "recovered": false,
 		"interrupted": false, "failed": false, "": false, "submitted": false,
 	} {
 		if got := outputsAreUsable(status); got != want {

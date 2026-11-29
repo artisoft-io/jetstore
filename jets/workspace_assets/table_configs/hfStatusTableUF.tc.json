@@ -60,19 +60,14 @@
       "4"
     ],
     [
-      "Interrupted",
-      "interrupted",
-      "5"
-    ],
-    [
       "Failed",
       "failed",
-      "6"
+      "5"
     ],
     [
       "Timed Out",
       "timed_out",
-      "7"
+      "6"
     ]
   ]
 }

@@ -7,9 +7,9 @@
 // status would write a manifest for a run that failed, which is the one outcome
 // a manifest exists to make impossible.
 //
-// So this drives CoordinateWork through all four statuses it can compute, and
-// the two ways a run whose node the kill switch stopped can reach it, and
-// asserts one manifest and five absences. It drives "errors" too, although
+// So this drives CoordinateWork through all three statuses it can compute, the
+// two ways a run whose node the kill switch stopped can reach it, and a worker
+// that failed on the success path, and asserts one manifest and five absences. It drives "errors" too, although
 // nothing on the cpipes path produces that status today: the only caller of
 // UpdatePipelineExecutionStatus writes completed, interrupted or failed
 // (actions_process_file.go), so the arm is offered and unselected. A test of an
@@ -160,7 +160,7 @@ func TestOnlyACompletedRunLeavesAManifest(t *testing.T) {
 		wantManifest   bool
 	}{
 		{"completed", "completed", []string{"completed", "completed"}, "completed", true},
-		{"recovered", "completed", []string{"completed", "failed"}, "recovered", false},
+		{"failed worker on the success path", "completed", []string{"completed", "failed"}, "failed", false},
 		{"errors", "completed", []string{"completed", "errors"}, "errors", false},
 		{"kill switch", "failed", []string{"completed", "interrupted"}, "failed", false},
 		{"kill switch on the success path", "completed", []string{"completed", "interrupted"}, "failed", false},

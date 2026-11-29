@@ -32,7 +32,7 @@ page describes each step's columns.
 
 1. On **Pipelines Status**, press **Refresh** to follow the run's status: `pending` while it waits
    for a place, `submitted` while it runs, then the status it ended with: `completed`, `errors`,
-   `recovered`, `failed` or `timed_out`
+   `failed` or `timed_out`
    ([what each means](/docs/user/concepts/pipelines-and-sessions/#what-a-runs-status-means)). A run
    takes from a few minutes upward, depending on its data.
 
