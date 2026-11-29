@@ -180,8 +180,10 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 	withClause := dtq.makeWithClause()
 	buf.WriteString(withClause)
 	buf.WriteString(" SELECT ")
-	buf.WriteString(dtq.makeDistinctOnClauses())
-	buf.WriteString(dtq.makeSelectColumns())
+	distinctOn := dtq.makeDistinctOnClauses()
+	selectColumns := dtq.makeSelectColumns()
+	buf.WriteString(distinctOn)
+	buf.WriteString(selectColumns)
 
 	buf.WriteString(" FROM ")
 	fromClause := dtq.makeFromClauses()
@@ -206,10 +208,14 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 	// Query for number of rows
 	var stmt string
 
-	if len(dtq.DistinctOnClauses) > 0 {
-		//* TODO this works only when a single column in distinct clause
-		stmt = fmt.Sprintf("%s SELECT count(distinct %s) FROM %s %s",
-			withClause, dtq.DistinctOnClauses[0], fromClause, whereClause)
+	if len(distinctOn) > 0 {
+		// A DISTINCT ON read returns one row per distinct combination of every
+		// DISTINCT ON column, a NULL being one value. The count is of the same
+		// select, without its order and page, so it de-duplicates exactly as
+		// the read does. Until 2026-11-29 it was count(distinct <first
+		// column>), which ignored the other columns and left out NULL.
+		stmt = fmt.Sprintf("%s SELECT count(*) FROM (SELECT %s%s FROM %s %s) AS distinct_on",
+			withClause, distinctOn, selectColumns, fromClause, whereClause)
 	} else {
 		stmt = fmt.Sprintf("%s SELECT count(*) FROM %s %s", withClause, fromClause, whereClause)
 	}
