@@ -83,7 +83,8 @@ written nowhere.
 
 A full run takes several minutes even when the binaries already exist: about five and a half when
 last measured, in November 2026, on a development workstation. At the end it says which images it
-wrote:
+wrote. Here is the end of a run of November 2026, when the specs took 145 images, in which one of
+them had changed; the counts are that run's, and a run today counts the images the specs take now:
 
 ```text
 [shots] 0 new, 1 rewritten, 144 unchanged

@@ -171,18 +171,24 @@ INSERT INTO jetsapi.agent_audit (run_id, seq, event_type, actor, tier, tool_name
 -- runs of 00_base.sql: the failed, the interrupted and the one with errors.
 -- The failed run's worker of shard 0 failed at step 3, reading the stage files
 -- of Eligibility.sharded, and its two hypotheses argue from that record.
+-- The failed and the interrupted run's incidents are raised by the shadow
+-- triage of the scheduled detection task of section 6, at 12:00 UTC on
+-- 2026-01-09: a 26 hour window from 10:00 the day before, which holds both
+-- runs (started 2026-01-08 10:30 and 2026-01-09 09:00), so each incident is
+-- detected after its run ended. The run with errors' incident is detected at
+-- 11:00 on 2026-01-07, after that run ended at 09:34.
 INSERT INTO jetsapi.agent_run (run_id, agent_id, agent_version, model_id, prompt_version, tier,
                                started_at, ended_at, run_status, triggered_by, domain_model_version,
                                iteration_cap, wall_clock_cap_seconds, token_spend) VALUES
   ('run_20010', 'shadow_triage', '1.0.0', 'rules', 'triage-v2', 'T0',
-   '2026-01-09 06:00:00+00', '2026-01-09 06:01:20+00', 'completed', 'schedule', 'jets_ws@789dd9b2', 1, 600, 0);
+   '2026-01-09 12:00:41+00', '2026-01-09 12:01:20+00', 'completed', 'schedule', 'jets_ws@789dd9b2', 1, 600, 0);
 
 INSERT INTO jetsapi.incident (incident_id, incident_session_id, incident_run_ref, incident_detected_at,
                               incident_locus, classification, severity, status, incident_step_ref,
                               incident_shard_ref, incident_confounders, incident_model_version) VALUES
-  ('inc_20001', '1767868200303', 'run_20010', '2026-01-09 06:01:00+00',
+  ('inc_20001', '1767868200303', 'run_20010', '2026-01-09 12:01:00+00',
    'worker_failed', NULL, 'high', 'diagnosed', NULL, 0, ARRAY[]::text[], 'triage-v2'),
-  ('inc_20002', '1767949200304', 'run_20010', '2026-01-09 06:01:10+00',
+  ('inc_20002', '1767949200304', 'run_20010', '2026-01-09 12:01:10+00',
    'worker_not_terminated', NULL, 'medium', 'triaged', NULL, NULL, ARRAY['stall_cause_unknown'], 'triage-v2'),
   ('inc_20003', '1767778200302', NULL, '2026-01-07 11:00:00+00',
    'per_record_failures_reported', 'source_content_change', 'low', 'verified', NULL, NULL, ARRAY[]::text[], 'triage-v2');
@@ -198,7 +204,7 @@ INSERT INTO jetsapi.hypothesis (hypothesis_id, hypothesis_incident_ref, cause, c
                                 supporting_evidence, contradicting_evidence, hypothesis_locus, basis) VALUES
   ('hyp_20001', 'inc_20001', 'Reading the stage files of Eligibility.sharded timed out on the storage side', 'infrastructure_failure', 0.67, 1,
    '[{"statement": "The worker of step 3 failed on shard 0 with a request time-out while reading Eligibility.sharded", "source": "pipeline_execution_details", "source_ref": "1767868200303"},
-     {"statement": "The same input completed in run 1767608400301 two days earlier", "source": "pipeline_execution_status", "source_ref": "1767608400301"}]',
+     {"statement": "The same input completed in run 1767608400301 three days earlier", "source": "pipeline_execution_status", "source_ref": "1767608400301"}]',
    '[{"statement": "Steps 0 to 2 of the same run read and wrote the stage without error", "source": "pipeline_execution_details", "source_ref": "1767868200303"}]',
    'worker_failed', '{"supporting_count": 2, "contradicting_count": 1, "evidenceability": "conditional"}'),
   ('hyp_20002', 'inc_20001', 'The sort worker of shard 0 ran out of memory and stopped answering', 'capacity_or_cost_deviation', 0.5, 2,
@@ -209,11 +215,11 @@ INSERT INTO jetsapi.hypothesis (hypothesis_id, hypothesis_incident_ref, cause, c
 INSERT INTO jetsapi.incident_event (incident_event_id, event_incident_ref, from_status, to_status, event_actor,
                                     event_actor_kind, transitioned_at, event_run_ref, classification_before,
                                     classification_after, transition_rationale) VALUES
-  ('ie_20001', 'inc_20001', 'detected', 'triaged', 'shadow_triage', 'agent', '2026-01-09 06:01:05+00', 'run_20010', NULL, NULL,
+  ('ie_20001', 'inc_20001', 'detected', 'triaged', 'shadow_triage', 'agent', '2026-01-09 12:01:05+00', 'run_20010', NULL, NULL,
    'Locus worker_failed is present in the execution record'),
-  ('ie_20002', 'inc_20001', 'triaged', 'diagnosed', 'shadow_triage', 'agent', '2026-01-09 06:01:15+00', 'run_20010', NULL, NULL,
+  ('ie_20002', 'inc_20001', 'triaged', 'diagnosed', 'shadow_triage', 'agent', '2026-01-09 12:01:15+00', 'run_20010', NULL, NULL,
    'Two hypotheses ranked by evidence for and against'),
-  ('ie_20003', 'inc_20002', 'detected', 'triaged', 'shadow_triage', 'agent', '2026-01-09 06:01:12+00', 'run_20010', NULL, NULL,
+  ('ie_20003', 'inc_20002', 'detected', 'triaged', 'shadow_triage', 'agent', '2026-01-09 12:01:12+00', 'run_20010', NULL, NULL,
    'Locus worker_not_terminated is present in the execution record'),
   ('ie_20004', 'inc_20003', 'detected', 'triaged', 'admin@localhost.test', 'human', '2026-01-07 11:30:00+00', NULL, NULL, NULL,
    '27 process errors, each a diagnosis code missing from the lookup'),
@@ -230,21 +236,22 @@ INSERT INTO jetsapi.incident_event (incident_event_id, event_incident_ref, from_
 
 -- ---------------------------------------------------------------------------
 -- 6. Detection task runs (Detection screen): one scheduled, one started from
--- the screen. Each task runs anomaly detection, then shadow triage.
+-- the screen. Each task runs anomaly detection, then the feed checks, then
+-- shadow triage. The schedule is at 12:00 UTC (section 5 says why).
 INSERT INTO jetsapi.agentic_detection_run (key, task_ref, command, trigger, requested_by, status, since_window,
                                            requested_at, started_at, finished_at, summary, error_message, last_update) VALUES
   (20001, 'task-20001', 'anomaly_detect', 'schedule', '', 'ok', '26h',
-   NULL, '2026-01-09 06:00:05', '2026-01-09 06:00:40',
+   NULL, '2026-01-09 12:00:05', '2026-01-09 12:00:40',
    '{"dryRun": false, "purgeRegime": "none", "channelDetails": true, "workerRows": 48, "headerlessWorkerRows": 0, "truncated": false, "baselineRead": true, "baselines": 6, "anomaliesFound": 2, "anomaliesWritten": 2, "anomaliesAlreadyRecorded": 0, "byDetector": {"worker_stall": 1, "duration": 1}}',
-   '', '2026-01-09 06:00:40'),
+   '', '2026-01-09 12:00:40'),
   (20005, 'task-20001', 'feed_detect', 'schedule', '', 'ok', '26h',
-   NULL, '2026-01-09 06:00:40', '2026-01-09 06:00:41',
-   '{"dryRun": false, "mode": "window", "asOf": "2026-01-09T06:00:40Z", "steps": 1, "clients": 1, "profiledFeeds": 0, "unprofiledFeeds": 2, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "byDetector": {}, "coverage": []}',
-   '', '2026-01-09 06:00:41'),
+   NULL, '2026-01-09 12:00:40', '2026-01-09 12:00:41',
+   '{"dryRun": false, "mode": "window", "asOf": "2026-01-09T12:00:40Z", "steps": 1, "clients": 1, "profiledFeeds": 0, "unprofiledFeeds": 2, "anomaliesFound": 0, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 0, "byDetector": {}, "coverage": []}',
+   '', '2026-01-09 12:00:41'),
   (20002, 'task-20001', 'shadow_triage', 'schedule', '', 'ok', '26h',
-   NULL, '2026-01-09 06:00:41', '2026-01-09 06:01:20',
+   NULL, '2026-01-09 12:00:41', '2026-01-09 12:01:20',
    '{"dryRun": false, "attestOnly": false, "purgeRegime": "none", "channelDetails": true, "runsClassified": 3, "incidentsWritten": 2, "hypothesesWritten": 2, "alreadyRaised": 0, "unmappedLoci": [], "census": {"worker_failed": {"present": 1, "absent": 2, "notEvaluable": 0}, "worker_not_terminated": {"present": 1, "absent": 2, "notEvaluable": 0}, "rows_lost_silently": {"present": 0, "absent": 2, "notEvaluable": 1}}, "attestationRead": true, "attestationHeld": true, "attestation": "Shadow mode holds: no incident has passed diagnosed, and no remediation has been written."}',
-   '', '2026-01-09 06:01:20'),
+   '', '2026-01-09 12:01:20'),
   (20003, 'task-20003', 'anomaly_detect', 'manual', 'admin@localhost.test', 'ok', '168h',
    '2026-01-10 08:30:00', '2026-01-10 08:31:10', '2026-01-10 08:31:50',
    '{"dryRun": false, "purgeRegime": "none", "channelDetails": true, "workerRows": 61, "headerlessWorkerRows": 0, "truncated": false, "baselineRead": true, "baselines": 6, "anomaliesFound": 2, "anomaliesWritten": 0, "anomaliesAlreadyRecorded": 2, "byDetector": {"worker_stall": 1, "duration": 1}}',
