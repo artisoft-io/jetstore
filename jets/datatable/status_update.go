@@ -186,15 +186,13 @@ func updateStatus(dbpool *pgxpool.Pool, pipelineExecutionKey int, status string,
 // CoordinateWork computes it, produced outputs the next process may read, and
 // so whether they are registered in input_registry. A failed run's outputs are
 // not, and that is also what a run with a worker that failed or that the kill
-// switch stopped is. Until release 4.1.26 it accepted "recovered" and refused
-// "interrupted", two statuses CoordinateWork no longer computes. It still
-// accepts "errors", which CoordinateWork no longer computes either.
+// switch stopped is. Its callers pass the status CoordinateWork has just
+// computed, "completed" or "failed", never a status read from
+// pipeline_execution_status. Until release 4.1.26 it accepted "recovered" and
+// "errors" and refused "interrupted", three statuses CoordinateWork no longer
+// computes.
 func outputsAreUsable(status string) bool {
-	switch status {
-	case "completed", "errors":
-		return true
-	}
-	return false
+	return status == "completed"
 }
 
 // Package Main Functions

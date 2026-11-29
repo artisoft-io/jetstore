@@ -20,7 +20,7 @@ import (
 
 func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, stack awscdk.Stack, props *JetstoreOneStackProps) {
 	// -----------------------------------------------
-	// Define the Status Update lambda, used in jsComp.ServerSM, jsComp.Serverv2SM, jsComp.CpipesSM and jsComp.ReportsSM
+	// Define the Status Update lambda, used in jsComp.CpipesSM, jsComp.CpipesNativeSM and jsComp.ReportsSM
 	// Status Update Lambda Definition
 	// --------------------------------------------------------------------------------------------------------------
 	// Define the log group
@@ -154,7 +154,7 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 	}))
 
 	// -----------------------------------------------
-	// Define the Run Reports lambda, used in jsComp.CpipesSM, jsComp.Serverv2SM and eventually to others
+	// Define the Run Reports lambda, used in jsComp.CpipesSM and jsComp.CpipesNativeSM (buildCpipesSMInternal)
 	// Run Reports Lambda Definition. JETS_SKIP_REPORTS_SM leaves it out only when
 	// JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY gives cpipesSM CpipesRunReportsLambda instead
 	if !jsComp.SkipReportsSM || len(os.Getenv("JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY")) == 0 {

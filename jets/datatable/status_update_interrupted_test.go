@@ -186,11 +186,11 @@ func TestAKillSwitchedRunRegistersNoDbTable(t *testing.T) {
 
 // outputsAreUsable is total over the statuses CoordinateWork computes and
 // refuses anything else, so a status added to its switch registers nothing
-// until it is named here. "recovered" and "interrupted" are refused: the switch
-// computes neither since release 4.1.26.
+// until it is named here. "recovered", "interrupted" and "errors" are refused:
+// the switch computes none of them since release 4.1.26.
 func TestOutputsAreUsable(t *testing.T) {
 	for status, want := range map[string]bool{
-		"completed": true, "errors": true, "recovered": false,
+		"completed": true, "errors": false, "recovered": false,
 		"interrupted": false, "failed": false, "": false, "submitted": false,
 	} {
 		if got := outputsAreUsable(status); got != want {
