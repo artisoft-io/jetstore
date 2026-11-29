@@ -60,7 +60,10 @@ func (ctx *SortTransformationPipe) Done() error {
 	// Sort the input records and send them, column by column in cmpKeyValue's
 	// order, the order a merge on the same columns compares them in. It is a
 	// total order on every value a record can hold, a column past the end of a
-	// record reading as nil, so records with equal keys come out together.
+	// record reading as nil, so records with equal keys come out together, in
+	// the order they arrived in (the sort is stable, as the sort on a domain key
+	// is). Until 2026-11-29 the sort was not stable, so records with equal keys
+	// came out in an order that depended on the sort's own working.
 	//
 	// Until 2026-11-28 the columns were compared with CmpRecord, which calls nil
 	// equal to any value and values of the types it does not handle ([]byte,
@@ -69,7 +72,7 @@ func (ctx *SortTransformationPipe) Done() error {
 	// in an order a merge or a group_by after the sort could not rely on.
 	// Strings, int and int64 (together or apart), float64 and date-time values
 	// sort exactly as they did.
-	slices.SortFunc(ctx.inputRecords, func(lhs, rhs *[]any) int {
+	slices.SortStableFunc(ctx.inputRecords, func(lhs, rhs *[]any) int {
 		for _, pos := range ctx.sortBy {
 			c := cmpKeyValue(sortKeyAt(lhs, pos), sortKeyAt(rhs, pos))
 			switch c {
