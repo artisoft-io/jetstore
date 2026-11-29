@@ -308,8 +308,6 @@ func (cpCtx *ComputePipesContext) downloadS3Files(inFolderPath, externalBucket s
 		// Special case: for input generator only send a single file name proxy to start the generator
 		select {
 		case fileNamesCh <- FileName{LocalFileName: "generator_input_proxy", InFileKeyInfo: *fileKeys[0]}:
-		case <-cpCtx.KillSwitch: //TODO: this is miss placed, needs to be before the fileNameCh
-			return
 		case <-cpCtx.Done:
 			return
 		}
@@ -353,9 +351,6 @@ func (cpCtx *ComputePipesContext) downloadS3Files(inFolderPath, externalBucket s
 		if fileSize > 0 { // skip sentinel files
 			select {
 			case fileNamesCh <- FileName{LocalFileName: inFilePath, InFileKeyInfo: *fileKeys[i]}:
-			case <-cpCtx.KillSwitch:
-				cpCtx.DownloadS3ResultCh <- DownloadS3Result{InputFilesCount: i + 1, TotalFilesSize: totalFilesSize}
-				return
 			case <-cpCtx.Done:
 				cpCtx.DownloadS3ResultCh <- DownloadS3Result{InputFilesCount: i + 1, TotalFilesSize: totalFilesSize}
 				return

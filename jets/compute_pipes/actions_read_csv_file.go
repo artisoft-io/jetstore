@@ -21,7 +21,14 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 
 	var csvReader *csv.Reader
 	var err error
-	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
+	// The main input's file is read with the main input channel's settings, a
+	// merge channel's with its own (FileName.ReadChannel). Until 2026-11-28 every
+	// file was read with the main input channel's.
+	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
+	mainInput := filePath.ReadChannel == nil
+	if !mainInput {
+		inputChannelConfig = filePath.ReadChannel
+	}
 	samplingRate := inputChannelConfig.SamplingRate
 	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
 	inputFormat := inputChannelConfig.Format
@@ -42,6 +49,11 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 
 	switch cpCtx.CpConfig.CommonRuntimeArgs.CpipesMode {
 	case "sharding":
+		eolByte = inputChannelConfig.EolByte
+		if !mainInput {
+			// The row length checks and the added columns are the main input's
+			break
+		}
 		// Prepare the extended columns from partfile_key_component
 		if len(cpCtx.PartFileKeyComponents) > 0 {
 			extColumns = make([]string, len(cpCtx.PartFileKeyComponents))
@@ -60,7 +72,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		expectedNbrColumnsInFile = len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -
 			len(cpCtx.AddionalInputHeaders) - len(cpCtx.PartFileKeyComponents)
 		dropExcedentHeaders = inputChannelConfig.DropExcedentHeaders
-		eolByte = inputChannelConfig.EolByte
 	case "reducing":
 		// Bad Rows are identified during the sharding phase only
 		badRowChannel = nil
@@ -331,7 +342,7 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		// log.Println("*** Casted to RDF TYPE:", record)
 		// Add placeholders for the additional input headers/columns
-		if len(cpCtx.AddionalInputHeaders) > 0 {
+		if mainInput && len(cpCtx.AddionalInputHeaders) > 0 {
 			for range cpCtx.AddionalInputHeaders {
 				record = append(record, nil)
 			}

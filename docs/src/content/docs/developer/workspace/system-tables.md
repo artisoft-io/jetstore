@@ -428,9 +428,10 @@ not.
 node on a Lambda only, at that many minutes from the start of the node's invocation (see
 [Sizing an installation](/docs/install/planning/sizing/#the-compute-pipes-cluster)). The shard records
 `interrupted` and its worker returns the error, so the state machine reports a failure; the run's outputs are partial, and
-the steps after it do not run. Its `failure_details` lead with the error the shard recorded, which
-names `kill_switch_min`, followed in parentheses by what the state machine said of the worker when
-that adds something (an ECS task's stopped reason); `failure_source` is then `node_error_message`.
+the steps after it do not run. Its `failure_details` carry the error the shard recorded, which
+names `kill_switch_min`, and `failure_source` is then `node_error_message`. When another node of the
+run failed for another reason, that node's error leads, followed in parentheses by what the state
+machine was told.
 Until release 4.1.26 this page listed `interrupted` as a run status, which no run reached:
 `CoordinateWork` recorded it only for a run that ended on the success path, and the kill switch fails
 the worker. A run recorded `interrupted` by an earlier release, if there is one, is treated as a
