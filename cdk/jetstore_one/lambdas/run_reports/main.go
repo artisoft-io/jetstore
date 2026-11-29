@@ -214,11 +214,6 @@ func handler(ctx context.Context, arg []string) error {
 
 	if rr.ReportName == "jets_loader.pc.json" {
 		// Special case for loader report
-		if ca.Org != "" {
-			ca.ReportName = fmt.Sprintf("loader/client=%s/object_type=%s/org=%s", ca.Client, ca.ObjectType, ca.Org)
-		} else {
-			ca.ReportName = fmt.Sprintf("loader/client=%s/object_type=%s", ca.Client, ca.ObjectType)
-		}
 		ca.ReportName = fmt.Sprintf("loader_%s_%s", ca.Client, ca.ObjectType)
 	}
 

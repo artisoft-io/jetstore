@@ -1110,7 +1110,7 @@
       {
         "columnName": "state_machine_name",
         "dataType": "text",
-        "default": "'serverv2SM'",
+        "default": "'cpipesSM'",
         "isNotNull": true
       },
       {

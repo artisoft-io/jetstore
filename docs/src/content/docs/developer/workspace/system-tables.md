@@ -354,6 +354,13 @@ rule sequence.
 
 This table is not client specific, it is defined in the workspace the Knowledge Engineer.
 
+Column `state_machine_name` names the state machine a deployment starts for the process: `cpipesSM`,
+`cpipesNativeSM` or `reportsSM`. It defaults to `cpipesSM`, and the system-table migration sets that
+default on an existing table too (`syncColumnDefaults`, `jets/migratedb`). Before release 4.1.26 the
+default was `serverv2SM`, a state machine removed in release 3.1.0. A start whose process names any
+other value is refused before the run is written, with an error naming the process and the value, on
+a workstation as well as in a deployment.
+
 ## Table `rule_config`
 
 This table contains the rule configuration settings that are provided at runtime.

@@ -305,8 +305,11 @@ silently, for its other inputs.
 
 **12 — State machine selection is data, not configuration.** The post-processing hook in `InsertRows`
 reads `state_machine_name` from `jetsapi.process_config` for the process. `cpipesSM`,
-`cpipesNativeSM` and `reportsSM` are the three values `startStateMachine` accepts; anything else is
-an error. **Whether a pipeline runs native or not is a property of the process row in the database**,
+`cpipesNativeSM` and `reportsSM` are the three values `startStateMachine` accepts. **Any other value
+refuses the start before its row is written** (`checkStateMachineName`), with an error naming the
+process and the value. That includes `serverSM`, `serverv2SM` and `loaderSM`, removed in release 3.1.0,
+which a process row of an older workspace may still name. Until release 4.1.26 such a start inserted
+the row and then failed, leaving a `submitted` run that nothing ran until it timed out. **Whether a pipeline runs native or not is a property of the process row in the database**,
 not of `DEPLOY_CPIPES_NATIVE` — that variable only decides whether the native state machine and its
 Lambda are *deployed*.
 

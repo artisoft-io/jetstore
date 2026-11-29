@@ -46,7 +46,9 @@ var originalFileName = flag.String("originalFileName", "", "Original file name s
 var fileKey string
 
 // NOTE 5/5/2023:
-// This run_reports utility is used by serverSM, serverv2SM, loaderSM, and reportsSM to run reports.
+// This run_reports utility runs a run's reports as the ECS task of reportsSM, and on a workstation
+// (runPipelineLocally, jets/datatable); cpipesSM and cpipesNativeSM run them in the run_reports lambda
+// (cdk/jetstore_one/lambdas/run_reports).
 // filePath correspond to the output directory where the report is written, for backward compatibility
 // filePath has JETS_s3_OUTPUT_PREFIX (writing to the s3 output folder), which now can be
 // changed using the config.json file located at root of workspace reports folder.
@@ -60,10 +62,10 @@ var fileKey string
 // DO NOT USE jetsapi.session_registry FOR THE CURRENT session_id SINCE IT IS NOT REGISTERED YET
 // The session_id is registered AFTER the report completion during the status_update task
 // NOTE 02/27/2024:
-// When run_report is used by serverSM, make sure there was data in output before running the reports.
-// This is when count(*) > 0 from pipeline_execution_details where session_id = $session_id (that is serverSM case)
-// and then if sum(output_records_count) == 0 && count(*) > 0 from pipeline_execution_details where session_id = $session_id
-// skip running the reports
+// Make sure there was data in output before running the reports: when
+// count(*) > 0 from pipeline_execution_details where session_id = $session_id
+// and sum(output_records_count) == 0 for those rows, skip running the reports
+// (the exit in main, below).
 
 func main() {
 	utils.UseJetStoreLogger()
@@ -207,7 +209,7 @@ func main() {
 	if len(*sessionId) > 0 {
 		dbRecordCount, outputRecordCount := delegate.GetOutputRecordCount(dbpool, *sessionId)
 		if dbRecordCount > 0 && outputRecordCount == 0 {
-			log.Println("This run_report is for a serverSM that produced no output records, exiting silently")
+			log.Println("This run_report is for a session that read records and produced no output records, exiting silently")
 			return
 		}
 	}
