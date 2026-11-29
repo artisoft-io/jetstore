@@ -52,19 +52,31 @@ func (ctx *hashColumnEval) setRowIssueSink(sink rowIssueSink) {
 	}
 }
 
-// The Hash operator example (dw_rawfilename is string):
+// The Hash operator examples (dw_rawfilename is string). A hash_expr has one of
+// expr, composite_expr or domain_key; NewHashEvaluator refuses two of them.
 //
-//		Case hash function:
+//		Case hash function, on one column:
 //	 =========================================
 //			{
 //				"name": "jets_partition",
 //				"type": "hash",
 //				"hash_expr": {
 //					"expr": "dw_rawfilename",
-//					"composite_expr": ["partion", "dw_rawfilename"],
 //					"nbr_jets_partitions": 3,
-//					"alternate_composite_expr": ["name", "gender", "format_date(dob)"],
+//					"alternate_composite_expr": ["name", "gender", "format_date(dob)"]
 //				}
+//			}
+//
+//		Case hash function, on several columns:
+//	 =========================================
+//			{
+//				"name": "jets_partition",
+//				"type": "hash",
+//				"hash_expr": {
+//					"composite_expr": ["partition", "dw_rawfilename"],
+//					"nbr_jets_partitions": 3
+//				}
+//			}
 //
 // jets_partition will be of type uint64
 //
@@ -77,8 +89,10 @@ func (ctx *hashColumnEval) setRowIssueSink(sink rowIssueSink) {
 //					"domain_key": "Claim",
 //					"compute_domain_key": true
 //				}
+//			}
 //
-// Claim:domain_key will be of type string
+// Claim:domain_key will be of type string. An expr or a composite_expr with
+// compute_domain_key computes a domain key from its columns the same way.
 func (ctx *BuilderContext) BuildHashTCEvaluator(source *InputChannel, outCh *OutputChannel,
 	spec *TransformationColumnSpec) (TransformationColumnEvaluator, error) {
 
@@ -216,8 +230,14 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 
 	if exprLen > 0 {
 		inputPos, ok = (*source.Columns)[spec.Expr]
-		if !ok {
-			// assuming it's using a pre-processing function (will fail later if not)
+		if !ok || spec.ComputeDomainKey {
+			// Not a column: assuming it's using a pre-processing function (will fail
+			// later if not). A column with compute_domain_key is a domain key of one
+			// column, computed as the composite_expr and domain_key paths compute
+			// theirs: the same hashing algorithm, upper-cased by domainKeyToUpper
+			// (unless the hashing override is none), a null read as an empty
+			// value. Until 2026-11-29 it was never hashed nor upper-cased, and a
+			// value that was not a string (a null included) was an error.
 			inputPos = -1
 			spec.CompositeExpr = []string{spec.Expr}
 			compositeLen = 1
@@ -260,7 +280,9 @@ func (ctx *BuilderContext) NewHashEvaluator(source *InputChannel,
 				hashingEnum = HashingAlgo_SHA1
 			case "md5":
 				hashingEnum = HashingAlgo_MD5
-			case "none":
+			case "none", "":
+				// With no override and no JETS_DOMAIN_KEY_HASH_ALGO, domain keys are
+				// not hashed. Until 2026-11-29 that refused the step.
 				hashingEnum = HashingAlgo_None
 			default:
 				return nil, fmt.Errorf(
@@ -447,44 +469,21 @@ func (ctx *HashEvaluator) ComputeHash(input []any) (any, error) {
 	return hashedValue, nil
 }
 
+// ComputeDomainKey computes the domain key of input from the composite key, which
+// NewHashEvaluator makes for every compute_domain_key, an expr included. A column
+// past the end of the record reads as a null, which writes an empty part: a row
+// issue (see column_evaluators_row_issues.go).
 func (ctx *HashEvaluator) ComputeDomainKey(input []any) (any, error) {
-	var err error
-	var data []byte
-	if ctx.inputPos > -1 {
-		if ctx.inputPos >= len(input) {
-			// A column past the end of the record reads as a null, which writes an
-			// empty domain key value, as a null part of a composite key does: a row
-			// issue (see column_evaluators_row_issues.go). Until 2026-11-29 it
-			// was an error.
-			reportShortRecord(ctx.rowIssues, "hash", input, []keyColumn{ctx.exprColumn})
-			if ctx.hashingAlgo == HashingAlgo_None {
-				return "", nil
-			}
-			data = []byte{}
-		} else {
-			inputVal, ok := input[ctx.inputPos].(string)
-			if !ok {
-				return nil, fmt.Errorf("error: ComputeDomainKey expected string value at position %d but got %T: %v", ctx.inputPos, input[ctx.inputPos], input[ctx.inputPos])
-			}
-			if ctx.hashingAlgo == HashingAlgo_None {
-				return inputVal, nil
-			}
-			data = []byte(inputVal)
-		}
-	} else {
-		// Use the composite key. A column past the end of the record reads as a
-		// null, a row issue.
-		reportShortRecord(ctx.rowIssues, "hash", input, missingKeyColumns(input, ctx.compositeColumns, nil))
-		var buf bytes.Buffer
-		err = makeAlternateKey(&buf, &ctx.compositeInputKey, ctx.delimit, &input)
-		if err != nil {
-			return nil, err
-		}
-		if ctx.hashingAlgo == HashingAlgo_None {
-			return buf.String(), nil
-		}
-		data = buf.Bytes()
+	reportShortRecord(ctx.rowIssues, "hash", input, missingKeyColumns(input, ctx.compositeColumns, nil))
+	var buf bytes.Buffer
+	err := makeAlternateKey(&buf, &ctx.compositeInputKey, ctx.delimit, &input)
+	if err != nil {
+		return nil, err
 	}
+	if ctx.hashingAlgo == HashingAlgo_None {
+		return buf.String(), nil
+	}
+	data := buf.Bytes()
 
 	switch ctx.hashingAlgo {
 	case HashingAlgo_SHA1:

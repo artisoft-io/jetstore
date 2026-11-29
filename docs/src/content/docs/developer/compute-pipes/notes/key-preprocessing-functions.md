@@ -1,6 +1,6 @@
 ---
 title: "Key pre-processing functions: format_date and remove_mi"
-description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, how a record too short for a key column is read and reported, when an alternate key is used, what value a sort or group_by on a domain key compares, how the merge keys its sources, what it compares, and the one order sort_by, group_by_name and the merge share."
+description: "The functions a key expression may wrap a column in, where they are applied (the hash operator's keys, map_reduce's alternate_map_on, and a sort or group_by on a domain key), why a value format_date cannot read as a date writes an empty part of the key rather than an error, how a record too short for a key column is read and reported, when an alternate key is used, how the hash operator's expr computes a domain key, what value a sort or group_by on a domain key compares, how the merge keys its sources, what it compares, and the one order sort_by, group_by_name and the merge share."
 kind: explanation
 sidebar:
   order: 18
@@ -15,7 +15,7 @@ call it:
 
 | Caller | The keys it parses |
 |---|---|
-| the `hash` column evaluator (`NewHashEvaluator`, `jets/compute_pipes/column_evaluators_hash.go`) | `hash_expr.composite_expr` and `hash_expr.alternate_composite_expr`; and, when `hash_expr.domain_key` names an object type, the columns of that object type's domain key from the source's domain keys, which `compute_domain_key` then hashes as a domain key |
+| the `hash` column evaluator (`NewHashEvaluator`, `jets/compute_pipes/column_evaluators_hash.go`) | `hash_expr.composite_expr` and `hash_expr.alternate_composite_expr`; and, when `hash_expr.domain_key` names an object type, the columns of that object type's domain key from the source's domain keys, which `compute_domain_key` then hashes as a domain key; and `hash_expr.expr` with `compute_domain_key`, read as a one-column key (see *The expr as a domain key*) |
 | the `map_reduce` column evaluator (`BuildMapReduceTCEvaluator`, `jets/compute_pipes/column_evaluators_map_reduce.go`) | `map_reduce.alternate_map_on` |
 | the `sort` and `group_by` operators (`NewSortTransformationPipe`, `NewGroupByTransformationPipe`, through `newDomainKeyValue`), since 2026-11-28 | the domain key that `sort_config.domain_key` or `group_by_config.domain_key` names, whatever its expressions (see below) |
 | the `merge` operator (`MakeMergeTransformationPipe`, `jets/compute_pipes/pipe_transformation_merge.go`) | `main_group_by` and each `merge_group_by`: its `group_by_name` entries, the columns at its `group_by_pos` positions, or the domain key its `domain_key` names (see the last section) |
@@ -34,7 +34,7 @@ column the input does not have, refuses the step when it is built.
 
 | Function | What it writes |
 |---|---|
-| none | the value, upper-cased, except in a one-column domain key computed as a domain key (`compute_domain_key`, a `sort` or `group_by` on the domain key, or a `merge` keyed on it) when the domain keys' `jets:hashing_override` is `none`, where it is the value as it is |
+| none | the value, upper-cased, except in a one-column domain key computed as a domain key (`compute_domain_key`, the `hash` operator's `expr` included, a `sort` or `group_by` on the domain key, or a `merge` keyed on it) when the domain keys' `jets:hashing_override` is `none`, where it is the value as it is |
 | `format_date(col)` | the date as `YYYYMMDD`. A string is read as a date as the rule engine reads one (`rdf.ParseDateComponents`, see [Values and operators](/docs/developer/engine/rule-engine/values-and-operators/)); a date-time value gives its date |
 | `remove_mi(col)` | the value without a trailing middle initial: the last two characters are dropped when the second to last is a space (`"martin f"` gives `"martin"`) |
 
@@ -55,8 +55,8 @@ columns, read it so since earlier on 2026-11-29 (*What sort_by orders*).
 **The `hash` operator's `expr` and `map_reduce`'s `map_on` read such a column as a null too**, later
 on 2026-11-29, so every key path of the two column evaluators agrees. A `hash` on an `expr` the record
 is too short for gives the hash of a null (or, with an `alternate_composite_expr`, the hash of the
-alternate key), and with `compute_domain_key` an empty domain key value, as a null part of a composite
-key does. A `map_reduce` maps the record on its `alternate_map_on`, or, with none, does not map it, as
+alternate key), and with `compute_domain_key` an empty domain key value (or, when the domain key is
+hashed, the hash of an empty value), as a null part of a composite key does. A `map_reduce` maps the record on its `alternate_map_on`, or, with none, does not map it, as
 it does a record whose `map_on` is null. Until then the `expr` stopped the step with an error, and the
 `map_on` panicked (index out of range).
 
@@ -75,6 +75,29 @@ in `ComputeGroupingKey` and `ComputeGroupingKeyI`, that refused an unparsable da
 Nothing called it outside its own package, so it was deleted rather than aligned. `jets/schema` still
 recognises the function names in a domain key definition, so that the column a function wraps is
 found among a table's columns; it no longer applies them.
+
+## The expr as a domain key
+
+**Since 2026-11-29 the `hash` operator's `expr` with `compute_domain_key` is a domain key of one
+column, computed as the `composite_expr` and `domain_key` paths compute theirs.** The algorithm is the
+domain keys' `jets:hashing_override`, then `JETS_DOMAIN_KEY_HASH_ALGO`, then `none` when neither is
+set, and the value is upper-cased as a one-part domain key is: always, except when the hashing
+override is `none`, where it is the value as it is. So it is the domain key a one-column
+`composite_expr` or a one-part `domain_key` gives for the same column, hashed or not; under
+`JETS_DOMAIN_KEY_HASH_ALGO` `none` with no override it is the value upper-cased, not hashed. A null in the column is an empty value, as a null part of a composite key is (an empty domain
+key, or the hash of an empty value), and it is not a row issue, the column being in the record; a
+value that is not a string is its text (a date-time its Unix seconds), as in the other paths. An
+`expr` that is not a column of the input (`format_date(dob)`) is read as a one-column
+`composite_expr`, as before.
+
+Until 2026-11-29 an `expr` naming a column was never hashed nor upper-cased with
+`compute_domain_key`: it was the value as it is, whatever the override or `JETS_DOMAIN_KEY_HASH_ALGO` said, and a null or any value
+that was not a string stopped the step (*ComputeDomainKey expected string value*). And with neither
+an override nor `JETS_DOMAIN_KEY_HASH_ALGO`, a `hash` computing a domain key from a `composite_expr`
+or a `domain_key`, the rules operator's grouping key, and a splitter's `shard_on` computing a domain
+key refused the step (*unknown hashing algo ''*), where the installation reference says domain keys
+are then not hashed; they are now computed with `none`. Without `compute_domain_key`, an `expr` is
+hashed for partitioning as before.
 
 ## Sort and group_by on a domain key
 
