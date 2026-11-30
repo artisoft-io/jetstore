@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -153,6 +155,149 @@ func TestARangedFixedWidthReadKeepsTheSampleOfAWholeRead(t *testing.T) {
 						c.name, rate, maxCount, got, err, want)
 				}
 			}
+		}
+	}
+}
+
+// A range reports and keeps what a whole read of the same rows does when rows
+// are short or long: the same rows sent, the same bad rows reported, or the same
+// error without a bad-rows channel. Until 2026-11-29, with
+// variable_fields_per_record and the row length checks, a range reported an
+// empty bad row for a short one, lost the row before it, and sent the short row
+// as data.
+var csvLineNumber = regexp.MustCompile(`on line \d+`)
+
+func TestARangedCsvReadReportsTheBadRowsOfAWholeRead(t *testing.T) {
+	const rows = "1,2\n3\n4,5\n6,7,8\n9,10\n11,12\n"
+	type result struct {
+		rows     [][]any
+		badRows  []string
+		count    int64
+		badCount int64
+		err      string
+	}
+	read := func(c rangedSamplingCase, variableFields, minLength, maxLength, withBadRows bool) result {
+		cpCtx := ComputePipesContextTestBuilder{
+			Compression:             "none",
+			CpipesMode:              "sharding",
+			Delimiter:               ',',
+			EnforceRowMaxLength:     maxLength,
+			EnforceRowMinLength:     minLength,
+			Format:                  "headerless_csv",
+			InputColumns:            []string{"c1", "c2"},
+			ShardOffset:             c.shardOffset,
+			VariableFieldsPerRecord: variableFields,
+		}.build()
+		ch := make(chan []any, 50)
+		var badRowChannel *BadRowsChannel
+		if withBadRows {
+			badRowChannel = &BadRowsChannel{OutputCh: make(chan []byte, 50), doneCh: cpCtx.Done, errCh: cpCtx.ErrCh}
+		}
+		var r result
+		var err error
+		r.count, r.badCount, err = cpCtx.ReadCsvFile(&FileName{InFileKeyInfo: c.info}, bytes.NewReader([]byte(c.data)),
+			nil, nil, ch, badRowChannel)
+		if err != nil {
+			// A range numbers the lines it reads from its own start
+			r.err = csvLineNumber.ReplaceAllString(err.Error(), "on line N")
+		}
+		close(ch)
+		for row := range ch {
+			r.rows = append(r.rows, row)
+		}
+		if withBadRows {
+			close(badRowChannel.OutputCh)
+			for b := range badRowChannel.OutputCh {
+				r.badRows = append(r.badRows, string(b))
+			}
+		}
+		return r
+	}
+
+	for _, partial := range []string{"x,", "x", "x,y,z"} {
+		cases := rangedSamplingCases("", rows, "q,99\n", partial, partial)
+		for _, variableFields := range []bool{false, true} {
+			for _, length := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+				for _, withBadRows := range []bool{true, false} {
+					name := fmt.Sprintf("partial %q, variable_fields_per_record %v, enforce_row_min_length %v, "+
+						"enforce_row_max_length %v, bad-rows channel %v", partial, variableFields, length[0], length[1], withBadRows)
+					whole := read(cases[0], variableFields, length[0], length[1], withBadRows)
+					for _, c := range cases[1:] {
+						if got := read(c, variableFields, length[0], length[1], withBadRows); !reflect.DeepEqual(got, whole) {
+							t.Errorf("%s, %s: got %+v, a whole read %+v", name, c.name, got, whole)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// The case that showed it: with both length checks and a bad-rows channel,
+	// the short and the long row are reported and every other row is kept.
+	got := read(rangedSamplingCases("", rows, "q,99\n", "x,", "x")[1], true, true, true, true)
+	want := result{rows: [][]any{{"1", "2"}, {"4", "5"}, {"9", "10"}, {"11", "12"}},
+		badRows: []string{"3\n", "6,7,8\n"}, count: 4, badCount: 2}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("a range with a short and a long row: got %+v, want %+v", got, want)
+	}
+}
+
+// The fixed-width reader adds the columns taken from the file's key
+// (partfile_key_component) to each record before sending it, and a read that
+// sends no record ends cleanly. Until 2026-11-29 it wrote them after its loop:
+// into a record already sent, which its reader may be reading, or into no
+// record at all, a panic, for an empty file or a range of one line.
+func TestTheFixedWidthReaderAddsTheFileKeyColumnsToEachRecord(t *testing.T) {
+	sp, err := buildFWSchemaProvider([]SchemaColumnSpec{{Name: "name", Length: 1}, {Name: "row", Length: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(data string, info FileKeyInfo) (rows [][]any, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("panic: %v", r)
+			}
+		}()
+		cpCtx := ComputePipesContextTestBuilder{
+			Compression:  "none",
+			CpipesMode:   "sharding",
+			Format:       "fixed_width",
+			InputColumns: []string{"name", "row", "part"},
+			PartFileKeyComponents: []CompiledPartFileComponent{
+				{ColumnName: "part", Regex: regexp.MustCompile(`part=(\w+)`)}},
+		}.build()
+		ch := make(chan []any)
+		done := make(chan struct{})
+		go func() {
+			// Reads each record as it is sent, as a node's pipe does
+			defer close(done)
+			for row := range ch {
+				rows = append(rows, slices.Clone(row))
+			}
+		}()
+		_, _, err = cpCtx.ReadFixedWidthFile(&FileName{InFileKeyInfo: info}, bytes.NewReader([]byte(data)),
+			sp.FixedWidthEncodingInfo(), nil, nil, ch, nil)
+		close(ch)
+		<-done
+		return rows, err
+	}
+	const key = "in/part=p7/part0001"
+	for _, c := range []struct {
+		name string
+		data string
+		info FileKeyInfo
+		want [][]any
+	}{
+		{"an empty file", "", FileKeyInfo{key: key}, nil},
+		{"a range of one line", "a001\n", FileKeyInfo{key: key, end: 5, size: 50}, nil},
+		{"a file of two lines", "a001\na002\n", FileKeyInfo{key: key, size: 10},
+			[][]any{{"a", "001", "p7"}, {"a", "002", "p7"}}},
+		{"a range of three lines", "a001\na002\na0", FileKeyInfo{key: key, end: 12, size: 50},
+			[][]any{{"a", "001", "p7"}, {"a", "002", "p7"}}},
+	} {
+		rows, err := read(c.data, c.info)
+		if err != nil || !reflect.DeepEqual(rows, c.want) {
+			t.Errorf("%s: read %v, %v; want %v", c.name, rows, err, c.want)
 		}
 	}
 }
