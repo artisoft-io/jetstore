@@ -62,3 +62,13 @@ and fails if any sees an empty map. Against the original code it reports
 `saw 0 entries`, which is the production failure verbatim; two of the three
 caches lost the race on the first run and the third did not, which is the usual
 reminder that a green race test is weaker evidence than a red one.
+
+## When the caches are cleared
+
+The caches live for the life of the process, so a warm lambda keeps them from one
+invocation to the next. They are cleared (`ClearJetrulesCaches`) when a workspace
+sync brings new files (`syncComputePipesWorkspace`), on every path that syncs: the
+start of a pipeline as well as a node. Every reader in the process then reads the
+workspace it last synced. Until 2026-11-29 only the node cleared them, so a start
+in a warm process read the workspace control and the domain classes it had cached
+before the sync.

@@ -27,10 +27,15 @@ type ShardFileKeyResult struct {
 	firstKey            string
 	firstKeyFileSize    int64
 	clusterSpec         *ClusterShardingSpec
+	// shardRegistryRows are the rows of jetsapi.compute_pipes_shard_registry the
+	// plan assigns, written by writeShardRegistry.
+	shardRegistryRows [][]any
 }
 
 // ShardFileKeys: assign file keys to nodes for sharding mode according to inputChannelConfig and the
-// cluster config of cpConfig. The sharding step reads no merge channel (validateMergeChannelPlacement):
+// cluster config of cpConfig. It plans and writes nothing: the start writes the plan
+// (writeShardRegistry) once it has settled which step it runs, since the step's when may read
+// the sizes the plan finds (selectShardingStep). The sharding step reads no merge channel (validateMergeChannelPlacement):
 // it is refused here, before a file is listed or assigned. Until 2026-11-29 a merge channel's files were
 // assigned to shards beside the main input's, numbered on their own and split by size.
 func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey string, sessionId string,
@@ -183,10 +188,9 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 			shardSize, maxShardSize, offset, sessionId, 0)
 	}
 
-	columns := []string{"session_id", "file_key", "file_size", "shard_start", "shard_end", "shard_id", "channel_pos"}
 	if clusterConfig.IsDebugMode {
 		log.Println("Sharding File Keys:")
-		log.Println(columns)
+		log.Println(shardRegistryColumns)
 		for i := range shardRegistryRows {
 			log.Println(shardRegistryRows[i])
 		}
@@ -226,19 +230,25 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		result.clusterSpec.MaxConcurrency = clusterConfig.DefaultMaxConcurrency
 	}
 
-	// Write to database
-	copyCount, err := dbpool.CopyFrom(exeCtx, pgx.Identifier{"jetsapi", "compute_pipes_shard_registry"}, columns,
-		pgx.CopyFromRows(shardRegistryRows))
-	if err != nil {
-		cpErr = fmt.Errorf("while copying shard registry row to compute_pipes_shard_registry table: %v", err)
-		return
-	}
-	if int(copyCount) != len(shardRegistryRows) {
-		cpErr = fmt.Errorf("error: expecting %d copied rows to compute_pipes_shard_registry table but got %d",
-			len(shardRegistryRows), copyCount)
-		return
-	}
+	result.shardRegistryRows = shardRegistryRows
 	return
+}
+
+// shardRegistryColumns are the columns of a row of shardRegistryRows.
+var shardRegistryColumns = []string{"session_id", "file_key", "file_size", "shard_start", "shard_end", "shard_id", "channel_pos"}
+
+// writeShardRegistry writes the plan's rows to jetsapi.compute_pipes_shard_registry.
+func (result *ShardFileKeyResult) writeShardRegistry(exeCtx context.Context, dbpool *pgxpool.Pool) error {
+	copyCount, err := dbpool.CopyFrom(exeCtx, pgx.Identifier{"jetsapi", "compute_pipes_shard_registry"},
+		shardRegistryColumns, pgx.CopyFromRows(result.shardRegistryRows))
+	if err != nil {
+		return fmt.Errorf("while copying shard registry row to compute_pipes_shard_registry table: %v", err)
+	}
+	if int(copyCount) != len(result.shardRegistryRows) {
+		return fmt.Errorf("error: expecting %d copied rows to compute_pipes_shard_registry table but got %d",
+			len(result.shardRegistryRows), copyCount)
+	}
+	return nil
 }
 
 // splitsFilesOf reports how a channel's files of format and compression are
