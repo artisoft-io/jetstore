@@ -1149,7 +1149,7 @@ def test_an_authored_jets_partition_key_is_the_label_every_node_writes_under(
     """The defect, from the direction that loses data.
 
     A key naming a fixed label makes **every** node write one partition, which
-    is what the step after it needs: `actions_start_reducing_cp.go:190` refuses
+    is what the step after it needs: `StartReducingComputePipes` refuses
     a merge whose input resolves to more than one. Two nodes, two roots, and the
     assertion is that the two roots are the **same literal** — asserting only
     that each contains `member_parts` would pass over a node that appended its
@@ -1184,7 +1184,7 @@ def test_without_a_key_two_nodes_write_two_partitions_and_the_label_is_gos(
 
 
 def test_make_jets_partition_label_is_gos_switch_arm_for_arm():
-    """`MakeJetsPartitionLabel` (`pipe_transformation_partition_writer.go:66`).
+    """`MakeJetsPartitionLabel` (`pipe_transformation_partition_writer.go`).
 
     The six integer arms collapse to one in Python and are asserted through the
     format rather than through a literal, so a change to the `%04dP` width fails
@@ -1349,7 +1349,7 @@ def test_a_document_naming_no_bucket_writes_to_the_nodes_own(tmp_path: Path):
 
 
 def test_a_document_naming_a_bucket_writes_to_that_bucket(tmp_path: Path):
-    """`pipe_transformation_partition_writer.go:486`, end to end.
+    """The external-bucket arm of `NewPartitionWriterTransformationPipe`, end to end.
 
     The positive half is the literal key in the *other* directory; the negative
     half is that the node's own root is empty, which is the assertion that would
@@ -1403,6 +1403,32 @@ def test_an_env_variable_in_the_bucket_is_substituted(tmp_path: Path):
         site_operators=Registry(),
     )
     assert Local(other).list("") == ("corpus/0000P/part0000-0000001.csv",)
+
+
+def test_an_unresolved_bucket_refuses_the_run_before_any_row(tmp_path: Path):
+    """Go's `ClassifyBucket` refusal, made where the node builds the writer.
+
+    The environment supplies no `$CORPUS_OUT_BUCKET`, so the name still holds a
+    `$` after substitution. Go refuses it at startup and again at the writer;
+    this node refuses it when the graph is built, so nothing is written to
+    either store. Before 2026-11-28 the name was handed to the store.
+    """
+    from cpipes_node.errors import StartupError, UnresolvedBucket
+
+    own, other = tmp_path / "own", tmp_path / "other"
+    doc = partition_writer_document(output_channel_block(bucket="$CORPUS_OUT_BUCKET"))
+    path = tmp_path / "pw.pc.json"
+    path.write_text(json.dumps(doc))
+    refusal = r"output channel .*\$CORPUS_OUT_BUCKET.*is unresolved"
+    with pytest.raises(UnresolvedBucket, match=refusal):
+        coordinate(
+            NodeArgs(id=0, pe=1),
+            FileConfigSource(path),
+            store=Local(own, buckets={"corpus-out": other}),
+            site_operators=Registry(),
+        )
+    assert issubclass(UnresolvedBucket, StartupError)
+    assert Local(other).list("") == ()
 
 
 def test_a_bucket_on_a_stage_channel_is_refused(tmp_path: Path):

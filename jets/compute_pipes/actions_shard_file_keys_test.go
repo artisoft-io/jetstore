@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -316,7 +317,7 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 	// func pruneIgnoredFileKeys(s3Objects []*awsi.S3Object, ignore string) []*awsi.S3Object
 
 	sentinel := "client/period/_COMPLETE"
-	property := "client/period/test_harness_filters.txt"
+	property := "client/period/run_properties.txt"
 	part1 := "client/period/claims_part1.csv"
 	part2 := "client/period/claims_part2.csv"
 
@@ -339,12 +340,12 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "one entry, the case this was built for",
-			ignore:   "test_harness_filters.txt",
+			ignore:   "run_properties.txt",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
 			name:     "several entries",
-			ignore:   "test_harness_filters.txt|_COMPLETE|claims_part2.csv",
+			ignore:   "run_properties.txt|_COMPLETE|claims_part2.csv",
 			wantKeys: []string{part1},
 		},
 		{
@@ -354,7 +355,7 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "entries matching every object",
-			ignore:   "_COMPLETE|test_harness_filters.txt|claims_part1.csv|claims_part2.csv",
+			ignore:   "_COMPLETE|run_properties.txt|claims_part1.csv|claims_part2.csv",
 			wantKeys: []string{},
 		},
 		{
@@ -364,17 +365,17 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "a path-bearing entry, matched against the whole key",
-			ignore:   "period/test_harness_filters.txt",
+			ignore:   "period/run_properties.txt",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
 			name:     "a path-bearing entry whose path does not match prunes nothing",
-			ignore:   "other/test_harness_filters.txt",
+			ignore:   "other/run_properties.txt",
 			wantKeys: []string{sentinel, property, part1, part2},
 		},
 		{
 			name:     "an empty entry prunes nothing, it does not match every key",
-			ignore:   "test_harness_filters.txt||",
+			ignore:   "run_properties.txt||",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
@@ -384,12 +385,12 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 		},
 		{
 			name:     "entries padded with whitespace are trimmed, not matched as written",
-			ignore:   " test_harness_filters.txt | _COMPLETE\t",
+			ignore:   " run_properties.txt | _COMPLETE\t",
 			wantKeys: []string{part1, part2},
 		},
 		{
 			name:     "a whitespace-only entry is empty, it does not match keys ending in a space",
-			ignore:   "test_harness_filters.txt|  ",
+			ignore:   "run_properties.txt|  ",
 			wantKeys: []string{sentinel, part1, part2},
 		},
 		{
@@ -413,37 +414,37 @@ func TestPruneIgnoredFileKeys(t *testing.T) {
 	}
 
 	// A nil slice is not a special case
-	if got := pruneIgnoredFileKeys(nil, "test_harness_filters.txt"); len(got) != 0 {
+	if got := pruneIgnoredFileKeys(nil, "run_properties.txt"); len(got) != 0 {
 		t.Errorf("error: expecting an empty result for a nil input, got %v", keysOf(got))
 	}
 }
 
 // TestPruneIgnoredFileKeysEmptyFolder covers pruning that empties the input folder.
-// ShardFileKeys calls S3 (actions_shard_file_keys.go:53) and has no unit test, so this
+// ShardFileKeys calls S3 (awsi.ListS3Objects) and has no unit test, so this
 // asserts the helper's output against the two guards that reach
 // "error: input folder contains no data files" rather than calling ShardFileKeys: the
-// len(s3Objects) == 0 guard at actions_shard_file_keys.go:85, and the TotalFileSize == 0
-// guard at :95, which is the one a folder still holding the 0-byte sentinel reaches.
+// len(s3Objects) == 0 guard after the listing, and the TotalFileSize == 0 guard after
+// the sizes are summed, which is the one a folder still holding the 0-byte sentinel reaches.
 func TestPruneIgnoredFileKeysEmptyFolder(t *testing.T) {
 
-	// Everything pruned: len(s3Objects) is 0, which is the guard at :85
+	// Everything pruned: len(s3Objects) is 0, which is the len(s3Objects) == 0 guard
 	folder := []*awsi.S3Object{
-		{Key: "client/period/test_harness_filters.txt", Size: 120},
+		{Key: "client/period/run_properties.txt", Size: 120},
 	}
-	pruned := pruneIgnoredFileKeys(folder, "test_harness_filters.txt")
+	pruned := pruneIgnoredFileKeys(folder, "run_properties.txt")
 	if len(pruned) != 0 {
-		t.Errorf("error: expecting an empty folder, so that the guard at :85 is reached, got %v",
+		t.Errorf("error: expecting an empty folder, so that the len(s3Objects) == 0 guard is reached, got %v",
 			keysOf(pruned))
 	}
 
 	// The sentinel survives the prune, being neither the ignored name nor a suffix of it,
-	// so the guard at :85 is not reached and the one at :95 is: the accumulation at :93
-	// sums to 0 because the sentinel is a 0-byte file.
+	// so the len(s3Objects) == 0 guard is not reached and the TotalFileSize == 0 one is:
+	// the sum of the sizes is 0 because the sentinel is a 0-byte file.
 	folder = []*awsi.S3Object{
 		{Key: "client/period/_COMPLETE", Size: 0},
-		{Key: "client/period/test_harness_filters.txt", Size: 120},
+		{Key: "client/period/run_properties.txt", Size: 120},
 	}
-	pruned = pruneIgnoredFileKeys(folder, "test_harness_filters.txt")
+	pruned = pruneIgnoredFileKeys(folder, "run_properties.txt")
 	if len(pruned) != 1 {
 		t.Errorf("error: expecting the sentinel to survive the prune, got %v", keysOf(pruned))
 	}
@@ -452,7 +453,7 @@ func TestPruneIgnoredFileKeysEmptyFolder(t *testing.T) {
 		totalFileSize += obj.Size
 	}
 	if totalFileSize != 0 {
-		t.Errorf("error: expecting a total file size of 0, so that the guard at :95 is reached, got %d",
+		t.Errorf("error: expecting a total file size of 0, so that the TotalFileSize == 0 guard is reached, got %d",
 			totalFileSize)
 	}
 }
@@ -465,8 +466,8 @@ func TestPruneIgnoredFileKeysLogsSkippedEntries(t *testing.T) {
 	log.SetOutput(&buf)
 	defer log.SetOutput(os.Stderr)
 
-	folder := []*awsi.S3Object{{Key: "client/period/test_harness_filters.txt", Size: 120}}
-	pruneIgnoredFileKeys(folder, "test_harness_filters.txt| |")
+	folder := []*awsi.S3Object{{Key: "client/period/run_properties.txt", Size: 120}}
+	pruneIgnoredFileKeys(folder, "run_properties.txt| |")
 	out := buf.String()
 	for _, want := range []string{"Skipping empty entry 2 of ${JETS_IGNORE_FILE}",
 		"Skipping empty entry 3 of ${JETS_IGNORE_FILE}"} {
@@ -476,5 +477,64 @@ func TestPruneIgnoredFileKeysLogsSkippedEntries(t *testing.T) {
 	}
 	if strings.Contains(out, "Skipping empty entry 1 ") {
 		t.Errorf("entry 1 is not empty and must not be reported as skipped, got %q", out)
+	}
+}
+
+// The sharding start refuses a merge channel on the sharding step before it
+// lists or assigns a file, naming the step and the channel. Until 2026-11-29 the
+// merge channel's files were assigned to shards beside the main input's,
+// numbered on their own and split by size, so a node could hold a shard of a
+// merge file and none of the main input rows of the same keys, and shards past
+// the main input's count were never read.
+func TestTheShardingStepRefusesAMergeChannel(t *testing.T) {
+	cpConfig := &ComputePipesConfig{
+		ClusterConfig: &ClusterSpec{DefaultShardSizeMb: 1},
+		ConditionalPipesConfig: []ConditionalPipeSpec{{StepName: "shard", PipesConfig: []PipeSpec{{Type: "fan_out",
+			InputChannel: InputChannelConfig{Type: "stage", Name: "main_in",
+				MergeChannels: []InputChannelConfig{{Name: "merge_in", Type: "stage"}}}}}}},
+	}
+	// No database and no bucket: the refusal comes first.
+	_, err := ShardFileKeys(t.Context(), nil, "in/", "s", cpConfig.ConditionalPipesConfig[0].PipesConfig[0].InputChannel,
+		cpConfig, false, &SchemaProviderSpec{})
+	if err == nil || !strings.Contains(err.Error(), `step_name "shard"`) || !strings.Contains(err.Error(), "'merge_in'") {
+		t.Fatalf("got %v, want the refusal naming the step and the merge channel", err)
+	}
+	// The input channel ShardFileKeys is handed is checked too.
+	cpConfig.ConditionalPipesConfig[0].PipesConfig[0].InputChannel.MergeChannels = nil
+	ic := InputChannelConfig{Type: "stage", Name: "main_in", MergeChannels: []InputChannelConfig{{Name: "merge_in"}}}
+	_, err = ShardFileKeys(t.Context(), nil, "in/", "s", ic, cpConfig, false, &SchemaProviderSpec{})
+	if err == nil || !strings.Contains(err.Error(), "'merge_in'") {
+		t.Fatalf("got %v, want the refusal naming the merge channel", err)
+	}
+}
+
+// The main input's files are assigned as before: a parquet file's shards are
+// shares of its rows, a csv or fixed-width file's are byte ranges, and without a
+// shard_offset no file is split.
+func TestTheMainInputIsShardedByItsFormat(t *testing.T) {
+	objects := func() []*awsi.S3Object { return []*awsi.S3Object{{Key: "in/f1", Size: 100}} }
+	for _, c := range []struct {
+		format     string
+		offset     int64
+		wantShards int
+		wantSecond []any // shard_start and shard_end of the second row, nil for one row
+	}{
+		{"parquet", 5, 3, []any{int64(1), int64(3)}},
+		{"parquet_select", 5, 3, []any{int64(1), int64(3)}},
+		{"csv", 5, 3, []any{int64(36), int64(81)}},
+		{"headerless_csv", 5, 3, []any{int64(36), int64(81)}},
+		{"fixed_width", 5, 3, []any{int64(36), int64(81)}},
+		{"xlsx", 5, 1, nil},
+		{"parquet", 0, 1, nil},
+		{"csv", 0, 1, nil},
+	} {
+		rows, nShards := assignFileShards(objects(), c.format, "none", 40, 50, c.offset, "s", 0)
+		if nShards != c.wantShards || len(rows) != c.wantShards {
+			t.Errorf("%s, shard_offset %d: %d shards in %d rows, want %d", c.format, c.offset, nShards, len(rows), c.wantShards)
+			continue
+		}
+		if c.wantSecond != nil && !reflect.DeepEqual(rows[1][3:5], c.wantSecond) {
+			t.Errorf("%s, shard_offset %d: second shard %v, want %v", c.format, c.offset, rows[1][3:5], c.wantSecond)
+		}
 	}
 }

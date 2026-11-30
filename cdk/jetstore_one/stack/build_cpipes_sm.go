@@ -100,7 +100,7 @@ func (jsComp *JetStoreStackComponents) buildCpipesSMInternal(stack awscdk.Stack,
 	// 	Comment: jsii.String("Run JetStore Sharding Lambda Task"),
 	// 	ItemReader: sfn.NewS3JsonItemReader(&sfn.S3FileItemReaderProps{
 	// 		Bucket: jsComp.SourceBucket,
-	// 		Key:    sfn.JsonPath_StringAt(jsii.String("$.cpipesCommandsS3Key")),
+	// 		Key:    the commands file key, which the start lambdas no longer return,
 	// 	}),
 	// 	// MaxConcurrency: jsii.Number(props.MaxConcurrency),
 	// 	MaxConcurrencyPath: jsii.String("$.cpipesMaxConcurrency"),
@@ -140,7 +140,7 @@ func (jsComp *JetStoreStackComponents) buildCpipesSMInternal(stack awscdk.Stack,
 	// 	Comment: jsii.String("Run JetStore Reducing Lambda Task"),
 	// 	ItemReader: sfn.NewS3JsonItemReader(&sfn.S3FileItemReaderProps{
 	// 		Bucket: jsComp.SourceBucket,
-	// 		Key:    sfn.JsonPath_StringAt(jsii.String("$.cpipesCommandsS3Key")),
+	// 		Key:    the commands file key, which the start lambdas no longer return,
 	// 	}),
 	// 	// MaxConcurrency: jsii.Number(props.MaxConcurrency),
 	// 	MaxConcurrencyPath: jsii.String("$.cpipesMaxConcurrency"),
@@ -266,16 +266,15 @@ func (jsComp *JetStoreStackComponents) buildCpipesSMInternal(stack awscdk.Stack,
 	// Chaining the SF Tasks
 	// ---------------------
 	runStartSharingTask.AddCatch(runErrorStatusLambdaTask, MkCatchProps()).Next(runShardingMap)
+	// No map retries a failed item, here or below: a failed node fails its map,
+	// and the catch records the run failed. The maps' retries were turned off on
+	// 2024-07-08. Retrying would need the status update to tell a retried node
+	// that went on to succeed from one that failed: a failed node's
+	// pipeline_execution_details row stays "failed", so StatusUpdate.CoordinateWork
+	// would record the run failed though its retry succeeded.
 	runShardingMap.ItemProcessor(
 		runSharingNodeTask, &sfn.ProcessorConfig{},
 	).AddCatch(runErrorStatusLambdaTask, MkCatchProps()).Next(reducingIterationChoice)
-	// TO RESTAURE, REMOVE PREVIOUS LINE ).AddCatch above...
-	// ).AddRetry(&sfn.RetryProps{
-	// 	BackoffRate: jsii.Number(2),
-	// 	Errors:      jsii.Strings(*sfn.Errors_TASKS_FAILED()),
-	// 	Interval:    awscdk.Duration_Minutes(jsii.Number(4)),
-	// 	MaxAttempts: jsii.Number(1),
-	// }).AddCatch(runErrorStatusLambdaTask, MkCatchProps()).Next(runStartReducingTask)
 
 	runStartReducingTask.AddCatch(runErrorStatusLambdaTask, MkCatchProps()).Next(ecsOrLambdaChoice)
 
@@ -350,13 +349,6 @@ func (jsComp *JetStoreStackComponents) buildCpipesSMInternal(stack awscdk.Stack,
 	runReducingMap.ItemProcessor(
 		runReducingNodeTask, &sfn.ProcessorConfig{},
 	).AddCatch(runErrorStatusLambdaTask, MkCatchProps()).Next(reducingIterationChoice)
-	// TO RESTAURE, REMOVE PREVIOUS LINE ).AddCatch above...
-	// ).AddRetry(&sfn.RetryProps{
-	// 	BackoffRate: jsii.Number(2),
-	// 	Errors:      jsii.Strings(*sfn.Errors_TASKS_FAILED()),
-	// 	Interval:    awscdk.Duration_Minutes(jsii.Number(4)),
-	// 	MaxAttempts: jsii.Number(1),
-	// }).AddCatch(runErrorStatusLambdaTask, MkCatchProps()).Next(reducingIterationChoice)
 
 	reducingIterationChoice.When(sfn.Condition_BooleanEquals(jsii.String("$.isLastReducing"),
 		jsii.Bool(true)), runReportsLambdaTask, &sfn.ChoiceTransitionOptions{

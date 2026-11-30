@@ -66,7 +66,7 @@ import "fmt"
 // # The limit, recorded rather than papered over
 //
 // `user.HasCapability` returns true unconditionally for the admin identity
-// (`HasCapability`, `jets/user/user.go:74`), so an admin sees the statement
+// (`HasCapability`, `jets/user/user.go`), so an admin sees the statement
 // whatever is granted. That is `PgGuard`'s recorded limit arriving at a second
 // control, and it is a deployment rule this code cannot enforce.
 

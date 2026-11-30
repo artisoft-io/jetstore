@@ -4,11 +4,14 @@ package datatable
 //
 // sortColumnIdentifier qualifies a sort column by the request's table, else the
 // column's own table, else the only FROM entry. A table joining two FROM entries
-// has no only entry, so a numeric column that names no table stays bare, and a
-// bare ORDER BY name resolves to the text cast output column: 10 before 8. Every
-// such column must therefore name its table in the document, which is what the
-// client sends as the sort column's table on a header click (resolveSortColumn,
-// jetsclient_ide/src/datatable/model.ts).
+// has no only entry, so a numeric column that names no table is not qualified:
+// a bare ORDER BY name resolves to the text cast output column, 10 before 8.
+// Since 2026-11-29 a read on PostgreSQL casts such a column to the type it read
+// for it instead (sort_column_types_test.go), so the shipped documents no longer
+// depend on naming the table. They still name it, which is what the client sends
+// as the sort column's table on a header click (resolveSortColumn,
+// jetsclient_ide/src/datatable/model.ts), and which orders a read whose types
+// were not read; this test keeps them doing so.
 //
 // Every table document is checked, bundled and installed, so a new document
 // with a join cannot add the defect back.

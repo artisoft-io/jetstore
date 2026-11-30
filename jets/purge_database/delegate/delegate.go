@@ -196,17 +196,18 @@ type purgeConfig struct {
 //  3. A real run queues the retention candidates, then the orphans, executes the
 //     queue until the deadline, deletes the table data of the sessions past
 //     DOMAIN_TABLES_RETENTION_DAYS that it did not delete whole (purgeTableData),
-//     sweeps the agentic incidents no session they stand for is still held
-//     (jets/agentic/retention), purges the agent audit trail when its retention
-//     is set, purges the archive, the input_registry rows marked deleted that
-//     no run refers to any more (purgeMarkedRegistrations) and the tombstones,
-//     and runs VACUUM.
+//     deletes the coordinator requests no session refers to that are older than
+//     RETENTION_DAYS (purgeUnreferencedRequests), sweeps the agentic incidents
+//     no session they stand for is still held (jets/agentic/retention), purges
+//     the agent audit trail when its retention is set, purges the archive, the
+//     input_registry rows marked deleted that no run refers to any more
+//     (purgeMarkedRegistrations) and the tombstones, and runs VACUUM.
 //
-// A dry run deletes the table data, sweeps the incidents, purges the archive
-// and the marked registrations inside its own transaction, after its sessions,
-// so it reports the table data, the incidents and the registrations a real run
-// would delete, and counts the audit rows a real run would
-// delete; it writes nothing.
+// A dry run deletes the table data and the coordinator requests, sweeps the
+// incidents, purges the archive and the marked registrations inside its own
+// transaction, after its sessions, so it reports the table data, the requests,
+// the incidents and the registrations a real run would delete, and counts the
+// audit rows a real run would delete; it writes nothing.
 //
 // A RETENTION_DAYS, AGENT_AUDIT_RETENTION_DAYS or DOMAIN_TABLES_RETENTION_DAYS
 // that is not a whole number of days, 1 or more, refuses the run before it does
@@ -280,6 +281,7 @@ func purgeSessions(ctx context.Context, dbpool *pgxpool.Pool, cfg purgeConfig) (
 				problems = append(problems, purgeTableData(ctx, tx, tableDataFrom, purgeFrom, opts,
 					"DRY RUN, nothing written: ")...)
 			}
+			problems = append(problems, purgeUnreferencedRequests(ctx, tx, purgeFrom, "DRY RUN, nothing written: ")...)
 			problems = append(problems, sweepIncidents(ctx, tx, sweepOpts, "DRY RUN, nothing written: ")...)
 			// The archive, then the marked registrations it frees, as a real
 			// run purges them, so the count is a real run's.
@@ -317,6 +319,7 @@ func purgeSessions(ctx context.Context, dbpool *pgxpool.Pool, cfg purgeConfig) (
 	if tableData {
 		problems = append(problems, purgeTableData(ctx, dbpool, tableDataFrom, purgeFrom, opts, "")...)
 	}
+	problems = append(problems, purgeUnreferencedRequests(ctx, dbpool, purgeFrom, "")...)
 	problems = append(problems, sweepIncidents(ctx, dbpool, sweepOpts, "")...)
 	problems = append(problems, purgeAuditTrail(ctx, dbpool, cfg, "")...)
 
@@ -659,6 +662,20 @@ func purgeMarkedRegistrations(ctx context.Context, db sessionpurge.Querier, pref
 		return nil
 	}
 	log.Printf("%sPurged %d input_registry rows marked deleted that no run refers to", prefix, n)
+	return nil
+}
+
+// purgeUnreferencedRequests deletes the coordinator requests no session refers
+// to, registered on or before before (sessionpurge.PurgeUnreferencedRequests),
+// and logs how many. A failure is the run's problem, retried by the next run.
+func purgeUnreferencedRequests(ctx context.Context, db sessionpurge.Querier, before time.Time, prefix string) []string {
+	locks, maps, err := sessionpurge.PurgeUnreferencedRequests(ctx, db, before)
+	if err != nil {
+		log.Println("Warning: while purging the coordinator requests no session refers to:", err)
+		return []string{fmt.Sprintf("the purge of coordinator requests no session refers to failed: %v", err)}
+	}
+	log.Printf("%sPurged %d coordinator map rows and %d lock rows no session refers to, registered on or before %s",
+		prefix, maps, locks, before.UTC().Format(time.RFC3339))
 	return nil
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"log"
 	"os"
 	"reflect"
@@ -12,16 +11,22 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/artisoft-io/jetstore/jets/jetrules/rdf"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// available functions for preprocessing input column values used in domain keys
+// The pre-processing functions a domain key column may be wrapped in, e.g.
+// format_date(dob). Here they are only recognised, so that the column they wrap
+// is found in the table's headers (parseColumn); they are applied by compute
+// pipes, ParsePreprocessingExpressions in jets/compute_pipes, which is where
+// their behaviour is described. Keep the two lists in step.
+//
+// This package computed a grouping key itself until 2026-11-28, with a
+// format_date that refused an unparsable date where compute pipes writes an
+// empty part. It had no caller, and was deleted so that one behaviour remains.
 var preprocessingFunctions map[string]bool
 var preprocessingFncRe *regexp.Regexp
-var domainKeySeparator string
 
 func init() {
 	preprocessingFncRe = regexp.MustCompile(`^(.*?)\((.*?)\)$`)
@@ -29,7 +34,6 @@ func init() {
 		"format_date": true,
 		"remove_mi":   true,
 	}
-	domainKeySeparator = os.Getenv("JETS_DOMAIN_KEY_SEPARATOR")
 }
 
 type DomainKeyInfo struct {
@@ -312,174 +316,6 @@ func (dkInfo *HeadersAndDomainKeysInfo) Initialize(mainObjectType string, domain
 	return nil
 }
 
-func (dkInfo *HeadersAndDomainKeysInfo) GetHeaderPos() []int {
-	ret := make([]int, len(dkInfo.Headers))
-	for i, k := range dkInfo.Headers {
-		ret[i] = dkInfo.HeadersPosMap[k]
-	}
-	return ret
-}
-
-func (dkInfo *HeadersAndDomainKeysInfo) joinUpper(columns *[]string, sep string) string {
-	if columns == nil {
-		return ""
-	}
-	doUpper := !(dkInfo.HashingOverriden && dkInfo.HashingAlgo == "none")
-	var buf strings.Builder
-	sz := len(sep)
-	for ipos := range *columns {
-		if ipos > 0 && sz > 0 {
-			buf.WriteString(sep)
-		}
-		if doUpper {
-			buf.WriteString(strings.ToUpper((*columns)[ipos]))
-		} else {
-			buf.WriteString((*columns)[ipos])
-		}
-	}
-	return buf.String()
-}
-
-func (dkInfo *HeadersAndDomainKeysInfo) makeGroupingKey(columns *[]string) string {
-	var groupingKey string
-	switch dkInfo.HashingAlgo {
-	case "md5":
-		groupingKey = dkInfo.joinUpper(columns, domainKeySeparator)
-		groupingKey = uuid.NewMD5(dkInfo.HashingSeed, []byte(groupingKey)).String()
-	case "sha1":
-		groupingKey = dkInfo.joinUpper(columns, domainKeySeparator)
-		groupingKey = uuid.NewSHA1(dkInfo.HashingSeed, []byte(groupingKey)).String()
-	default:
-		groupingKey = dkInfo.joinUpper(columns, domainKeySeparator)
-	}
-	return groupingKey
-}
-
-func (dkInfo *HeadersAndDomainKeysInfo) IsDomainKeyIsJetsKey(objectType *string) bool {
-	if objectType != nil {
-		dk := dkInfo.DomainKeysInfoMap[*objectType]
-		if dk != nil && len(dk.ColumnPos) == 1 && dk.ColumnNames[0] == "jets:key" {
-			return true
-		}
-	}
-	return false
-}
-
-func applyPreprocessingFunction(fncName, value string) (string, error) {
-	// IMPORTANT NOTE: If adding preprocessing functions here, MUST update preprocessingFunctions global var
-	switch fncName {
-	case "":
-		return value, nil
-	case "format_date":
-		year, month, day, err := rdf.ParseDateComponents(value)
-		if err != nil {
-			return "", fmt.Errorf("while applyPreprocessingFunction %s: %v", fncName, err)
-		}
-		formatedDate := fmt.Sprintf("%d%02d%02d", year, month, day)
-		return formatedDate, nil
-
-	case "remove_mi": // remove last 2 char if last-1 is a space, e.g. "martin f" becomes "martin"
-		l := len(value)
-		if l < 3 {
-			return value, nil
-		}
-		v := value[l-2]
-		s := []byte(" ")
-		if v == s[0] {
-			return value[:l-2], nil
-		}
-		return value, nil
-
-	default:
-		return "", fmt.Errorf("unknown pre-processing function %s", fncName)
-	}
-}
-func (dkInfo *HeadersAndDomainKeysInfo) ComputeGroupingKey(NumberOfShards int, objectType *string, record *[]string, recordTypeOffset int, jetsKey *string) (string, int, error) {
-	dk := dkInfo.DomainKeysInfoMap[*objectType]
-	if dk == nil {
-		groupingKey := *jetsKey
-		return groupingKey, ComputeShardId(NumberOfShards, groupingKey), nil
-	}
-	if len(dk.ColumnPos) == 1 {
-		if dk.ColumnNames[0] == "jets:key" {
-			cols := []string{*jetsKey}
-			groupingKey := dkInfo.makeGroupingKey(&cols)
-			return groupingKey, ComputeShardId(NumberOfShards, groupingKey), nil
-		}
-		recPos := dk.ColumnPos[0] + recordTypeOffset
-		if recPos < len(*record) {
-			// apply the pre-processing function, e.g. format_date for domain key generation
-			value, err := applyPreprocessingFunction(dk.PreprocessFnc[0], (*record)[recPos])
-			if err != nil {
-				return "", 0, err
-			}
-			cols := []string{value}
-			groupingKey := dkInfo.makeGroupingKey(&cols)
-			return groupingKey, ComputeShardId(NumberOfShards, groupingKey), nil
-		}
-		return "", 0, fmt.Errorf("error: domain key is invalid, make sure it is not a reserved column for ObjectType %s", *objectType)
-	}
-	cols := make([]string, len(dk.ColumnPos))
-	var err error
-	for ipos := range dk.ColumnPos {
-		recPos := dk.ColumnPos[ipos] + recordTypeOffset
-		if recPos < len(*record) {
-			cols[ipos], err = applyPreprocessingFunction(dk.PreprocessFnc[ipos], (*record)[recPos])
-			if err != nil {
-				return "", 0, err
-			}
-		} else {
-			return "", 0, fmt.Errorf("error: domain key is invalid, make sure it is not a reserved column for ObjectType %s", *objectType)
-		}
-	}
-	groupingKey := dkInfo.makeGroupingKey(&cols)
-	return groupingKey, ComputeShardId(NumberOfShards, groupingKey), nil
-}
-
-// Alternate version for output records - same as ComputeGroupingKey using interface{} as record
-func (dkInfo *HeadersAndDomainKeysInfo) ComputeGroupingKeyI(NumberOfShards int, objectType *string, record *[]interface{}) (string, int, error) {
-	dk := dkInfo.DomainKeysInfoMap[*objectType]
-	if dk == nil {
-		return "", 0, fmt.Errorf("unexpected error: no domain key info found for objecttype %s", *objectType)
-	}
-	if len(dk.ColumnPos) == 1 {
-		switch groupingKey := (*record)[dk.ColumnPos[0]].(type) {
-		case string:
-			cols := []string{groupingKey}
-			groupingKey = dkInfo.makeGroupingKey(&cols)
-			return groupingKey, ComputeShardId(NumberOfShards, groupingKey), nil
-		case nil:
-			log.Println("Error: Domain Key column is NULL, for objectType", *objectType)
-			return "", 0, nil
-		default:
-			log.Printf("Error: Domain Key column is not a string, it's %s", reflect.TypeOf(groupingKey).Kind())
-			return "", 0, fmt.Errorf("error: Domain Key column is not a string, it's %s", reflect.TypeOf(groupingKey).Kind())
-		}
-	}
-	cols := make([]string, len(dk.ColumnPos))
-	for ipos := range dk.ColumnPos {
-		switch value := (*record)[dk.ColumnPos[ipos]].(type) {
-		case string:
-			cols[ipos] = value
-		case nil:
-			log.Println("Error: Domain Key column", dk.ColumnNames[ipos], "is NULL")
-			return "", 0, nil
-		default:
-			log.Println("Error: Domain Key column", dk.ColumnNames[ipos], "is not a string, it's", reflect.TypeOf(value).Kind())
-			return "", 0, fmt.Errorf("error: Domain Key column is not a string, it's %s", reflect.TypeOf(value).Kind())
-		}
-	}
-	groupingKey := dkInfo.makeGroupingKey(&cols)
-	return groupingKey, ComputeShardId(NumberOfShards, groupingKey), nil
-}
-
-func ComputeShardId(NumberOfShards int, key string) int {
-	h := fnv.New32a()
-	h.Write([]byte(key))
-	res := h.Sum32() % uint32(NumberOfShards)
-	// log.Println("COMPUTE SHARD for key ",key,"hashed to", v,"on",NumberOfShards,"shard id =",res)
-	return int(res)
-}
 func TableExists(dbpool *pgxpool.Pool, schema, table string) (exists bool, err error) {
 	err = dbpool.QueryRow(context.Background(), "select exists (select from pg_tables where schemaname = $1 and tablename = $2)", schema, table).Scan(&exists)
 	if err != nil {

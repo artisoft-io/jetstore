@@ -45,6 +45,7 @@ METRICS_GO = "jets/compute_pipes/runtime_metrics.go"
 COMPUTE_PIPES_GO = "jets/compute_pipes/compute_pipes.go"
 LOAD_FILES_GO = "jets/compute_pipes/actions_load_files.go"
 ERROR_DEFAULTS_GO = "jets/compute_pipes/error_channel_default.go"
+STEP_RECORD_GO = "jets/compute_pipes/step_record.go"
 PROCESS_ERROR_GO = "jets/compute_pipes/jetsrules_process_error.go"
 
 
@@ -176,6 +177,19 @@ def test_the_update_is_the_go_nodes_own_statement():
     assert normalise(side_effects.UPDATE_EXECUTION_DETAILS) == normalise(literals[0])
 
 
+def test_the_step_index_update_is_the_go_nodes_own_statement():
+    """`setStepIndexStmt`, the Go node's best-effort write of the step index."""
+    source = go_source(STEP_RECORD_GO)
+    literals = [
+        literal
+        for literal in re.findall(r"`([^`]*)`", source)
+        if "SET cpipes_step_index" in literal
+    ]
+    assert len(literals) == 1
+    assert normalise(side_effects.UPDATE_STEP_INDEX) == normalise(literals[0])
+    assert "const setStepIndexStmt = `" + literals[0] + "`" in source
+
+
 def test_the_channel_detail_insert_is_the_go_nodes_own_statement():
     assert normalise(side_effects.INSERT_CHANNEL_DETAILS) == go_statement(
         go_source(RESULTS_GO), "pipeline_execution_channel_details"
@@ -191,9 +205,8 @@ def test_the_metric_insert_is_the_go_nodes_own_statement():
 def test_the_three_statuses_are_the_go_switchs_own_literals():
     """`completed`, `interrupted`, `failed` — and the switch that chooses them.
 
-    Three and not two: the state machine reads `interrupted` differently from
-    `failed`, so a node that reported an operator's cancellation as a defect
-    would have the run retried rather than stopped.
+    Three and not two: `interrupted` names the shard the kill switch stopped
+    (`kill_switch_min`), though the run is failed either way.
     """
     source = go_source(PROCESS_FILE_GO)
     block = source[source.index("\tvar status string") : source.index("var errMessage")]
@@ -265,9 +278,26 @@ def test_the_side_effect_set_is_the_four_writes_and_no_others():
         "cpipes_metrics",
         "cpipes_results",
         "cpipes_execution_status",
+        "pipeline_execution_status",
     }, f"the write set moved: {sorted(found)}"
-    # The two that are not this node's, each with the file that decides it.
+    # The worker row's writes. actions_process_file.go's INSERT and UPDATE are
+    # this node's begin and finish; step_record.go's is the step index, this
+    # node's record_step_index since 2026-11-28, which until then it
+    # did not write. input_span.go's and retain_window.go's are a map_record
+    # step's input span and retain window, which this node's map_record does
+    # not compute, so it has nothing to write there.
+    assert found["pipeline_execution_details"] == {
+        "actions_process_file.go",
+        "input_span.go",
+        "retain_window.go",
+        "step_record.go",
+    }
+    # The three that are not this node's, each with the file that decides it.
     assert found["cpipes_results"] == {"compute_pipes_results.go"}
+    # The run's skipped_steps, appended by the two starters when they pass over
+    # a step (recordSkippedSteps). Added 2026-11-28 when this assertion went red
+    # on that work: a starter's write, as cpipes_execution_status's are.
+    assert found["pipeline_execution_status"] == {"step_record.go"}
     assert found["cpipes_execution_status"] == {
         "actions_start_reducing_cp.go",
         "actions_start_sharding_cp.go",
@@ -418,7 +448,7 @@ def test_a_refusal_at_the_start_records_a_failed_row_as_the_go_error_path_does(
     )
     assert (
         "UpdatePipelineExecutionStatus(dbpool, key, 0, 0, 0, 0, 0, 0, "
-        'cpCtx.MainInputStepId, "failed", nodeErr.Error())'
+        'cpCtx.recordedStepId(), "failed", nodeErr.Error())'
     ) in update_call
     assert "InsertChannelExecutionDetails" not in register
 
@@ -457,7 +487,7 @@ def test_a_refusal_at_the_start_records_a_failed_row_as_the_go_error_path_does(
     assert "INSERT INTO jetsapi.pipeline_execution_details" in statements[0]
     assert "UPDATE jetsapi.pipeline_execution_details" in statements[1]
     assert connection.calls[0][1] == (
-        3, 11, "acme", "corpus", "in1", "s1", 22, 4, "0004P", "a@b.c"
+        3, 11, "acme", "corpus", "in1", "s1", 22, 4, "0004P", "a@b.c", "reducing01"
     )
     assert connection.calls[1][1] == (
         "reducing01", "failed", str(raised.value), 0, 0, 0, 0, 0, 0, 42
@@ -584,19 +614,44 @@ def test_begin_inserts_in_progress_and_keeps_the_returned_key():
     assert effect.begin() == 42
     statement, parameters = connection.calls[0]
     assert "INSERT INTO jetsapi.pipeline_execution_details" in statement
-    assert parameters == (3, 11, "acme", "corpus", "in1", "s1", 22, 4, "0004P", "a@b.c")
+    assert parameters == (3, 11, "acme", "corpus", "in1", "s1", 22, 4, "0004P", "a@b.c", "")
     assert connection.commits == 1
+
+
+def test_begin_names_the_step_so_a_worker_that_never_finishes_has_one():
+    """`InsertPipelineExecutionStatus` writes `RecordedStepId` and then the step
+    index, since 2026-11-28: until then both waited for the UPDATE, so
+    a worker that never reached it had no step label."""
+    source = go_source(PROCESS_FILE_GO)
+    insert = source[
+        source.index("func (cpCtx *ComputePipesContext) InsertPipelineExecutionStatus(") :
+    ]
+    insert = insert[: insert.index("\n}\n")]
+    assert "cpCtx.UserEmail, cpCtx.recordedStepId()).Scan(&key)" in insert
+    assert insert.index("Scan(&key)") < insert.index("cpCtx.recordStepIndex(dbpool, key)")
+
+    connection = FakeConnection(returning=[(42,)])
+    effect = effects(connection, step_index=2, cpipes_step_id="reducing01")
+    effect.begin()
+    statements = connection.statements()
+    assert statements == [
+        side_effects.INSERT_EXECUTION_DETAILS,
+        side_effects.UPDATE_STEP_INDEX,
+    ]
+    assert connection.calls[0][1][-1] == "reducing01"
+    assert connection.parameters_for("SET cpipes_step_index") == (2, 42)
 
 
 def test_the_insert_carries_in_progress_as_a_literal_and_not_a_parameter():
     """Go writes `VALUES ('in progress', $1, ...)`.
 
-    Ten parameters for eleven columns, so a node that passed the status as an
-    eleventh would bind one too many — and the driver's error would name a
+    Eleven parameters for twelve columns (ten for eleven until `cpipes_step_id`
+    joined the insert, 2026-11-28), so a node that passed the status as a
+    twelfth would bind one too many — and the driver's error would name a
     parameter count rather than the column.
     """
     assert "'in progress'" in side_effects.INSERT_EXECUTION_DETAILS
-    assert side_effects.INSERT_EXECUTION_DETAILS.count("%s") == 10
+    assert side_effects.INSERT_EXECUTION_DETAILS.count("%s") == 11
 
 
 def test_a_begin_that_returns_no_key_is_fatal():
@@ -625,6 +680,119 @@ def test_finish_updates_the_row_with_the_ten_values_and_the_key_last():
     )
     parameters = connection.parameters_for("UPDATE jetsapi.pipeline_execution_details")
     assert parameters == ("reducing01", "completed", "", 1, 2, 3, 4, 5, 6, 7)
+
+
+def test_the_step_index_follows_the_insert_and_precedes_the_update_and_child_rows():
+    """`recordStepIndex` follows the INSERT, as on Go since 2026-11-28; it
+    followed `UpdatePipelineExecutionStatus` until then."""
+    connection = FakeConnection()
+    effect = effects(connection, step_index=2)
+    effect.begin()
+    effect.finish(
+        status=side_effects.STATUS_COMPLETED,
+        cpipes_step_id="reducing00",
+        channel_results=[WriterResult(type=side_effects.SINK_OUTPUT_FILE)],
+    )
+    statements = connection.statements()
+    assert statements[0] == side_effects.INSERT_EXECUTION_DETAILS
+    assert statements[1] == side_effects.UPDATE_STEP_INDEX
+    assert statements[2] == side_effects.UPDATE_EXECUTION_DETAILS
+    assert "INSERT INTO jetsapi.pipeline_execution_channel_details" in statements[3]
+    assert statements.count(side_effects.UPDATE_STEP_INDEX) == 1
+    assert connection.parameters_for("SET cpipes_step_index") == (2, 7)
+
+
+def test_the_sharding_step_records_index_zero_and_no_index_records_none():
+    """0 is the sharding step and is written; None is a config with no index."""
+    connection = FakeConnection()
+    effect = effects(connection, step_index=0)
+    effect.begin()
+    effect.finish(status=side_effects.STATUS_COMPLETED)
+    assert connection.parameters_for("SET cpipes_step_index") == (0, 7)
+
+    connection = FakeConnection()
+    effect = effects(connection)
+    effect.begin()
+    effect.finish(status=side_effects.STATUS_COMPLETED)
+    assert side_effects.UPDATE_STEP_INDEX not in connection.statements()
+    assert effect.record_step_index() is False
+
+
+@dataclass
+class NoStepIndexColumnConnection(FakeConnection):
+    """A database whose update_db has not added cpipes_step_index."""
+
+    rollbacks: int = 0
+
+    def cursor(self) -> Cursor:
+        connection = self
+
+        class Refusing(Cursor):
+            def execute(self, statement: str, parameters: tuple[Any, ...] = ()) -> None:
+                if "cpipes_step_index" in statement:
+                    raise RuntimeError('column "cpipes_step_index" does not exist')
+                super().execute(statement, parameters)
+
+        return Refusing(connection.calls, connection.returning)
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+def test_a_refused_step_index_is_logged_and_does_not_fail_the_worker(caplog):
+    """Best effort, as `recordStepIndex` is: logged, rolled back, and the child
+    rows still written."""
+    connection = NoStepIndexColumnConnection()
+    effect = effects(connection, step_index=1)
+    effect.begin()
+    effect.finish(
+        status=side_effects.STATUS_COMPLETED,
+        channel_results=[WriterResult(type=side_effects.SINK_OUTPUT_FILE)],
+    )
+    assert connection.rollbacks == 1
+    assert "could not record the step index 1" in caplog.text
+    assert any(
+        "INSERT INTO jetsapi.pipeline_execution_channel_details" in stmt
+        for stmt in connection.statements()
+    )
+
+
+def test_a_node_error_records_the_step_index_as_gos_does():
+    """`RegisterNodeError` records the step index through its insert,
+    `InsertPipelineExecutionStatus`, since 2026-11-28; it called
+    `recordStepIndex` after its UPDATE until then."""
+    source = go_source(PROCESS_FILE_GO)
+    register = source[source.index("func (args *ComputePipesNodeArgs) RegisterNodeError(") :]
+    register = register[: register.index("\n}\n")]
+    assert "cpCtx.InsertPipelineExecutionStatus(dbpool)" in register
+    assert "recordStepIndex" not in register
+    connection = FakeConnection()
+    effects(connection, step_index=3).register_node_error(
+        RuntimeError("refused"), cpipes_step_id="reducing02"
+    )
+    assert connection.parameters_for("SET cpipes_step_index") == (3, 7)
+    assert connection.calls[0][1][-1] == "reducing02"
+    assert connection.parameters_for("UPDATE jetsapi.pipeline_execution_details SET (")[0] == (
+        "reducing02"
+    )
+
+
+def test_the_step_index_comes_from_the_common_runtime_args(tmp_path):
+    from cpipes_node.config import FileConfigSource
+    from cpipes_node.node import coordinate
+
+    connection = FakeConnection()
+    document = runtime_document([])
+    document["common_runtime_args"]["step_index"] = 4
+    config = tmp_path / "pipeline.pc.json"
+    config.write_text(_json(document))
+    coordinate(NodeArgs(id=0, pe=1), FileConfigSource(config), connection=connection)
+    assert connection.parameters_for("SET cpipes_step_index") == (4, 7)
+
+    connection = FakeConnection()
+    config.write_text(_json(runtime_document([])))
+    coordinate(NodeArgs(id=0, pe=1), FileConfigSource(config), connection=connection)
+    assert side_effects.UPDATE_STEP_INDEX not in connection.statements()
 
 
 def test_last_update_is_a_default_and_not_a_parameter():
@@ -933,11 +1101,11 @@ def test_the_status_is_derived_from_the_exception_and_not_set_by_a_caller():
 
 
 def test_a_kill_switch_is_not_a_failure():
-    """The distinction the state machine reads.
+    """The distinction the shard's row carries.
 
-    An interrupted node has a `KillSwitch` behind it and a failed one does not,
-    and a node that reported a cancellation as a defect would have the run
-    retried rather than stopped.
+    An interrupted node has a `KillSwitch` behind it and a failed one does not.
+    The run is failed either way; the row says which shard stopped at
+    `kill_switch_min` rather than on an error.
     """
     assert status_for(KillSwitch("x")) != status_for(RuntimeError("x"))
 
@@ -1280,3 +1448,20 @@ def _config(metrics: Any) -> Any:
         metrics_config: Any
 
     return Config(metrics)
+
+
+def test_the_recorded_step_id_falls_back_to_the_input_channel_name_as_go_does():
+    """A step reading the stage by `file_key` has no `read_step_id`; its worker
+    row records its main input channel's name, as Go's `RecordedStepId`
+    (`jets/compute_pipes/step_record.go`) does, so the two nodes write one value."""
+    from types import SimpleNamespace as NS
+
+    from cpipes_node.node import recorded_step_id
+
+    pipes = [NS(input_channel=NS(name="claims.sorted"))]
+    assert recorded_step_id(NS(common_runtime_args=NS(read_step_id="reducing02"), pipes_config=pipes)) == "reducing02"
+    assert recorded_step_id(NS(common_runtime_args=NS(read_step_id=None), pipes_config=pipes)) == "claims.sorted"
+    assert recorded_step_id(NS(common_runtime_args=NS(read_step_id=" "), pipes_config=pipes)) == "claims.sorted"
+    assert recorded_step_id(NS(common_runtime_args=None, pipes_config=None)) == ""
+    go = go_source("jets/compute_pipes/step_record.go")
+    assert "func RecordedStepId(" in go and "pipes[0].InputChannel.Name" in go

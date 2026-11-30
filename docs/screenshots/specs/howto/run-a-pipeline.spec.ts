@@ -37,10 +37,15 @@ test("Run a pipeline", async ({ page }) => {
   await waitForTable(page);
   await shot(page, "pipelines-status");
   await selectRow(page, "1767608400301");
+  // A pop-up over Home since 4.1.26: wait for its table, not Home's, and close it
+  // before leaving, since a modal dialog makes the top bar inert.
   await page.getByRole("button", { name: "View Execution Details" }).click();
-  await expect(page.getByRole("heading", { name: "Pipeline Execution Details" })).toBeVisible();
-  await waitForTable(page);
+  const details = page.getByRole("dialog", { name: "Pipeline Execution Details" });
+  await expect(details.getByRole("heading", { name: "Pipeline Execution Details" })).toBeVisible();
+  await waitForTable(page, details.locator(".jets-datatable"));
   await shot(page, "execution-details");
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(details).toBeHidden();
 
   // Run again: a failed run, why it failed, and Resubmit.
   await openScreen(page, "Home");
@@ -49,7 +54,7 @@ test("Run a pipeline", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Resubmit" })).toBeEnabled();
   await page.getByRole("button", { name: "View Failure Details" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("reducing03");
+  await expect(dialog).toContainText("Eligibility.sharded");
   await shot(page, "failure-details");
   await dialog.getByRole("button", { name: /Close|Cancel|OK/ }).first().click();
   await expect(dialog).toBeHidden();

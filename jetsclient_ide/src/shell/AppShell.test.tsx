@@ -10,8 +10,8 @@
  * development, where the dev server serves from the root.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
@@ -19,6 +19,7 @@ import { ApiClient } from "../api/client";
 import { AppShell, type NavItem } from "./AppShell";
 import { useNavEntry } from "./navEntry";
 import { useNotifications } from "./notifications";
+import { ModalDialog } from "../userflow/FormDialog";
 
 afterEach(() => {
   cleanup();
@@ -79,6 +80,48 @@ function ClaimsRunbooks() {
   return <p>screen: runbooks</p>;
 }
 
+/**
+ * A screen with a dialog that can open a second over it, as a run's Process
+ * Errors pop-up opens *View Rule Session*. Each raises into the banner
+ * from inside.
+ */
+function DialogScreen() {
+  const { setError } = useNotifications();
+  const [outer, setOuter] = useState(false);
+  const [inner, setInner] = useState(false);
+  return (
+    <div>
+      <p>screen: dialogs</p>
+      <button type="button" onClick={() => setOuter(true)}>
+        open outer
+      </button>
+      {outer && (
+        <ModalDialog label="Outer" onDismiss={() => setOuter(false)}>
+          <button type="button" onClick={() => setError("outer failed")}>
+            raise in outer
+          </button>
+          <button type="button" onClick={() => setInner(true)}>
+            open inner
+          </button>
+          <button type="button" onClick={() => setOuter(false)}>
+            close outer
+          </button>
+          {inner && (
+            <ModalDialog label="Inner" onDismiss={() => setInner(false)}>
+              <button type="button" onClick={() => setError("inner failed")}>
+                raise in inner
+              </button>
+              <button type="button" onClick={() => setInner(false)}>
+                close inner
+              </button>
+            </ModalDialog>
+          )}
+        </ModalDialog>
+      )}
+    </div>
+  );
+}
+
 /** Surfaces the in-app location so a test can assert the basename was stripped. */
 function LocationProbe() {
   const location = useLocation();
@@ -99,6 +142,7 @@ function renderShell(
           <Route path="workspace" element={<Screen name="workspace" />} />
           <Route path="flows" element={<Screen name="flows" />} />
           <Route path="counted" element={<Counted api={api} />} />
+          <Route path="dialogs" element={<DialogScreen />} />
           <Route path="workspaces" element={<Screen name="workspaces" />} />
           <Route path="workspaces/:workspace_name/runbooks" element={<ClaimsRunbooks />} />
           <Route path="runbooks" element={<ClaimsRunbooks />} />
@@ -239,6 +283,43 @@ describe("AppShell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("draws the banner in the topmost open dialog, where it can be read and dismissed", async () => {
+    // A modal dialog leaves the shell's banner region behind its
+    // backdrop and inert, so an error raised from inside one was out of reach
+    // until 2026-11-28.
+    renderShell(await signedIn(), nav, { initial: "/dialogs" });
+    await screen.findByText("screen: dialogs");
+
+    fireEvent.click(screen.getByRole("button", { name: "open outer" }));
+    const outer = await screen.findByRole("dialog", { name: "Outer" });
+    fireEvent.click(within(outer).getByRole("button", { name: "raise in outer" }));
+    expect(within(outer).getByRole("alert").textContent).toContain("outer failed");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    // A second dialog over the first takes it, and gives it back on closing.
+    fireEvent.click(within(outer).getByRole("button", { name: "open inner" }));
+    const inner = await screen.findByRole("dialog", { name: "Inner" });
+    await waitFor(() => expect(within(inner).getByRole("alert").textContent).toContain("outer failed"));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    fireEvent.click(within(inner).getByRole("button", { name: "raise in inner" }));
+    expect(within(inner).getByRole("alert").textContent).toContain("inner failed");
+    fireEvent.click(within(inner).getByRole("button", { name: "close inner" }));
+    await waitFor(() => expect(within(outer).getByRole("alert").textContent).toContain("inner failed"));
+
+    // Dismissed from inside the dialog.
+    fireEvent.click(within(outer).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+
+    // And an error still showing when the dialog closes returns under the top bar.
+    fireEvent.click(within(outer).getByRole("button", { name: "raise in outer" }));
+    fireEvent.click(within(outer).getByRole("button", { name: "close outer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("outer failed");
+    expect(alert.closest("dialog")).toBeNull();
+    expect(alert.parentElement?.classList.contains("app")).toBe(true);
   });
 
   it("lets an error supersede a status", async () => {

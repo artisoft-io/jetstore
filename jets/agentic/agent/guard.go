@@ -34,7 +34,7 @@ import (
 //     rather than immediately. A per-run stop an operator can hit from a screen
 //     is later IDE work.
 //   - user.HasCapability returns true unconditionally for the admin identity
-//     (user.go:70, via IsAdmin). An agent running as admin therefore cannot be
+//     (HasCapability in jets/user/user.go, via IsAdmin). An agent running as admin therefore cannot be
 //     stopped this way. Agent identities must not be admin, which is a
 //     deployment rule this code cannot enforce and the tier machinery should.
 

@@ -286,7 +286,7 @@ func (cpCtx *ComputePipesContext) DownloadS3Files(inFolderPath []string, externa
 		var waitForDone sync.WaitGroup
 		for i := range l {
 			waitForDone.Go(func() {
-				cpCtx.downloadS3Files(inFolderPath[i], externalBucket, fileKeys[i], cpCtx.FileNamesCh[i])
+				cpCtx.downloadS3Files(inFolderPath[i], externalBucket, fileKeys[i], cpCtx.FileNamesCh[i], i == 0)
 			})
 		}
 		waitForDone.Wait()
@@ -295,21 +295,20 @@ func (cpCtx *ComputePipesContext) DownloadS3Files(inFolderPath []string, externa
 	return nil
 }
 
+// downloadS3Files downloads one channel's files: the main input channel's
+// (mainInput) or a merge channel's, as DownloadS3Files lists them.
 func (cpCtx *ComputePipesContext) downloadS3Files(inFolderPath, externalBucket string, fileKeys []*FileKeyInfo,
-	fileNamesCh chan FileName) {
+	fileNamesCh chan FileName, mainInput bool) {
 	defer close(fileNamesCh)
 	var inFilePath string
 	var fileSize, totalFilesSize int64
 	var err error
-	var fullDownload bool
 	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
 
 	if inputChannelConfig.Type == "generator" {
 		// Special case: for input generator only send a single file name proxy to start the generator
 		select {
 		case fileNamesCh <- FileName{LocalFileName: "generator_input_proxy", InFileKeyInfo: *fileKeys[0]}:
-		case <-cpCtx.KillSwitch: //TODO: this is miss placed, needs to be before the fileNameCh
-			return
 		case <-cpCtx.Done:
 			return
 		}
@@ -317,10 +316,7 @@ func (cpCtx *ComputePipesContext) downloadS3Files(inFolderPath, externalBucket s
 	}
 
 	// Regular flow for non generator input channel, need to download the file(s) from s3 and send the file name(s) to the channel
-	inputFormat := inputChannelConfig.Format
-	if strings.HasPrefix(inputFormat, "parquet") {
-		fullDownload = true
-	}
+	fullDownload := cpCtx.downloadsWhole(mainInput)
 	if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
 		log.Printf("%s node %d %s Start downloading %d files from s3",
 			cpCtx.SessionId, cpCtx.NodeId, cpCtx.MainInputStepId, len(fileKeys))
@@ -353,9 +349,6 @@ func (cpCtx *ComputePipesContext) downloadS3Files(inFolderPath, externalBucket s
 		if fileSize > 0 { // skip sentinel files
 			select {
 			case fileNamesCh <- FileName{LocalFileName: inFilePath, InFileKeyInfo: *fileKeys[i]}:
-			case <-cpCtx.KillSwitch:
-				cpCtx.DownloadS3ResultCh <- DownloadS3Result{InputFilesCount: i + 1, TotalFilesSize: totalFilesSize}
-				return
 			case <-cpCtx.Done:
 				cpCtx.DownloadS3ResultCh <- DownloadS3Result{InputFilesCount: i + 1, TotalFilesSize: totalFilesSize}
 				return
@@ -427,4 +420,13 @@ func S3ObjectExists(key string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// downloadsWhole reports whether a channel's files are downloaded whole rather
+// than by their shard's byte range: a parquet file's shard is a share of its
+// rows, not a byte range. Only the main input channel can be parquet, a merge
+// channel reads csv or headerless_csv (loadMergeInput). Until 2026-11-29 a
+// merge channel's files were downloaded on the main input channel's format.
+func (cpCtx *ComputePipesContext) downloadsWhole(mainInput bool) bool {
+	return mainInput && strings.HasPrefix(cpCtx.CpConfig.PipesConfig[0].InputChannel.Format, "parquet")
 }

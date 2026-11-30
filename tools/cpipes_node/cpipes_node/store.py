@@ -14,11 +14,12 @@ rather than the ordinary one.
 
 `put_stream` is the one thing the first paragraph used to rule out, and this is
 why it is here: `stream_data_out` is a flag a document sets and the Go engine
-honours (`s3_device_writter.go:40`), and a flag this node accepted and ignored is
-this repository's standing class. It is deliberately **push**-shaped — the caller
-is handed a sink and writes into it — rather than a reader the store pulls from,
-because a pull seam needs a thread to bridge an encoder that writes, and the
-node's whole execution model is the one that has no concurrency to reason about.
+honours (`S3DeviceWriter.WritePartition`, `s3_device_writter.go`), and a flag
+this node accepted and ignored is this repository's standing class. It is
+deliberately **push**-shaped — the caller is handed a sink and writes into it —
+rather than a reader the store pulls from, because a pull seam needs a thread to
+bridge an encoder that writes, and the node's whole execution model is the one
+that has no concurrency to reason about.
 
 Keys are S3 keys — forward-slashed, no leading slash, no `..` — in both
 implementations, so a key that works against a directory works against a
@@ -50,7 +51,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Protocol, cast, runtime_checkable
 
-from .errors import ObjectNotFound, ObjectStoreError
+from . import expressions
+from .errors import ObjectNotFound, ObjectStoreError, UnresolvedBucket
 
 #: Go's literal for "the JetStore bucket", `awsi.JetStoreBucketSentinel`,
 #: tested by `awsi.IsJetStoreBucket` on both write paths. A document may spell
@@ -66,6 +68,72 @@ def is_own_bucket(bucket: str | None) -> bool:
     them: an empty value and `jetstore_bucket` are the same destination.
     """
     return not bucket or bucket == JETSTORE_BUCKET
+
+
+def output_bucket(
+    configured: str, env: Mapping[str, Any] | None, where: str = ""
+) -> str:
+    """Go's `outputBucket` after its switch: substitute, then resolve.
+
+    `configured` is the bucket the switch chose, the authored one or nothing.
+    **Substitution comes first and classification second**, which is Go's order
+    since 2026-11-10 (`outputBucket`, `jets/compute_pipes/bucket_resolution.go`).
+    Testing for the sentinel before substituting, the order both writers here
+    had until 2026-11-28, reads `${X}` with `X` set to `jetstore_bucket` as an
+    external bucket of that name, and passes a name substitution did not reach
+    to the store, where Go refuses it.
+
+    The substitution is applied only to a non-empty value, which is Go's own
+    guard; `substitute` over `""` is `""` either way, so the guard is kept to
+    read as Go reads rather than because it changes anything.
+
+    `where` names what is being resolved (`output channel out`, `output file
+    merged`) and prefixes a refusal, as both Go callers wrap the error:
+    *while resolving the bucket of output channel %s*.
+    """
+    if not configured:
+        return resolve_bucket(configured)
+    try:
+        return resolve_bucket(
+            expressions.substitute(configured, env), authored=configured
+        )
+    except UnresolvedBucket as refusal:
+        if not where:
+            raise
+        raise UnresolvedBucket(
+            f"while resolving the bucket of {where}: {refusal}"
+        ) from None
+
+
+def resolve_bucket(bucket: str, authored: str | None = None) -> str:
+    """Go's `ResolveBucket(bucket, "")`: the external name, or `""` for the node's own.
+
+    `ClassifyBucket`, rule for rule: surrounding whitespace is trimmed first;
+    the empty string and `jetstore_bucket` are the node's own bucket and return
+    `""`; a name still holding a `$` anywhere is refused, because no bucket name
+    can contain one, so a dollar means substitution did not reach it; anything
+    else is an external bucket, returned trimmed. `authored`, when given, is
+    the name before substitution, and the refusal names it beside the
+    substituted one when the two differ, as `ValidateResolvedBuckets` does.
+
+    The refusal is `UnresolvedBucket`, a `StartupError`. Both callers resolve
+    the destination before the node writes a byte (a partition writer when the
+    graph is built, a merge before it reads its parts), so the run is refused
+    rather than started.
+    """
+    trimmed = bucket.strip()
+    if is_own_bucket(trimmed):
+        return ""
+    if "$" in trimmed:
+        named = f'"{bucket}"'
+        if authored is not None and authored != bucket:
+            named += f' (authored as "{authored}")'
+        raise UnresolvedBucket(
+            f"error: bucket {named} is unresolved: it still carries a variable "
+            "reference, which means the environment did not supply a value for "
+            "it, and a write would go to a bucket literally so named"
+        )
+    return trimmed
 
 
 def validate_key(key: str) -> str:
@@ -270,7 +338,7 @@ class S3:
         of the two APIs rather than a preference: `upload_fileobj` *pulls* from a
         reader, and an encoder *pushes* into a sink, so bridging the two needs a
         thread and a pipe — which is exactly what Go does (`io.Pipe` plus a
-        goroutine, `s3_device_writter.go:44`) and exactly what this node's
+        goroutine, in `S3DeviceWriter.WritePartition`) and exactly what this node's
         execution model is built to avoid. A multipart upload takes bytes as they
         arrive, so the push seam needs no concurrency at all.
 
@@ -319,9 +387,10 @@ class S3:
         )
 
 
-#: `transfermanager`'s `PartSizeBytes` at both JetStore call sites
-#: (`awsi.go:602` and `:619`), so a part this node uploads is the size a part the
-#: Go engine uploads is. It bounds what `put_stream` holds.
+#: `transfermanager`'s `PartSizeBytes` at both places JetStore's upload sets it
+#: (`uploadToS3` in `awsi.go`, behind `UploadToS3FromReader`), so a part this
+#: node uploads is the size a part the Go engine uploads is. It bounds what
+#: `put_stream` holds.
 S3_PART_SIZE_BYTES = 64 * 1024 * 1024
 
 

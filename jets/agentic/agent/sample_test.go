@@ -91,7 +91,7 @@ func TestSampler_KeepsTheOneThatPasses(t *testing.T) {
 	}
 }
 
-// Each candidate is its own run, correlated by the parent. §3.3 chose this over
+// Each candidate is its own run, correlated by the parent. This was chosen over
 // one mutex per run because concurrent appends within a run collide on
 // UNIQUE (run_id, seq), and because a candidate's history is worth reading
 // alone.
@@ -128,7 +128,7 @@ func TestSampler_EachCandidateIsItsOwnRun(t *testing.T) {
 }
 
 // The token spend a batch reports includes the candidates that failed. Leaving
-// them out would make the §4.3 comparison against sequential repair flattering
+// them out would make the comparison against sequential repair flattering
 // and meaningless.
 func TestSampler_SpendIncludesTheLosers(t *testing.T) {
 	in := &nthGood{goodAt: 4}

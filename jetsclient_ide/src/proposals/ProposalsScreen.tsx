@@ -96,6 +96,16 @@ const EMPTY_FOR: Record<Filter, string> = {
   all: "No proposals.",
 };
 
+/**
+ * Where a row's file object type comes from: the incident the proposal was
+ * drafted from, read as the Incidents list reads it. It is the object type of
+ * the file, read from its staging record, and not the domain key the input was
+ * registered under, which the incident's page names as its main input source:
+ * the two take the same values and are often different.
+ */
+export const FILE_OBJECT_TYPE_TITLE =
+  "The object type of the file of the incident the proposal was drafted from (a run's main input file, or the delivered file), read from the file's staging record by its file key, as the Incidents list shows it. Not the domain key the input is registered under, which the incident's page names as its main input source. Blank for a proposal an agent's run produced, or when the file has no staging record.";
+
 export function ProposalsScreen({ api }: { api: ApiClient }) {
   const proposals = useMemo(() => new ProposalsApi(api), [api]);
   const { setError } = useNotifications();
@@ -206,7 +216,9 @@ export function ProposalsScreen({ api }: { api: ApiClient }) {
                 <tr>
                   <th scope="col">Proposal</th>
                   <th scope="col">Client</th>
-                  <th scope="col">Object type</th>
+                  <th scope="col" title={FILE_OBJECT_TYPE_TITLE}>
+                    File object type
+                  </th>
                   <th scope="col">State</th>
                   <th scope="col">Trigger</th>
                   <th scope="col">Tests</th>

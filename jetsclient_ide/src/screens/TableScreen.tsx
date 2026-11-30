@@ -78,6 +78,20 @@ export interface TableScreenProps {
   document: TableConfigDocument;
   /** The screen's heading. Both execution details screens have none — see below. */
   title?: string;
+  /**
+   * **The parameters the table filters on, when they do not come from a route**,
+   * since 2026-11-28: the execution pop-ups on Home (`ExecutionPopup.tsx`) draw
+   * these two tables for the selected run without leaving Home, so there is no
+   * `:session_id` in the url to read. Absent, the route's parameters stand.
+   */
+  params?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Drawn inside a pop-up rather than as the page: a `<div>` rather than the
+   * `<main>` a page has, which a dialog must not contain.
+   */
+  embedded?: boolean;
+  /** Replaces the document's label; `""` empties it, as Home's tabs do. */
+  caption?: string;
 }
 
 /**
@@ -90,8 +104,17 @@ export function TableScreen(props: TableScreenProps) {
   return <TableScreenBody key={props.tableKey} {...props} />;
 }
 
-function TableScreenBody({ api, tableKey, document, title }: TableScreenProps) {
-  const params = useParams();
+function TableScreenBody({
+  api,
+  tableKey,
+  document,
+  title,
+  params: given,
+  embedded = false,
+  caption,
+}: TableScreenProps) {
+  const routed = useParams();
+  const params = given ?? routed;
 
   // `fromDocument` restores the constants the schema dropped — `apiPath`,
   // `apiAction` and the rest — so what the hooks below consume is the same
@@ -99,7 +122,10 @@ function TableScreenBody({ api, tableKey, document, title }: TableScreenProps) {
   // module-level import, so this memo is about identity rather than cost:
   // `useDataTable` keys its effect on the serialised payload, and a config
   // rebuilt every render would be a new object inside it every time.
-  const config = useMemo(() => fromDocument(tableKey, document), [tableKey, document]);
+  const config = useMemo(() => {
+    const translated = fromDocument(tableKey, document);
+    return caption === undefined ? translated : { ...translated, label: caption };
+  }, [tableKey, document, caption]);
 
   const fetcher: DataTableFetcher = useMemo(
     () => (payload) => api.dataTable(payload),
@@ -114,8 +140,8 @@ function TableScreenBody({ api, tableKey, document, title }: TableScreenProps) {
   const context = useMemo(() => ({ routeParams: params }), [params]);
   const state = useDataTable({ config, context, fetcher });
 
-  return (
-    <main className="screen">
+  const body = (
+    <>
       {/*
         **No heading unless a route asks for one, and both execution details
         screens do not.** Their `ScreenConfig`s carry `title:` commented out, so `ScreenOne`
@@ -126,6 +152,7 @@ function TableScreenBody({ api, tableKey, document, title }: TableScreenProps) {
       */}
       {title !== undefined && <h1>{title}</h1>}
       <DataTable config={config} state={state} />
-    </main>
+    </>
   );
+  return embedded ? <div className="exec-popup__body">{body}</div> : <main className="screen">{body}</main>;
 }

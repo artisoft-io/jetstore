@@ -317,7 +317,7 @@ func (tableDefinition *TableDefinition) DropTable(dbpool *pgxpool.Pool) error {
 // cosmetic: `sharding_config_json` and `reducing_config_json` are deleted **and**
 // `isNotNull` with no default, so a freshly created jetsapi.cpipes_execution_status
 // could not be written by the sharding start's own insert, which names neither
-// (`StartShardingComputePipes`, `jets/compute_pipes/actions_start_sharding_cp.go:385`).
+// (`StartShardingComputePipes`, `jets/compute_pipes/actions_start_sharding_cp.go`).
 // Running the migration a second time cleared it, which is why every long-lived
 // deployment was unaffected and why it survived.
 //

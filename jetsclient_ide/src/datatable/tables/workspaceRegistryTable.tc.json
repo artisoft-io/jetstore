@@ -50,7 +50,7 @@
     {
       "name": "last_update",
       "label": "Last Update",
-      "tooltip": "Last time the workspace was compiled"
+      "tooltip": "When the row last changed: an edit, a compile, a configuration load or a git command"
     }
   ],
   "sortColumn": "last_update",

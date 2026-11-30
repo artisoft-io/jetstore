@@ -7,6 +7,11 @@
  *
  * ## The `/ide/` question, settled here
  *
+ * **Superseded 2026-08-26, and kept as the record of the decision.** The Flutter
+ * app is gone, the bundle is served at `/` (`appAssetPrefix`,
+ * `jets/apiserver/static_ide.go`; vite's `base` and `BASENAME`), and the debt the
+ * last paragraph names was paid then.
+ *
  * The shell had to decide the relationship between this bundle and the
  * IDE's url space rather than inherit it, because vite bakes `base` into every
  * asset url at build time and a bundle cannot be moved without rebuilding.
@@ -16,7 +21,7 @@
  *
  *  - The apiserver's handler for the prefix is already a SPA handler: a request
  *    under `/ide/` that names no file falls back to `index.html`
- *    (`jets/apiserver/static_ide.go:63`). **Client-side routes under it already
+ *    (`appHandler`, `jets/apiserver/static_ide.go`). **Client-side routes under it already
  *    work**, so hosting more screens here needs no server change, no second
  *    build, and no second copy of the api client.
  *  - The cost of renaming the prefix later does **not** grow with the number of
@@ -30,12 +35,13 @@
  * So the name is now inaccurate — this is the React application, not only the
  * IDE — and that is a cosmetic debt with a bounded, non-growing price. The
  * moment to pay it is when the Flutter app retires and the static routes are
- * consolidated, which `static_ide.go:19` already anticipates; doing it now would
+ * consolidated, which `static_ide.go`'s header comment then anticipated; doing it now would
  * spend a change to an app being replaced and break existing links to buy
  * nothing.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { Link, NavLink, Outlet, useLocation, useMatch, useResolvedPath } from "react-router-dom";
 
 import { ApiClient, type User } from "../api/client";
@@ -49,7 +55,7 @@ import { RouteTitle } from "./documentTitle";
 import { RouteFavicon } from "./favicon";
 import { openHelp } from "./helpTopics";
 import { NavEntryProvider, type NavEntrySlot } from "./navEntry";
-import { NotificationsProvider, useNotifications } from "./notifications";
+import { NotificationsProvider, useBannerSlot, useNotifications } from "./notifications";
 import { PromptsProvider } from "./prompts";
 import {
   CLIENT_LIST_QUERY,
@@ -434,6 +440,7 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
     () => (localStorage.getItem(THEME_KEY) as Theme | null) ?? "light",
   );
   const { error, status, statusTone, setError, setStatus } = useNotifications();
+  const bannerSlot = useBannerSlot();
   // Bumped when the nav entry of the current screen is pressed; it keys the
   // routed screen, so that press remounts it (`ShellNavItem`).
   const [screenNonce, setScreenNonce] = useState(0);
@@ -491,6 +498,27 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
   // router's tree, so it carries the prefix the router would otherwise add.
   if (!user) return <Login version="" onSubmit={signIn} registerHref={`${BASENAME}/register`} />;
 
+  const banners = (
+    <>
+      {error != null && (
+        <div className="banner banner-error" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+      {status != null && error == null && (
+        <div className={`banner banner-${statusTone}`} role="status">
+          <span>{status}</span>
+          <button type="button" onClick={() => setStatus(null)} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="app">
       <header className="topbar">
@@ -545,22 +573,10 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
         </button>
       </header>
 
-      {error != null && (
-        <div className="banner banner-error" role="alert">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
-            ×
-          </button>
-        </div>
-      )}
-      {status != null && error == null && (
-        <div className={`banner banner-${statusTone}`} role="status">
-          <span>{status}</span>
-          <button type="button" onClick={() => setStatus(null)} aria-label="Dismiss">
-            ×
-          </button>
-        </div>
-      )}
+      {/* Under the top bar, or in the topmost open dialog while one is open: a
+          modal dialog leaves everything outside it behind its backdrop and
+          inert (`notifications.tsx`). */}
+      {bannerSlot === null ? banners : createPortal(banners, bannerSlot)}
 
       {/* The provider wraps only the routed screen: it is the screen that may
           claim the build information for a bar of its own. */}

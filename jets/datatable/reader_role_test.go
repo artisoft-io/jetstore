@@ -10,7 +10,7 @@ package datatable
 // jets/dblogin/dblogintest). Skipped unless JETS_TEST_DSN names a throwaway
 // PostgreSQL whose user is a superuser:
 //
-//	docker run -d --rm --name jm095-pg -e POSTGRES_PASSWORD=pw -p 5472:5432 postgres:16-alpine
+//	docker run -d --rm --name reader-role-pg -e POSTGRES_PASSWORD=pw -p 5472:5432 postgres:16-alpine
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5472/postgres go test ./datatable -run ReaderRole -count=1
 
 import (
@@ -24,20 +24,20 @@ import (
 )
 
 const (
-	jm095Owner = "jm095_owner"
-	jm095DB    = "jm095_reader"
+	readerRoleOwner = "reader_role_owner"
+	readerRoleDB    = "reader_role_test"
 )
 
-// jm095Pool returns a pool on a fresh database, connected as its owner, the
+// readerRolePool returns a pool on a fresh database, connected as its owner, the
 // apiserver user: a CREATEROLE user that is not a superuser, or a superuser
 // when dblogintest.SuperuserVar is set (see jets/dblogin/dblogintest).
-func jm095Pool(t *testing.T) *pgxpool.Pool {
+func readerRolePool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return dblogintest.Apiserver(t, jm095Owner, jm095DB)
+	return dblogintest.Apiserver(t, readerRoleOwner, readerRoleDB)
 }
 
 func TestReaderRoleWithholdsSecretsAndExtensions(t *testing.T) {
-	pool := jm095Pool(t)
+	pool := readerRolePool(t)
 	bg := context.Background()
 	if _, err := pool.Exec(bg, "CREATE SCHEMA jetsapi"); err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestReaderRoleWithholdsSecretsAndExtensions(t *testing.T) {
 	}
 
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = "admin@test", "jm095-test"
+	user.AdminEmail, user.ApiSecret = "admin@test", "reader-role-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 	token, err := user.CreateToken("reader@test")
 	if err != nil {

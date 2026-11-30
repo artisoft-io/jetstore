@@ -27,18 +27,37 @@ type ShardFileKeyResult struct {
 	firstKey            string
 	firstKeyFileSize    int64
 	clusterSpec         *ClusterShardingSpec
+	// shardRegistryRows are the rows of jetsapi.compute_pipes_shard_registry the
+	// plan assigns, written by writeShardRegistry.
+	shardRegistryRows [][]any
 }
 
-// ShardFileKeys: assign file keys to nodes for sharding mode according to inputChannelConfig and clusterConfig.
+// ShardFileKeys: assign file keys to nodes for sharding mode according to inputChannelConfig and the
+// cluster config of cpConfig. It plans and writes nothing: the start writes the plan
+// (writeShardRegistry) once it has settled which step it runs, since the step's when may read
+// the sizes the plan finds (selectShardingStep). The sharding step reads no merge channel (validateMergeChannelPlacement):
+// it is refused here, before a file is listed or assigned. Until 2026-11-29 a merge channel's files were
+// assigned to shards beside the main input's, numbered on their own and split by size.
 func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey string, sessionId string,
-	inputChannelConfig InputChannelConfig, clusterConfig *ClusterSpec, isMergeFileOnly bool,
+	inputChannelConfig InputChannelConfig, cpConfig *ComputePipesConfig, isMergeFileOnly bool,
 	schemaProviderConfig *SchemaProviderSpec) (result ShardFileKeyResult, cpErr error) {
 
+	if cpErr = validateMergeChannelPlacement(cpConfig); cpErr != nil {
+		return
+	}
+	if len(inputChannelConfig.MergeChannels) > 0 {
+		cpErr = fmt.Errorf("configuration error: input_channel '%s' of the sharding step has merge channel '%s': "+
+			"the sharding step splits its input by size, not by key, so a merge there is not defined",
+			inputChannelConfig.Name, inputChannelConfig.MergeChannels[0].Name)
+		return
+	}
+	clusterConfig := cpConfig.ClusterConfig
 	var err error
 	var totalSizeMb int
 	var maxShardSize, shardSize, offset int64
-	var doSplitFiles bool
 	envSettings := schemaProviderConfig.Env
+	// The format and compression the nodes read the channel with
+	format, compression := shardingFileSettingsOf(&inputChannelConfig, cpConfig, schemaProviderConfig)
 
 	result.clusterShardingInfo = &ClusterShardingInfo{}
 
@@ -127,8 +146,8 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		}
 		log.Printf("Merge file only, put all files in one shard with size %d MB", totalSizeMb)
 	} else {
-		// Determine the tier of sharding
-		result.clusterSpec = selectClusterShardingTier(totalSizeMb, schemaProviderConfig.Format, clusterConfig)
+		// Determine the tier of sharding, by the format the nodes read
+		result.clusterSpec = selectClusterShardingTier(totalSizeMb, format, clusterConfig)
 	}
 
 	if result.clusterSpec.ShardSizeBy > 0 {
@@ -152,24 +171,11 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 	}
 
 	// Allocate file keys to nodes
-	doSplitFiles = false
-	isParquet := false
 	offset = int64(clusterConfig.ShardOffset)
-	if offset > 0 {
-		// Determine if we can split large files
-		switch schemaProviderConfig.Format {
-		case "csv", "headerless_csv", "fixed_width":
-			doSplitFiles = true
-		case "parquet", "parquet_select":
-			doSplitFiles = true
-			isParquet = true
-		}
-	}
 
 	// shardRegistryRow row of jetsapi.compute_pipes_shard_registry
 	var shardRegistryRows [][]any
-	switch {
-	case isMergeFileOnly:
+	if isMergeFileOnly {
 		shardRegistryRows, result.nbrShardingNodes = assignShardInfo(s3Objects, shardSize, maxShardSize,
 			0, false, sessionId, 0)
 		if result.nbrShardingNodes > 1 {
@@ -177,46 +183,14 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 				result.nbrShardingNodes)
 			return
 		}
-
-	case isParquet:
-		shardRegistryRows, result.nbrShardingNodes = assignShardInfoParquet(s3Objects, shardSize, maxShardSize,
-			doSplitFiles, sessionId, 0)
-
-	default:
-		shardRegistryRows, result.nbrShardingNodes = assignShardInfo(s3Objects, shardSize, maxShardSize,
-			offset, doSplitFiles, sessionId, 0)
+	} else {
+		shardRegistryRows, result.nbrShardingNodes = assignFileShards(s3Objects, format, compression,
+			shardSize, maxShardSize, offset, sessionId, 0)
 	}
 
-	// Need to get the merge channels files as well
-	var mergeS3Objects [][]*awsi.S3Object
-	mergeS3Objects = make([][]*awsi.S3Object, len(inputChannelConfig.MergeChannels))
-	for i := range inputChannelConfig.MergeChannels {
-		mergeConfig := inputChannelConfig.MergeChannels[i]
-		mergeObjects, err := ListStageChannel(exeCtx, dbpool, mergeConfig.Bucket, &mergeConfig, envSettings)
-		if err != nil {
-			cpErr = fmt.Errorf("failed to download list of files from s3 for merge channel: %v", err)
-			return
-		}
-		mergeS3Objects[i] = append(mergeS3Objects[i], mergeObjects...)
-	}
-
-	// Add merge channel files to shardRegistryRows
-	for i, mergeObjects := range mergeS3Objects {
-		var mergeShardRows [][]any
-		if isParquet {
-			mergeShardRows, _ = assignShardInfoParquet(mergeObjects, shardSize, maxShardSize,
-				doSplitFiles, sessionId, i+1)
-		} else {
-			mergeShardRows, _ = assignShardInfo(mergeObjects, shardSize, maxShardSize,
-				offset, doSplitFiles, sessionId, i+1)
-		}
-		shardRegistryRows = append(shardRegistryRows, mergeShardRows...)
-	}
-
-	columns := []string{"session_id", "file_key", "file_size", "shard_start", "shard_end", "shard_id", "channel_pos"}
 	if clusterConfig.IsDebugMode {
 		log.Println("Sharding File Keys:")
-		log.Println(columns)
+		log.Println(shardRegistryColumns)
 		for i := range shardRegistryRows {
 			log.Println(shardRegistryRows[i])
 		}
@@ -256,19 +230,65 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		result.clusterSpec.MaxConcurrency = clusterConfig.DefaultMaxConcurrency
 	}
 
-	// Write to database
-	copyCount, err := dbpool.CopyFrom(exeCtx, pgx.Identifier{"jetsapi", "compute_pipes_shard_registry"}, columns,
-		pgx.CopyFromRows(shardRegistryRows))
-	if err != nil {
-		cpErr = fmt.Errorf("while copying shard registry row to compute_pipes_shard_registry table: %v", err)
-		return
-	}
-	if int(copyCount) != len(shardRegistryRows) {
-		cpErr = fmt.Errorf("error: expecting %d copied rows to compute_pipes_shard_registry table but got %d",
-			len(shardRegistryRows), copyCount)
-		return
-	}
+	result.shardRegistryRows = shardRegistryRows
 	return
+}
+
+// shardRegistryColumns are the columns of a row of shardRegistryRows.
+var shardRegistryColumns = []string{"session_id", "file_key", "file_size", "shard_start", "shard_end", "shard_id", "channel_pos"}
+
+// writeShardRegistry writes the plan's rows to jetsapi.compute_pipes_shard_registry.
+func (result *ShardFileKeyResult) writeShardRegistry(exeCtx context.Context, dbpool *pgxpool.Pool) error {
+	copyCount, err := dbpool.CopyFrom(exeCtx, pgx.Identifier{"jetsapi", "compute_pipes_shard_registry"},
+		shardRegistryColumns, pgx.CopyFromRows(result.shardRegistryRows))
+	if err != nil {
+		return fmt.Errorf("while copying shard registry row to compute_pipes_shard_registry table: %v", err)
+	}
+	if int(copyCount) != len(result.shardRegistryRows) {
+		return fmt.Errorf("error: expecting %d copied rows to compute_pipes_shard_registry table but got %d",
+			len(result.shardRegistryRows), copyCount)
+	}
+	return nil
+}
+
+// splitsFilesOf reports how a channel's files of format and compression are
+// assigned to shards when the cluster's shard_offset is offset: whether a file
+// larger than the shard's maximum size is split across shards, and whether its
+// shards are shares of its rows (a parquet file) rather than byte ranges. Without
+// a shard_offset no file is split.
+//
+// A compressed csv or fixed-width file is not split: a byte range of a
+// compressed stream is not a stream, and a node finds its range's first row
+// (the shard offset) in uncompressed bytes only. It is one shard, downloaded
+// whole, so a file too large for its node fails the pipeline there. Until
+// 2026-11-29 it was split as an uncompressed file is, and each node read its
+// fragment wrongly or failed. A parquet file's shards are shares of its rows,
+// each downloaded whole, whatever the channel's compression.
+func splitsFilesOf(format, compression string, offset int64) (doSplitFiles, byRows bool) {
+	if offset <= 0 {
+		return false, false
+	}
+	switch format {
+	case "csv", "headerless_csv", "fixed_width":
+		if compression != "none" && compression != "" {
+			return false, false
+		}
+		return true, false
+	case "parquet", "parquet_select":
+		return true, true
+	}
+	return false, false
+}
+
+// assignFileShards assigns a channel's files, of format and compression, to
+// shards, numbering them from 0, and records chanPos as their channel_pos.
+func assignFileShards(s3Objects []*awsi.S3Object, format, compression string, shardSize, maxShardSize, offset int64,
+	sessionId string, chanPos int) ([][]any, int) {
+	doSplitFiles, byRows := splitsFilesOf(format, compression, offset)
+	if byRows {
+		return assignShardInfoParquet(s3Objects, shardSize, maxShardSize, doSplitFiles, sessionId, chanPos)
+	}
+	return assignShardInfo(s3Objects, shardSize, maxShardSize, offset, doSplitFiles, sessionId, chanPos)
 }
 
 func assignShardInfoParquet(s3Objects []*awsi.S3Object, shardSize, maxShardSize int64,
@@ -465,7 +485,7 @@ func selectClusterShardingTier(totalSizeMb int, inputFormat string, clusterConfi
 // pruneIgnoredFileKeys removes from s3Objects every object whose key ends with one of
 // the path suffixes listed in ignore, which is the value of the schema provider's
 // ${JETS_IGNORE_FILE} env var: a '|'-delimited list of path suffixes, extension
-// included (e.g. "test_harness_filters.txt|notes/readme.txt").
+// included (e.g. "run_properties.txt|notes/readme.txt").
 //
 // The match is strings.HasSuffix against the whole object key, so an entry may carry a
 // path portion. Each entry is trimmed of surrounding whitespace first, so a list
@@ -507,4 +527,75 @@ func pruneIgnoredFileKeys(s3Objects []*awsi.S3Object, ignore string) []*awsi.S3O
 		keptObjects = append(keptObjects, obj)
 	}
 	return keptObjects
+}
+
+// shardingFileSettingsOf is the format and compression the sharding step's nodes
+// read their input channel ic with, which decide the cluster tier and how its
+// files are split (selectClusterShardingTier, splitsFilesOf): the channel's own,
+// else those of its schema provider (shardingSchemaProviderOf), else a stage
+// channel's defaults, as ValidatePipeSpecConfig applies them. mainSp is the main
+// input's schema provider.
+//
+// For step 0 the start syncs the channel with the main input's schema provider
+// (syncInputChannelWithSchemaProvider), so the two agree. They differ when step 0
+// carries a when that does not hold and a later step is the sharding step, whose
+// channel is not synced with it, and on a stage channel with no format anywhere,
+// which its nodes read as headerless_csv. Until 2026-11-29 the format was the
+// main input schema provider's in every case.
+func shardingFileSettingsOf(ic *InputChannelConfig, cpConfig *ComputePipesConfig,
+	mainSp *SchemaProviderSpec) (format, compression string) {
+	sp := shardingSchemaProviderOf(ic, cpConfig, mainSp)
+	return shardingFormatOf(ic, sp), shardingCompressionOf(ic, sp)
+}
+
+// shardingSchemaProviderOf is the schema provider ic is resolved with: the one it
+// names (step 0's names the main input's, _main_input_), else, for an input
+// channel, the main input's, whose settings come from the source configuration.
+// A stage channel naming none is resolved with its own settings and the stage
+// defaults only: nil.
+func shardingSchemaProviderOf(ic *InputChannelConfig, cpConfig *ComputePipesConfig,
+	mainSp *SchemaProviderSpec) *SchemaProviderSpec {
+	switch {
+	case ic.SchemaProvider != "":
+		if cpConfig != nil {
+			if sp := cpConfig.GetSchemaProviderSpec(ic.SchemaProvider); sp != nil {
+				return sp
+			}
+		}
+		return mainSp
+	case ic.Type == "stage":
+		return nil
+	}
+	return mainSp
+}
+
+// shardingFormatOf is the format the sharding step's nodes read ic with: the
+// channel's, else its schema provider's, else a stage channel's default,
+// headerless_csv, as ValidatePipeSpecConfig applies it.
+func shardingFormatOf(ic *InputChannelConfig, sp *SchemaProviderSpec) string {
+	switch {
+	case ic.Format != "":
+		return ic.Format
+	case sp != nil && sp.Format != "":
+		return sp.Format
+	case ic.Type == "stage":
+		return "headerless_csv"
+	}
+	return ""
+}
+
+// shardingCompressionOf is the compression the sharding step's nodes read ic
+// with: the input channel's, else its schema provider's (the start syncs the
+// two, the channel first), else a stage channel's default, snappy, as
+// ValidatePipeSpecConfig applies it, else none.
+func shardingCompressionOf(ic *InputChannelConfig, sp *SchemaProviderSpec) string {
+	switch {
+	case ic.Compression != "":
+		return ic.Compression
+	case sp != nil && sp.Compression != "":
+		return sp.Compression
+	case ic.Type == "stage":
+		return "snappy"
+	}
+	return "none"
 }

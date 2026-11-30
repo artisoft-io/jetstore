@@ -253,7 +253,7 @@ func TestListIncidentsFiltersByStatusAndCountsHypotheses(t *testing.T) {
 func TestListIncidentsReportsAnUnmigratedDatabase(t *testing.T) {
 	testPool(t) // skips without a DSN, and installs the schema in the *other* database
 	ctx := context.Background()
-	name := dbtest.CreateDatabase(t, "ae1_nomigration")
+	name := dbtest.CreateDatabase(t, "nomigration_test")
 	cfg, err := pgxpool.ParseConfig(os.Getenv("JETS_TEST_DSN"))
 	if err != nil {
 		t.Fatal(err)

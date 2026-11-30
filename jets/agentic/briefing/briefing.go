@@ -18,16 +18,16 @@
 // has left the session as a serialised text literal:
 //
 //   - the entity is written out by `EncodeColumnData`
-//     (`jets/compute_pipes/jetrules_extract_entity.go:13`) into one column, as
+//     (`jets/compute_pipes/jetrules_extract_entity.go`) into one column, as
 //     json or toon;
 //   - that encoding has **no reader**. `JrColumnEncodings`
-//     (`jets/compute_pipes/pipe_transformation_jetrules.go:36`) is built for
-//     output channels alone (`:189`) and consumed at one site on the way out
-//     (`jets/compute_pipes/jetrules_pool_worker.go:517`);
+//     (`jets/compute_pipes/pipe_transformation_jetrules.go`) is built for
+//     output channels alone (`NewJetrulesTransformationPipe`) and consumed at one site on the way out
+//     (`JrColumnEncodings[p]`, `jets/compute_pipes/jetrules_pool_worker.go`);
 //   - a downstream rule session would receive it flat. `assertInputRow`
-//     (`jets/compute_pipes/jetrules_pool_worker.go:589`) asserts one subject per
+//     (`jets/compute_pipes/jetrules_pool_worker.go`) asserts one subject per
 //     record and one triple per column, and `NewRdfNode`
-//     (`jets/compute_pipes/jetrules_pool_worker.go:711`) has no case for a
+//     (`jets/compute_pipes/jetrules_pool_worker.go`) has no case for a
 //     nested value at all - a `map[string]any` is an error, not a subgraph.
 //
 // So a rete detector downstream of the model would be reasoning about an opaque
@@ -48,9 +48,9 @@
 //
 // The inference operator augments its input record in place and its input and
 // output channels are required to share a `ChannelSpec` (`OllamaSpec`,
-// `jets/compute_pipes/pipes_model.go:1259`). So the serialised entity that went
+// `jets/compute_pipes/pipes_model.go`). So the serialised entity that went
 // into the prompt and the fields the response was mapped onto
-// (`InferMappingSpec`, `jets/compute_pipes/pipes_model.go:1334`) are columns of
+// (`InferMappingSpec`, `jets/compute_pipes/pipes_model.go`) are columns of
 // the same row. **The check needs no join, no history and no second grain** -
 // which is the property that made a rule table affordable and is worth stating
 // because it is not true of anything else this project checks.
@@ -112,7 +112,7 @@ const (
 // is unsupported without saying what was consulted is not correctable.
 //
 // Composing rather than extending is `triage.Extent`'s move over
-// `observe.Extent` (`Extent`, `jets/agentic/triage/evidence.go:25`), for the
+// `observe.Extent` (`Extent`, `jets/agentic/triage/evidence.go`), for the
 // same reason: the embedded type is somebody else's contract and gains nothing
 // from this one.
 type Finding struct {

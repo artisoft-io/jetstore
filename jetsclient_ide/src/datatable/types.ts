@@ -223,7 +223,7 @@ export interface WhereClausePayload {
  * The `/dataTable` request body.
  *
  * The field names are the Go struct tags of `DataTableAction`
- * (`jets/datatable/data_table_action.go:61`), which is the contract this whole
+ * (`jets/datatable/data_table_action.go`), which is the contract this whole
  * task exists to reproduce exactly.
  */
 export interface DataTableAction {

@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/utils"
@@ -108,11 +109,17 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 	gotMaxRecordCount := false
 
 	for localInFile := range cpCtx.FileNamesCh[0] {
+		count, badRowCount = 0, 0 // this file's, not the previous file's when this one fails to open
 		localInFile.StageColumns, localInFile.StageChannel = stageColumns, inputChannelConfig.Name
 		if gotMaxRecordCount {
 			// Don't read more records
 			os.Remove(localInFile.LocalFileName)
 			continue
+		}
+		if samplingMaxCount > 0 {
+			// The node's count caps the node's rows, not each file's: the read
+			// keeps at most what is left of it.
+			localInFile.RowsLeft = samplingMaxCount - totalRowCount
 		}
 		if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
 			log.Printf("%s node %d Loading main file '%s'", cpCtx.SessionId, cpCtx.NodeId, localInFile.InFileKeyInfo.key)
@@ -127,6 +134,10 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 				return
 			}
 			for range nbrRows {
+				if cpCtx.killSwitch.reached(time.Now()) {
+					err = ErrKillSwitch
+					goto done
+				}
 				select {
 				case computePipesInputCh <- make([]any, len(mainInput.InputColumns)):
 
@@ -152,9 +163,8 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 					var fileHd *os.File
 					fileHd, err = os.Open(localInFile.LocalFileName)
 					if err != nil {
+						// Reported to the node once, below
 						err = fmt.Errorf("while opening temp file '%s' (LoadMainInput): %v", localInFile.LocalFileName, err)
-						log.Println(err)
-						cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount, Err: err}
 						return
 					}
 					defer func() {
@@ -179,8 +189,6 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 
 					default:
 						err = fmt.Errorf("%s node %d, error: unsupported file format: %s", cpCtx.SessionId, cpCtx.NodeId, inputFormat)
-						log.Println(err)
-						cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{LoadRowCount: totalRowCount, BadRowCount: totalBadRowCount, Err: err}
 						return
 					}
 				}

@@ -23,8 +23,8 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 	var currentSheetPos int
 	var err error
 	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
-	samplingRate := inputChannelConfig.SamplingRate
-	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
+	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
+	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 	inputFormat := inputChannelConfig.Format
 	multiColumns := inputChannelConfig.MultiColumnsInput
 
@@ -139,8 +139,8 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 
 		if inputRowCount > 0 {
 			if samplingRate > 0 {
-				cpCtx.SamplingCount += 1
-				if cpCtx.SamplingCount < samplingRate {
+				samplingCount += 1
+				if samplingCount < samplingRate {
 					continue
 				}
 			}
@@ -149,7 +149,7 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 				return inputRowCount, badRowCount, nil
 			}
 		}
-		cpCtx.SamplingCount = 0
+		samplingCount = 0
 
 		record = make([]any, recordLength)
 		var errCol error
@@ -192,8 +192,7 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 		// Add placeholders for the additional input headers/columns -- already considered in size of record
 
 		// Kill Switch - prevent lambda timeout
-		if cpCtx.CpConfig.ClusterConfig.KillSwitchMin > 0 &&
-			time.Since(ComputePipesStart).Minutes() >= float64(cpCtx.CpConfig.ClusterConfig.KillSwitchMin) {
+		if cpCtx.killSwitch.reached(time.Now()) {
 			return inputRowCount, badRowCount, ErrKillSwitch
 		}
 

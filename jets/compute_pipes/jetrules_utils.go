@@ -16,6 +16,7 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/jetrules/rete"
 	"github.com/artisoft-io/jetstore/jets/utils"
+	"github.com/artisoft-io/jetstore/jets/workspace"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -27,7 +28,9 @@ var workspaceControlMx sync.Mutex
 
 // ruleEngineCache is a map mainRuleName -> *ReteMetaStoreFactory
 // var ruleEngineCache *sync.Map = new(sync.Map) // not used
-var inputMappingCache *sync.Map = new(sync.Map)
+// inputMappingCache is a map tableName -> []InputMappingExpr. A sync.Map is safe
+// for concurrent use, and ClearJetrulesCaches empties it in place.
+var inputMappingCache sync.Map
 
 var dataPropertyInfoMap map[string]*rete.PropertyNode
 var dataPropertyInfoMx sync.Mutex
@@ -48,16 +51,47 @@ func init() {
 }
 
 // Function to clear local caches, needed for when workspace have been updated and need to force the lambda to
-// reload the worspace metadata from jetstore db
-// Note: This must be called before starting goroutines as it is not thread safe.
+// reload the worspace metadata from jetstore db (syncComputePipesWorkspace).
+// Each cache is cleared under its own lock, or in place for the sync.Map, so a
+// reader running at the same time sees the cache before or after the clear.
 func ClearJetrulesCaches() {
+	workspaceControlMx.Lock()
 	workspaceControl = nil
+	workspaceControlMx.Unlock()
 	// ruleEngineCache = new(sync.Map)
-	inputMappingCache = new(sync.Map)
+	inputMappingCache.Clear()
+	dataPropertyInfoMx.Lock()
 	dataPropertyInfoMap = nil
+	dataPropertyInfoMx.Unlock()
+	domainTablesMx.Lock()
 	domainTablesMap = nil
+	domainTablesMx.Unlock()
+	domainClassesMx.Lock()
 	domainClassesMap = nil
+	domainClassesMx.Unlock()
+	ruleEngineConfigMx.Lock()
 	ruleEngineConfig = make(map[string]map[string]string)
+	ruleEngineConfigMx.Unlock()
+}
+
+// syncWorkspaceFiles is workspace.SyncComputePipesWorkspace, a variable so that a
+// test can stand in for the database.
+var syncWorkspaceFiles = workspace.SyncComputePipesWorkspace
+
+// syncComputePipesWorkspace syncs the workspace files from the database
+// (workspace.SyncComputePipesWorkspace) and returns whether it did. When it did,
+// it clears the caches read from the old files (ClearJetrulesCaches), so that
+// every caller in the process reads the workspace it synced: the workspace
+// control, the domain tables, classes and data properties, and the rule engine
+// configs. Every sync in this package goes through it, the start's and the
+// coordinator's. Until 2026-11-29 only the coordinator cleared the caches, so a
+// start in a warm process read what it had cached before the sync.
+func syncComputePipesWorkspace(dbpool *pgxpool.Pool) (bool, error) {
+	didSync, err := syncWorkspaceFiles(dbpool)
+	if didSync {
+		ClearJetrulesCaches()
+	}
+	return didSync, err
 }
 
 // pre-loading jetrules caches

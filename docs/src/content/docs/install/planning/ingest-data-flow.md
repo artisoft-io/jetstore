@@ -143,8 +143,27 @@ whose main input's `schema_provider_json` carries the map's `request_id`
 automated pipeline configuration on each of its source's domain keys, so two runs, or none; the map
 waits for all of them, and a map whose steps start no run starts its post map event when its
 registration ends. The map row is `registering` until its last step is registered, then
-`in_progress`, with `nbr_tasks` the number of runs started; a run that fails, or ends interrupted,
-fails the map and the post map event does not start. Until release 4.1.25 the post map event started
+`in_progress`, with `nbr_tasks` the number of runs started, then `completed` when its post map event
+starts; a run that fails fails the map and the post map event does not start.
+**The post map event starts once**, by the call that changes the map from `in_progress` to
+`completed` (`claimPostMapStart`), however many runs finish at once, and a run of the map that
+finishes later, such as a rerun on one of its inputs, starts nothing. A map with no `post_map_event`
+is `completed` all the same. Until release 4.1.26 the post map event was started by the call that
+took the map's lock, and the lock goes with that call's session, so deleting that session while
+another session's item kept the map row let a rerun start it a second time; and a run completing
+while a sibling's failure was written but not yet recorded on the map started it despite the
+failure. **The failure is announced once**, by the call that changes the map to `failed`
+(`failPipelineCoordinatorMap`), however many runs fail, at once or later; a `completed` map is not
+failed, so a run that fails after the post map event started announces nothing. The notice carries
+the failed run's file key and error, with the notification overrides of the map's `post_map_event`,
+or, for a map with none, those of what failed the map (the failed run's schema provider, or the step
+that failed to register), and the deployment's templates and routing where those name none. For a
+map with no `post_map_event` whose failure is a run that ended `failed`, the map sends nothing more:
+that run's own failure notice has gone to the same place with the same overrides. A step that
+failed to register sends no failure notice of its own, so the map announces it. Until
+release 4.1.26 a map with no `post_map_event` announced no failure, and the failure was announced by
+the call that took the map's lock, so deleting that call's session while another run of the map was still
+running let that run's failure announce it a second time. Until release 4.1.25 the post map event started
 when the number of finished runs reached the number of steps, so a step with two runs started it
 early and a step with none left it waiting for ever.
 
@@ -156,15 +175,32 @@ too. Until release 4.1.25 a run counted as finished once its status was written,
 were registered, so when it was the map's last run, or a sibling finished in between, the post map
 event started before the chained run existed.
 
-**A map's rows go with the last of its sessions.** Its item rows go with their runs' sessions and
-its map row with the last of its items. The map's lock, taken once where the post map event starts
-or the failure is announced, goes with the session that took it; when that is the map's registration
-(`register_map`, a map whose steps started no run) or a step that failed to register
-(`register_step_N`), and for the map row of a map that recorded no item, they go when the deletion
-of a session the map touched leaves no item and no live registration naming the map's `request_id`
-(`finishedRequestsStmt`, `jets/sessionpurge/coordinator.go`). A map still `registering` is kept.
-Until release 4.1.25 those rows were never deleted. A map whose first step fails to register, having
-registered nothing, has no session to go with and is still kept.
+**A map's rows go with the last of its sessions.** Its item rows go with their runs' sessions. The
+map's lock, taken once where the post map event starts or the failure is announced, goes with the
+session that took it. The map row, and a lock taken by the map's registration (`register_map`, a map
+whose steps started no run) or by a step that failed to register (`register_step_N`), go when the
+deletion of a session the map touched leaves nothing of it: no item, no live registration naming the
+map's `request_id`, and no pending or submitted run of the map (`finishedRequestsStmt`,
+`jets/sessionpurge/coordinator.go`). A map still `registering` is kept. Until release 4.1.26 the map
+row went with its last item, so deleting the session of the only run that had finished deleted it
+while another run of the map was still running, and when that run finished the post map event never
+started. Until release 4.1.25 the lock and the map row of a map that recorded no item were never
+deleted.
+
+**A map no session refers to goes after `RETENTION_DAYS`.** A map whose first step fails to
+register, having registered nothing, or whose registration stops before its first step, is never
+touched by a session. The purge deletes such a map, and its lock, once it was registered more than
+`RETENTION_DAYS` ago (the map's `created_at`), whatever its status, and deletes at any age a lock
+whose map row is gone; it never deletes one with an item, a live registration or a run still pending
+or submitted (`PurgeUnreferencedRequests`, `jets/sessionpurge/coordinator.go`). A map registered
+before release 4.1.26 counts its age from the database's migration.
+
+**A `request_id` names one map, and cannot be reused while its map row is there.** The map row is
+keyed on it, so a second `pipeline_coordinator_map` event with the same `request_id` is refused before
+anything is written, with an error naming the `request_id`, the existing map's status and when it was
+registered (`ProcessCoordinatorMapRegisterSchemaEvent`). The row is there while anything of the map is
+left, as the two paragraphs above describe, and for a map nothing refers to any more, up to
+`RETENTION_DAYS` after its registration; give every map event a new `request_id`.
 
 **4 — Every row is read before any is written.** `RegisterFileKeys`
 (`jets/datatable/register_file_key_action.go`) first passes every row of the request through
@@ -269,8 +305,11 @@ silently, for its other inputs.
 
 **12 — State machine selection is data, not configuration.** The post-processing hook in `InsertRows`
 reads `state_machine_name` from `jetsapi.process_config` for the process. `cpipesSM`,
-`cpipesNativeSM` and `reportsSM` are the three values `startStateMachine` accepts; anything else is
-an error. **Whether a pipeline runs native or not is a property of the process row in the database**,
+`cpipesNativeSM` and `reportsSM` are the three values `startStateMachine` accepts. **Any other value
+refuses the start before its row is written** (`checkStateMachineName`), with an error naming the
+process and the value. That includes `serverSM`, `serverv2SM` and `loaderSM`, removed in release 3.1.0,
+which a process row of an older workspace may still name. Until release 4.1.26 such a start inserted
+the row and then failed, leaving a `submitted` run that nothing ran until it timed out. **Whether a pipeline runs native or not is a property of the process row in the database**,
 not of `DEPLOY_CPIPES_NATIVE` — that variable only decides whether the native state machine and its
 Lambda are *deployed*.
 

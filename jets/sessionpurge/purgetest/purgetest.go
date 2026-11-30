@@ -4,7 +4,7 @@
 // The database is real PostgreSQL, named by JETS_TEST_DSN; a test calling DB is
 // skipped when the variable is unset. Locally:
 //
-//	docker run -d --rm --name srg-pg -e POSTGRES_PASSWORD=pw -p 5483:5432 postgres:16
+//	docker run -d --rm --name purge-test-pg -e POSTGRES_PASSWORD=pw -p 5483:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5483/postgres \
 //	  go test -count=1 ./jets/sessionpurge/... ./jets/purge_database/...
 //
@@ -215,7 +215,9 @@ func Seed(t testing.TB, pool *pgxpool.Pool, s Session) []int {
 			VALUES ($1, 'p', 0, 'c', 'n', 1, 'u')`,
 		`INSERT INTO jetsapi.session_reservation (session_id) VALUES ($1)`,
 		`INSERT INTO jetsapi.pipeline_lock (state_machine_name, session_id) VALUES ('sm-' || $1, $1)`,
-		`INSERT INTO jetsapi.pipeline_coordinator_map (request_id) VALUES ('req-' || $1)`,
+		// A map past its registration: one still registering is kept by a
+		// deletion whatever is left of it.
+		`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status) VALUES ('req-' || $1, 'in_progress')`,
 		`INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-' || $1, $1)`,
 		`INSERT INTO jetsapi.pipeline_coordinator_lock (request_id, session_id) VALUES ('req-' || $1, $1)`,
 	} {

@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const purgedDeliveryDB = "bs_purge_purged_delivery"
+const purgedDeliveryDB = "purge_purged_delivery_test"
 
 // seedPurgedDelivery writes one purged_delivery row whose file first arrived
 // daysAgo days before now, recorded recordedDaysAgo days before now.

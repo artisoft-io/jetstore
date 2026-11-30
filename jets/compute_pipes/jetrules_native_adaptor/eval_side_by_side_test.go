@@ -16,13 +16,13 @@ package jetrules_native_adaptor
 //
 // One rule session per member produces one `cintel:Briefing` node. Both arms
 // then read **that node**, through `JrSpecialColumnEncoding.EncodeColumnData`
-// (`EncodeColumnData`, `jets/compute_pipes/jetrules_extract_entity.go:14`), which
+// (`EncodeColumnData`, `jets/compute_pipes/jetrules_extract_entity.go`), which
 // walks the triples with `extractAsEntity` and hands the resulting
 // `map[string]any` to one of three encoders. The two arms differ in exactly two
 // struct fields:
 //
 //	EntityEncoding:     "toon"            vs  "briefing_prose"
-//	ExcludeProperties:  at5PromptExclusions   vs  (none)
+//	ExcludeProperties:  evalPromptExclusions   vs  (none)
 //
 // **That is asserted rather than claimed.** `TestTheTwoArmsDifferOnlyInTheirExclusionList`
 // extracts the entity map twice, once per exclusion set, and checks that the
@@ -31,7 +31,7 @@ package jetrules_native_adaptor
 // gives one arm a different traversal, a different prefix setting or a different
 // subject, that test fails and "differ in the renderer only" stops being checkable by
 // inspection. `extractAsEntity` passes `excludeProp` down its own recursion
-// (`extractAsEntity`, `jets/compute_pipes/jetrules_extract_entity.go:82`), which
+// (`extractAsEntity`, `jets/compute_pipes/jetrules_extract_entity.go`), which
 // is what makes the two maps comparable at all.
 //
 // **The comparison is order-insensitive and that is deliberate.** A multi-valued
@@ -43,19 +43,19 @@ package jetrules_native_adaptor
 //
 // # The exclusion list is a named constant, in one place
 //
-// `at5PromptExclusions` is what the pipeline's `Briefing` channel carries in
+// `evalPromptExclusions` is what the pipeline's `Briefing` channel carries in
 // `pipes_config/patient_profile.pc.json` plus the four medication components
 // the projection put on the pharmacy node. Whether `cintel:Adherence` joins it
 // is open: the specification argues the ratio should not be in the prose and
 // the comparison forbids withholding it from one arm alone, so the position taken
 // is to leave the entity identical and **count what the model does with the
 // ratio as a datum rather than prevent it**. The list is one variable so
-// that answering the question is one edit, and `at5RecordedExclusions` is what the
+// that answering the question is one edit, and `evalRecordedExclusions` is what the
 // artefact prints, so a reading always says which list produced it.
 //
 // # The model arm is gated and makes no call in an ordinary run
 //
-// `JETS_AT5_MODEL_URL` turns it on. Unset, the arms still both run and the
+// `JETS_EVAL_MODEL_URL` turns it on. Unset, the arms still both run and the
 // artefact still prints the template - the model column reads `(not run)` - so
 // `go test ./...` never opens a socket. The request body is the one
 // `vllmBackend.BuildRequest` builds for the chat api (`BuildRequest`,
@@ -87,11 +87,11 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 )
 
-// at5BriefingColumn is the column the pipeline serialises the projected entity
+// evalBriefingColumn is the column the pipeline serialises the projected entity
 // into. Both arms name it, so neither is reading a different subject.
-const at5BriefingColumn = "cintel:Briefing_Input"
+const evalBriefingColumn = "cintel:Briefing_Input"
 
-// at5PromptExclusions is what the model sees kept out of its prompt.
+// evalPromptExclusions is what the model sees kept out of its prompt.
 //
 // The first five are the `Briefing` channel's own `exclude_properties` in
 // `pipes_config/patient_profile.pc.json`. The last four are the projection's
@@ -101,7 +101,7 @@ const at5BriefingColumn = "cintel:Briefing_Input"
 // it because the **template** needs them as four things. Excluding them
 // from the prompt is what stops the same facts appearing twice in the claim
 // summary.
-var at5PromptExclusions = map[string]bool{
+var evalPromptExclusions = map[string]bool{
 	"jets:key":                    true,
 	"rdf:type":                    true,
 	"jets:source_period_sequence": true,
@@ -113,23 +113,23 @@ var at5PromptExclusions = map[string]bool{
 	"cintel:Fill_Date":            true,
 }
 
-// at5RecordedExclusions renders the list the run actually used, sorted, for the
+// evalRecordedExclusions renders the list the run actually used, sorted, for the
 // artefact's header. A reading of the output that does not say which properties
 // were withheld is not checkable.
-func at5RecordedExclusions() []string {
-	out := make([]string, 0, len(at5PromptExclusions))
-	for k := range at5PromptExclusions {
+func evalRecordedExclusions() []string {
+	out := make([]string, 0, len(evalPromptExclusions))
+	for k := range evalPromptExclusions {
 		out = append(out, k)
 	}
 	sort.Strings(out)
 	return out
 }
 
-// at5Encode runs one arm.
-func at5Encode(s compute_pipes.JetRdfSession, briefing compute_pipes.RdfNode, encoding string, exclude map[string]bool) any {
+// evalEncode runs one arm.
+func evalEncode(s compute_pipes.JetRdfSession, briefing compute_pipes.RdfNode, encoding string, exclude map[string]bool) any {
 	ce := &compute_pipes.JrSpecialColumnEncoding{
 		Config: &compute_pipes.ColumnEncodingSpec{
-			Column:              at5BriefingColumn,
+			Column:              evalBriefingColumn,
 			EntityEncoding:      encoding,
 			RemoveModelPrefixes: true,
 		},
@@ -138,15 +138,15 @@ func at5Encode(s compute_pipes.JetRdfSession, briefing compute_pipes.RdfNode, en
 	return ce.EncodeColumnData(s, briefing)
 }
 
-// at5EncodeString runs one arm and insists on a string.
+// evalEncodeString runs one arm and insists on a string.
 //
 // **`EncodeColumnData` returns an `error` value rather than returning an error**,
 // which is a shape worth knowing before reading a failure here: the prose branch
 // returns the error as the column's value so that a record carries its own
 // failure. A test has to check the type.
-func at5EncodeString(t *testing.T, s compute_pipes.JetRdfSession, briefing compute_pipes.RdfNode, encoding string, exclude map[string]bool) string {
+func evalEncodeString(t *testing.T, s compute_pipes.JetRdfSession, briefing compute_pipes.RdfNode, encoding string, exclude map[string]bool) string {
 	t.Helper()
-	out := at5Encode(s, briefing, encoding, exclude)
+	out := evalEncode(s, briefing, encoding, exclude)
 	switch v := out.(type) {
 	case string:
 		return v
@@ -159,7 +159,7 @@ func at5EncodeString(t *testing.T, s compute_pipes.JetRdfSession, briefing compu
 
 // --- the two arms differ in the renderer only, asserted ---------------------
 
-// at5ExtractMap recovers the entity map each arm is built from, so the two
+// evalExtractMap recovers the entity map each arm is built from, so the two
 // **inputs** can be compared rather than the two outputs.
 //
 // **Through the `json` encoding rather than through `extractAsEntity` directly.**
@@ -169,9 +169,9 @@ func at5EncodeString(t *testing.T, s compute_pipes.JetRdfSession, briefing compu
 // one `json.Marshal` further on, and both arms are read the same way - so a
 // difference this test reports is a difference in the walk and not in how the
 // two sides were recovered.
-func at5ExtractMap(t *testing.T, s compute_pipes.JetRdfSession, briefing compute_pipes.RdfNode, exclude map[string]bool) map[string]any {
+func evalExtractMap(t *testing.T, s compute_pipes.JetRdfSession, briefing compute_pipes.RdfNode, exclude map[string]bool) map[string]any {
 	t.Helper()
-	raw := at5EncodeString(t, s, briefing, "json", exclude)
+	raw := evalEncodeString(t, s, briefing, "json", exclude)
 	var entity map[string]any
 	if err := json.Unmarshal([]byte(raw), &entity); err != nil {
 		t.Fatalf("the json arm did not produce an object: %v\n%s", err, raw)
@@ -179,25 +179,25 @@ func at5ExtractMap(t *testing.T, s compute_pipes.JetRdfSession, briefing compute
 	return entity
 }
 
-// at5Prune removes the excluded property names from a map at every depth, by the
+// evalPrune removes the excluded property names from a map at every depth, by the
 // **unprefixed** name, because `remove_model_prefixes` is on for both arms and
 // `addToEntityObj` strips the prefix before it stores the key
-// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go:134`).
-func at5Prune(v any, exclude map[string]bool) any {
+// (`addToEntityObj`, `jets/compute_pipes/jetrules_extract_entity.go`).
+func evalPrune(v any, exclude map[string]bool) any {
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			if at5Excluded(k, exclude) {
+			if evalExcluded(k, exclude) {
 				continue
 			}
-			out[k] = at5Prune(val, exclude)
+			out[k] = evalPrune(val, exclude)
 		}
 		return out
 	case []any:
 		out := make([]any, 0, len(t))
 		for _, e := range t {
-			out = append(out, at5Prune(e, exclude))
+			out = append(out, evalPrune(e, exclude))
 		}
 		return out
 	default:
@@ -205,7 +205,7 @@ func at5Prune(v any, exclude map[string]bool) any {
 	}
 }
 
-func at5Excluded(localName string, exclude map[string]bool) bool {
+func evalExcluded(localName string, exclude map[string]bool) bool {
 	for prop := range exclude {
 		if i := strings.Index(prop, ":"); i >= 0 {
 			prop = prop[i+1:]
@@ -217,29 +217,29 @@ func at5Excluded(localName string, exclude map[string]bool) bool {
 	return false
 }
 
-// at5Canonical renders a value as JSON with every list sorted, so two walks of
+// evalCanonical renders a value as JSON with every list sorted, so two walks of
 // one session compare on content rather than on container order.
-func at5Canonical(t *testing.T, v any) string {
+func evalCanonical(t *testing.T, v any) string {
 	t.Helper()
-	b, err := json.Marshal(at5Sorted(v))
+	b, err := json.Marshal(evalSorted(v))
 	if err != nil {
 		t.Fatalf("canonicalising the entity map: %v", err)
 	}
 	return string(b)
 }
 
-func at5Sorted(v any) any {
+func evalSorted(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			out[k] = at5Sorted(val)
+			out[k] = evalSorted(val)
 		}
 		return out
 	case []any:
 		out := make([]any, 0, len(t))
 		for _, e := range t {
-			out = append(out, at5Sorted(e))
+			out = append(out, evalSorted(e))
 		}
 		sort.Slice(out, func(i, j int) bool {
 			a, _ := json.Marshal(out[i])
@@ -258,20 +258,20 @@ func at5Sorted(v any) any {
 // population rather than over one.
 func TestTheTwoArmsDifferOnlyInTheirExclusionList(t *testing.T) {
 	requireCompiledWorkspace(t)
-	p := at5LoadPopulation(t)
+	p := evalLoadPopulation(t)
 	for _, id := range p.memberIDs {
 		t.Run(id, func(t *testing.T) {
-			s, rm := ruleSessionOver(t, at5Fixture(p, id))
+			s, rm := ruleSessionOver(t, evalFixture(p, id))
 			pr := readProjection(t, s, rm)
 
-			template := at5ExtractMap(t, s, pr.briefing, nil)
-			model := at5ExtractMap(t, s, pr.briefing, at5PromptExclusions)
+			template := evalExtractMap(t, s, pr.briefing, nil)
+			model := evalExtractMap(t, s, pr.briefing, evalPromptExclusions)
 
 			// Non-vacuity: an empty map is a subset of everything.
 			if len(template) == 0 {
 				t.Fatal("the template arm's entity map is empty")
 			}
-			if got, want := at5Canonical(t, model), at5Canonical(t, at5Prune(template, at5PromptExclusions)); got != want {
+			if got, want := evalCanonical(t, model), evalCanonical(t, evalPrune(template, evalPromptExclusions)); got != want {
 				t.Errorf("the model arm's entity is not the template arm's minus the exclusion list.\n"+
 					"model:    %s\nexpected: %s", got, want)
 			}
@@ -286,13 +286,13 @@ func TestTheTwoArmsDifferOnlyInTheirExclusionList(t *testing.T) {
 
 // --- the model arm --------------------------------------------------------
 
-// at5SystemPrompt is the prose system prompt, which is what the pipeline's
+// evalSystemPrompt is the prose system prompt, which is what the pipeline's
 // `patient_briefing` template becomes once the structured response retires.
 // Held here as a literal rather than read out of the
 // workspace, because the workspace copy is being changed by another task in the
 // same track and a harness that read it would measure whichever version happened
 // to be on disk.
-const at5SystemPrompt = `You prepare briefings for a call-centre representative who is about to speak with a member. The representative is not a clinician and takes no clinical action.
+const evalSystemPrompt = `You prepare briefings for a call-centre representative who is about to speak with a member. The representative is not a clinician and takes no clinical action.
 
 Write a short briefing in prose - about 100 words, no headings and no lists. Answer with the briefing and nothing else.
 
@@ -302,18 +302,18 @@ Every fact you write must come from the claim summary you are given. Do not add 
 
 The briefing is informational. Do not recommend, advise or instruct.`
 
-// at5UserPrompt is `patient_profile.pc.json`'s prompt template with the column
+// evalUserPrompt is `patient_profile.pc.json`'s prompt template with the column
 // substituted, byte for byte.
-func at5UserPrompt(toon string) string {
+func evalUserPrompt(toon string) string {
 	return "Claim summary in TOON:\n\n" + toon + "\n\nBriefing:\n"
 }
 
-type at5ChatMessage struct {
+type evalChatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
 
-// at5BuildRequest mirrors `vllmBackend.BuildRequest` for the chat api with no
+// evalBuildRequest mirrors `vllmBackend.BuildRequest` for the chat api with no
 // structured output, which is what an infer_config carrying none produces, and
 // with the `options` the workspace's own config sets merged in at the top level,
 // which is what that backend does with them.
@@ -333,16 +333,16 @@ type at5ChatMessage struct {
 // A second copy of a sampling parameter, compared by nothing, is the seam already
 // recorded for the response schema and the medication separator; and a harness whose whole
 // claim is that it reproduces the operator cannot afford a knob that drifts.
-// `at5InferOptions` returns an empty map when the config carries none, so a
+// `evalInferOptions` returns an empty map when the config carries none, so a
 // workspace that sets nothing gets exactly the request this function sent
 // before.
-func at5BuildRequest(model, toon string, options map[string]any) ([]byte, error) {
+func evalBuildRequest(model, toon string, options map[string]any) ([]byte, error) {
 	body := map[string]any{
 		"model":  model,
 		"stream": false,
-		"messages": []at5ChatMessage{
-			{Role: "system", Content: at5SystemPrompt},
-			{Role: "user", Content: at5UserPrompt(toon)},
+		"messages": []evalChatMessage{
+			{Role: "system", Content: evalSystemPrompt},
+			{Role: "user", Content: evalUserPrompt(toon)},
 		},
 	}
 	// Top level rather than nested, because that is what vllmBackend does with
@@ -357,7 +357,7 @@ func at5BuildRequest(model, toon string, options map[string]any) ([]byte, error)
 	return json.Marshal(body)
 }
 
-// at5InferOptions reads the `options` map off the infer step of
+// evalInferOptions reads the `options` map off the infer step of
 // `pipes_config/patient_profile.pc.json` in the workspace under test.
 //
 // It walks the document rather than unmarshalling it into the operator's
@@ -366,7 +366,7 @@ func at5BuildRequest(model, toon string, options map[string]any) ([]byte, error)
 // A document with no infer step, or an infer step with no `options`, yields an
 // empty map and no error - the absence is a valid configuration and was this
 // pipeline's own until 2026-09-10.
-func at5InferOptions(t *testing.T) map[string]any {
+func evalInferOptions(t *testing.T) map[string]any {
 	t.Helper()
 	home, ws := os.Getenv("WORKSPACES_HOME"), os.Getenv("WORKSPACE")
 	if home == "" || ws == "" {
@@ -411,7 +411,7 @@ func at5InferOptions(t *testing.T) map[string]any {
 	return found
 }
 
-type at5ChatResponse struct {
+type evalChatResponse struct {
 	Choices []struct {
 		Message struct {
 			Content string `json:"content"`
@@ -424,7 +424,7 @@ type at5ChatResponse struct {
 	} `json:"usage"`
 }
 
-type at5ModelArm struct {
+type evalModelArm struct {
 	url   string
 	model string
 	http  *http.Client
@@ -434,25 +434,25 @@ type at5ModelArm struct {
 	options map[string]any
 }
 
-// at5Model returns the model arm, or nil when the gate is closed.
-func at5Model(t *testing.T) *at5ModelArm {
-	url := os.Getenv("JETS_AT5_MODEL_URL")
+// evalModel returns the model arm, or nil when the gate is closed.
+func evalModel(t *testing.T) *evalModelArm {
+	url := os.Getenv("JETS_EVAL_MODEL_URL")
 	if url == "" {
 		return nil
 	}
-	model := os.Getenv("JETS_AT5_MODEL")
+	model := os.Getenv("JETS_EVAL_MODEL")
 	if model == "" {
 		model = "granite4.1:3b"
 	}
-	return &at5ModelArm{
+	return &evalModelArm{
 		url: url, model: model,
 		http:    &http.Client{Timeout: 10 * time.Minute},
-		options: at5InferOptions(t),
+		options: evalInferOptions(t),
 	}
 }
 
-func (m *at5ModelArm) call(toon string) (body []byte, answer string, finish string, prompt, completion int, err error) {
-	body, err = at5BuildRequest(m.model, toon, m.options)
+func (m *evalModelArm) call(toon string) (body []byte, answer string, finish string, prompt, completion int, err error) {
+	body, err = evalBuildRequest(m.model, toon, m.options)
 	if err != nil {
 		return nil, "", "", 0, 0, err
 	}
@@ -475,7 +475,7 @@ func (m *at5ModelArm) call(toon string) (body []byte, answer string, finish stri
 	if resp.StatusCode != http.StatusOK {
 		return body, "", "", 0, 0, fmt.Errorf("%s: %s", resp.Status, buf.String())
 	}
-	var parsed at5ChatResponse
+	var parsed evalChatResponse
 	if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {
 		return body, "", "", 0, 0, err
 	}
@@ -491,29 +491,29 @@ func (m *at5ModelArm) call(toon string) (body []byte, answer string, finish stri
 // **The artefact is the deliverable and it is not committed.** Model output is
 // not a golden file: it varies with the server's sampling defaults, and a
 // committed copy would invite a future run to be compared against it as though
-// it were an expectation. `JETS_AT5_ARTEFACT` names where it goes.
-func TestAT5TheTemplateAndTheModelOverOneFactSet(t *testing.T) {
+// it were an expectation. `JETS_EVAL_ARTEFACT` names where it goes.
+func TestTheTemplateAndTheModelOverOneFactSet(t *testing.T) {
 	requireCompiledWorkspace(t)
-	out := os.Getenv("JETS_AT5_ARTEFACT")
-	arm := at5Model(t)
+	out := os.Getenv("JETS_EVAL_ARTEFACT")
+	arm := evalModel(t)
 	if out == "" && arm == nil {
-		t.Skip("neither JETS_AT5_ARTEFACT nor JETS_AT5_MODEL_URL is set; " +
+		t.Skip("neither JETS_EVAL_ARTEFACT nor JETS_EVAL_MODEL_URL is set; " +
 			"see the header of this file")
 	}
-	p := at5LoadPopulation(t)
+	p := evalLoadPopulation(t)
 
 	var doc strings.Builder
 	fmt.Fprintf(&doc, "# The template arm and the model arm over one fact set\n\n")
 	fmt.Fprintf(&doc, "Run %s.\n\n", time.Now().UTC().Format(time.RFC3339))
 	fmt.Fprintf(&doc, "- Population: `%s`, %d members, %d medical claims, %d pharmacy fills.\n",
-		at5PopulationDir, len(p.memberIDs), p.medicalRows, p.pharmacyRows)
+		evalPopulationDir, len(p.memberIDs), p.medicalRows, p.pharmacyRows)
 	fmt.Fprintf(&doc, "- Template arm: `entity_encoding: briefing_prose`, **empty** exclusion list.\n")
 	fmt.Fprintf(&doc, "- Model arm: `entity_encoding: toon`, exclusion list `%s`.\n",
-		strings.Join(at5RecordedExclusions(), "`, `"))
+		strings.Join(evalRecordedExclusions(), "`, `"))
 	if arm != nil {
 		fmt.Fprintf(&doc, "- Backend: `%s`, model `%s`.\n", arm.url, arm.model)
 	} else {
-		fmt.Fprintf(&doc, "- Backend: **not run** (`JETS_AT5_MODEL_URL` unset).\n")
+		fmt.Fprintf(&doc, "- Backend: **not run** (`JETS_EVAL_MODEL_URL` unset).\n")
 	}
 	fmt.Fprintf(&doc, "\n**Every figure taken from this run is an upper bound.** The population's NDCs "+
 		"were curated to resolve — 0 misses over %d fills — so it excludes the unresolved-NDC case that "+
@@ -523,11 +523,11 @@ func TestAT5TheTemplateAndTheModelOverOneFactSet(t *testing.T) {
 
 	var firstRequest []byte
 	for _, id := range p.memberIDs {
-		s, rm := ruleSessionOver(t, at5Fixture(p, id))
+		s, rm := ruleSessionOver(t, evalFixture(p, id))
 		pr := readProjection(t, s, rm)
 
-		toon := at5EncodeString(t, s, pr.briefing, "toon", at5PromptExclusions)
-		prose := at5EncodeString(t, s, pr.briefing, "briefing_prose", nil)
+		toon := evalEncodeString(t, s, pr.briefing, "toon", evalPromptExclusions)
+		prose := evalEncodeString(t, s, pr.briefing, "briefing_prose", nil)
 
 		// The fact set's own shape, read off the **session** rather than off the
 		// TOON, so a reader can check a claim about either arm's output against a
@@ -573,7 +573,7 @@ func TestAT5TheTemplateAndTheModelOverOneFactSet(t *testing.T) {
 			pretty.Write(firstRequest)
 		}
 		fmt.Fprintf(&doc, "\n---\n\n## The captured request body\n\nThe first call of the run, verbatim, "+
-			"as `at5BuildRequest` produced it — the shape `vllmBackend.BuildRequest` builds for the chat "+
+			"as `evalBuildRequest` produced it — the shape `vllmBackend.BuildRequest` builds for the chat "+
 			"api with no `options` and no structured output.\n\n```json\n%s\n```\n", pretty.String())
 	}
 

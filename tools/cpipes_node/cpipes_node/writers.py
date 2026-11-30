@@ -531,12 +531,12 @@ def write_partition_to(
 
     `headers_on_this_node` is the second half of Go's header condition —
     `Format == "csv" && (!PutHeadersOnFirstPartition || nodeId == 0)`
-    (`s3_device_writter.go:148`). It is a parameter because the format is a
-    property of the channel and the node id is a property of the run, so only
-    the caller can answer it. `write_partition`'s docstring said exactly that
-    before any caller did it, and **nothing in the package read
-    `put_headers_on_first_partition` at all**: measured over the
-    corpus document at four nodes, every node wrote a header on its own first
+    (`WriteCsvPartition`, `s3_device_writter.go`). It is a parameter because the
+    format is a property of the channel and the node id is a property of the
+    run, so only the caller can answer it. `write_partition`'s docstring said
+    exactly that before any caller did it, and **nothing in the package read
+    `put_headers_on_first_partition` at all**: measured over the corpus document
+    at four nodes, every node wrote a header on its own first
     part and the merged `member` carried **four** header lines over 200 rows
     where Go writes one.
     """

@@ -7,7 +7,7 @@ package main
 // the statement on a scratch PostgreSQL named by JETS_TEST_DSN, skipped when it
 // is unset, in a database of its own built by jets/sessionpurge/purgetest:
 //
-//	docker run -d --rm --name srg-g-pg -e POSTGRES_PASSWORD=pw -p 55434:5432 postgres:16
+//	docker run -d --rm --name registry-view-pg -e POSTGRES_PASSWORD=pw -p 55434:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:55434/postgres \
 //	  go test -count=1 -run SessionRegistryView ./jets/update_db/
 //
@@ -143,7 +143,7 @@ type viewRow struct {
 // user deletions, and only those; session_num numeric or NULL; and the
 // where-clause shapes the tab sends.
 func TestSessionRegistryView(t *testing.T) {
-	pool := purgetest.DB(t, "srg_session_registry_view")
+	pool := purgetest.DB(t, "session_registry_view_test")
 	ctx := context.Background()
 	purgetest.Exec(t, pool, sessionRegistryViewStatement(t))
 	// The period every registered session below names (key 1), and a second day

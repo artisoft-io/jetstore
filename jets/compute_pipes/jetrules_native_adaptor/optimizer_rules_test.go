@@ -22,22 +22,22 @@ import (
 	"github.com/artisoft-io/jetstore/jets/workspace"
 )
 
-const optMainRuleFile = "jet_rules/rbm_optimizer_main.jr"
+const optMainRuleFile = "jet_rules/optimizer_test_main.jr"
 
-const optModel = `# Data model for the rule optimizer test (optimizer_rbm_test.go).
-class rbm:OptItem {
+const optModel = `# Data model for the rule optimizer test (optimizer_rules_test.go).
+class ex:OptItem {
   $base_classes = [jets:Entity],
   $data_properties = [
-    rbm:amount                as int,
-    rbm:limit                 as int,
-    rbm:openOn                as int,
-    rbm:openOff               as int,
-    rbm:open2On               as int,
-    rbm:open2Off              as int,
-    rbm:planOn                as resource,
-    rbm:planOff               as resource,
-    rbm:overOn                as int,
-    rbm:overOff               as int
+    ex:amount                 as int,
+    ex:limit                  as int,
+    ex:openOn                 as int,
+    ex:openOff                as int,
+    ex:open2On                as int,
+    ex:open2Off               as int,
+    ex:planOn                 as resource,
+    ex:planOff                as resource,
+    ex:overOn                 as int,
+    ex:overOff                as int
   ],
   $as_table = true
 };
@@ -48,58 +48,58 @@ class rbm:OptItem {
 // term binding ?c (rdf:type's bonus), and OPT_NEG_PLAN's above the terms binding ?p;
 // OPT_FLT's filter reads two variables bound by
 // different terms.
-const optRules = `# Main rule file for the rule optimizer test (optimizer_rbm_test.go).
+const optRules = `# Main rule file for the rule optimizer test (optimizer_rules_test.go).
 import "data_model/jets_model.jr"
-import "data_model/rbm_optimizer_model.jr"
+import "data_model/optimizer_test_model.jr"
 
-resource rbm:Closed = "rbm:Closed";
-resource rbm:Inactive = "rbm:Inactive";
-resource rbm:member = "rbm:member";
-resource rbm:plan = "rbm:plan";
-resource rbm:status = "rbm:status";
+resource ex:Closed = "ex:Closed";
+resource ex:Inactive = "ex:Inactive";
+resource ex:member = "ex:member";
+resource ex:plan = "ex:plan";
+resource ex:status = "ex:status";
 
 [OPT_NEG]:
-  (?c rdf:type rbm:OptItem).(?c rbm:amount ?v).not(?c rdf:type rbm:Closed)
+  (?c rdf:type ex:OptItem).(?c ex:amount ?v).not(?c rdf:type ex:Closed)
   ->
-  (?c rbm:openOn ?v)
+  (?c ex:openOn ?v)
 ;
 [OPT_NEG_AUTHORED, o=false]:
-  (?c rdf:type rbm:OptItem).(?c rbm:amount ?v).not(?c rdf:type rbm:Closed)
+  (?c rdf:type ex:OptItem).(?c ex:amount ?v).not(?c rdf:type ex:Closed)
   ->
-  (?c rbm:openOff ?v)
+  (?c ex:openOff ?v)
 ;
 
 [OPT_NEG_AMOUNT]:
-  (?c rbm:amount ?v).not(?c rdf:type rbm:Closed)
+  (?c ex:amount ?v).not(?c rdf:type ex:Closed)
   ->
-  (?c rbm:open2On ?v)
+  (?c ex:open2On ?v)
 ;
 [OPT_NEG_AMOUNT_AUTHORED, o=false]:
-  (?c rbm:amount ?v).not(?c rdf:type rbm:Closed)
+  (?c ex:amount ?v).not(?c rdf:type ex:Closed)
   ->
-  (?c rbm:open2Off ?v)
+  (?c ex:open2Off ?v)
 ;
 
 [OPT_NEG_PLAN]:
-  (?c rbm:member ?m).(?m rbm:plan ?p).not(?p rbm:status rbm:Inactive)
+  (?c ex:member ?m).(?m ex:plan ?p).not(?p ex:status ex:Inactive)
   ->
-  (?c rbm:planOn ?p)
+  (?c ex:planOn ?p)
 ;
 [OPT_NEG_PLAN_AUTHORED, o=false]:
-  (?c rbm:member ?m).(?m rbm:plan ?p).not(?p rbm:status rbm:Inactive)
+  (?c ex:member ?m).(?m ex:plan ?p).not(?p ex:status ex:Inactive)
   ->
-  (?c rbm:planOff ?p)
+  (?c ex:planOff ?p)
 ;
 
 [OPT_FLT]:
-  (?c rbm:amount ?v).(?c rbm:limit ?l).[?v > ?l].(?c rdf:type rbm:OptItem)
+  (?c ex:amount ?v).(?c ex:limit ?l).[?v > ?l].(?c rdf:type ex:OptItem)
   ->
-  (?c rbm:overOn ?v)
+  (?c ex:overOn ?v)
 ;
 [OPT_FLT_AUTHORED, o=false]:
-  (?c rbm:amount ?v).(?c rbm:limit ?l).[?v > ?l].(?c rdf:type rbm:OptItem)
+  (?c ex:amount ?v).(?c ex:limit ?l).[?v > ?l].(?c rdf:type ex:OptItem)
   ->
-  (?c rbm:overOff ?v)
+  (?c ex:overOff ?v)
 ;
 `
 
@@ -114,7 +114,7 @@ func TestOptimizerComputesWhatTheAuthoredOrderComputes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("data_model/rbm_optimizer_model.jr", optModel)
+	write("data_model/optimizer_test_model.jr", optModel)
 	write(optMainRuleFile, optRules)
 	ctlPath := filepath.Join(wsDir, "workspace_control.json")
 	raw, err := os.ReadFile(ctlPath)
@@ -130,7 +130,7 @@ func TestOptimizerComputesWhatTheAuthoredOrderComputes(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("workspace_control.json", string(raw))
-	if out, err := workspace.CompileWorkspace(nil, "test_ws", "rbm-opt",
+	if out, err := workspace.CompileWorkspace(nil, "test_ws", "test-opt",
 		workspace.SkipAssetValidation("rule optimizer test: test_ws has no user flows")); err != nil {
 		t.Fatalf("compiling the scratch test_ws: %v\n%s", err, out)
 	}
@@ -155,25 +155,25 @@ func TestOptimizerComputesWhatTheAuthoredOrderComputes(t *testing.T) {
 		}
 	}
 	// c1 is open, c2 is closed: OPT_NEG infers c1's amount and not c2's
-	insert("c1", "rdf:type", r("rbm:OptItem"))
-	insert("c1", "rbm:amount", rm.NewIntLiteral(10))
-	insert("c2", "rdf:type", r("rbm:OptItem"))
-	insert("c2", "rbm:amount", rm.NewIntLiteral(20))
-	insert("c2", "rdf:type", r("rbm:Closed"))
+	insert("c1", "rdf:type", r("ex:OptItem"))
+	insert("c1", "ex:amount", rm.NewIntLiteral(10))
+	insert("c2", "rdf:type", r("ex:OptItem"))
+	insert("c2", "ex:amount", rm.NewIntLiteral(20))
+	insert("c2", "rdf:type", r("ex:Closed"))
 	// c1's member's plan p1 is active, c3's member's plan p2 is inactive
-	insert("c1", "rbm:member", r("m1"))
-	insert("m1", "rbm:plan", r("p1"))
-	insert("c3", "rbm:member", r("m3"))
-	insert("m3", "rbm:plan", r("p2"))
-	insert("p2", "rbm:status", r("rbm:Inactive"))
+	insert("c1", "ex:member", r("m1"))
+	insert("m1", "ex:plan", r("p1"))
+	insert("c3", "ex:member", r("m3"))
+	insert("m3", "ex:plan", r("p2"))
+	insert("p2", "ex:status", r("ex:Inactive"))
 	// c4 is over its limit, c5 is not
 	for _, c := range []struct {
 		s             string
 		amount, limit int
 	}{{"c4", 50, 40}, {"c5", 30, 40}} {
-		insert(c.s, "rdf:type", r("rbm:OptItem"))
-		insert(c.s, "rbm:amount", rm.NewIntLiteral(c.amount))
-		insert(c.s, "rbm:limit", rm.NewIntLiteral(c.limit))
+		insert(c.s, "rdf:type", r("ex:OptItem"))
+		insert(c.s, "ex:amount", rm.NewIntLiteral(c.amount))
+		insert(c.s, "ex:limit", rm.NewIntLiteral(c.limit))
 	}
 
 	rete, err := ses.NewReteSession(optMainRuleFile)
@@ -194,8 +194,8 @@ func TestOptimizerComputesWhatTheAuthoredOrderComputes(t *testing.T) {
 		return describe(ses.GetObject(r(s), r(p)))
 	}
 	for _, pair := range []struct{ on, off string }{
-		{"rbm:openOn", "rbm:openOff"}, {"rbm:open2On", "rbm:open2Off"}, {"rbm:planOn", "rbm:planOff"},
-		{"rbm:overOn", "rbm:overOff"},
+		{"ex:openOn", "ex:openOff"}, {"ex:open2On", "ex:open2Off"}, {"ex:planOn", "ex:planOff"},
+		{"ex:overOn", "ex:overOff"},
 	} {
 		for _, s := range []string{"c1", "c2", "c3", "c4", "c5"} {
 			if on, off := object(s, pair.on), object(s, pair.off); on != off {
@@ -206,15 +206,15 @@ func TestOptimizerComputesWhatTheAuthoredOrderComputes(t *testing.T) {
 	// and the authored rules computed what they should, so the comparison is not of two
 	// empty sets
 	for _, want := range []struct{ s, p, o string }{
-		{"c1", "rbm:openOff", "10"}, {"c4", "rbm:openOff", "50"}, {"c4", "rbm:overOff", "50"},
-		{"c1", "rbm:open2Off", "10"}, {"c5", "rbm:open2Off", "30"}, {"c1", "rbm:planOff", "p1"},
+		{"c1", "ex:openOff", "10"}, {"c4", "ex:openOff", "50"}, {"c4", "ex:overOff", "50"},
+		{"c1", "ex:open2Off", "10"}, {"c5", "ex:open2Off", "30"}, {"c1", "ex:planOff", "p1"},
 	} {
 		if got := object(want.s, want.p); got != want.o {
 			t.Errorf("(%s %s ?o) is %s, want %s", want.s, want.p, got, want.o)
 		}
 	}
 	for _, none := range []struct{ s, p string }{
-		{"c2", "rbm:openOff"}, {"c2", "rbm:open2Off"}, {"c3", "rbm:planOff"}, {"c5", "rbm:overOff"},
+		{"c2", "ex:openOff"}, {"c2", "ex:open2Off"}, {"c3", "ex:planOff"}, {"c5", "ex:overOff"},
 	} {
 		if got := object(none.s, none.p); got != "<absent>" {
 			t.Errorf("(%s %s ?o) is %s, want none", none.s, none.p, got)

@@ -8,7 +8,7 @@ package datatable
 // The first test needs nothing. The second is skipped unless JETS_TEST_DSN names
 // a throwaway PostgreSQL, as for rules_unit_test_runs_test.go:
 //
-//	docker run -d --rm --name jm092-pg -e POSTGRES_PASSWORD=pw -p 5472:5432 postgres:16
+//	docker run -d --rm --name sql-fragments-pg -e POSTGRES_PASSWORD=pw -p 5472:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5472/postgres go test ./datatable -run ReadSql -count=1
 
 import (
@@ -70,9 +70,9 @@ func TestReadSqlRunsReadOnly(t *testing.T) {
 		}
 	}
 	setup := []string{
-		`DROP TABLE IF EXISTS jetsapi.jm092_probe`,
-		`CREATE TABLE jetsapi.jm092_probe (key integer PRIMARY KEY, name text NOT NULL)`,
-		`INSERT INTO jetsapi.jm092_probe VALUES (1, 'O''Brien'), (2, 'Smith')`,
+		`DROP TABLE IF EXISTS jetsapi.sql_fragments_probe`,
+		`CREATE TABLE jetsapi.sql_fragments_probe (key integer PRIMARY KEY, name text NOT NULL)`,
+		`INSERT INTO jetsapi.sql_fragments_probe VALUES (1, 'O''Brien'), (2, 'Smith')`,
 		`INSERT INTO jetsapi.users (user_email, name, password, is_active, encrypted_roles)
 			VALUES ('reader@test', 'Reader', 'x', 1, '{reader}')`,
 		`INSERT INTO jetsapi.role_capability (role, capability) VALUES ('reader', 'jetstore_read')`,
@@ -82,10 +82,10 @@ func TestReadSqlRunsReadOnly(t *testing.T) {
 			t.Fatalf("setting up: %v\n%s", err, s)
 		}
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(bg, `DROP TABLE IF EXISTS jetsapi.jm092_probe`) })
+	t.Cleanup(func() { _, _ = pool.Exec(bg, `DROP TABLE IF EXISTS jetsapi.sql_fragments_probe`) })
 
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = "admin@test", "jm092-test"
+	user.AdminEmail, user.ApiSecret = "admin@test", "sql-fragments-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 	token, err := user.CreateToken("reader@test")
 	if err != nil {
@@ -95,8 +95,8 @@ func TestReadSqlRunsReadOnly(t *testing.T) {
 	read := func(where []WhereClause, with []WithClause) (*map[string]any, error) {
 		res, _, err := ctx.DoReadAction(&DataTableAction{
 			Action:       "read",
-			FromClauses:  []FromClause{{Schema: "jetsapi", Table: "jm092_probe"}},
-			Columns:      []Column{{Table: "jm092_probe", Column: "key"}, {Table: "jm092_probe", Column: "name"}},
+			FromClauses:  []FromClause{{Schema: "jetsapi", Table: "sql_fragments_probe"}},
+			Columns:      []Column{{Table: "sql_fragments_probe", Column: "key"}, {Table: "sql_fragments_probe", Column: "name"}},
 			WhereClauses: where,
 			WithClauses:  with,
 			SortColumn:   "key",
@@ -106,21 +106,21 @@ func TestReadSqlRunsReadOnly(t *testing.T) {
 	}
 	count := func() int {
 		var n int
-		if err := pool.QueryRow(bg, `SELECT count(*) FROM jetsapi.jm092_probe`).Scan(&n); err != nil {
+		if err := pool.QueryRow(bg, `SELECT count(*) FROM jetsapi.sql_fragments_probe`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
 
 	// A quote in a filter value is a value: the read finds the row and does not fail.
-	res, err := read([]WhereClause{{Table: "jm092_probe", Column: "name", Values: []string{"O'Brien"}}}, nil)
+	res, err := read([]WhereClause{{Table: "sql_fragments_probe", Column: "name", Values: []string{"O'Brien"}}}, nil)
 	if err != nil {
 		t.Fatalf("a value with a quote: %v", err)
 	}
 	if n := (*res)["totalRowCount"]; n != 1 {
 		t.Errorf("a value with a quote: totalRowCount %v, want 1", n)
 	}
-	res, err = read([]WhereClause{{Table: "jm092_probe", Column: "name", Values: []string{"x' OR '1'='1"}}}, nil)
+	res, err = read([]WhereClause{{Table: "sql_fragments_probe", Column: "name", Values: []string{"x' OR '1'='1"}}}, nil)
 	if err != nil {
 		t.Fatalf("an injected value: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestReadSqlRunsReadOnly(t *testing.T) {
 	}
 
 	// A WITH clause that writes is refused, and nothing is written.
-	_, err = read(nil, []WithClause{{Name: "gone", Stmt: "DELETE FROM jetsapi.jm092_probe RETURNING key"}})
+	_, err = read(nil, []WithClause{{Name: "gone", Stmt: "DELETE FROM jetsapi.sql_fragments_probe RETURNING key"}})
 	if err == nil || !strings.Contains(err.Error(), "read-only transaction") {
 		t.Errorf("a writing WITH clause: err %v, want a read-only refusal", err)
 	}
@@ -139,12 +139,12 @@ func TestReadSqlRunsReadOnly(t *testing.T) {
 
 	// The app's raw queries, on the read capability, cannot write either.
 	if _, _, err = ctx.ExecRawQuery(&DataTableAction{Action: "raw_query",
-		RawQuery: "DELETE FROM jetsapi.jm092_probe RETURNING key"}, token, CapabilityReadData); err == nil ||
+		RawQuery: "DELETE FROM jetsapi.sql_fragments_probe RETURNING key"}, token, CapabilityReadData); err == nil ||
 		!strings.Contains(err.Error(), "read-only transaction") {
 		t.Errorf("a writing raw_query: err %v, want a read-only refusal", err)
 	}
 	if _, _, err = ctx.ExecRawQueryMap(&DataTableAction{Action: "raw_query_map",
-		RawQueryMap: map[string]string{"q": "UPDATE jetsapi.jm092_probe SET name = 'x' RETURNING key"}}, token); err == nil ||
+		RawQueryMap: map[string]string{"q": "UPDATE jetsapi.sql_fragments_probe SET name = 'x' RETURNING key"}}, token); err == nil ||
 		!strings.Contains(err.Error(), "read-only transaction") {
 		t.Errorf("a writing raw_query_map: err %v, want a read-only refusal", err)
 	}
@@ -152,17 +152,17 @@ func TestReadSqlRunsReadOnly(t *testing.T) {
 		t.Errorf("after the writing raw queries: %d rows, want 2", n)
 	}
 	var smith int
-	if err := pool.QueryRow(bg, `SELECT count(*) FROM jetsapi.jm092_probe WHERE name = 'Smith'`).Scan(&smith); err != nil || smith != 1 {
+	if err := pool.QueryRow(bg, `SELECT count(*) FROM jetsapi.sql_fragments_probe WHERE name = 'Smith'`).Scan(&smith); err != nil || smith != 1 {
 		t.Errorf("after the writing raw queries: Smith %d (%v), want 1", smith, err)
 	}
 	res, _, err = ctx.ExecRawQuery(&DataTableAction{Action: "raw_query",
-		RawQuery: "SELECT name FROM jetsapi.jm092_probe ORDER BY key"}, token, CapabilityReadData)
+		RawQuery: "SELECT name FROM jetsapi.sql_fragments_probe ORDER BY key"}, token, CapabilityReadData)
 	if err != nil || len(*((*res)["rows"].(*[][]any))) != 2 {
 		t.Errorf("a reading raw_query: %v, %v", res, err)
 	}
 
 	// A WITH clause that reads still works.
-	res, err = read(nil, []WithClause{{Name: "names", Stmt: "SELECT name FROM jetsapi.jm092_probe"}})
+	res, err = read(nil, []WithClause{{Name: "names", Stmt: "SELECT name FROM jetsapi.sql_fragments_probe"}})
 	if err != nil {
 		t.Fatalf("a reading WITH clause: %v", err)
 	}

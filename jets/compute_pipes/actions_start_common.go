@@ -13,7 +13,6 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/utils"
-	"github.com/artisoft-io/jetstore/jets/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -113,8 +112,9 @@ func (args *StartComputePipesArgs) shardingInitializeCpipes(ctx context.Context,
 	cpipesStartup := &CpipesStartup{}
 	var err error
 
-	// Check if we need to sync the workspace files
-	_, err = workspace.SyncComputePipesWorkspace(dbpool)
+	// Check if we need to sync the workspace files (a sync that brings new files
+	// clears what is cached from the old ones)
+	_, err = syncComputePipesWorkspace(dbpool)
 	if err != nil {
 		return nil, fmt.Errorf("error while synching workspace files from db: %v", err)
 	}
@@ -127,6 +127,12 @@ func (args *StartComputePipesArgs) shardingInitializeCpipes(ctx context.Context,
 	row, err := queryPipelineConfig(ctx, dbpool, args.PipelineExecKey)
 	if err != nil {
 		return cpipesStartup, fmt.Errorf("query pipeline configurations failed: %v", err)
+	}
+	// A run naming a pipeline configuration that no longer exists would run
+	// without the pipeline's rule configuration and fail when it registers its
+	// domain tables: refuse it at its start.
+	if err = row.pipelineMissing(args.PipelineExecKey); err != nil {
+		return cpipesStartup, err
 	}
 	client, org, objectType, tableName, sourceType := row.client, row.org, row.objectType, row.tableName, row.sourceType
 	schemaProviderJson, cpipesConfigFN, envJson := row.schemaProviderJson, row.cpipesConfigFN, row.envJson
@@ -519,23 +525,27 @@ wrapUp:
 	// Last, once the main input schema provider is resolved, so that a refusal reaches
 	// the starter's failure notification like any other start error.
 	err = validateNoRulesOnCpipesSM(&cpipesStartup.CpConfig, cpipesStartup.ProcessName, row.stateMachine.String)
-	if err != nil {
-		return cpipesStartup, err
+	if err == nil {
+		err = validateJetrulesProcessNames(&cpipesStartup.CpConfig, cpipesStartup.ProcessName, cpipesStartup.EnvSettings, GetWorkspaceControl)
 	}
-	return cpipesStartup, nil
+	return cpipesStartup, err
 }
 
 // pipelineConfigStmt reads what the sharding start needs about a pipeline execution:
-// its input registry entry, its process (process_config) and its source period.
+// its input registry entry, its process (process_config) and its source period,
+// and whether its pipeline configuration exists (plc.key is NULL when it does
+// not).
 const pipelineConfigStmt = `
 	SELECT	ir.client, ir.org, ir.object_type, ir.source_period_key, ir.schema_provider_json, 
 		ir.table_name, ir.source_type,
 		pe.pipeline_config_key, pe.process_name, pe.input_session_id, pe.user_email,
 		pc.main_rules, pc.env_json, pc.state_machine_name,
 		sp.month_period, sp.week_period, sp.day_period,
-		sp.year, sp.month, sp.day
+		sp.year, sp.month, sp.day,
+		pe.session_id, plc.key
 	FROM 
-		jetsapi.pipeline_execution_status pe,
+		jetsapi.pipeline_execution_status pe
+		LEFT JOIN jetsapi.pipeline_config plc ON plc.key = pe.pipeline_config_key,
 		jetsapi.input_registry ir,
 		jetsapi.process_config pc,
 		jetsapi.source_period sp
@@ -557,6 +567,10 @@ type pipelineConfigRow struct {
 	cpipesConfigFN, envJson, stateMachine      sql.NullString
 	monthPeriod, weekPeriod, dayPeriod         int
 	year, month, day                           int
+	sessionId                                  string
+	// pipelineKey is the run's pipeline configuration's key, not valid when no
+	// pipeline_config row has the key the run names.
+	pipelineKey sql.NullInt64
 }
 
 // rowQuerier is the one method of *pgxpool.Pool queryPipelineConfig uses, so that a
@@ -565,12 +579,24 @@ type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// pipelineMissing is the refusal of the run peKey, whose row r is, when its
+// pipeline configuration does not exist.
+func (r pipelineConfigRow) pipelineMissing(peKey int) error {
+	if r.pipelineKey.Valid {
+		return nil
+	}
+	return fmt.Errorf("error: run %d of session %s names pipeline configuration %d, which no longer exists "+
+		"(the pipeline was deleted, or its client's configuration was loaded again with new keys): start the pipeline again",
+		peKey, r.sessionId, r.pipelineConfigKey)
+}
+
 // queryPipelineConfig reads pipelineConfigStmt's row for the pipeline execution peKey.
 func queryPipelineConfig(ctx context.Context, db rowQuerier, peKey int) (r pipelineConfigRow, err error) {
 	err = db.QueryRow(ctx, pipelineConfigStmt, peKey).Scan(
 		&r.client, &r.org, &r.objectType, &r.sourcePeriodKey, &r.schemaProviderJson, &r.tableName, &r.sourceType,
 		&r.pipelineConfigKey, &r.processName, &r.inputSessionId, &r.operatorEmail,
-		&r.cpipesConfigFN, &r.envJson, &r.stateMachine, &r.monthPeriod, &r.weekPeriod, &r.dayPeriod, &r.year, &r.month, &r.day)
+		&r.cpipesConfigFN, &r.envJson, &r.stateMachine, &r.monthPeriod, &r.weekPeriod, &r.dayPeriod, &r.year, &r.month, &r.day,
+		&r.sessionId, &r.pipelineKey)
 	return r, err
 }
 
@@ -929,7 +955,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 	if err := validateLatestSessionOnly(cpConfig); err != nil {
 		return err
 	}
-	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig)); err != nil {
+	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateSplitterInputs(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
 		return err
 	}
 	for i := range pipeConfig {
@@ -1083,7 +1109,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 					log.Println("WARNING: jetrules pool worker size is unset, setting to 1")
 					jrConfig.PoolSize = 1
 				}
-				outputChConfig = nil // The outputChannel is replaced by JetrulesConfig.JetrulesOutput channels
+				outputChConfig = nil // output_channel is replaced by jetrules_config.output_channels
 				// Validate the output channels in jetrules config
 				if len(jrConfig.OutputChannels) == 0 {
 					return fmt.Errorf("configuration error: jetrules operator must have at least one output channel defined in output_channels")

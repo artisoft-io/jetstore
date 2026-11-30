@@ -23,17 +23,30 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 	var inputColumns []string
 	var err error
-	samplingRate := int64(cpCtx.CpConfig.PipesConfig[0].InputChannel.SamplingRate)
-	samplingMaxCount := int64(cpCtx.CpConfig.PipesConfig[0].InputChannel.SamplingMaxCount)
+	// The main input's file is read with the main input channel's settings, a
+	// merge channel's with its own (FileName.ReadChannel), as the csv reader
+	// reads them. Until 2026-11-29 every file was read with the main input
+	// channel's.
+	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
+	mainInput := filePath.ReadChannel == nil
+	if !mainInput {
+		inputChannelConfig = filePath.ReadChannel
+	}
+	samplingRate := int64(inputChannelConfig.SamplingRate)
+	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 
-	// Here nbrColumns is the nbr of columns in the parquet file (excluding the extra columns added by the process)
-	nbrColumns := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -
-		len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
+	// Here nbrColumns is the nbr of columns in the parquet file (excluding the extra columns added by the process).
+	// Another channel's file is read whole, with no column added, as the csv reader reads it.
+	var nbrColumns, nbrAddedColumns int
+	if mainInput {
+		nbrColumns = len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -
+			len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
+		nbrAddedColumns = len(cpCtx.AddionalInputHeaders)
+	}
 	if nbrColumns > 0 {
 		// Read specified columns
 		inputColumns = cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns[:nbrColumns]
 	}
-	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
 
 	// Setup the parquet reader and get the arrow schema
 	pqFileReader, err := file.NewParquetReader(fileReader)
@@ -124,7 +137,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 	// Prepare the extended columns from partfile_key_component
 	var extColumns []string
-	if len(cpCtx.PartFileKeyComponents) > 0 {
+	if mainInput && len(cpCtx.PartFileKeyComponents) > 0 {
 		extColumns = make([]string, len(cpCtx.PartFileKeyComponents))
 		for i := range cpCtx.PartFileKeyComponents {
 			result := cpCtx.PartFileKeyComponents[i].Regex.FindStringSubmatch(filePath.InFileKeyInfo.key)
@@ -143,12 +156,16 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	var inputRowCount int64
 	var currentRow int64
 	var done bool
+	// This file's sample count, carried from batch to batch: the sample restarts
+	// at each file, as the csv, fixed-width and xlsx readers' does. Until
+	// 2026-11-29 it was the node's, carried from one file to the next.
+	var samplingCount int64
 	for !done && recordReader.Next() {
 		// read and put the rows into computePipesInputCh
 		currentRow, inputRowCount, done, err = cpCtx.processRecord(computePipesInputCh,
 			recordReader.Record(), parquetSchemaInfo,
-			nbrColumns, extColumns, trimColumns, castToRdfTxtTypeFncs, reorderColumnsOnRead,
-			firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, currentRow, inputRowCount)
+			nbrColumns, extColumns, nbrAddedColumns, trimColumns, castToRdfTxtTypeFncs, reorderColumnsOnRead,
+			firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, &samplingCount, currentRow, inputRowCount)
 		if err != nil {
 			return inputRowCount, err
 		}
@@ -160,9 +177,10 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 }
 
 func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any, arrowRecord arrow.Record,
-	parquetSchemaInfo *ParquetSchemaInfo, nbrColumns int, extColumns []string,
+	parquetSchemaInfo *ParquetSchemaInfo, nbrColumns int, extColumns []string, nbrAddedColumns int,
 	trimColumns bool, castToRdfTxtTypeFncs []*CastToRdfTxtFnc, reorderColumnsOnRead []int,
-	firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, currentRow, inputRowCount int64) (int64, int64, bool, error) {
+	firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount int64, samplingCount *int64,
+	currentRow, inputRowCount int64) (int64, int64, bool, error) {
 	defer arrowRecord.Release()
 	var castFnc *CastToRdfTxtFnc
 	var errCol error
@@ -173,7 +191,7 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 		return currentRow, inputRowCount, false, nil
 	}
 	// log.Println("*** The Arrow Record contains", arrowRecord.NumRows(), "rows")
-	nbrPartFileKeyColumns := len(cpCtx.PartFileKeyComponents)
+	nbrPartFileKeyColumns := len(extColumns)
 	for irow := range int(arrowRecord.NumRows()) {
 		if nbrRowsToRead > 0 {
 			switch {
@@ -186,16 +204,24 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 			}
 		}
 		currentRow++
-		// Build a record and send it to computePipesInputCh
-		cpCtx.SamplingCount += 1
-		if samplingRate > 0 && int64(cpCtx.SamplingCount) < samplingRate {
-			continue
+		// Build a record and send it to computePipesInputCh. The sample keeps the
+		// read's first row and then every samplingRate-th, as the csv, fixed-width
+		// and xlsx readers do; until 2026-11-29 it skipped the first row and kept
+		// rows samplingRate-1, 2*samplingRate-1 and so on.
+		if samplingRate > 0 && inputRowCount > 0 {
+			*samplingCount += 1
+			if *samplingCount < samplingRate {
+				continue
+			}
 		}
 		if samplingMaxCount > 0 && inputRowCount >= samplingMaxCount {
-			return currentRow, inputRowCount, false, nil
+			// The sample is complete: the read is done, as the csv reader's is.
+			// Until 2026-11-29 this reported it not done, and every later batch
+			// of the file was read for its rows to be dropped here.
+			return currentRow, inputRowCount, true, nil
 		}
-		cpCtx.SamplingCount = 0
-		record := make([]any, nbrColumns+nbrPartFileKeyColumns, nbrColumns+nbrPartFileKeyColumns+len(cpCtx.AddionalInputHeaders))
+		*samplingCount = 0
+		record := make([]any, nbrColumns+nbrPartFileKeyColumns, nbrColumns+nbrPartFileKeyColumns+nbrAddedColumns)
 		for jcol, col := range arrowRecord.Columns() {
 			if col.IsValid(irow) {
 				if castToRdfTxtTypeFncs != nil {
@@ -217,15 +243,12 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 			}
 		}
 		// Add placeholders for the additional input headers/columns
-		if len(cpCtx.AddionalInputHeaders) > 0 {
-			for range cpCtx.AddionalInputHeaders {
-				record = append(record, nil)
-			}
+		for range nbrAddedColumns {
+			record = append(record, nil)
 		}
 
 		// Kill Switch - prevent lambda timeout
-		if cpCtx.CpConfig.ClusterConfig.KillSwitchMin > 0 &&
-			time.Since(ComputePipesStart).Minutes() >= float64(cpCtx.CpConfig.ClusterConfig.KillSwitchMin) {
+		if cpCtx.killSwitch.reached(time.Now()) {
 			return currentRow, inputRowCount, false, ErrKillSwitch
 		}
 

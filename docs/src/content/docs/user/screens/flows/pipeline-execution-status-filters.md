@@ -27,7 +27,7 @@ runs to show, as many as you like. Tick none to show every process.
 
 ### 2. Select status filter
 
-![Step 2 of the flow, Select status filter: the eight statuses, from Pending to Timed Out, with Failed ticked.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/status.png)
+![Step 2 of the flow, Select status filter: the seven statuses, from Pending to Timed Out, with Failed ticked.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/status.png)
 
 The statuses to show, as many as you like; tick none to show every status. The list is every status
 a run can have, as described in
@@ -40,9 +40,13 @@ a run can have, as described in
 | **Completed** | `completed` |
 | **Completed with Errors** | `errors` |
 | **Recovered** | `recovered` |
-| **Interrupted** | `interrupted` |
 | **Failed** | `failed` |
 | **Timed Out** | `timed_out` |
+
+**Completed with Errors** selects only runs recorded by releases before 3.1.0: a run whose rules
+raised errors is `completed` now. **Recovered** selects only runs recorded by releases from before
+July 2024: a run with a worker that failed is `failed` now. Until release 4.1.26 the list also offered **Interrupted**, which
+selected no run: a run stopped by its time limit (`kill_switch_min`) is `failed`.
 
 ### 3. Select file key filter
 
@@ -70,7 +74,7 @@ The table of runs, as on Home's *Pipelines Status* tab and with its buttons, sho
 the filters select. **Save & Done** keeps the filters and returns to Home; *Previous* goes back to
 change one.
 
-![Home after Save & Done: the Pipelines Status tab showing only the failed run of Patient_Profile_Template, with Clear Filters now enabled.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/filtered-home.png)
+![Home after Save & Done: the Pipelines Status tab showing only the two failed runs of Patient_Profile_Template, with Clear Filters now enabled.](../../../../../assets/screenshots/user/screens/flows/pipeline-execution-status-filters/filtered-home.png)
 
 ## What each filter reaches
 

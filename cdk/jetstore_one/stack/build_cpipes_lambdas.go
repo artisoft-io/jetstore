@@ -58,7 +58,7 @@ func (jsComp *JetStoreStackComponents) BuildCpipesLambdas(scope constructs.Const
 	//   - CpipesStartShardingLambda and CpipesStartReducingLambda call
 	//     StartShardingComputePipes / StartReducingComputePipes, which plan a run and write
 	//     its configuration. Neither constructs a BuilderContext, so neither reaches
-	//     BuildPipeTransformationEvaluator (pipes_runtime_model.go:240) and neither has
+	//     BuildPipeTransformationEvaluator (pipes_runtime_model.go) and neither has
 	//     anywhere to put a site operator. Giving them the variable would say the extension
 	//     point is read somewhere it is not.
 	//   - CpipesPythonNodeLambda is a NewDockerImageFunction too, for the same reason as the

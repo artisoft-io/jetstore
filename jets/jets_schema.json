@@ -1104,13 +1104,13 @@
       {
         "columnName": "devmode_code",
         "dataType": "text",
-        "default": "'run_server_reports'",
+        "default": "'run_cpipes_reports'",
         "isNotNull": true
       },
       {
         "columnName": "state_machine_name",
         "dataType": "text",
-        "default": "'serverv2SM'",
+        "default": "'cpipesSM'",
         "isNotNull": true
       },
       {
@@ -1525,7 +1525,11 @@
       {
         "columnName": "dropped_records_count",
         "description": "The records the run's map_record retain window dropped: the sum, over the nodes not in progress, of dropped_no_date_count, dropped_before_window_count and dropped_after_window_count. Written when the run ends; NULL when no step of the run names a retain window, 0 when the window dropped nothing.",
-        "dataType": "long"
+        "dataType": "long"      },
+      {
+        "columnName": "skipped_steps",
+        "description": "The steps of a compute pipes run that a start passed over, in the order it did, separated by ' | ': each '<step index> <step name> (<step id>): <reason>', the reason 'empty stage' (the step's input stage had no partitions) or 'when false' (the step's when was not realised). NULL when the run skipped no step.",
+        "dataType": "text"
       }
     ],
     "indexes": [
@@ -1562,7 +1566,7 @@
         "columnName": "status",
         "dataType": "text",
         "default": "'registering'",
-        "description": "registering while the map's steps register, then in_progress, or failed (jets/datatable, ProcessCoordinatorMapRegisterSchemaEvent). Every writer names it; until release 4.1.25 the default was 'in-progress', a value no code writes or reads, and a database created before then keeps that default, which nothing relies on",
+        "description": "registering while the map's steps register, then in_progress, then completed when its post map pipeline starts (since release 4.1.26), or failed (jets/datatable, ProcessCoordinatorMapRegisterSchemaEvent, claimPostMapStart). Every writer names it; until release 4.1.25 the default was 'in-progress', a value no code writes or reads, and a database created before then keeps that default, which nothing relies on",
         "isNotNull": true
       },
       {
@@ -1576,6 +1580,13 @@
         "dataType": "text",
         "default": "''",
         "description": "This is the post process schema event",
+        "isNotNull": true
+      },
+      {
+        "columnName": "created_at",
+        "dataType": "datetime",
+        "default": "now()",
+        "description": "When the map was registered; no writer names it. The purge deletes a map no session refers to once it is older than RETENTION_DAYS (jets/sessionpurge, PurgeUnreferencedRequests). Added in release 4.1.26: a map registered before then reads the time its database was migrated",
         "isNotNull": true
       }
     ]
@@ -1714,7 +1725,13 @@
       },
       {
         "columnName": "cpipes_step_id",
+        "description": "The step the worker ran, by what it reads: the read_step_id of its main input channel, or the channel's name when it reads the stage by file_key; reducing00 for the sharding step.",
         "dataType": "text"
+      },
+      {
+        "columnName": "cpipes_step_index",
+        "description": "The worker's step by its position in the pipeline's list of steps, the sharding step 0. NULL for rows written before the column, or by a node whose config carries no step index.",
+        "dataType": "int"
       },
       {
         "columnName": "status",
@@ -2399,6 +2416,11 @@
         "isNotNull": true
       },
       {
+        "columnName": "cpipes_step_index",
+        "description": "The step by its position in the pipeline's list of steps, the sharding step 0, as pipeline_execution_details.cpipes_step_index. NULL for rows written before the column, and for a step whose worker rows carry no step index.",
+        "dataType": "int"
+      },
+      {
         "columnName": "cpipes_step_id",
         "dataType": "text",
         "isNotNull": true
@@ -2890,6 +2912,11 @@
         "columnName": "dropped_records_count",
         "description": "As pipeline_execution_status.dropped_records_count.",
         "dataType": "long"
+      },
+      {
+        "columnName": "skipped_steps",
+        "description": "As pipeline_execution_status.skipped_steps.",
+        "dataType": "text"
       },
       {
         "columnName": "archived_at",

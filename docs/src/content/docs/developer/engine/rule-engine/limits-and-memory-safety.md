@@ -70,7 +70,46 @@ without a limit before.
 - **`lookup.db` is opened only when a lookup table is declared, and read-only**. It was
   opened on every engine build with `sqlite3_open`'s default flags, which create a missing file.
   Every pooled connection is read-only too: their statements are all `SELECT`s. A missing
-  `lookup.db` with a table declared is now an error that creates nothing.
+  `lookup.db` with a table declared is now an error that creates nothing. **The workspace db is
+  opened read-only by the lookup helper too**, since 2026-11-28, so a missing one is an error that
+  creates nothing there (`LookupSqlHelperInitialize.AMissingWorkspaceDbIsAnErrorAndIsNotCreated`).
+  The factory's own connection to it, opened first, is read-only as well since 2026-11-28. It
+  never created a missing workspace db: `load_database` checks that the file exists before it
+  opens it, and refuses one that does not, naming the path. Read-only closes the gap between that
+  check and the open, and the factory only reads the file
+  (`ReteMetaStoreFactoryLoad.AMissingWorkspaceDbIsAnErrorAndIsNotCreated`). Through the Go bridge,
+  a missing workspace db is an error of `LoadJetRules` that names the path, as every failed load
+  is since 2026-11-28: the workspace db, the lookup db when there is one, and the engine's return
+  code, whose cause the engine log gives. It read *error loading workspace, see logs*, and only
+  the log named the file.
+- **The lookup helper fails when its `TypeOf` does**, since 2026-11-28. The failure was ignored,
+  so a `TypeOf` with no prepared statement was kept and `type_of` ran on it; now the engine build
+  fails, and the helper keeps no `TypeOf` (`LookupSqlHelperInitialize.ATypeOfThatFailsFailsTheHelper`).
+  And reading `lookup_tables` finalizes its statement when a row fails as when the rows are done: a
+  statement left open kept the connection from closing, and its memory with it
+  (`LookupSqlHelperInitialize.ALookupTablesErrorFinalizesItsStatement`). Since 2026-11-28 the
+  same holds for the reads of a lookup table's `__key__` bounds when the step gives no row or
+  fails (`run_count_statement`, `RunCountStatement.FinalizesItsStatementOnEveryPath` and
+  `LookupSqlHelperInitialize.ALookupKeyBoundErrorFinalizesItsStatement`), for the factory's own
+  count of a vertex's `beta_row_config` rows, and for its reads of `workspace_control` and of a
+  process's meta triples when they fail.
+- **A workspace db column the engine reads as text and finds `NULL` is an error naming the row**,
+  since 2026-11-28: a lookup table's name, a lookup column's name or type, a main rule file's
+  `source_file_name`, a resource's type, a variable's `is_binded`, a rete node's type and a
+  `beta_row_config` id. Each was a string built from a null pointer, so the engine build threw,
+  or crashed. A lookup table with no name fails the build rather than being skipped: the
+  compiler writes every name, so a null one means the file was not written by it, and a table no
+  rule can name would only hide that. A data property with no type has none, as an unknown
+  property has (`WorkspaceDbNullColumn` in `lookup_sql_helper_test.cc`). A workspace db the
+  compiler wrote has none of these `NULL`s, so nothing changes for it.
+- **A malformed expression is an error naming its key**, since 2026-11-28. `create_expr`, which
+  builds a rete node's filter from the `expressions` table, failed with -1 or a SQLite code and
+  logged nothing, so the log named only the vertex. It now logs the expression's key and what is
+  wrong with it: no row, no type or operator, a missing argument, a resource key that is neither a
+  resource nor a variable, or a type it does not build (`function`, or one it does not know), and
+  the vertex's log names the filter's key. The return codes are unchanged
+  (`ReteMetaStoreFactoryLoad.AMalformedExpressionIsAnErrorNamingItsKey`). The compiler writes none
+  of these, so a compiled workspace sees no change.
 - **The antecedent query keys are set once, when the meta store is built**.
   `ReteMetaStore::initialize` numbers each vertex's children by the index of the parent relation
   they query (`AlphaNode::antecedent_query_index`); each session's `BetaRelation::initialize` used

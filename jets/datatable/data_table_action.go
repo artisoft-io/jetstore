@@ -27,6 +27,8 @@ import (
 
 	// lru "github.com/hashicorp/golang-lru"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -84,6 +86,10 @@ type DataTableAction struct {
 	// other non-query properties
 	SkipThrottling bool             `json:"skipThrottling"`
 	Data           []map[string]any `json:"data"`
+	// columnTypes holds the type OID of each selected column, read by
+	// describeColumnTypes for the sort column, the tiebreaker and the DISTINCT
+	// ON expressions; nil until then.
+	columnTypes []uint32
 }
 type Column struct {
 	Table        string `json:"table"`
@@ -174,8 +180,10 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 	withClause := dtq.makeWithClause()
 	buf.WriteString(withClause)
 	buf.WriteString(" SELECT ")
-	buf.WriteString(dtq.makeDistinctOnClauses())
-	buf.WriteString(dtq.makeSelectColumns())
+	distinctOn := dtq.makeDistinctOnClauses()
+	selectColumns := dtq.makeSelectColumns()
+	buf.WriteString(distinctOn)
+	buf.WriteString(selectColumns)
 
 	buf.WriteString(" FROM ")
 	fromClause := dtq.makeFromClauses()
@@ -186,10 +194,7 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 	buf.WriteString(whereClause)
 	if len(dtq.SortColumn) > 0 {
 		buf.WriteString(" ORDER BY ")
-		buf.WriteString(dtq.sortColumnIdentifier())
-		if !dtq.SortAscending {
-			buf.WriteString(" DESC ")
-		}
+		buf.WriteString(dtq.sortTerms())
 		buf.WriteString(dtq.sortTiebreaker())
 	}
 	buf.WriteString(" LIMIT ")
@@ -200,14 +205,52 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 	// Query for number of rows
 	var stmt string
 
-	if len(dtq.DistinctOnClauses) > 0 {
-		//* TODO this works only when a single column in distinct clause
-		stmt = fmt.Sprintf("%s SELECT count(distinct %s) FROM %s %s",
-			withClause, dtq.DistinctOnClauses[0], fromClause, whereClause)
+	if len(distinctOn) > 0 {
+		// A DISTINCT ON read returns one row per distinct combination of every
+		// DISTINCT ON column, a NULL being one value. The count is of the same
+		// select, without its order and page, so it de-duplicates exactly as
+		// the read does. Until 2026-11-29 it was count(distinct <first
+		// column>), which ignored the other columns and left out NULL.
+		stmt = fmt.Sprintf("%s SELECT count(*) FROM (SELECT %s%s FROM %s %s) AS distinct_on",
+			withClause, distinctOn, selectColumns, fromClause, whereClause)
 	} else {
 		stmt = fmt.Sprintf("%s SELECT count(*) FROM %s %s", withClause, fromClause, whereClause)
 	}
 	return buf.String(), stmt
+}
+
+// sortTerms is what ORDER BY starts with, before the tiebreaker: the requested
+// sort, `"t"."a"` or `"t"."a" DESC `.
+//
+// A DISTINCT ON read is refused by PostgreSQL unless its ORDER BY starts with
+// every DISTINCT ON expression, in any order and either direction, each the
+// same expression as in DISTINCT ON. So its ORDER BY leads with the DISTINCT ON
+// expressions as makeDistinctOnClauses writes them (distinctOnExpressions): the
+// one whose name is the sort column first, in the requested direction, the
+// others after it, ascending. When none is the sort column, the requested sort
+// follows them. Until 2026-11-29 the requested sort led and the tiebreaker
+// followed, so a DISTINCT ON column whose type the sort or the tiebreaker cast
+// (`"t"."b"`, `"b"::int4`, for the text output column "b"::text that DISTINCT
+// ON "b" then named) did not match, and the read failed.
+func (dtq *DataTableAction) sortTerms() string {
+	direction := ""
+	if !dtq.SortAscending {
+		direction = " DESC "
+	}
+	sortColumn := dtq.sortColumnIdentifier()
+	if len(dtq.DistinctOnClauses) == 0 {
+		return sortColumn + direction
+	}
+	bare := pgx.Identifier{dtq.SortColumn}.Sanitize()
+	terms := dtq.distinctOnExpressions()
+	for i, clause := range dtq.DistinctOnClauses {
+		name := distinctOnName(clause)
+		if name == sortColumn || (len(dtq.SortColumnTable) == 0 && name == bare) {
+			lead := []string{strings.TrimSpace(terms[i] + direction)}
+			return strings.Join(append(append(lead, terms[:i]...), terms[i+1:]...), ", ")
+		}
+	}
+	return strings.Join(terms, ", ") + ", " + strings.TrimSpace(sortColumn+direction)
 }
 
 // sortColumnIdentifier names the sort column for ORDER BY.
@@ -216,8 +259,18 @@ func (dtq *DataTableAction) buildQuery() (string, string) {
 // column, so a numeric column sorted as text (10 before 8). A plain selected
 // column is therefore qualified: by the table the request names, else by the
 // column's own table, else by the only FROM entry. A calculated column keeps
-// its bare name, which is its output name and the only one it has. A query
-// with several FROM entries and no table to name stays as it was.
+// its bare name, which is its output name and the only one it has.
+//
+// A read with several FROM entries has no only entry, so a plain column that
+// names no table has no table to qualify it with. Since 2026-11-29 such a
+// column is cast to its own type, as describeColumnTypes read it, when the type
+// is one tiebreakTypes orders (`"n"::int4`): the cast makes the term an
+// expression, which PostgreSQL resolves against the FROM columns, so a number
+// sorts as a number and a date as a date. Any other type, text among them,
+// keeps the bare name and its text order, which is its own order already. So
+// does a read whose types were not read (the workspace's SQLite database, whose
+// query has no text casts). In a DISTINCT ON read the sort column follows the
+// DISTINCT ON expressions (sortTerms), so it is cast there too.
 func (dtq *DataTableAction) sortColumnIdentifier() string {
 	if len(dtq.SortColumnTable) > 0 {
 		return pgx.Identifier{dtq.SortColumnTable, dtq.SortColumn}.Sanitize()
@@ -239,12 +292,21 @@ func (dtq *DataTableAction) sortColumnIdentifier() string {
 				return pgx.Identifier{table, dtq.SortColumn}.Sanitize()
 			}
 		}
+		if i < len(dtq.columnTypes) {
+			if typ, ok := tiebreakTypes[dtq.columnTypes[i]]; ok {
+				return dtq.plainColumnIdentifier(i) + "::" + typ.cast
+			}
+		}
 	}
 	return pgx.Identifier{dtq.SortColumn}.Sanitize()
 }
 
-// sortTiebreaker returns what follows the requested sort in ORDER BY: the
-// output position of every plain selected column, ascending (", 1, 2, 4").
+// sortTiebreaker returns what follows the requested sort in ORDER BY: every
+// plain selected column, in its select-list order, ascending. A column whose
+// type describeColumnTypes read as one PostgreSQL orders (tiebreakTypes) is
+// ordered in that type, numbers as numbers and dates as dates
+// (`, "t"."key"::int4`); any other plain column by its output position, which
+// makeSelectColumns selects as text (`, 3`).
 //
 // The requested sort alone is not a total order. Rows that tie on it (every row
 // of a domain table sorted on a column that is empty throughout, say) come back
@@ -254,14 +316,25 @@ func (dtq *DataTableAction) sortColumnIdentifier() string {
 // Ordering on every selected column makes the order total on what the page
 // shows: two rows that still tie are identical on every column the caller sees,
 // so which comes first cannot be observed and paging cannot repeat or skip a
-// visible row. It is chosen over the table's own key because the query serves
-// views and tables with no primary key, joins of several FROM entries, and the
-// workspace's SQLite database as well as PostgreSQL; output positions are valid
-// in all of them and need no catalogue lookup. A plain column is selected as
-// text, which every engine can order; a calculated column is left out, since
-// its type may have no ordering (json) and it is derived from the row anyway.
-// The requested sort still comes first, so the order the user asked for and a
-// DISTINCT ON prefix are unchanged; ties are only cut where they were arbitrary.
+// visible row. A typed column whose equal values can print differently (1.0 and
+// 1.00) is followed by its text as well, to keep that true. It is chosen over
+// the table's own key because the query serves views and tables with no primary
+// key, joins of several FROM entries, and the workspace's SQLite database as
+// well as PostgreSQL.
+//
+// Ordering by the text alone, as every column was until 2026-11-29, put a key
+// 10 before 9, so the steps of a one-shard run, which tie on the shard and
+// follow the key, came out of order where the keys crossed a power of ten. The
+// cast to the column's own type makes the term an expression, which PostgreSQL
+// resolves against the FROM columns rather than the text output column of the
+// same name. Any type not in tiebreakTypes, json, which has no order, and an
+// array among them, keeps the text order, which every type has. So does a read
+// whose types were not read: the workspace's SQLite database, whose query
+// loses its text casts and so orders the positions by value already. A calculated column is left out, since its
+// type may have no ordering (json) and it is derived from the row anyway.
+// The requested sort and a DISTINCT ON prefix still come first (sortTerms), so
+// the order the user asked for is unchanged; ties are only cut where they were
+// arbitrary.
 // SELECT * (no columns named) has no positions to name and keeps the requested
 // sort alone.
 func (dtq *DataTableAction) sortTiebreaker() string {
@@ -270,9 +343,118 @@ func (dtq *DataTableAction) sortTiebreaker() string {
 		if len(dtq.Columns[i].CalculatedAs) > 0 {
 			continue
 		}
+		if i < len(dtq.columnTypes) {
+			if typ, ok := tiebreakTypes[dtq.columnTypes[i]]; ok {
+				fmt.Fprintf(&buf, ", %s::%s", dtq.plainColumnIdentifier(i), typ.cast)
+				if !typ.printsEqualValuesApart {
+					continue
+				}
+			}
+		}
 		fmt.Fprintf(&buf, ", %d", i+1)
 	}
 	return buf.String()
+}
+
+// tiebreakType is how sortTiebreaker orders a column of one type: the cast
+// that names the type, and whether two values equal in the type can print
+// differently, so that the text must follow to keep the order total on what the
+// page shows.
+type tiebreakType struct {
+	cast                   string
+	printsEqualValuesApart bool
+}
+
+// tiebreakTypes are the types sortTiebreaker orders a column in, by type OID:
+// numbers, dates and times, and booleans. Text types are left to the text
+// order, which is theirs already; a type not listed, json, an array, a domain
+// or an enum among them, keeps the text order.
+var tiebreakTypes = map[uint32]tiebreakType{
+	pgtype.BoolOID:        {"bool", false},
+	pgtype.Int2OID:        {"int2", false},
+	pgtype.Int4OID:        {"int4", false},
+	pgtype.Int8OID:        {"int8", false},
+	pgtype.OIDOID:         {"oid", false},
+	pgtype.Float4OID:      {"float4", true}, // 0 and -0
+	pgtype.Float8OID:      {"float8", true},
+	pgtype.NumericOID:     {"numeric", true}, // 1.0 and 1.00
+	pgtype.DateOID:        {"date", false},
+	pgtype.TimeOID:        {"time", false},
+	pgtype.TimetzOID:      {"timetz", false},
+	pgtype.TimestampOID:   {"timestamp", false},
+	pgtype.TimestamptzOID: {"timestamptz", false},
+	pgtype.IntervalOID:    {"interval", true}, // 1 day and 24:00:00
+}
+
+// statementDescriber is what a read on PostgreSQL runs in, its transaction,
+// which can describe a statement without running it.
+type statementDescriber interface {
+	Prepare(ctx context.Context, name, sql string) (*pgconn.StatementDescription, error)
+}
+
+// describeColumnTypes reads the type of each plain selected column, for the
+// sort column (sortColumnIdentifier), the tiebreaker (sortTiebreaker) and the
+// DISTINCT ON expressions (distinctOnExpressions), by
+// describing a statement that selects them from the request's FROM entries,
+// and its WITH clauses, without the text cast:
+// PostgreSQL parses it and returns the columns' types, and runs nothing. So
+// it serves a view, a join and a WITH name as it does a table, with no
+// catalogue lookup. A read with no sort and no DISTINCT ON has no tiebreaker
+// and reads nothing.
+//
+// The statement selects what the read selects, from what it reads, so it fails
+// only where the read would, and the error is returned as the read's.
+func (dtq *DataTableAction) describeColumnTypes(ctx context.Context, db statementDescriber) error {
+	dtq.columnTypes = nil
+	if len(dtq.SortColumn) == 0 && len(dtq.DistinctOnClauses) == 0 {
+		return nil
+	}
+	plain := make([]int, 0, len(dtq.Columns))
+	for i := range dtq.Columns {
+		if len(dtq.Columns[i].CalculatedAs) == 0 {
+			plain = append(plain, i)
+		}
+	}
+	if len(plain) == 0 {
+		return nil
+	}
+	var buf strings.Builder
+	buf.WriteString(dtq.makeWithClause())
+	buf.WriteString(" SELECT ")
+	for j, i := range plain {
+		if j > 0 {
+			buf.WriteString(", ")
+		}
+		buf.WriteString(dtq.plainColumnIdentifier(i))
+	}
+	buf.WriteString(" FROM ")
+	buf.WriteString(dtq.makeFromClauses())
+	buf.WriteString(" LIMIT 0")
+	sd, err := db.Prepare(ctx, "", buf.String())
+	if err != nil {
+		return err
+	}
+	if len(sd.Fields) != len(plain) {
+		return nil
+	}
+	types := make([]uint32, len(dtq.Columns))
+	for j, i := range plain {
+		types[i] = sd.Fields[j].DataTypeOID
+	}
+	dtq.columnTypes = types
+	return nil
+}
+
+// buildReadQuery is buildQuery for a read on PostgreSQL, in db: it reads the
+// types of the selected columns first (describeColumnTypes), so the sort
+// column, the tiebreaker and the DISTINCT ON expressions order each column in
+// its own type.
+func (dtq *DataTableAction) buildReadQuery(ctx context.Context, db statementDescriber) (string, string, error) {
+	if err := dtq.describeColumnTypes(ctx, db); err != nil {
+		return "", "", err
+	}
+	query, stmt := dtq.buildQuery()
+	return query, stmt, nil
 }
 
 // defaultSortColumn is the sort column of a read that names no columns, whose
@@ -335,25 +517,35 @@ func (dtq *DataTableAction) makeSelectColumns() string {
 			buf.WriteString(", ")
 		}
 		isFirst = false
-		// Check if we need to make column substitution roles -> encrypted_roles
-		column := dtq.Columns[i].Column
-		if column == "roles" {
-			column = "encrypted_roles"
-		}
 		if len(dtq.Columns[i].CalculatedAs) > 0 {
 			buf.WriteString(dtq.Columns[i].CalculatedAs)
 			buf.WriteString(" AS ")
-			buf.WriteString(column)
+			buf.WriteString(selectedColumnName(dtq.Columns[i].Column))
 		} else {
-			if dtq.Columns[i].Table != "" {
-				buf.WriteString(pgx.Identifier{dtq.Columns[i].Table, column}.Sanitize())
-			} else {
-				buf.WriteString(pgx.Identifier{column}.Sanitize())
-			}
+			buf.WriteString(dtq.plainColumnIdentifier(i))
 			buf.WriteString("::text")
 		}
 	}
 	return buf.String()
+}
+
+// selectedColumnName is the column a request's column name selects: roles is
+// read from encrypted_roles.
+func selectedColumnName(column string) string {
+	if column == "roles" {
+		return "encrypted_roles"
+	}
+	return column
+}
+
+// plainColumnIdentifier names plain column i as makeSelectColumns selects it,
+// before its text cast: by its table when it names one.
+func (dtq *DataTableAction) plainColumnIdentifier(i int) string {
+	column := selectedColumnName(dtq.Columns[i].Column)
+	if dtq.Columns[i].Table != "" {
+		return pgx.Identifier{dtq.Columns[i].Table, column}.Sanitize()
+	}
+	return pgx.Identifier{column}.Sanitize()
 }
 
 func (dtq *DataTableAction) makeFromClauses() string {
@@ -381,33 +573,77 @@ func (dtq *DataTableAction) makeDistinctOnClauses() string {
 	if len(dtq.DistinctOnClauses) == 0 {
 		return ""
 	}
-	var buf strings.Builder
-	buf.WriteString("DISTINCT ON(")
-	isFirst := true
-	for i := range dtq.DistinctOnClauses {
-		if !isFirst {
-			buf.WriteString(", ")
-		}
-		isFirst = false
-		buf.WriteString(pgx.Identifier(strings.Split(dtq.DistinctOnClauses[i], ".")).Sanitize())
-	}
-	buf.WriteString(")")
-	return buf.String()
+	return "DISTINCT ON(" + strings.Join(dtq.distinctOnExpressions(), ", ") + ")"
 }
 
+// distinctOnExpressions are the DISTINCT ON expressions, one per DISTINCT ON
+// clause. DISTINCT ON and the start of ORDER BY (sortTerms) both write them
+// from here, so they are the same expressions.
+//
+// A clause naming its table, `t.a`, is that table's column, `"t"."a"`, which
+// groups and orders in the column's own type. A bare name, `a`, would name the
+// output column of that name, which makeSelectColumns selects as text, so a
+// number grouped and ordered as text (10 before 9, and 1.0 apart from 1.00).
+// Since 2026-11-29 a bare name of a plain selected column whose type
+// describeColumnTypes read as one tiebreakTypes orders is that column cast to
+// its type, named as the select names it (`"b"::int4`, `"t"."b"::int4`): the
+// cast makes it an expression, which PostgreSQL resolves against the FROM
+// columns, so it groups and orders as the qualified name does. Any other bare
+// name keeps its name: a text column, whose text order is its own already, a
+// type with no order listed (json), a calculated column, whose output name is
+// the only one it has, a name that is not a selected column, which is the
+// table's column already, and every name of a read whose types were not read
+// (the workspace's SQLite database).
+func (dtq *DataTableAction) distinctOnExpressions() []string {
+	terms := make([]string, 0, len(dtq.DistinctOnClauses))
+	for _, clause := range dtq.DistinctOnClauses {
+		terms = append(terms, dtq.distinctOnExpression(clause))
+	}
+	return terms
+}
+
+// distinctOnName is a DISTINCT ON clause as a name, `t.a` naming its table:
+// `"t"."a"`.
+func distinctOnName(clause string) string {
+	return pgx.Identifier(strings.Split(clause, ".")).Sanitize()
+}
+
+// distinctOnExpression is the DISTINCT ON expression of one clause; see
+// distinctOnExpressions.
+func (dtq *DataTableAction) distinctOnExpression(clause string) string {
+	name := distinctOnName(clause)
+	if strings.Contains(clause, ".") {
+		return name
+	}
+	for i := range dtq.Columns {
+		col := &dtq.Columns[i]
+		if col.Column != clause || len(col.CalculatedAs) > 0 {
+			continue
+		}
+		if i < len(dtq.columnTypes) {
+			if typ, ok := tiebreakTypes[dtq.columnTypes[i]]; ok {
+				return dtq.plainColumnIdentifier(i) + "::" + typ.cast
+			}
+		}
+		break
+	}
+	return name
+}
+
+// makeWithClause writes the request's WITH clauses as one WITH list:
+// `WITH a AS (...), b AS (...)`. Until 2026-11-29 each clause had its own
+// WITH, which PostgreSQL refuses for a second clause.
 func (dtq *DataTableAction) makeWithClause() string {
 	if len(dtq.WithClauses) == 0 {
 		return ""
 	}
 	var buf strings.Builder
-	isFirst := true
+	buf.WriteString("WITH ")
 	for i := range dtq.WithClauses {
 		wc := &dtq.WithClauses[i]
-		if !isFirst {
+		if i > 0 {
 			buf.WriteString(", ")
 		}
-		isFirst = false
-		buf.WriteString("WITH ")
 		buf.WriteString(wc.Name)
 		buf.WriteString(" AS (")
 		buf.WriteString(wc.Stmt)
@@ -938,6 +1174,17 @@ func (ctx *DataTableContext) InsertRawRows(dataTableAction *DataTableAction, tok
 	// first buffer's parsed rows (refused as missing raw_rows, or an index out of
 	// range when the first buffer had one row), and the process mapping's table
 	// was read from parsed row irow rather than from the buffer's first row.
+	//
+	// A request that is malformed (no table, a row without raw_rows or
+	// user_email, raw_rows that is not text) is the caller's error and is
+	// answered 400. Until release 4.1.26 the last two were answered 500, and a
+	// request with no table panicked the handler.
+	if len(dataTableAction.FromClauses) == 0 {
+		log.Printf("Error insert_raw_rows request has no table")
+		httpStatus = http.StatusBadRequest
+		err = errors.New("error, the request names no table")
+		return
+	}
 	requestTable := dataTableAction.FromClauses[0].Table
 	inData := dataTableAction.Data
 	for irow := range inData {
@@ -946,8 +1193,8 @@ func (ctx *DataTableContext) InsertRawRows(dataTableAction *DataTableAction, tok
 		userEmail := inData[irow]["user_email"]
 		if buf == nil || userEmail == nil {
 			log.Printf("Error request is missing raw_rows or user_email from request with Table %s", requestTable)
-			httpStatus = http.StatusInternalServerError
-			err = errors.New("error while reading raw_rows from request")
+			httpStatus = http.StatusBadRequest
+			err = errors.New("error, the request is missing raw_rows or user_email")
 			return
 		}
 		var byteBuf []byte
@@ -958,9 +1205,9 @@ func (ctx *DataTableContext) InsertRawRows(dataTableAction *DataTableAction, tok
 		case []byte:
 			byteBuf = bb
 		default:
-			log.Printf("Error raw_rows is invalid type")
-			httpStatus = http.StatusInternalServerError
-			err = errors.New("error while reading raw_rows from request")
+			log.Printf("Error raw_rows is invalid type %T", buf)
+			httpStatus = http.StatusBadRequest
+			err = errors.New("error, raw_rows in the request is not text")
 			return
 		}
 		// byteBuf as the raw_rows
@@ -1562,15 +1809,19 @@ func (ctx *DataTableContext) DoReadAction(dataTableAction *DataTableAction, toke
 	// }
 	// //*
 
-	// Build the query
-	query, stmt := dataTableAction.buildQuery()
-
 	// Perform the query, and the count below, read only (readOnlyTx)
 	tx, err := readOnlyTx()
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
 	defer tx.Rollback(context.Background())
+
+	// Build the query
+	query, stmt, err := dataTableAction.buildReadQuery(context.Background(), tx)
+	if err != nil {
+		return nil, http.StatusInternalServerError,
+			fmt.Errorf("while executing query from tables %s: %v", dataTableAction.FromClauses[0].Table, err)
+	}
 	resultRows, _, err := execQuery(tx, dataTableAction, &query)
 	if err != nil {
 		return nil, http.StatusInternalServerError,

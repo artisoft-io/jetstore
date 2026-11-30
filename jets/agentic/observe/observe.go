@@ -5,8 +5,8 @@
 // # Why this is a Go package and not a cpipes pipeline
 //
 // A cpipes pipeline's main input is a file or a domain_table
-// (actions_start_common.go:462), and a domain_table is a domain class a rule
-// session produced (actions_start_common.go:43, :122) — so no pipeline can
+// (shardingInitializeCpipes, actions_start_common.go), and a domain_table is a domain class a rule
+// session produced (CpipesStartup.MainInputDomainClass, actions_start_common.go) — so no pipeline can
 // read jetsapi.pipeline_execution_details at all. Three shapes were tabled for
 // getting past that: export the record to S3 and read it as a file input; add
 // a third sourceType arm reading jetsapi; or skip cpipes and compute the
@@ -40,7 +40,7 @@
 // The worker row is self-keying. jetsapi.pipeline_execution_details carries
 // client, process_name, source_period_key and session_id of its own, written
 // at the insert (InsertPipelineExecutionStatus,
-// jets/compute_pipes/actions_process_file.go:302), so a within-run predicate
+// jets/compute_pipes/actions_process_file.go), so a within-run predicate
 // needs no join to the run header at all. Only main_object_type has to come
 // from the header.
 //

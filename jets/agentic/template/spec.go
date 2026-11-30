@@ -28,7 +28,7 @@ type Spec struct {
 	// is the one place strict decoding costs something. Every sibling spec in
 	// `jets/compute_pipes` carries this field - 71 of them, including
 	// `PromptTemplateSpec`, the type `Key` above is modelled on
-	// (`PromptTemplateSpec`, `jets/compute_pipes/pipes_model.go:1207`) - so a
+	// (`PromptTemplateSpec`, `jets/compute_pipes/pipes_model.go`) - so a
 	// `.pc.json` that comments every other object and cannot comment this one
 	// would be an inconsistency a reader reads as a mistake, and `wen` for
 	// `when` is caught either way. Added for the first real template, whose own document could

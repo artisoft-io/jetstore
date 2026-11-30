@@ -130,7 +130,7 @@ func (s literalSpan) render(any, *renderState) string { return s.text }
 // the stricter of the two readings of the notation's "yields nothing" and is the one
 // that reproduces what it generalises: both refusals of `prose.Render` compare
 // the trimmed text with the empty string, so a property present and blank is
-// already a failure there (`Render`, `jets/agentic/briefing/prose/prose.go:148`).
+// already a failure there (`Render`, `jets/agentic/briefing/prose/prose.go`).
 // A property that is there and says nothing is not a property that is there.
 func (s substSpan) render(ctx any, r *renderState) string {
 	out := s.ch.text(ctx)

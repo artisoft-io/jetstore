@@ -152,8 +152,11 @@ type ProposalSummary struct {
 	// sorts by in their head.
 	LastDecisionAt time.Time
 	// Client and ObjectType are those of the incident an incident-triggered
-	// proposal names, read as ListIncidentPage reads an incident's; "" for an
-	// authoring run's proposal, which no session registers.
+	// proposal names, read as ListIncidentPage reads an incident's: Client the
+	// client the incident's session is registered to, ObjectType the object
+	// type of the session's file, file_key_staging.object_type by file key, and
+	// not the registry's object_type column, which holds the domain key. Both
+	// are "" for an authoring run's proposal, which no session registers.
 	Client     string
 	ObjectType string
 }

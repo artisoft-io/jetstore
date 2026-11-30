@@ -6,8 +6,8 @@
  * names the Dart branch it is a port of — `inputFieldRowBuilder` for the seeder
  * and `mappingFormValidator`'s switch for the validator — because that is the
  * only thing standing between "the code runs" and "the code is faithful": a
- * delegate is a function body, so no corpus can be generated for it
- * (`sizing_action_grammar.md` §2).
+ * delegate is a function body, so no corpus of documents can be generated to
+ * check it against: these cases are the check.
  */
 
 import { describe, expect, it } from "vitest";

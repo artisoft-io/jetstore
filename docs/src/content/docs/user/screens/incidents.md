@@ -21,7 +21,7 @@ which properties were withheld.
 
 ## The list
 
-![The open incidents, each with its client, first seen, last seen and count (the object type blank, since neither run's input is a staged file): inc_20002 on session 1767949200304, worker not terminated, triaged with no hypothesis, and inc_20001 on session 1767868200303, worker failed, diagnosed with two hypotheses; neither has a cause claimed.](../../../../assets/screenshots/user/screens/incidents/incidents-open.png)
+![The open incidents, each with its client, first seen, last seen and count (the file object type blank, since neither run's input is a staged file): inc_20002 on session 1767949200304, step never started, triaged with no hypothesis, and inc_20001 on session 1767868200303, worker failed, diagnosed with three hypotheses; neither has a cause claimed, and both have severity info.](../../../../assets/screenshots/user/screens/incidents/incidents-open.png)
 
 The picker chooses **Open incidents** (the default), **Adjudicated**, or **All incidents**.
 **Refresh** reads the list again. **Find by session** takes a session id and opens the incidents
@@ -41,7 +41,7 @@ session was deleted or purged) has no client, so it is listed only when no clien
 |---|---|
 | **Incident** | The incident's id, linked to its page, and the session it concerns: a run's, or, for a feed incident, the session in which a delivery was registered. |
 | **Client** | The client the incident's session is registered to: the run's, or the delivery's. Blank when no registration remains. |
-| **Object type** | The type of the objects in the file the incident concerns: a run's main input file, or the delivered file, read from the file's staging record by its file key. This is the file's object type, not the domain key its input is registered under. Blank when the file has no staging record, as for a run whose input is a domain table or a job's failure, or when no registration remains. |
+| **File object type** | The type of the objects in the file the incident concerns: a run's main input file, or the delivered file, read from the file's staging record by its file key. This is the file's object type, not the domain key its input is registered under, which is the object type of the [main input source](#a-recurring-run-failure-is-one-incident) an incident's page names. Hover over the heading to see where it comes from. Blank when the file has no staging record, as for a run whose input is a domain table or a job's failure, or when no registration remains. |
 | **Detected** | When it was raised. |
 | **First seen**, **Last seen** | For a feed incident, the earliest and the latest of the deliveries it stands for, by when each was registered. For a run incident, first seen is the start of the run it was written on, kept after that run is deleted, and last seen is the start of the latest run of its [run condition](#the-run-condition-of-a-run-incident) still held, or *no run held* when none is. For any other incident, and a run incident written before run conditions, the time of its own session, in both. |
 | **Count** | For a feed incident, how many deliveries of its condition it stands for: the deliveries placed in it, as its page's [Condition](#the-condition-of-a-feed-incident) section counts them, so a delivery that went to a later incident of the same condition is not counted. For a run incident, how many runs of its run condition **still held** are placed in it: the count falls as retention deletes runs. For any other incident, and a run incident written before run conditions, 1. Hover to see which. |
@@ -54,7 +54,7 @@ session was deleted or purged) has no client, so it is listed only when no clien
 **Adjudicated** lists the incidents a person has given a verdict on that settles them: *verified*,
 *reclassified* or *suppressed as benign*.
 
-![The adjudicated incidents: inc_20003 on session 1767778200302, per-record failures reported, its error code under the locus, with its client, first seen, last seen and count (the object type blank), and the cause Source content change, verified.](../../../../assets/screenshots/user/screens/incidents/incidents-adjudicated.png)
+![The adjudicated incidents: inc_20003 on session 1767778200302, per-record failures reported, its error code under the locus, with its client, first seen, last seen and count (the file object type blank), the cause Source content change, severity info, verified.](../../../../assets/screenshots/user/screens/incidents/incidents-adjudicated.png)
 
 **An empty list is not evidence that nothing went wrong.** Incidents are written by shadow triage,
 which runs where the detection task is deployed; the Detection screen says whether it has run.
@@ -135,12 +135,14 @@ condition**, and shadow triage raises one incident for it, on its first run; eac
 finding joins it and has no incident of its own.
 
 - **Each source of a process is a condition of its own.** A run's main input source is the client,
-  org and object type its main input was registered under. A process that reads the files of two
+  org and object type its main input was registered under (a part left empty at registration, such
+  as an input with no org, is left out). A process that reads the files of two
   vendors has two sources, and each vendor's runs are grouped, and judged, against that vendor's runs
   alone: a fault in one vendor's files is its own incident, and the other vendor's runs neither join
   it nor end it. A run with no main input registration has an empty source, and its process's runs
-  with an empty source are grouped together. The source is not the file's **Object type** the list
-  shows, which is read from the file's staging record; the incident's page names the source.
+  with an empty source are grouped together. Its object type is the domain key of that registration. It is not
+  the **File object type** the list shows, which is read from the file's staging record, and the two
+  are often different; the incident's page names the source and says so.
 - **The steps a run is expected to have are its source's.** *Step never started* compares a run
   with the earlier runs of the same process, client and source over the baseline window, so one
   vendor's runs are not expected to reach the steps only another vendor's files reach. A step is
@@ -270,7 +272,7 @@ delivery before claiming a cause.
 
 ## An incident
 
-![The page of inc_20001: what the record evidences (locus Worker failed, with what it cannot see; session; source type and file key, nothing registered under this session; raised by run_20010; detected; no step; shard 2; no confounders), what has been claimed (no cause, severity high, model version), the Run condition heading with its note that the incident has no key to find a run condition by, and the first ranked hypothesis with its supporting and contradicting evidence.](../../../../assets/screenshots/user/screens/incidents/incident.png)
+![The page of inc_20001: what the record evidences (locus Worker failed, with what it cannot see; main input source, object type hc:Eligibility of client CI; session; source type and file key, nothing registered under this session; raised by no agent run, so corrections are not hash-chained; detected; step Eligibility.sharded, a stage label; shard 0; the confounder step_label_ambiguous), what has been claimed (no cause, severity info, model version 0.1.0), and the first ranked hypothesis, infrastructure failure, contradicted more than supported. No Run condition section: the condition holds this run only.](../../../../assets/screenshots/user/screens/incidents/incident.png)
 
 | Section | What it shows |
 |---|---|
@@ -283,8 +285,8 @@ delivery before claiming a cause.
 | **How this incident got here** | Every transition of its status: from, to, by *a person* or *the system itself*, when, and why. A cause set by a transition is shown too. |
 | **Your verdict** | The controls below, when the status allows a transition. |
 
-**The confidence is a ratio of evidence for and against, not a probability.** The text beside each
-hypothesis says what it was ranked on.
+**The confidence is a ratio of evidence for and against, not a probability.** It is shown to two
+decimals, and the text beside each hypothesis says what it was ranked on.
 
 ### The condition of a feed incident
 
@@ -404,7 +406,7 @@ When a summary cannot be built, for instance because the anomaly table is not in
 says so and gives the reason; the rest of the incident is shown as usual. A run incident has no
 summary.
 
-![Lower on the same page: the second hypothesis, the two transitions by shadow triage, and the verdict section with a reason box, a cause list and three buttons: Reclassified, Remediation proposed and Suppressed as benign.](../../../../assets/screenshots/user/screens/incidents/incident-verdict.png)
+![Lower on the same page: the end of the third hypothesis's contradicting evidence, the two transitions by the triage classifier, triage@1, each not hash-chained, with its rationale, and the verdict section with a reason box, a cause list and three buttons: Reclassified, Remediation proposed and Suppressed as benign.](../../../../assets/screenshots/user/screens/incidents/incident-verdict.png)
 
 ### An incident that has been purged
 

@@ -36,7 +36,8 @@ var wprefix string
 var dbConnection *dbc.DbConnection
 
 // NOTE 5/5/2023:
-// This run_reports utility is used by serverSM, serverv2SM, loaderSM, and reportsSM to run reports.
+// This lambda runs a run's reports as the last step of cpipesSM and cpipesNativeSM
+// (buildCpipesSMInternal); reportsSM runs the same reports as an ECS task (jets/run_reports).
 // filePath correspond to the output directory where the report is written, for backward compatibility
 // filePath has JETS_s3_OUTPUT_PREFIX (writing to the s3 output folder), which now can be
 // changed using the config.json file located at root of workspace reports folder.
@@ -50,10 +51,9 @@ var dbConnection *dbc.DbConnection
 // DO NOT USE jetsapi.session_registry FOR THE CURRENT session_id SINCE IT IS NOT REGISTERED YET
 // The session_id is registered AFTER the report completion during the status_update task
 // NOTE 02/27/2024:
-// When run_report is used by serverSM/serverv2SM, make sure there was data in output before running the reports.
-// This is when count(*) > 0 from pipeline_execution_details where session_id = $session_id (that is serverSM/serverv2SM case)
-// and then if sum(output_records_count) == 0 && count(*) > 0 from pipeline_execution_details where session_id = $session_id
-// skip running the reports.
+// A report, or a statement, whose runWhen sets hasOutputRecordsOnly is skipped when the session
+// has rows in pipeline_execution_details and sum(output_records_count) == 0 for them: it read
+// records and wrote none (runWhenMet, jets/run_reports/delegate).
 
 func main() {
 	utils.UseJetStoreLogger()
@@ -214,11 +214,6 @@ func handler(ctx context.Context, arg []string) error {
 
 	if rr.ReportName == "jets_loader.pc.json" {
 		// Special case for loader report
-		if ca.Org != "" {
-			ca.ReportName = fmt.Sprintf("loader/client=%s/object_type=%s/org=%s", ca.Client, ca.ObjectType, ca.Org)
-		} else {
-			ca.ReportName = fmt.Sprintf("loader/client=%s/object_type=%s", ca.Client, ca.ObjectType)
-		}
 		ca.ReportName = fmt.Sprintf("loader_%s_%s", ca.Client, ca.ObjectType)
 	}
 

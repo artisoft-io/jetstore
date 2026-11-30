@@ -9,7 +9,7 @@ import (
 // A Selector addresses a *set* of values in a decoded document, and that is the
 // one way it differs from the path language beside it.
 //
-// `InferMappingSpec.Path` (`jets/compute_pipes/pipes_model.go:1334`) is dot
+// `InferMappingSpec.Path` (`jets/compute_pipes/pipes_model.go`) is dot
 // notation where *a numeric element indicates the position in an array*, because
 // a mapping writes one column and needs exactly one value. A provenance source
 // needs the opposite: *codes must appear in the input* is a question about every
@@ -96,7 +96,7 @@ func (s Selector) IsZero() bool { return len(s.segments) == 0 }
 //
 // **A `[]` segment over a scalar yields that scalar**, and this is not a
 // convenience. `addToEntityObj`
-// (`jets/compute_pipes/jetrules_extract_entity.go:99`) promotes a property to a
+// (`jets/compute_pipes/jetrules_extract_entity.go`) promotes a property to a
 // slice only when a second value arrives, so a multi-valued property with one
 // value is serialised as a bare scalar. Treating `[]` as *array only* would make
 // every membership check fail on a patient with one event, which is the patient

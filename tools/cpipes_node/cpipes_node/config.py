@@ -28,7 +28,7 @@ from pydantic import BaseModel, ValidationError
 
 from . import contract
 from .errors import ConfigInvalid, ConfigNotFound
-from .scope import FindingKind, ScopeReport, TokenKind, classify
+from .scope import Finding, FindingKind, ScopeReport, TokenKind, classify
 from .scope import declaration as declaration_for
 from .site import EMPTY, SiteOperatorRegistry
 
@@ -221,8 +221,73 @@ def check_scope(
         )
         if finding is None:
             report.accepted.append((kind, token, where))
+            report.out_of_scope.extend(_unhonoured_config(kind, token, obj, where))
         elif finding.category is FindingKind.UNIMPLEMENTED:
             report.unimplemented.append(finding)
         else:
             report.out_of_scope.append(finding)
     return report
+
+
+def _is_set(value: Any) -> bool:
+    """Whether a config property carries a value, as Go's `omitempty` reads it.
+
+    An empty string, false, zero and an empty list or map are what an absent
+    property decodes to in Go, so a document carrying one says nothing more
+    than a document leaving it out.
+    """
+    if value is None or value is False or value == "":
+        return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value != 0
+    if isinstance(value, (list, tuple, dict)):
+        return len(value) > 0
+    return True
+
+
+def _unhonoured_config(kind: TokenKind, token: str, obj: Any, where: str) -> list[Finding]:
+    """The properties of a built-in's own config block this node does not honour.
+
+    A token in scope can still be asked for something this node does not do,
+    and a property it ignored would run the step differently from Go with no
+    symptom: a `map_record` given a `retain_window` would keep the records Go
+    drops. So a declaration that names what it honours (`Operator
+    .config_honoured`) has every other set property refused here, by name, before
+    a record moves. A declaration naming nothing is not checked.
+
+    **A step's `conditional_config` is checked too.** A `then` without a `type`
+    replaces the step's block with its own when its `when` holds
+    (`graph.apply_conditional_config`), which happens after this gate, so a
+    property set only there would otherwise reach the operator unexamined.
+    """
+    declaration = declaration_for(kind, token)
+    honoured = getattr(declaration, "config_honoured", None)
+    if honoured is None:
+        return []
+    block_name = declaration.config_block_name()
+    blocks = [(getattr(obj, block_name, None), where)]
+    for i, condition in enumerate(getattr(obj, "conditional_config", None) or ()):
+        then = getattr(condition, "then", None)
+        if then is not None:
+            blocks.append(
+                (getattr(then, block_name, None), f"{where}.conditional_config[{i}].then")
+            )
+    findings = []
+    for block, at in blocks:
+        if not isinstance(block, BaseModel):
+            continue
+        for name in type(block).model_fields:
+            if name in honoured or not _is_set(getattr(block, name, None)):
+                continue
+            findings.append(
+                Finding(
+                    FindingKind.OUT_OF_SCOPE,
+                    kind,
+                    token,
+                    f"{at}.{block_name}.{name}",
+                    f"{block_name}.{name} is a JetStore property this node does not "
+                    "implement, so the step would run differently here than on the "
+                    "Go node; run this pipeline on the Go node",
+                )
+            )
+    return findings

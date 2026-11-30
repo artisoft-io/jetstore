@@ -239,3 +239,32 @@ func TestRuleEngineConfigIsSafeForConcurrentWorkers(t *testing.T) {
 		}
 	}
 }
+
+// The input mapping cache is cleared while workers read and fill it, as a sync
+// in a warm process may do (syncComputePipesWorkspace). Until 2026-11-29 the
+// clear replaced the map's pointer under no lock, which `-race` reports against
+// every reader; it now empties the map in place. Run it with `-race`.
+func TestTheInputMappingCacheIsSafeToClearWhileRead(t *testing.T) {
+	t.Cleanup(ClearJetrulesCaches)
+	var done sync.WaitGroup
+	for i := range 8 {
+		done.Add(1)
+		go func(i int) {
+			defer done.Done()
+			for j := range 200 {
+				key := fmt.Sprintf("table_%d", (i+j)%4)
+				if _, ok := inputMappingCache.Load(key); !ok {
+					inputMappingCache.Store(key, []InputMappingExpr{{DataProperty: key}})
+				}
+			}
+		}(i)
+	}
+	for range 50 {
+		ClearJetrulesCaches()
+	}
+	done.Wait()
+	ClearJetrulesCaches()
+	if _, ok := inputMappingCache.Load("table_0"); ok {
+		t.Errorf("the cache holds an entry after it was cleared")
+	}
+}

@@ -91,6 +91,20 @@ const sessionRows: (string | null)[][] = [
   ["3003", "acme", "file", "2026", "11", null, null, null, null, "2026-11-04 10:00", "done", "user", "u@x", "2026-11-03 09:00", null, "3003", null],
 ];
 
+/**
+ * The three execution pop-ups' tables, positional in their documents' column
+ * order: `pipelineExecDetailsTable` (twelve), `cpipesExecDetailsTable` (seven)
+ * and `processErrorsTable` (eleven). Each holds one cell no other table here
+ * does, so a case can wait for the pop-up's own rows.
+ */
+const detailRows: (string | null)[][] = [
+  ["101", "0", "failed", "shard 0 could not parse row 44", "p1", "load", "12", "4000", "7", "0", "0", "00:00:31"],
+];
+const statsRows: (string | null)[][] = [["pc1", "reducing01", "8", "220", "44000", "43000", "sess-1"]];
+const errorRows: (string | null)[][] = [
+  ["11", "1", "pc1", "claim", "CLM-1", "jk-1", "dob", "date of birth is in the future", "sess-1", "0", "now"],
+];
+
 /** `process_config` rows, as the Session Registry filters' process list reads them. */
 const processRows: (string | null)[][] = [["Map_MedicalClaim"], ["Map_Eligibility"]];
 
@@ -100,12 +114,15 @@ const resubmitSessionsResponse: { status: number; body: unknown } = {
   body: { resubmitted: 1, sessions: ["9009"], no_run: [], already_pending: [] },
 };
 
-/** `pipeline_execution_status_archive` rows: the pipelines columns, then archived_at and archive_reason. */
+/**
+ * `pipeline_execution_status_archive` rows: the pipelines columns, then archived_at and archive_reason,
+ * in `pipelineArchiveTable.tc.json`'s order (26 since *Skipped Steps*, 2026-11-28).
+ */
 const archiveRows: (string | null)[][] = [
   [
     "9", "pc1", "acme", "map_records", "claim", "2026", "8", "25", "completed",
-    "s3://in/old.csv", "sess-9", "req-9", null, null, "42", "{}", "u@x", "00:02:00", "then",
-    "2026-11-08 09:30", "user",
+    "s3://in/old.csv", "sess-9", "in-9", "req-9", null, "42", "{}", "4000", "0", null, null,
+    "2 merge_inputs (merge): empty stage", "u@x", "00:02:00", "then", "2026-11-08 09:30", "user",
   ],
 ];
 
@@ -210,7 +227,13 @@ function stubServer() {
                 ? archiveRows
                 : from === "process_config"
                   ? processRows
-                  : registryRows;
+                  : from === "pipeline_execution_details"
+                    ? detailRows
+                    : from === "cpipes_execution_status_details"
+                      ? statsRows
+                      : from === "process_errors"
+                        ? errorRows
+                        : registryRows;
         return new Response(JSON.stringify({ rows, totalRowCount: rows.length }), { status: 200 });
       }
       case "raw_query": {
@@ -660,20 +683,77 @@ describe("the table's buttons", () => {
     expect((button("Clear Filters") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("navigates in-app to a screen this app serves", async () => {
+  /**
+   * ~~*navigates in-app to a screen this app serves*~~, with *View Execution
+   * Details*, until 2026-11-28. The three execution buttons open a pop-up over
+   * Home now (`ExecutionPopup.tsx`), and the cases below are about that; the
+   * in-app navigation is still *View Incident*'s, tested next.
+   */
+  it.each([
+    ["View Execution Details", "Pipeline Execution Details", "pipeline_execution_details", "shard 0 could not parse row 44"],
+    ["View Process Errors", "Pipeline Execution Errors", "process_errors", "date of birth is in the future"],
+    ["View Execution Stats", "CPIPES Execution Details", "cpipes_execution_status_details", "reducing01"],
+  ])("%s opens a pop-up over Home, for the selected run, and leaves the selection when it closes", async (label, title, table, cell) => {
+    const { posts } = await mount();
+    await openTab("Pipelines Status", "00:01:12");
+    await selectRow("00:01:12");
+    const reads = readsOf(posts, "pipeline_execution_status").length;
+
+    const opener = button(label);
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    // The pop-up's own table, for the selected run's session: the request, not
+    // only the rows, as for every table here.
+    await within(dialog).findByText(cell);
+    expect(within(dialog).getByText("Session sess-1")).toBeTruthy();
+    const where = lastRead(posts, table)!["whereClauses"] as Record<string, unknown>[];
+    expect(where).toContainEqual(expect.objectContaining({ column: "session_id", values: ["sess-1"] }));
+    // Home is still mounted under it: no route moved, and the stub route that
+    // the navigation used to reach never renders.
+    expect(screen.queryByText("details screen")).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The run is still selected, the table was not asked again, and focus is
+    // back on the button.
+    const row = screen.getByText("00:01:12").closest("tr")!;
+    expect((within(row).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    expect(readsOf(posts, "pipeline_execution_status")).toHaveLength(reads);
+    expect(document.activeElement).toBe(button(label));
+  });
+
+  it("closes an execution pop-up on Escape, and the selection stays", async () => {
     await mount();
     await openTab("Pipelines Status", "00:01:12");
     await selectRow("00:01:12");
-
-    // `/executionStatusDetails/:session_id` is served here, so this
-    // is a router navigation and the stub route renders.
-    //
-    // **The title said "and to Flutter for one it does not" until Flutter was retired**, and the
-    // body never asserted that half — which is why it kept passing when the
-    // fallback was replaced. A test name is not a test, and this one was
-    // describing behaviour nothing checked.
     fireEvent.click(button("View Execution Details"));
-    await screen.findByText("details screen");
+    const dialog = await screen.findByRole("dialog", { name: "Pipeline Execution Details" });
+    await within(dialog).findByText("shard 0 could not parse row 44");
+    // Escape is the browser's `cancel` on the dialog.
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const row = screen.getByText("00:01:12").closest("tr")!;
+    expect((within(row).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("keeps the pop-up table's own paging and sorting", async () => {
+    const { posts } = await mount();
+    await openTab("Pipelines Status", "00:01:12");
+    await selectRow("00:01:12");
+    fireEvent.click(button("View Execution Details"));
+    const dialog = await screen.findByRole("dialog", { name: "Pipeline Execution Details" });
+    await within(dialog).findByText("shard 0 could not parse row 44");
+    const before = readsOf(posts, "pipeline_execution_details").length;
+    // A sortable header is a button in the table's own header.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Status/ }));
+    await waitFor(() => expect(readsOf(posts, "pipeline_execution_details").length).toBeGreaterThan(before));
+    const sorted = lastRead(posts, "pipeline_execution_details")!;
+    expect(sorted["sortColumn"]).toBe("status");
+    // Still the selected run's rows.
+    expect(sorted["whereClauses"]).toContainEqual(
+      expect.objectContaining({ column: "session_id", values: ["sess-1"] }),
+    );
   });
 
   it("opens the incidents of the selected run's session, for a holder of agent_supervision", async () => {
@@ -1237,6 +1317,14 @@ describe("Session Registry and Archived Pipelines", () => {
     await openTab("Archived Pipelines", ARCHIVE_MARKER);
     expect(readsOf(posts, "pipeline_execution_status_archive")).toHaveLength(1);
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+  });
+
+  it("shows the archived run's Skipped Steps, as Pipelines Status does", async () => {
+    // The archive keeps the column (jetstore#2688) and until 2026-11-28 the tab did not show it.
+    await mount("/home?tab=pipelineArchiveTable", ARCHIVE_MARKER);
+    const panel = within(screen.getByRole("tabpanel"));
+    expect(panel.getByRole("columnheader", { name: /Skipped Steps/ })).toBeTruthy();
+    expect(panel.getByText("2 merge_inputs (merge): empty stage")).toBeTruthy();
   });
 
   it("opens on the tab the address names, which is where a flow returns to", async () => {

@@ -5,20 +5,23 @@ kind: reference
 ---
 
 *Process Errors* lists the errors one run raised: a row for each, with the member it concerns, the
-column involved and the message. A run that finishes with errors has status `errors`: it completed,
-its output is registered, and the rules could not do what they should for some members. Open this
-screen to see which members, and why; its two dialogs show the records behind an error.
+column involved and the message. A run whose rules raised errors still completes: its status is
+`completed`, its output is registered, and the rules could not do what they should for some members.
+A run recorded by a release before 3.1.0 shows `errors` for the same outcome. Open this screen to see
+which members, and why; its two dialogs show the records behind an error.
 
 The errors come from the rules, and from the mapping when a required value is missing. See
 [When something goes wrong](/docs/user/concepts/rule-engine/#when-something-goes-wrong) for how the rules raise them.
 
 **Capability:** `jetstore_read`.
 
-**Reached from** Home's *Pipelines Status* tab: select a run, then *View Process Errors*. The
-screen's address carries the run's session id, `processErrors/<session id>`. Your browser's *Back*
-returns to Home. A run with no errors shows an empty table.
+**Reached from** Home's *Pipelines Status* tab: select a run, then *View Process Errors*. It opens
+in a pop-up over Home, headed with the run's session id; *Close* or Escape returns to Home with the
+run still selected. Its two dialogs open over the pop-up, and Escape closes the top one only. The
+screen also has an address of its own, `processErrors/<session id>`, for a link to one run's errors.
+A run with no errors shows an empty table.
 
-![Process Errors of the run with errors, scrolled to its last columns: 27 errors raised on hc:Seconday_Diagnosis_Code1, each reading DiagnosisDescriptionLookup: no row for key M5450 or M5451, with the claim, and the first row selected.](../../../../assets/screenshots/user/screens/process-errors/process-errors.png)
+![The Process Errors pop-up of the run with errors, headed with its session id and scrolled to its last columns: errors raised on hc:Seconday_Diagnosis_Code1, each reading DiagnosisDescriptionLookup: no row for key M5450 or M5451, with the claim, and the first row selected.](../../../../assets/screenshots/user/screens/process-errors/process-errors.png)
 
 The rows are sorted by member, 20 to a page. Select one error to use the buttons.
 

@@ -24,7 +24,7 @@ import (
 )
 
 func TestRestrictedLoginsHoldAgainstTheSQLTheyRun(t *testing.T) {
-	pool := jm095Pool(t)
+	pool := readerRolePool(t)
 	bg := context.Background()
 	if _, err := pool.Exec(bg, "CREATE SCHEMA jetsapi"); err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestRestrictedLoginsHoldAgainstTheSQLTheyRun(t *testing.T) {
 	t.Cleanup(CloseRestrictedLogins)
 
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = "admin@test", "jm150-test"
+	user.AdminEmail, user.ApiSecret = "admin@test", "restricted-logins-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 	readerToken, err := user.CreateToken("reader@test")
 	if err != nil {
@@ -119,7 +119,7 @@ func TestRestrictedLoginsHoldAgainstTheSQLTheyRun(t *testing.T) {
 
 	// The escape: a statement switching back to the apiserver's role. The
 	// login is a member of nothing it could switch to.
-	owner := "'" + dbtest.Name(t, jm095Owner) + "'"
+	owner := "'" + dbtest.Name(t, readerRoleOwner) + "'"
 	refused("a read switching to the apiserver's role",
 		read(`DO $$ BEGIN PERFORM set_config('role', `+owner+`, true); END $$`), "permission denied to set role")
 	refused("a read resetting its role, then reading a password",
@@ -211,7 +211,7 @@ func TestRestrictedLoginsHoldAgainstTheSQLTheyRun(t *testing.T) {
 // Ensure refuses a login that holds more than its group, and runs again
 // cleanly: it runs at every apiserver start and every update_db.
 func TestRestrictedLoginsRefuseAPrivilegedLogin(t *testing.T) {
-	pool := jm095Pool(t)
+	pool := readerRolePool(t)
 	bg := context.Background()
 	if _, err := pool.Exec(bg, "CREATE SCHEMA jetsapi"); err != nil {
 		t.Fatal(err)
@@ -224,15 +224,15 @@ func TestRestrictedLoginsRefuseAPrivilegedLogin(t *testing.T) {
 	if err := pool.QueryRow(bg, `SELECT login_role FROM jetsapi.restricted_login WHERE login_role LIKE 'jets_ide_%'`).Scan(&login); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(bg, "CREATE ROLE jm150_extra NOLOGIN; GRANT jm150_extra TO "+login); err != nil {
+	if _, err := pool.Exec(bg, "CREATE ROLE restricted_login_extra NOLOGIN; GRANT restricted_login_extra TO "+login); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP ROLE IF EXISTS jm150_extra") })
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP ROLE IF EXISTS restricted_login_extra") })
 	err := EnsureRestrictedLogins(bg, pool)
-	if err == nil || !strings.Contains(err.Error(), "jm150_extra") {
+	if err == nil || !strings.Contains(err.Error(), "restricted_login_extra") {
 		t.Errorf("a login that is a member of another role: err %v", err)
 	}
-	if _, err = pool.Exec(bg, "REVOKE jm150_extra FROM "+login); err != nil {
+	if _, err = pool.Exec(bg, "REVOKE restricted_login_extra FROM "+login); err != nil {
 		t.Fatal(err)
 	}
 	if err = EnsureRestrictedLogins(bg, pool); err != nil {

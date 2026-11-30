@@ -23,7 +23,7 @@ func jsonNames(t reflect.Type) []string {
 }
 
 // TestEveryJetrulesSpecFieldIsClassified fails the day JetrulesSpec gains a
-// field: a test definition must use it or refuse it (definition §3.2), and the
+// field: a test definition must use it or refuse it, and the
 // choice is made in rulestest.JetrulesConfig, not by default.
 func TestEveryJetrulesSpecFieldIsClassified(t *testing.T) {
 	classified := map[string]string{}

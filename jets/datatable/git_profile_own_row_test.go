@@ -7,7 +7,7 @@ package datatable
 // The DB tests share user_admin_test.go's fixture and are skipped unless
 // JETS_TEST_DSN names a PostgreSQL:
 //
-//	docker run -d --rm --name jm086-pg -e POSTGRES_PASSWORD=pw -p 5483:5432 postgres:16
+//	docker run -d --rm --name git-profile-pg -e POSTGRES_PASSWORD=pw -p 5483:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:5483/postgres \
 //	  go test -count=1 -run 'GitProfile|BindToCaller' ./jets/datatable/
 

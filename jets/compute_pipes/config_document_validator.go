@@ -29,7 +29,9 @@ import (
 //     column_encodings entry with no column, a text template that does not
 //     compile or a duplicate template key, a writer setting on an input
 //     channel, latest_session_only off a staged file_key read, the retired Go
-//     rule engine, a distinct operator with no distinct_on (2026-11-27), and
+//     rule engine, a distinct operator with no distinct_on (2026-11-27), a
+//     merge channel on a step that may be the sharding step or under a
+//     splitter, a splitter reading grouped rows (2026-11-29), and
 //     an output table column whose rdf_type is outside schema.PgTypeNames. Each reads the document and nothing else: not the
 //     env, not a step's when, not the schema event. Both start paths call
 //     ValidatePipeSpecConfig before a step runs and neither succeeds without
@@ -46,6 +48,10 @@ import (
 //     reads it. jets:key and session_id are skipped, here and at the start
 //     (validateTableColumnTypes): their type is fixed and their rdf_type is
 //     never read;
+//   - a cluster_config.kill_switch_min of the node Lambdas' 15-minute timeout
+//     or more, which can never fire because the Lambda stops the node first
+//     (killSwitchMinWarning, which each step's start logs too); a warning
+//     because a run that ends in time is not affected (2026-11-29);
 //   - every field ComputePipesConfig does not know, which the start ignores: a
 //     misspelt key is a setting that silently does not apply. Each is named
 //     with its JSON Pointer (unknownConfigFields); until 2026-11-14 only the
@@ -90,6 +96,13 @@ func ValidateConfigDocument(content string) []wsvalidate.Finding {
 			Code:     "cpipes_config_cluster",
 			Message:  "the pipeline cannot start: cluster_config is required",
 			Path:     "/cluster_config",
+		})
+	} else if w := killSwitchMinWarning(cfg.ClusterConfig.KillSwitchMin); w != "" {
+		findings = append(findings, wsvalidate.Finding{
+			Severity: wsvalidate.Warning,
+			Code:     "cpipes_config_kill_switch_min",
+			Message:  w,
+			Path:     "/cluster_config/kill_switch_min",
 		})
 	}
 	for _, check := range configDocumentChecks {
@@ -179,6 +192,8 @@ var configDocumentChecks = []struct {
 	{"cpipes_config_latest_session_only", validateLatestSessionOnly},
 	{"cpipes_config_go_engine", validateNoGoEngine},
 	{"cpipes_config_distinct_on", validateDistinctOn},
+	{"cpipes_config_merge_channel", validateMergeChannelPlacement},
+	{"cpipes_config_splitter_input", validateSplitterInputs},
 }
 
 // validateConditionalStepsHavePipes is ValidatePipeSpecConfig's first check.

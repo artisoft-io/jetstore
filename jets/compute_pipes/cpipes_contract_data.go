@@ -198,6 +198,7 @@ var CpipesContract = map[string]map[string]ContractField{
 		"source_period_key":    {},
 		"sources_config":       {},
 		"stage_file_keys":      {},
+		"step_index":           {},
 		"user_email":           {},
 	},
 	"ComputePipesConfig/*": {
@@ -622,7 +623,7 @@ var CpipesContract = map[string]map[string]ContractField{
 		"optimizer_statistics":       {},
 		"output_channels":            {Required: true},
 		"pool_size":                  {},
-		"process_name":               {},
+		"process_name":               {Required: true},
 		"rule_config":                {},
 		"use_jet_rules_go":           {},
 		"use_jet_rules_native":       {},

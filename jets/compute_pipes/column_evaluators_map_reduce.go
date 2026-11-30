@@ -14,6 +14,24 @@ type mapReduceColumnEval struct {
 	currentIntermediateValues map[string][]any
 	mapColumnEval             []TransformationColumnEvaluator
 	reduceColumnEval          []TransformationColumnEvaluator
+	// The columns the keys read, to name a column a record is too short to have.
+	mapOnColumn keyColumn
+	altColumns  []keyColumn
+	// rowIssues receives a record too short to have a key column; nil reports
+	// nothing (see column_evaluators_row_issues.go).
+	rowIssues rowIssueSink
+}
+
+// setRowIssueSink: a record too short to have a key column is reported to sink,
+// as are the row issues of the map and reduce columns.
+func (ctx *mapReduceColumnEval) setRowIssueSink(sink rowIssueSink) {
+	ctx.rowIssues = sink
+	for _, ce := range ctx.mapColumnEval {
+		reportRowIssuesTo(ce, sink)
+	}
+	for _, ce := range ctx.reduceColumnEval {
+		reportRowIssuesTo(ce, sink)
+	}
 }
 
 func (ctx *mapReduceColumnEval) Update(_ *[]any, input *[]any) error {
@@ -22,7 +40,13 @@ func (ctx *mapReduceColumnEval) Update(_ *[]any, input *[]any) error {
 	}
 	var key string
 	var err error
-	inputVal := (*input)[ctx.mapOnColumnIdx]
+	// A map_on column past the end of the record reads as a null, a row issue
+	// (see column_evaluators_row_issues.go). Until 2026-11-29 it panicked.
+	var missing []keyColumn
+	inputVal := sortKeyAt(input, ctx.mapOnColumnIdx)
+	if ctx.mapOnColumnIdx >= len(*input) {
+		missing = append(missing, ctx.mapOnColumn)
+	}
 	if inputVal != nil {
 		switch vv := inputVal.(type) {
 		case string:
@@ -37,6 +61,7 @@ func (ctx *mapReduceColumnEval) Update(_ *[]any, input *[]any) error {
 	}
 
 	if inputVal == nil && ctx.altInputKey != nil {
+		missing = missingKeyColumns(*input, ctx.altColumns, missing)
 		// Make the alternate key to hash
 		var buf bytes.Buffer
 		err = makeAlternateKey(&buf, &ctx.altInputKey, "", input)
@@ -46,6 +71,7 @@ func (ctx *mapReduceColumnEval) Update(_ *[]any, input *[]any) error {
 		}
 		key = buf.String()
 	}
+	reportShortRecord(ctx.rowIssues, "map_reduce", *input, missing)
 
 	if len(key) > 0 {
 		intermediateValues := ctx.currentIntermediateValues[key]
@@ -158,5 +184,7 @@ func (ctx *BuilderContext) BuildMapReduceTCEvaluator(source *InputChannel, outCh
 		currentIntermediateValues: make(map[string][]any),
 		mapColumnEval:             mapColumnEval,
 		reduceColumnEval:          reduceColumnEval,
+		mapOnColumn:               keyColumn{name: *spec.MapOn, pos: mapOnColumnIdx},
+		altColumns:                keyColumnsOf(altInputKey, source.Columns),
 	}, nil
 }

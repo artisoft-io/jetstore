@@ -101,11 +101,10 @@ int run_count_statement( sqlite3 * db, std::string sql )
   if ( res != SQLITE_OK )
     return -1;
 
+  // finalized on every path, no row and a failed step included (since 2026-11-28): a
+  // statement left open keeps its connection from closing, and its memory with it
   res = sqlite3_step( stmt );
-  if ( res != SQLITE_ROW )
-    return -1;
-
-  int count = sqlite3_column_int( stmt, 0 );
+  int count = res == SQLITE_ROW ? sqlite3_column_int( stmt, 0 ) : -1;
   sqlite3_finalize( stmt );
   return count;
 }
@@ -366,6 +365,14 @@ class LookupTable {
     // name             0  STRING NOT NULL,
     // type             1  STRING NOT NULL,
     // as_array         2  BOOL, (not implemented)
+    // A column with no name or no type is an error naming the table, which aborts
+    // the read (sqlite3_exec stops on a non-zero return): both were read from a null
+    // pointer.
+    if(argc < 2 or not argv[0] or not argv[1]) {
+      LOG(ERROR) << "LookupTable::initialize: ERROR a column of lookup table " << this->lookup_name_ <<
+        " has no " << (argc < 1 or not argv[0] ? "name" : "type");
+      return 1;
+    }
     this->columns_.push_back({this->rmgr_->create_resource(argv[0]), rdf::type_name2which(argv[1])});
     return 0;
   }
@@ -456,7 +463,14 @@ class TypeOf {
       return -1;
     }
 
-    int type = rdf::type_name2which((char*)sqlite3_column_text(lc.stmt1, 0));
+    // a property with no type has none, as an unknown property: it was read from a null pointer
+    char const* type_name = (char const*)sqlite3_column_text(lc.stmt1, 0);
+    if(not type_name) {
+      LOG(ERROR)<<"TypeOf::type_of: ERROR Data Property with no type: "<<data_property;
+      this->db_pool_.put_connection(lc);
+      return -1;
+    }
+    int type = rdf::type_name2which(type_name);
     this->db_pool_.put_connection(lc);
     return type;
   }
@@ -511,7 +525,10 @@ class LookupSqlHelper {
   inline int initialize(rdf::RManager * rmgr)
   {
     int err = 0;
-    err = sqlite3_open(this->workspace_db_path_.c_str(), &this->workspace_db_);
+    // Read-only, as the lookup db and every pool are: the helper only reads the
+    // workspace db, and a missing file is an error rather than an empty database
+    // created in its place, which sqlite3_open's default flags did until 2026-11-28
+    err = sqlite3_open_v2(this->workspace_db_path_.c_str(), &this->workspace_db_, SQLITE_OPEN_READONLY, nullptr);
     if( err ) {
       LOG(ERROR) << "LookupSqlHelper::initialize: ERROR: Can't open database: '" <<
         this->workspace_db_path_<<"' as workspace_db_path, error:" << sqlite3_errmsg(this->workspace_db_);
@@ -556,9 +573,18 @@ class LookupSqlHelper {
     if( err2 ) return err2;
     if( err ) return err;
 
-    // Prepare the type_of struct for casting
-    this->type_of_ = create_type_of(this->workspace_db_path_);
-    this->type_of_->initialize(this->workspace_db_);
+    // Prepare the type_of struct for casting. It is kept only when it initializes:
+    // its failure was ignored until 2026-11-28, so a TypeOf with no connection was
+    // kept and type_of ran on null statements. type_of_ stays null, which type_of reads
+    // as no type.
+    auto type_of = create_type_of(this->workspace_db_path_);
+    err = type_of->initialize(this->workspace_db_);
+    if( err ) {
+      LOG(ERROR) << "LookupSqlHelper::initialize: ERROR while initializing TypeOf on '" <<
+        this->workspace_db_path_ << "', code: " << err;
+      return err;
+    }
+    this->type_of_ = type_of;
 
     // All good!
     return 0;
@@ -608,11 +634,19 @@ class LookupSqlHelper {
     return itor->second->multi_lookup_rand(rete_session, out);
   }
 
+  // The type the workspace declares for a data property, or -1 when it declares none.
+  // type_of_ is set only when initialize succeeds, so on a helper whose initialize failed
+  // or never ran this is -1, as the lookups above are on a table they cannot find; it
+  // was a null dereference until 2026-11-28. to_type_of is then null.
   inline
   int type_of(ReteSession * rete_session, std::string const& data_property)
   {
+    if(not this->type_of_) {
+      LOG(ERROR) << "LookupSqlHelper::type_of: ERROR the helper is not initialized, no type for: " << data_property;
+      return -1;
+    }
     return this->type_of_->type_of(rete_session, data_property);
-  }  
+  }
 
   // close connection pools and the workspace-db connection; a second call closes nothing
   int terminate()
@@ -665,12 +699,25 @@ class LookupSqlHelper {
       }
       if(err != SQLITE_ROW) {
         LOG(ERROR) << "ReteMetaStoreFactory::load_lookup_table_info: SQL error while load_workspace_control: " << err;
+        // finalized on this path too since 2026-11-28: a statement left open keeps
+        // its connection from closing, and its memory with it
+        sqlite3_finalize( stmt );
         return err;
       }
-      // Get the data out of the row and in the lookup map
+      // Get the data out of the row and in the lookup map. A table with no name is an
+      // error naming its key, not a table skipped: the compiler writes every name (the
+      // schema declares it NOT NULL), so a null one means the workspace db was not
+      // written by it, and a table no rule can name would only hide that. It was a
+      // std::string built from a null pointer until 2026-11-28.
       int key = sqlite3_column_int( stmt, 0 );
-      std::string name((char const*)sqlite3_column_text( stmt, 1 ));
-      this->lookup_tbl_info_.push_back({key, name});
+      char const* name = (char const*)sqlite3_column_text( stmt, 1 );
+      if(not name) {
+        LOG(ERROR) << "LookupSqlHelper::load_lookup_table_info: ERROR lookup_tables row with key " <<
+          key << " has no name";
+        sqlite3_finalize( stmt );
+        return -1;
+      }
+      this->lookup_tbl_info_.push_back({key, std::string(name)});
     }
     sqlite3_finalize( stmt );
     return 0;

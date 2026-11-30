@@ -8,11 +8,11 @@
 //     against the deployed shape rather than a hand-copied DDL.
 //   - jetsapi.incident, whose incident_locus_ck is the locus vocabulary, is
 //     installed by audit.InstallSchema — the same call update_db makes
-//     (jets/update_db/main.go:71).
+//     (MigrateSystemTables, jets/migratedb/migrate.go).
 //   - Worker rows are written by ComputePipesContext.InsertPipelineExecutionStatus
-//     and UpdatePipelineExecutionStatus (actions_process_file.go:302, :320).
+//     and UpdatePipelineExecutionStatus (actions_process_file.go).
 //   - DAG edges are written by AggregateChannelResults and
-//     InsertChannelExecutionDetails (compute_pipes_results.go:193, :262), which
+//     InsertChannelExecutionDetails (compute_pipes_results.go), which
 //     is what makes the folded-sink case in locus 5 a real fold rather than a
 //     blank string this file typed.
 //   - Run headers, process_errors rows and cpipes_execution_status rows are
@@ -243,7 +243,7 @@ func processErrors(t *testing.T, pool *pgxpool.Pool, execKey int, session string
 // TableDefinition.CreateTable did not test the flag at all, so an existing
 // deployment lost them at the next migration and a **freshly created** database
 // got them. On such a database the sharding start's own insert
-// (`StartShardingComputePipes`, `jets/compute_pipes/actions_start_sharding_cp.go:385`)
+// (`StartShardingComputePipes`, `jets/compute_pipes/actions_start_sharding_cp.go`)
 // names six columns, not these two, and failed with a not-null violation.
 //
 // **Fixed 2026-09-04**: CreateTable now skips a column or an index marked deleted
@@ -281,12 +281,12 @@ func storeConfig(t *testing.T, pool *pgxpool.Pool, execKey int, session, config 
 //
 // jets/schema asserts this over the shipped jets_schema.json
 // (`TestFreshInstallAcceptsTheRunConfigurationInsert`,
-// `jets/schema/create_table_deleted_test.go:193`). This one is not that: it runs
+// `jets/schema/create_table_deleted_test.go`). This one is not that: it runs
 // over migratedTables through freshDB, so it also pins that this suite's fixture
 // and the production writer still agree about the columns.
 func TestFreshInstallCanWriteTheRunConfiguration(t *testing.T) {
 	pool := freshDB(t, "triage_freshinstall", migratedTables)
-	// The statement from actions_start_sharding_cp.go:385, column for column.
+	// The statement StartShardingComputePipes makes (actions_start_sharding_cp.go), column for column.
 	_, err := pool.Exec(context.Background(), `INSERT INTO jetsapi.cpipes_execution_status
 		(pipeline_execution_status_key, session_id, cpipes_config_json, input_parquet_schema_json,
 		 cpipes_startup_json, input_row_columns_json)
@@ -394,17 +394,16 @@ func TestPredicatesOnAMigratedDeployment(t *testing.T) {
 		if f.ShardRef == nil || *f.ShardRef != 1 {
 			t.Errorf("shard_ref is %v, want 1", f.ShardRef)
 		}
-		// And to no step, ever. cpipes_step_id is written only by
-		// UpdatePipelineExecutionStatus, and a worker that never terminated is
-		// exactly one the update never reached — so this locus cannot localise
-		// to a step by construction, whatever the configuration says.
-		// The worker was created with MainInputStepId "reducing01" and the row
-		// still carries an empty label.
-		if f.StepRef != "" {
-			t.Errorf("step_ref is %q; a stalled worker has no cpipes_step_id to name", f.StepRef)
+		// And to its step. Until release 4.1.26 cpipes_step_id was written only
+		// by UpdatePipelineExecutionStatus, which a worker that never
+		// terminated never reached, so this locus could not localise to a step;
+		// the insert writes it now. The worker was created with MainInputStepId
+		// "reducing01".
+		if f.StepRef != "reducing01" {
+			t.Errorf("step_ref is %q; a stalled worker names its step since its insert, want reducing01", f.StepRef)
 		}
-		if !strings.Contains(f.Basis, "none of them can say which step it is") {
-			t.Errorf("basis does not say the step is unknowable here: %s", f.Basis)
+		if !strings.Contains(f.Basis, "1 of the 1 carry one") {
+			t.Errorf("basis does not count the stalled worker's step label: %s", f.Basis)
 		}
 		wantVerdict(t, r, LocusWorkerFailed, Absent)
 	})

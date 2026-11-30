@@ -1,5 +1,6 @@
 
 #include <random>
+#include <utility>
 
 #include "sqlite3.h"
 
@@ -9,6 +10,21 @@
 
 
 namespace jets::rete {
+
+  namespace {
+  // An integer column as a literal of the column's type, or null when the stored value
+  // is out of that type's range, as CastVisitor converts a number (expr_op_others.h).
+  // Each integer column is read as its 64-bit value and checked since 2026-11-28.
+  // Until then a uint column gave an int literal, an int or uint column kept the low
+  // 32 bits of a larger value, and a negative value in a ulong column threw out of
+  // the lookup, which failed the rule session (execute_rules returned the error).
+  template<class T>
+  rdf::r_index integer_literal(rdf::RManager * rmgr, sqlite3_int64 v)
+  {
+    if(not std::in_range<T>(v)) return rmgr->get_null();
+    return rmgr->create_literal(static_cast<T>(v));
+  }
+  }   // namespace
 
   int LookupTable::lookup_internal_c(ReteSession * rete_session, bool is_multi, rdf::r_index subject, std::string const& key, sqlite3_stmt* stmt, RDFTTYPE * out)
   {
@@ -54,10 +70,10 @@ namespace jets::rete {
         switch (cinfo.second) {
         case rdf::rdf_null_t             : value = rmgr->get_null(); break;
         case rdf::rdf_blank_node_t       : LOG(ERROR)<<"lookup: BUG: Blank node cannot be a returned lookup data type"; return -1;
-        case rdf::rdf_literal_int32_t    : value = rmgr->create_literal(sqlite3_column_int(stmt, pos)); break;
-        case rdf::rdf_literal_uint32_t   : value = rmgr->create_literal(boost::numeric_cast<int>(sqlite3_column_int(stmt, pos))); break;
-        case rdf::rdf_literal_int64_t    : value = rmgr->create_literal(boost::numeric_cast<int64_t>(sqlite3_column_int64(stmt, pos))); break;
-        case rdf::rdf_literal_uint64_t   : value = rmgr->create_literal(boost::numeric_cast<uint64_t>(sqlite3_column_int64(stmt, pos))); break;
+        case rdf::rdf_literal_int32_t    : value = integer_literal<int32_t>(rmgr, sqlite3_column_int64(stmt, pos)); break;
+        case rdf::rdf_literal_uint32_t   : value = integer_literal<uint32_t>(rmgr, sqlite3_column_int64(stmt, pos)); break;
+        case rdf::rdf_literal_int64_t    : value = integer_literal<int64_t>(rmgr, sqlite3_column_int64(stmt, pos)); break;
+        case rdf::rdf_literal_uint64_t   : value = integer_literal<uint64_t>(rmgr, sqlite3_column_int64(stmt, pos)); break;
         case rdf::rdf_literal_double_t   : value = rmgr->create_literal(sqlite3_column_double(stmt, pos)); break;
         case rdf::rdf_named_resource_t   : 
         case rdf::rdf_literal_string_t   : 

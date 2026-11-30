@@ -426,7 +426,7 @@ class NullOperatorEnv:
 #:
 #: This tuple was eight names in a fixed order and the row was built
 #: positionally. It is now twelve and the row is placed **by name** — which is
-#: what `write2Chan` does (`jetsrules_process_error.go:113`): `setColumn` looks
+#: what `write2Chan` does (`jetsrules_process_error.go`): `setColumn` looks
 #: each name up in the channel's own column map, writes nothing when the channel
 #: does not declare it, and sizes the row from the channel's declared width.
 #:

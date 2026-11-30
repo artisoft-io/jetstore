@@ -9,12 +9,16 @@ import (
 
 // Window bounds an extraction. Every field is optional except the time bounds,
 // and an empty string filter means "no filter" rather than "match the empty
-// string" — cpipes_step_id is legitimately empty for ten reducing steps in the
-// corpus, so a filter that could not be omitted would be a trap.
+// string" — cpipes_step_id is legitimately empty on some rows, so a filter that
+// could not be omitted would be a trap. Since release 4.1.26 every step records
+// a step id when its worker row is updated (its read_step_id, or its main input
+// channel's name when it has none; compute_pipes.RecordedStepId) and a step
+// index, so the empty ones are a worker that never reached the update and rows
+// written before then, when a step reading the stage by file_key recorded none.
 type Window struct {
 	// Since and Until bound pipeline_execution_details.start_time, which is
 	// set at the insert and left alone by the update
-	// (UpdatePipelineExecutionStatus, actions_process_file.go:320), so it is
+	// (UpdatePipelineExecutionStatus, actions_process_file.go), so it is
 	// the moment the worker started rather than the moment it finished.
 	Since time.Time
 	Until time.Time // zero means now
@@ -72,21 +76,21 @@ func (w Window) until() time.Time {
 //
 // A session is deleted whole, by one path (jets/sessionpurge): by the scheduled
 // purge once its session_registry.last_update is RETENTION_DAYS old
-// (RetentionCandidates, jets/sessionpurge/sessionpurge.go:174), as an orphan by
-// the same age (OrphanCandidates, jets/sessionpurge/sessionpurge.go:217), or by
+// (RetentionCandidates, jets/sessionpurge/sessionpurge.go), as an orphan by
+// the same age (OrphanCandidates, jets/sessionpurge/sessionpurge.go), or by
 // a user's Delete at any age, together with every session derived from it. One
 // transaction deletes the session's pipeline_execution_details,
 // pipeline_execution_channel_details, process_errors and cpipes_execution_status
 // rows, and moves its pipeline_execution_status rows, key included, to
 // pipeline_execution_status_archive (deleteRows,
-// jets/sessionpurge/execute.go:356). An archived run is kept until 180 days
+// jets/sessionpurge/execute.go). An archived run is kept until 180 days
 // after its own last_update (archiveDays,
-// jets/purge_database/delegate/delegate.go:34), and the view
+// jets/purge_database/delegate/delegate.go), and the view
 // pipeline_execution_history is the union of the live table and the archive. A
 // run's header no longer ages out while its session lives.
 //
 // RETENTION_DAYS is a site-global environment variable of the purge lambda
-// with no default (DoPurgeSessions, jets/purge_database/delegate/delegate.go:49):
+// with no default (DoPurgeSessions, jets/purge_database/delegate/delegate.go):
 // unset, the purge deletes nothing, and unless PURGE_DRY_RUN is exactly "false"
 // it only reports. So which regime a deployment is in is read off the
 // deployment, not off this repository. Regime reads it off the keys that
@@ -162,7 +166,7 @@ type Extent struct {
 	ChannelDetails bool
 	// Anomalies reports whether jetsapi.anomaly exists. It arrives by the same
 	// update_db run — audit.InstallSchema is called from
-	// jets/update_db/main.go:71 — so the write target of every detector shares
+	// MigrateSystemTables, jets/migratedb/migrate.go — so the write target of every detector shares
 	// the deployment precondition of the table above.
 	Anomalies bool
 	// Sources reports whether jetsapi.input_registry exists, which a run's
@@ -272,9 +276,9 @@ func ReadExtent(ctx context.Context, db DB) (*Extent, error) {
 // header columns that are not on it, when the header survived.
 //
 // The six counts are pointers because the column is nullable and is NULL for
-// exactly as long as the worker is running: the insert names eleven columns
+// exactly as long as the worker is running: the insert names twelve columns
 // and none of them is a count, and only UpdatePipelineExecutionStatus
-// (actions_process_file.go:320) sets them. So *nil* here is the same
+// (actions_process_file.go) sets them. So *nil* here is the same
 // observation as Status == StatusInProgress, and arithmetic on the counts of a
 // stalled worker yields nothing rather than zero.
 type WorkerRow struct {
@@ -315,7 +319,7 @@ type WorkerRow struct {
 
 // The worker statuses. The worker's own switch produces three terminal values
 // over the 'in progress' the insert wrote
-// (ProcessFilesAndReportStatus, jets/compute_pipes/actions_process_file.go:267).
+// (ProcessFilesAndReportStatus, jets/compute_pipes/actions_process_file.go).
 const (
 	StatusInProgress  = "in progress"
 	StatusCompleted   = "completed"
@@ -802,8 +806,10 @@ func readArchivedInWindow(ctx context.Context, db DB, w Window, extent *Extent) 
 func baselineConfounders(b *StepBaseline, set *BaselineSet) []string {
 	var out []string
 	if b.StepId == "" {
-		// cpipes_step_id is a stage location and ten reducing steps in
-		// the corpus carry an empty one, so this baseline may be two steps.
+		// cpipes_step_id is a stage location, and rows written before
+		// release 4.1.26 carry an empty one for every step that read the
+		// stage by file_key, so this baseline may be two steps. Since then
+		// every step records one (compute_pipes.RecordedStepId).
 		out = append(out, ConfounderStepLabelAmbiguous)
 	}
 	if set.Headerless > 0 || set.reachesPastRecord() || set.ArchivedFor(b) > 0 {

@@ -40,7 +40,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import graph, merge, side_effects
+from . import graph, kill_switch, merge, side_effects
 from .args import NodeArgs
 from .config import ConfigSource, check_scope, parse_config
 from .errors import StartupError
@@ -86,6 +86,9 @@ class NodeContext:
     #: the deployment and not of one step, and because a local run states them
     #: the way it states its store.
     prefixes: Prefixes = field(default_factory=Prefixes)
+    #: When the reader stops: `cluster_config.kill_switch_min` past the start of
+    #: this invocation, on a Lambda only (`kill_switch.py`).
+    kill_switch: kill_switch.Deadline = kill_switch.OFF
 
     @property
     def jets_partition_label(self) -> str:
@@ -332,6 +335,24 @@ def _stage_file_keys(
     return keys
 
 
+def recorded_step_id(config: Any) -> str:
+    """The step id a worker row records, as Go's `RecordedStepId`
+    (`jets/compute_pipes/step_record.go`): the `read_step_id` the node reads by,
+    or, when it has none (a step reading the stage by `file_key`), the name of
+    the step's main input channel. `read_step_id` itself is unchanged, because
+    the node reads its input by it.
+    """
+    common = getattr(config, "common_runtime_args", None)
+    step_id = str(getattr(common, "read_step_id", "") or "") if common else ""
+    if step_id.strip():
+        return step_id
+    pipes = getattr(config, "pipes_config", None) or []
+    if pipes:
+        channel = getattr(pipes[0], "input_channel", None)
+        return str(getattr(channel, "name", "") or "") if channel else ""
+    return ""
+
+
 def _refuse_a_partition_this_node_cannot_be_reading(
     store: ObjectStore,
     parent: str | None,
@@ -342,13 +363,14 @@ def _refuse_a_partition_this_node_cannot_be_reading(
 
     # Where this refusal belongs, and why it is here rather than at build time
 
-    Go refuses the first of the two states, and it refuses it in the **starter**:
-    `actions_start_reducing_cp.go:190-197` lists the previous step's stage prefix,
-    counts the `jets_partition=` labels under it, and returns *last step of type
-    'merge_files' requires a single partition, currently has N partitons*. This
-    node is not a starter and **nothing in either repository is**, so
-    a refusal that lives only in a starter is a refusal this node's deployments
-    do not have. A build-time refusal is not available either: a partition
+    Go refuses the first of the two states, and it refuses it in the
+    **starter**: `StartReducingComputePipes` (`actions_start_reducing_cp.go`)
+    lists the previous step's stage prefix, counts the `jets_partition=` labels
+    under it, and returns *last step of type 'merge_files' requires a single
+    partition, currently has N partitons*. This node is not a starter and
+    **nothing in either repository is**, so a refusal that lives only in a
+    starter is a refusal this node's deployments do not have. A build-time
+    refusal is not available either: a partition
     writer cannot know how many partitions the step after it will see, and by
     the time a merge could ask, the writing has happened.
 
@@ -389,7 +411,7 @@ def _refuse_a_partition_this_node_cannot_be_reading(
             f"{step_id or 'the table'} with nothing in the output saying so. "
             "The step's partition writers must all write under one label: "
             "author partition_writer_config.jets_partition_key on each of them "
-            "(actions_start_reducing_cp.go:190)."
+            "(StartReducingComputePipes, actions_start_reducing_cp.go)."
         )
     raise StartupError(
         f"error: this merge_files node was told to read 'jets_partition={label}' "
@@ -448,7 +470,19 @@ def side_effects_for(
         node_id=args.node_id,
         jets_partition_label=args.jets_partition_label_or_default(),
         user_email=str(getattr(common, "user_email", "") or ""),
+        step_index=_step_index(common),
+        cpipes_step_id=recorded_step_id(config),
     )
+
+
+def _step_index(common: Any) -> int | None:
+    """`common_runtime_args.step_index`, or None when the config has none.
+
+    None rather than 0: 0 is the sharding step, and a config an earlier starter
+    wrote carries no index, which the Go node records as none.
+    """
+    value = getattr(common, "step_index", None)
+    return None if value is None else int(value)
 
 
 def _writer_results(result: Any) -> tuple[Any, ...]:
@@ -523,9 +557,7 @@ def _register_node_error(
         return
     session_id = getattr(common, "session_id", "") or ""
     try:
-        effects.register_node_error(
-            error, cpipes_step_id=str(getattr(common, "read_step_id", "") or "")
-        )
+        effects.register_node_error(error, cpipes_step_id=recorded_step_id(config))
     except Exception as exc:
         log.warning(
             "%s node %d WARNING while registering node error: %s",
@@ -544,6 +576,8 @@ def coordinate(
     site_operators: SiteOperatorRegistry = EMPTY,
     prefixes: Prefixes | None = None,
     connection: Any = None,
+    lambda_context: Any = None,
+    clock: kill_switch.Clock | None = None,
 ) -> Any:
     """Run one compute pipes node, and record what it did.
 
@@ -569,7 +603,16 @@ def coordinate(
     this docstring held the opposite, that a document the scope gate refuses
     should leave no row because the run never started; the Go node records a
     row for the same class of refusal, and the two engines now agree.
+
+    **The kill switch is measured from this call**, which is one invocation, as
+    `CoordinateComputePipes` takes `nodeStart` as it starts, and applies only
+    when `lambda_context` is the Lambda runtime's context (`awslambda.Node`
+    passes it; the local driver has none). A node it stops records
+    `interrupted` with the figures of what it read, and `KillSwitch` is raised
+    so the invocation fails. `clock` is the deadline's, for a test.
     """
+    clock = clock or kill_switch.now
+    node_start = clock()
     config = parse_config(config_source.config_json(args.pipeline_execution_key))
     effects = side_effects_for(config, args, connection)
 
@@ -587,6 +630,12 @@ def coordinate(
             store=store,
             env=environment(config, args),
             prefixes=prefixes or Prefixes.from_env(),
+            kill_switch=kill_switch.new_deadline(
+                on_lambda=lambda_context is not None,
+                node_start=node_start,
+                minutes=kill_switch.kill_switch_min(config),
+                clock=clock,
+            ),
         )
         ctx.input_file_keys = _file_keys(config, args, store, ctx.prefixes)
     except Exception as exc:
@@ -605,6 +654,11 @@ def coordinate(
                 result = graph.run(ctx)
     except BaseException as exc:
         error = exc
+        if isinstance(exc, side_effects.KillSwitch) and exc.result is not None:
+            # The graph finished what it had read before it raised, and the row
+            # records that, as Go's does: the rows loaded and what the writers
+            # wrote of them.
+            result = exc.result
         raise
     finally:
         writer_results = _writer_results(result)
@@ -615,9 +669,7 @@ def coordinate(
         effects.finish(
             status=side_effects.status_for(error),
             error_message="" if error is None else str(error),
-            cpipes_step_id=str(
-                getattr(config.common_runtime_args, "read_step_id", "") or ""
-            ),
+            cpipes_step_id=recorded_step_id(config),
             # **The sum over the *writers* and not over the channels.** Go's
             # `outputRowCount` adds up `copy2DbResult.CopyRowCount` and
             # `partitionWriterResult.CopyRowCount` — rows that left the node —

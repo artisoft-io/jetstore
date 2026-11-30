@@ -1201,9 +1201,9 @@ describe("home_filters in the app", () => {
   });
 
   it("offers every status the server writes, and filters on the ones ticked", async () => {
-    // The list offered five statuses, so runs that ended `errors`, `recovered` or
-    // `interrupted` could not be chosen. These are every value the server writes
-    // to `pipeline_execution_status.status`.
+    // The list offered five statuses, so runs that ended `errors` or `recovered`
+    // could not be chosen. These are every value `pipeline_execution_status.status`
+    // holds; `recovered` is kept for the runs an earlier release recorded so.
     resetHomeFilters();
     const { posts } = await mount("homeFiltersUF");
     expect(await screen.findByText("loadFile")).toBeTruthy();
@@ -1215,7 +1215,6 @@ describe("home_filters in the app", () => {
       "Completed",
       "Completed with Errors",
       "Recovered",
-      "Interrupted",
       "Failed",
       "Timed Out",
     ];
@@ -1223,7 +1222,7 @@ describe("home_filters in the app", () => {
     const boxes = screen.getAllByRole("checkbox", { name: ROW_BOX });
     expect(boxes).toHaveLength(labels.length);
     fireEvent.click(boxes[labels.indexOf("Completed with Errors")]!);
-    fireEvent.click(boxes[labels.indexOf("Interrupted")]!);
+    fireEvent.click(boxes[labels.indexOf("Recovered")]!);
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("Starts With")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("checkbox", { name: ROW_BOX })[0]!);
@@ -1241,7 +1240,7 @@ describe("home_filters in the app", () => {
     expect(clauses).toContainEqual({
       table: "pipeline_execution_status",
       column: "status",
-      values: ["errors", "interrupted"],
+      values: ["errors", "recovered"],
     });
   });
 
@@ -1300,6 +1299,30 @@ describe("home_filters in the app", () => {
     // `View Failure Details` its only table-opened form.
     expect(screen.getByRole("button", { name: "Resubmit" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "View Failure Details" })).toBeTruthy();
+  });
+
+  it("opens View Execution Details over the flow, which is still there when it closes", async () => {
+    // 2026-11-28: a pop-up, as on Home (`ExecutionPopup.tsx`). It navigated
+    // until then, and leaving lost the flow's answers with the selected run.
+    const { posts } = await walkToTheTable();
+    await screen.findByText("sess-1");
+    const box = screen.getAllByRole("checkbox", { name: ROW_BOX })[0]! as HTMLInputElement;
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "View Execution Details" }));
+    const dialog = await screen.findByRole("dialog", { name: "Pipeline Execution Details" });
+    await waitFor(() =>
+      expect(
+        posts.some(
+          (p) =>
+            p.body["action"] === "read" &&
+            (p.body["fromClauses"] as { table: string }[])[0]!.table === "pipeline_execution_details",
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getAllByText("Pipeline Execution Status")).toHaveLength(2);
+    expect(box.checked).toBe(true);
   });
 
   it("unpacks session_id before the resubmit, or the server answers 400", async () => {

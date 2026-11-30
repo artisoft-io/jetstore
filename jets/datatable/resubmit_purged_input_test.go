@@ -13,6 +13,7 @@ package datatable
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func purgeInput(t *testing.T, pool *pgxpool.Pool, peKey int) {
 }
 
 func TestResubmitRefusesARunWhoseInputWasPurged(t *testing.T) {
-	pool := widenedTestPool(t, manifestRunTables...)
+	pool := widenedTestPool(t, append(slices.Clone(manifestRunTables), "pipeline_config")...)
 	ctx := context.Background()
 
 	seedRun(t, pool, "sess-kept", []string{"completed"})

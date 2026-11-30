@@ -6,9 +6,9 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
-	"github.com/artisoft-io/jetstore/jets/workspace"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -30,9 +30,10 @@ func getTotNbrFileKeys(fileKeys [][]*FileKeyInfo) int {
 // calls. See WithOperators.
 func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, dbpool *pgxpool.Pool,
 	jrProxy JetRulesProxy, opts ...CPOption) error {
+	// The start of this invocation, which the kill switch measures from.
+	nodeStart := time.Now()
 	var cpErr, err error
 	cpOpts := applyCPOptions(opts)
-	var didSync bool
 	var inFolderPath []string
 	var cpContext *ComputePipesContext
 	var fileKeyComponents map[string]any
@@ -48,13 +49,10 @@ func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, db
 	var nbrMergeChannels int
 
 	// Check if we need to sync the workspace files
-	didSync, err = workspace.SyncComputePipesWorkspace(dbpool)
+	// (a sync that brings new files clears what is cached from the old ones)
+	_, err = syncComputePipesWorkspace(dbpool)
 	if err != nil {
 		return fmt.Errorf("error while synching workspace files from db: %v", err)
-	}
-	if didSync {
-		// The workspace content changed under us, so what is cached is stale.
-		ClearJetrulesCaches()
 	}
 	// **Pre-load on both paths, not only after a fetch.** `didSync` is true only
 	// when the workspace was pulled from the database; the image-workspace skip
@@ -202,10 +200,10 @@ func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, db
 		InputFileKeys:      fileKeys,
 		JetRules:           jrProxy,
 		SiteOperators:      cpOpts.siteOperators,
-		KillSwitch:         make(chan struct{}),
 		Done:               make(chan struct{}),
 		ErrCh:              make(chan error, 1000),
 		DownloadS3ResultCh: make(chan DownloadS3Result, 1000),
+		killSwitch:         newKillSwitch(ctx, nodeStart, cpConfig.ClusterConfig.KillSwitchMin),
 	}
 
 	if cpConfig.CommonRuntimeArgs.CpipesMode == "sharding" {
@@ -289,7 +287,7 @@ gotError:
 
 	// Record the error in pipeline_execution_details, the status update reports it from there
 	// since it is not available to the state machine when the node runs as an ecs task
-	err = args.RegisterNodeError(dbpool, cpConfig.CommonRuntimeArgs, cpErr)
+	err = args.RegisterNodeError(dbpool, cpConfig, cpErr)
 	if err != nil {
 		log.Println(cpConfig.CommonRuntimeArgs.SessionId, "node", args.NodeId, "WARNING", err)
 	}

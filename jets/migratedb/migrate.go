@@ -5,11 +5,13 @@
 // point cannot run early.** The only caller was the update_db binary, and
 // update_db's last stage is unconditional and reads
 // $WORKSPACES_HOME/$WORKSPACE/build/tables.json (`doJob`,
-// `jets/update_db/main.go:112`) -- a file the workspace compile writes
-// (`compileWorkspaceV2`, `jets/workspace/compile_workspace_v2.go:297`) and which
-// every workspace .gitignore excludes. So the *process* is downstream of the
-// compile even though the system half of its work is not: MigrateDb read only the
-// schema file, and UpdateTableSchema only the database.
+// `jets/update_db/main.go`) -- a file the workspace compile writes
+// (`compileWorkspaceV2`, `jets/workspace/compile_workspace_v2.go`) and which
+// every workspace .gitignore excludes. (Since 2026-11-14 the stage skips a missing
+// file under JETSTORE_DEV_MODE, a workstation setting: `readTableMap`.) So the
+// *process* is downstream of the compile even though the system half of its work
+// is not: MigrateDb read only the schema file, and UpdateTableSchema only the
+// database.
 //
 // Splitting the workspace-independent half out is what lets the apiserver bring
 // the system tables to the deployed release before anything reads or writes one.
@@ -33,6 +35,7 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
 	"github.com/artisoft-io/jetstore/jets/schema"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -43,7 +46,7 @@ import (
 // sets JETS_SCHEMA_FILE=/usr/local/bin/jets_schema.json
 // (`dockerfiles/Dockerfile.ui_service_ws:70`), and RunUpdateDb passes os.Environ()
 // through and sets no cmd.Dir (`RunUpdateDb`,
-// `jets/datatable/workspace_helper_functions.go:198`), so the child inherited the
+// `jets/datatable/workspace_helper_functions.go`), so the child inherited the
 // apiserver's environment and working directory already. Calling in process
 // changes nothing about which file is read.
 func SchemaFileName() string {
@@ -83,6 +86,9 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 			return fmt.Errorf("error while migrating jetstore schema: %v", err)
 		}
 	}
+	if err = syncColumnDefaults(ctx, dbpool, schemaDef); err != nil {
+		return err
+	}
 	// The agentic audit store rides the same migration; its DDL is
 	// generated from the jets_agentic model and idempotent.
 	log.Println("Installing jetsapi.agent_audit (agentic audit store)")
@@ -90,4 +96,54 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 		return err
 	}
 	return nil
+}
+
+// syncedDefaults are the columns whose default is set from the schema on every
+// migration. UpdateTable only adds a missing column (ADD COLUMN IF NOT EXISTS),
+// so a default changed in jets_schema.json reaches a new installation and not an
+// existing table, which keeps the one it was created with. Listed here, the
+// existing table takes it too.
+//
+// process_config.state_machine_name defaulted to a state machine removed in
+// release 3.1.0, and defaults to cpipesSM since 2026-11-29; devmode_code
+// defaulted to a code of the server path removed with it, and defaults to
+// run_cpipes_reports since 2026-11-29.
+var syncedDefaults = []struct{ schema, table, column string }{
+	{"jetsapi", "process_config", "state_machine_name"},
+	{"jetsapi", "process_config", "devmode_code"},
+}
+
+// syncColumnDefaults sets each of syncedDefaults' columns' default to the one
+// schemaDef gives it. It is idempotent, and a table that does not exist yet is
+// left to the create.
+func syncColumnDefaults(ctx context.Context, dbpool *pgxpool.Pool, schemaDef []schema.TableDefinition) error {
+	for _, sd := range syncedDefaults {
+		def, err := columnDefault(schemaDef, sd.schema, sd.table, sd.column)
+		if err != nil {
+			return err
+		}
+		stmt := fmt.Sprintf("ALTER TABLE IF EXISTS %s ALTER COLUMN %s SET DEFAULT %s",
+			pgx.Identifier{sd.schema, sd.table}.Sanitize(), pgx.Identifier{sd.column}.Sanitize(), def)
+		if _, err = dbpool.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("while setting the default of %s.%s.%s: %v", sd.schema, sd.table, sd.column, err)
+		}
+	}
+	return nil
+}
+
+// columnDefault is the default schemaDef gives a column, which must have one.
+func columnDefault(schemaDef []schema.TableDefinition, schemaName, table, column string) (string, error) {
+	for i := range schemaDef {
+		td := &schemaDef[i]
+		if td.SchemaName != schemaName || td.TableName != table || td.Deleted {
+			continue
+		}
+		for j := range td.Columns {
+			col := &td.Columns[j]
+			if col.ColumnName == column && !col.Deleted && col.Default != "" {
+				return col.Default, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("error: the schema gives %s.%s.%s no default to set", schemaName, table, column)
 }

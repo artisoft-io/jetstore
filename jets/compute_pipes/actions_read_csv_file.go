@@ -21,9 +21,16 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 
 	var csvReader *csv.Reader
 	var err error
-	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
-	samplingRate := inputChannelConfig.SamplingRate
-	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
+	// The main input's file is read with the main input channel's settings, a
+	// merge channel's with its own (FileName.ReadChannel). Until 2026-11-28 every
+	// file was read with the main input channel's.
+	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
+	mainInput := filePath.ReadChannel == nil
+	if !mainInput {
+		inputChannelConfig = filePath.ReadChannel
+	}
+	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
+	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 	inputFormat := inputChannelConfig.Format
 	shardOffset := cpCtx.CpConfig.ClusterConfig.ShardOffset
 	multiColumns := inputChannelConfig.MultiColumnsInput
@@ -42,6 +49,11 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 
 	switch cpCtx.CpConfig.CommonRuntimeArgs.CpipesMode {
 	case "sharding":
+		eolByte = inputChannelConfig.EolByte
+		if !mainInput {
+			// The row length checks and the added columns are the main input's
+			break
+		}
 		// Prepare the extended columns from partfile_key_component
 		if len(cpCtx.PartFileKeyComponents) > 0 {
 			extColumns = make([]string, len(cpCtx.PartFileKeyComponents))
@@ -60,7 +72,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		expectedNbrColumnsInFile = len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -
 			len(cpCtx.AddionalInputHeaders) - len(cpCtx.PartFileKeyComponents)
 		dropExcedentHeaders = inputChannelConfig.DropExcedentHeaders
-		eolByte = inputChannelConfig.EolByte
 	case "reducing":
 		// Bad Rows are identified during the sharding phase only
 		badRowChannel = nil
@@ -109,7 +120,14 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		csvReader = csv.NewReader(utfReader)
 
 	case "snappy":
-		// No support for sharding on read when compressed.
+		// A compressed file is read whole: the sharding start does not cut one
+		// into byte ranges (splitsFilesOf), and a range of a compressed stream is
+		// not a stream, so a range is refused rather than read as a fragment.
+		if filePath.InFileKeyInfo.end > 0 {
+			return 0, 0, fmt.Errorf("error: file '%s' is compressed (%s) and this shard is its bytes %d to %d: "+
+				"a compressed file cannot be read from a byte range, only whole (ReadCsvFile)",
+				filePath.InFileKeyInfo.key, compression, filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end)
+		}
 		utfReader, err := WrapReaderWithDecoder(snappy.NewReader(fileReader), encoding)
 		if err != nil {
 			return 0, 0, fmt.Errorf("while3 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)
@@ -159,9 +177,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	}
 
 	var inputRowCount, badRowCount, singleColumnCount int64
-	var nextInRow, inRow []string
-	var rawNextInRow []byte
-	var nextInRowErr error
 	var value any
 	var record []any
 
@@ -170,120 +185,116 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	if cpCtx.CpConfig.CommonRuntimeArgs.CpipesMode == "sharding" {
 		trimColumns = inputChannelConfig.TrimColumns
 	}
+	// isBadRow is a read error that makes the record a bad row, not the read's end
+	isBadRow := func(err error) bool {
+		return errors.Is(err, csv.ErrFieldCount) || errors.Is(err, csv.ErrQuote) || errors.Is(err, csv.ErrBareQuote)
+	}
 
-	// CHECK FOR OFFSET POSITIONING -- check if we drop the last record
+	// CHECK FOR OFFSET POSITIONING -- check if we drop the last record.
+	// Reading a byte range of the file, the record read last is held pending
+	// until the next read shows it is not the range's last record (the partial
+	// record the next range reads whole). It is then read as a whole read reads
+	// it: checked, sampled and sent, or reported as a bad row. Until 2026-11-29
+	// the length checks were made on the record just read, and a short or long
+	// record was reported from a stale raw record, the pending record before it
+	// was lost, and the short or long record was sent as data.
 	dropLastRow := false
+	var pendingRow []string
+	var pendingRaw, spareRaw []byte // the pending record's raw bytes, with a bad-rows channel
+	var pendingErr error
 	if filePath.InFileKeyInfo.end > 0 && filePath.InFileKeyInfo.end < filePath.InFileKeyInfo.size {
 		dropLastRow = true
 		// Read first record
-		inRow, err = csvReader.Read()
-		// log.Printf("*** Read First Row -dropLast contains %d columns, err?: %v\n", len(inRow), err)
+		pendingRow, pendingErr = csvReader.Read()
 		switch {
-		case err == io.EOF: // empty file
+		case pendingErr == io.EOF: // empty file
 			return 0, 0, nil
-		case err != nil:
-			// Not expected to have a partial record as first row when ShardSizeMb and ShardMaxSizeMb is properly set
+		case isBadRow(pendingErr) && filePath.InFileKeyInfo.start == 0:
+			// The file's first data row is bad: reported as a whole read reports it
+		case pendingErr != nil:
+			// Past the file's start, a first record that does not read means the
+			// range was positioned inside a record: not expected when the shard
+			// offset and the shard sizes are properly set.
 			return 0, 0, fmt.Errorf("error while reading first input record (ReadCsvFile), got %d fields in records with %d headers: %v",
-				len(inRow), len(headers), err)
+				len(pendingRow), len(headers), pendingErr)
+		}
+		if badRowChannel != nil {
+			pendingRaw = slices.Clone(csvReader.LastRawRecord())
 		}
 	}
 	for {
-		// read and put the rows into computePipesInputCh
+		// The record read now: the one just read, or reading a range, the pending
+		// one, the record just read taking its place.
+		var fields []string
+		var raw []byte
+		var rowErr error
 		if dropLastRow {
-			nextInRow, err = csvReader.Read()
-			if err != io.EOF && multiColumns && len(nextInRow) < 2 {
-				singleColumnCount++
-			}
-			// log.Printf("***Read Next Row -dropLast, err?: %v\n", err)
+			nextRow, err := csvReader.Read()
 			switch {
 			case err == io.EOF:
-				// exit route when droping last row or when use VariableFieldsPerRecord or UseLazyQuotes
+				// The pending record is the range's last: dropped
 				err = checkIncorrectDelimiter(singleColumnCount, inputRowCount, delimiter)
 				return inputRowCount, badRowCount, err
-			case (errors.Is(err, csv.ErrFieldCount) || errors.Is(err, csv.ErrQuote) || errors.Is(err, csv.ErrBareQuote)) && nextInRowErr == nil:
-				nextInRowErr = err
-				rawNextInRow = slices.Clone(csvReader.LastRawRecord())
-				err = nil
-				// Next read should give io.EOF, otherwise nextInRow is a bad row
-				// log.Printf("***Next read should give io.EOF\n")
-			case nextInRowErr != nil ||
-				(enforceRowMinLength && len(nextInRow) < expectedNbrColumnsInFile) ||
-				(enforceRowMaxLength && len(nextInRow) > expectedNbrColumnsInFile):
-				// Was expecting io.EOF but got another read or is not of expected length, nextInRow is a bad row
-				if badRowChannel != nil {
-					select {
-					case badRowChannel.OutputCh <- rawNextInRow:
-					case <-cpCtx.Done:
-						log.Println("Sending bad input row interrupted")
-						return inputRowCount, badRowCount, nil
-					}
-					badRowCount += 1
-				} else {
-					if nextInRowErr == nil {
-						nextInRowErr = fmt.Errorf("error: row length is %d, expected is %d, length is enforced", len(nextInRow), expectedNbrColumnsInFile)
-					}
-					return inputRowCount, badRowCount + 1,
-						fmt.Errorf("while reading input records (ReadCsvFile): %v", nextInRowErr)
-				}
-				nextInRowErr = err
-				inRow = nextInRow
-				if err != nil {
-					// May have got the last row (partial read)
-					rawNextInRow = slices.Clone(csvReader.LastRawRecord())
-					err = nil
-					// Next read should give io.EOF, otherwise nextInRow is a bad row
-				}
-				continue
-			case err != nil:
+			case err != nil && !isBadRow(err):
 				// Got unexpected error - err out
 				return inputRowCount, badRowCount,
 					fmt.Errorf("unexpected error while reading input records (ReadCsvFile): %v", err)
 			}
-		} else {
-
-			inRow, err = csvReader.Read()
-			if err != io.EOF && multiColumns && len(inRow) < 2 {
-				singleColumnCount++
+			fields, raw, rowErr = pendingRow, pendingRaw, pendingErr
+			pendingRow, pendingErr = nextRow, err
+			if badRowChannel != nil {
+				// The two raw buffers alternate, the one read now is reused by the next read
+				pendingRaw, spareRaw = append(spareRaw[:0], csvReader.LastRawRecord()...), pendingRaw
 			}
-			switch {
-			case err == io.EOF:
+		} else {
+			fields, rowErr = csvReader.Read()
+			if rowErr == io.EOF {
 				// expected exit route when not droping the last row
 				err = checkIncorrectDelimiter(singleColumnCount, inputRowCount, delimiter)
 				return inputRowCount, badRowCount, err
-
-			case errors.Is(err, csv.ErrFieldCount) || errors.Is(err, csv.ErrQuote) || errors.Is(err, csv.ErrBareQuote) ||
-				(enforceRowMinLength && len(inRow) < expectedNbrColumnsInFile) ||
-				(enforceRowMaxLength && len(inRow) > expectedNbrColumnsInFile):
-				// Got a bad row or row is not of expected length and length is enforced
-				if badRowChannel != nil {
-					select {
-					case badRowChannel.OutputCh <- slices.Clone(csvReader.LastRawRecord()):
-					case <-cpCtx.Done:
-						log.Println("Sending bad input row interrupted (ReadCsvFile-2)")
-						return inputRowCount, badRowCount, nil
-					}
-					badRowCount += 1
-				} else {
-					if err == nil {
-						err = fmt.Errorf("error: got a bad row or row is not of expected length and length is enforced")
-					}
-					return inputRowCount, badRowCount + 1,
-						fmt.Errorf("while reading input records (ReadCsvFile-2): %v", err)
-				}
-				// Read next row
-				err = nil
-				continue
-
-			case err != nil:
-				// Got unexpected error - err out
-				return inputRowCount, badRowCount,
-					fmt.Errorf("unexpected error while reading input records (ReadCsvFile-2): %v", err)
+			}
+			if badRowChannel != nil {
+				raw = csvReader.LastRawRecord()
 			}
 		}
+		if multiColumns && len(fields) < 2 {
+			singleColumnCount++
+		}
+		switch {
+		case isBadRow(rowErr) ||
+			(enforceRowMinLength && len(fields) < expectedNbrColumnsInFile) ||
+			(enforceRowMaxLength && len(fields) > expectedNbrColumnsInFile):
+			// Got a bad row or row is not of expected length and length is enforced
+			if badRowChannel != nil {
+				select {
+				case badRowChannel.OutputCh <- slices.Clone(raw):
+				case <-cpCtx.Done:
+					log.Println("Sending bad input row interrupted (ReadCsvFile)")
+					return inputRowCount, badRowCount, nil
+				}
+				badRowCount += 1
+				continue
+			}
+			if rowErr == nil {
+				rowErr = fmt.Errorf("error: row length is %d, expected is %d, length is enforced", len(fields), expectedNbrColumnsInFile)
+			}
+			return inputRowCount, badRowCount + 1,
+				fmt.Errorf("while reading input records (ReadCsvFile): %v", rowErr)
+
+		case rowErr != nil:
+			// Got unexpected error - err out
+			return inputRowCount, badRowCount,
+				fmt.Errorf("unexpected error while reading input records (ReadCsvFile): %v", rowErr)
+		}
+		// The record is sampled, and sent if kept. Reading a range, the record just
+		// read is pending whether this one is kept or not, so the range keeps the
+		// sample a whole read of its rows keeps. Until 2026-11-29 a record the
+		// sample skipped left the pending record in place, and a range kept rows
+		// 0, 1, 4, 7 at sampling_rate 3 where a whole read keeps 0, 3, 6, 9.
 		if inputRowCount > 0 {
 			if samplingRate > 0 {
-				cpCtx.SamplingCount += 1
-				if cpCtx.SamplingCount < samplingRate {
+				samplingCount += 1
+				if samplingCount < samplingRate {
 					continue
 				}
 			}
@@ -293,10 +304,9 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				return inputRowCount, badRowCount, err
 			}
 		}
-		cpCtx.SamplingCount = 0
-		// log.Println("*** CSV.READ:", inRow)
+		samplingCount = 0
 		var errCol error
-		rowLen := len(inRow)
+		rowLen := len(fields)
 		nCol := rowLen
 		if dropExcedentHeaders || nCol < expectedNbrColumnsInFile {
 			nCol = expectedNbrColumnsInFile
@@ -306,12 +316,12 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 			value = nil
 			if i < rowLen {
 				if trimColumns {
-					inRow[i] = strings.TrimSpace(inRow[i])
+					fields[i] = strings.TrimSpace(fields[i])
 				}
-				if len(inRow[i]) > 0 {
-					value = inRow[i]
+				if len(fields[i]) > 0 {
+					value = fields[i]
 					if i < len(castToRdfTxtTypeFncs) && castToRdfTxtTypeFncs[i] != nil {
-						value, errCol = castToRdfTxtTypeFncs[i].Cast(inRow[i])
+						value, errCol = castToRdfTxtTypeFncs[i].Cast(fields[i])
 						if errCol != nil {
 							// Got a bad conversion, make it a bad row? - need to capture the error message...
 							// This is not expected since the cast function are based on the expected data type
@@ -331,16 +341,14 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		// log.Println("*** Casted to RDF TYPE:", record)
 		// Add placeholders for the additional input headers/columns
-		if len(cpCtx.AddionalInputHeaders) > 0 {
+		if mainInput && len(cpCtx.AddionalInputHeaders) > 0 {
 			for range cpCtx.AddionalInputHeaders {
 				record = append(record, nil)
 			}
 		}
-		inRow = nextInRow
 
 		// Kill Switch - prevent lambda timeout
-		if cpCtx.CpConfig.ClusterConfig.KillSwitchMin > 0 &&
-			time.Since(ComputePipesStart).Minutes() >= float64(cpCtx.CpConfig.ClusterConfig.KillSwitchMin) {
+		if cpCtx.killSwitch.reached(time.Now()) {
 			return inputRowCount, badRowCount, ErrKillSwitch
 		}
 

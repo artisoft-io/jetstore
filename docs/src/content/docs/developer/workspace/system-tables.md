@@ -261,27 +261,37 @@ not unique for a `client`.
 This is to allow to load data set in different tables for the same `object_type`
 for testing or for exploring a data set.
 
-As a consequence the `key` column of this table is used in table `process_input` to
-associate `table_name` to `object_type` and therefore to the associated canonical
-rdf type of the input data.
+As a consequence a `process_input` row names its source configuration by `table_name`, which is
+unique, to associate `table_name` to `object_type` and therefore to the associated canonical rdf type
+of the input data. (Until 2026-11-29 this page said `process_input` held this table's `key`; it has
+no such column.)
 
 The possible values for `object_type` is defined in the workspace, see `process_input` table below.
 
 Depends on `object_type_definition` (workspace) and `client_registry` tables
 
-## Table `source_loader_status`
+## Table `input_loader_status`
 
-This table is populated/updated by the loader utility when files, identified by `file_key` are
-loaded into `table_name`.
+One row per load of a file, identified by `file_key`, into the staging table `table_name`: what the
+*File Loader Status* screen lists. The *Load Files* flow inserts it as `submitted`, and its insert
+starts the loader, the `Jets_Loader` compute pipes run (`startLoader`,
+`jets/datatable/pipeline_execution.go`). When the run ends, `StatusUpdate.CoordinateWork`
+(`jets/datatable/status_update.go`) records its `status`, `completed` or `failed` as for the run in
+`pipeline_execution_status` (below), with `load_count` and `bad_row_count` from the run's
+`cpipes_execution_status_details` and the failure's message in `error_message`. A file with bad rows
+loads as `completed`, and `bad_row_count` counts them. A load registers its file in `input_registry`
+whether it completed or failed.
 
-The load `status` can be `pending` (waiting for the loader to complete), `completed`, or `errors`
-(when partly loaded) or `failed` when an unrecoverable error occurred.
+Until release 4.1.26 this page named the table `source_loader_status`, which is not in
+`jets_schema.json`, and listed an `errors` status, a partly loaded file. Only the loader utility wrote
+that status, and it was removed in release 3.1.0; a load recorded `errors` before then still shows as
+it did.
 
-Depends on `source_config` tables and an external `file_key`.
+Depends on `source_config` and `source_period` tables and an external `file_key`.
 
 ## Table `input_registry`
 
-This table records files loaded to table via the `source_loader_status` and domain entities saved in domain table as the result of rule execution pipelines.
+This table records files loaded to table via the `input_loader_status` and domain entities saved in domain table as the result of rule execution pipelines.
 
 The `source_type` is `file` or `domain_table`.
 The `file_key` is populated when `source_type` is `file`.
@@ -320,8 +330,11 @@ However when the `source_type` is `file` this association is not unique and is d
 The `entity_rdf_type` is uniquely defined by `object_type`.
 This unique mapping is defined in the JetStore workspace (rule file definition).
 
-To avoid duplication, a unique `table_name` constraint is put
-on the table.
+A row is identified by its **alternate key**, the columns of its unique constraint
+`process_input_unique_cstraintv4`: `client`, `object_type`, `source_type`, `table_name`,
+`entity_rdf_type` and `lookback_periods`. (Until 2026-11-29 this page named a unique `table_name`
+constraint, which the table does not have.) Its `key` is a serial, so the same input has a different
+key in each database; see [the client configuration scripts](#the-client-configuration-scripts).
 
 Depends on: `source_config` (for `file`) and `object_type_definition` (workspace) tables
 
@@ -344,6 +357,24 @@ Values for `process_name` are defined in the workspace with a one-to-one relatio
 rule sequence.
 
 This table is not client specific, it is defined in the workspace the Knowledge Engineer.
+
+Column `state_machine_name` names the state machine a deployment starts for the process: `cpipesSM`,
+`cpipesNativeSM` or `reportsSM`. It defaults to `cpipesSM`, and the system-table migration sets that
+default on an existing table too (`syncColumnDefaults`, `jets/migratedb`). Before release 4.1.26 the
+default was `serverv2SM`, a state machine removed in release 3.1.0. A start whose process names any
+other value is refused before the run is written, with an error naming the process and the value, on
+a workstation as well as in a deployment.
+
+Column `devmode_code` says what a workstation (the apiserver in dev mode) does when it runs the
+process itself, in place of a state machine: `run_cpipes_only` runs the pipeline with the local
+test driver, `run_cpipes_reports` runs it and then the process's reports, and `run_reports_only`
+runs the reports only. A deployment does not read it. It defaults to `run_cpipes_reports`, and the
+system-table migration sets that default on an existing table too. Before release 4.1.26 the
+default was `run_server_reports`, a code of the server path removed in release 3.1.0. On a
+workstation a start whose process holds any other value, `run_server_only` and
+`run_server_reports` included, is refused before the run is written, with an error naming the
+process and the value; before, a code of the server path failed the run after it was written, and
+any other value marked the run completed having run nothing.
 
 ## Table `rule_config`
 
@@ -373,6 +404,65 @@ The pipeline config brings together all the configuration information required t
 
 Depends on `process_config` and `process_input` tables and indirectly on `rule_config` table.
 
+### The client configuration scripts
+
+*Export Client Config* writes a client's rows of `client_registry`, `client_org_registry`,
+`source_config`, `rule_config`, `rule_configv2`, `process_input`, `pipeline_config` and
+`process_mapping` to `process_config/<client>_workspace_init_db.sql`
+(`ExportClientConfig`, `jets/datatable/wsfile/save_client_config.go`), and `update_db` loads it, as
+one statement batch and so one transaction, on the `jets_ide` login. **Since 2026-11-29 the script
+names a row of another table by its alternate key, never by its serial key**, so it loads into any
+database whatever keys that database has assigned:
+
+- `process_input` is written without its `key` and inserted on its alternate key: a row the database
+  has keeps its key and takes the script's other values, a new one takes the next serial, and the
+  client's rows the script does not name are deleted. Loading the script twice changes nothing.
+- `pipeline_config`'s `main_process_input_key`, `merged_process_input_keys` and
+  `injected_process_input_keys` are written as lookups of `process_input` by its alternate key, the
+  arrays in their order; the `process_config_key` of `pipeline_config`, `rule_config` and
+  `rule_configv2` as a lookup of `process_config` by `process_name`.
+- Before each table whose rows hold such lookups, a `DO` block checks that every row they name exists.
+  **A script naming a process input or a process the database does not have stops there**, with an
+  error naming each one missing, and loads nothing. A script naming another client's input loads after
+  that client's script; `update_db` loads them in the order of their file names.
+- **The export refuses a client one of whose rows names a key no row has** (a pipeline naming a
+  process input that was deleted, say), naming the row and the key: such a reference has no alternate
+  key to be written by. Correct or delete the row, then export again.
+
+A script written before that date carries the keys of the database it was exported from, and still
+loads as it always has. It loads correctly only into a database whose serial keys do not collide with
+those numbers: on a new installation `jets_init_db.sql` takes keys 1 and 2 for JetStore's own process
+inputs, and an input of the script with one of those keys is skipped by `ON CONFLICT DO NOTHING`
+without an error. The next export of the client writes the new form.
+
+`jets_init_db.sql` inserts JetStore's own processes (`Jets_Loader`, `Embed_Input_Parts`) on
+`process_name` and its own process inputs (clients `Any` and `JetsA`) on their alternate key, so each
+keeps its key from one release to the next (since 2026-11-29; it used to delete and insert them again,
+with new keys, at every run).
+
+`source_config`, `client_registry`, `client_org_registry` and `process_mapping` hold no other table's
+serial key: a mapping names its source configuration by `table_name`.
+
+**A `pipeline_config` row keeps its key when its client's script is loaded again** (since 2026-11-29;
+until then each load deleted the client's pipelines and inserted them again, with new keys). A run
+names its pipeline by that key (`pipeline_execution_status.pipeline_config_key`). The table has no
+unique columns but its key, and none was added: two pipelines of one client may legitimately differ
+only by their description or their source period type. So the script's pipelines are matched with the
+client's on every column it writes, the references by their lookups, with `IS NOT DISTINCT FROM`, and
+identical rows one for one. A pipeline that matches is left as it is and keeps its key; the client's
+pipelines that match none are deleted, and the script's that match none inserted. A pipeline whose
+values changed in the script is therefore a new row with a new key, and the old one is deleted. A
+script written before that date still deletes the client's pipelines and inserts them again.
+
+**A run whose pipeline no longer exists is refused.** A run recorded before a load of the old kind, or
+a run of a pipeline deleted since, names a key no `pipeline_config` row has. *Resubmit* and *Resubmit
+as Pending* refuse it (`CheckResubmittable`, `jets/datatable/utils.go`), as does the run's start
+(`pipelineMissing`, `jets/compute_pipes/actions_start_common.go`), naming the run and its session:
+start the pipeline again instead. The rules step reads the pipeline's rule configuration by the same
+key (`readPipelineRuleConfig`, `jets/compute_pipes/pipe_transformation_jetrules.go`) and fails when
+there is no such pipeline, where it used to run without it; the registration of the run's domain
+tables names the missing pipeline too.
+
 ## Table `pipeline_execution_status`
 
 This table provides the status of a rule execution pipeline.
@@ -399,22 +489,59 @@ are not provided, the latest `session_id` is taken from `input_registry` unless
 overriden by `input_session_id`.
 This applies to the case when the server process in not provided with a `pipeline_execution_key`.
 
-The `status` is one of eight values, written as follows:
+The `status` is one of seven values, written as follows:
 
 | `status` | Written by | When |
 |---|---|---|
 | `pending` | `InsertPipelineExecutionStatus` (`jets/datatable/pipeline_execution.go`) | the run is inserted while the installation's throttling limit is reached; `StartPendingTasks` starts it later |
 | `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started |
 | `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than the cpipes timeout |
-| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, its start failed, or a dev-mode command failed |
-| `interrupted` | `CoordinateWork` | a shard in `pipeline_execution_details` is `interrupted` (stopped by the kill switch) |
-| `recovered` | `CoordinateWork` | a shard is `failed` and the run still went on to the end |
-| `errors` | `CoordinateWork` | a shard is `errors` |
+| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, a shard in `pipeline_execution_details` is `failed` or `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
+| `recovered` | `CoordinateWork`, in releases from before July 2024 in practice | a shard was `failed`, and the map that ran it was retried and succeeded; no run is recorded so now (see below) |
+| `errors` | `CoordinateWork`, in releases before 3.1.0 in practice | a shard was `errors`, which only the rules server and the loader wrote, both removed in release 3.1.0; no run is recorded so now (see below) |
 | `completed` | `CoordinateWork` | otherwise |
 
-`CoordinateWork` takes the worst shard status in that order: `interrupted`, then `recovered`, then
-`errors`, then `completed`. The outputs of a `completed`, `recovered` or `errors` run are registered in
-`input_registry` (`outputsAreUsable`); those of any other run are not.
+`skipped_steps` lists the steps a compute pipes run's starts passed over, in order, separated by
+` | `, each as `<step index> <step name> (<step id>): <reason>`. The reason is `empty stage`, a step
+whose input stage has no partitions (`StartReducingComputePipes`, after the lost-stage guard), or
+`when false`, a step whose `when` is not realised and which `GetComputePipes` passed over, in either
+starter; a run whose last steps all have a false `when` lists every one of them. The start appends
+each entry when it skips the step (`recordSkippedSteps`, `jets/compute_pipes/step_record.go`), and
+on a database without the column it logs a warning and the run goes on. NULL when no step was skipped.
+
+`CoordinateWork` records the run `failed` when the state machine reported a failure or a shard is
+`failed` or `interrupted`, and `completed` otherwise. The outputs of a `completed` run are registered
+in `input_registry` (`outputsAreUsable`); those of a `failed` run are not.
+
+**A run whose rules raised errors is `completed`**, unless the operator's `on_error` is `fail`, which
+fails it. A rule execution error is a row of `process_errors`, and the shard that raised it still
+records `completed`. Until release 4.1.26 this
+page listed `errors` as the status of a run with a shard recorded `errors`. Only the rules server and
+the loader wrote that shard status, and both were removed in release 3.1.0; no compute pipes node has
+written it. A run recorded `errors` before then keeps its status and its registered outputs, and shows
+and filters as it did (*Completed with Errors*).
+
+**A run with a failed shard is `failed`.** A shard that fails returns its error, so its Lambda or ECS
+task fails, and no map of the compute pipes state machine tolerates a failed item or retries one
+(`build_cpipes_sm.go`), so the state machine reports a failure; a dev-mode run does the same when the
+local driver exits on the node's error. Until release 4.1.26 this page listed `recovered` as the
+status of a run that went on to the end with a failed shard. `CoordinateWork` recorded it only on the
+success path, which such a run reached while a map whose item failed was retried, and no map has
+been since 2024-07-08. A run recorded `recovered` before then keeps its status and its registered
+outputs, and shows and filters as it did.
+
+**A run whose shard the kill switch stopped is `failed`.** The kill switch, `kill_switch_min`, stops a
+node on a Lambda only, at that many minutes from the start of the node's invocation (see
+[Sizing an installation](/docs/install/planning/sizing/#the-compute-pipes-cluster)). The shard records
+`interrupted` and its worker returns the error, so the state machine reports a failure; the run's outputs are partial, and
+the steps after it do not run. Its `failure_details` carry the error the shard recorded, which
+names `kill_switch_min`, and `failure_source` is then `node_error_message`. When another node of the
+run failed for another reason, that node's error leads, followed in parentheses by what the state
+machine was told.
+Until release 4.1.26 this page listed `interrupted` as a run status, which no run reached:
+`CoordinateWork` recorded it only for a run that ended on the success path, and the kill switch fails
+the worker. The kill switch came after the maps stopped retrying, so no release recorded a run
+`interrupted`.
 
 Depend on `pipeline_config` and `input_registry` tables
 
@@ -431,10 +558,40 @@ The table consist of:
 
 The `status` is `in progress` when the shard starts, then `completed`, `failed`, or `interrupted`
 when it was stopped by the kill switch (`ProcessFilesAndReportStatus`,
-`jets/compute_pipes/actions_process_file.go`). A shard that fails before it processes any file is
-inserted and set to `failed` at once, with its error in `error_message` and every count zero
-(`RegisterNodeError`), on the Go and the Python compute pipes nodes alike. `CoordinateWork` also reads
-`errors`, meaning some session got a rule execution error, though no current worker writes it.
+`jets/compute_pipes/actions_process_file.go`), with the kill switch's error in `error_message`. An
+`interrupted` shard's worker fails all the same, and its run is `failed`. A shard that fails before
+it processes any file is inserted and set to `failed` at once, with its error in `error_message` and
+every count zero (`RegisterNodeError`), on the Go and the Python compute pipes nodes alike. Rows
+written by the rules server or the loader, before release 3.1.0, may be `errors`: a session got a rule
+execution error, or a file was partly loaded. `CoordinateWork` reads it as `completed` since release
+4.1.26.
+
+Each row names its step twice. `cpipes_step_index` is the step's position in the pipeline's list of
+steps (`conditional_pipes_config`, or the deprecated `reducing_pipes_config`), the sharding step being
+0; the starters carry it to the nodes as `common_runtime_args.step_index`, and the node writes it with
+a statement of its own right after the row's insert (`recordStepIndex`, and `record_step_index` on the
+Python node), so a database without the column loses only the index. It is NULL on rows written
+before it, and, before release 4.1.26, on the Python node's rows.
+`cpipes_step_id` is what the step reads: the `read_step_id` of its main input channel, `reducing00`
+for the sharding step, or, for a step reading the stage by `file_key` (a merge step among them), its
+input channel's name (`RecordedStepId`). `process_errors.cpipes_step_id` carries the same value, so the
+two still join. Two steps reading the same stage share a step id; the index tells them apart. **Both
+are written when the row is inserted, `in progress`, since release 4.1.26**
+(`InsertPipelineExecutionStatus`, `jets/compute_pipes/actions_process_file.go`), so a worker that
+never reaches its status update still names its step; until then both were written with the status,
+and such a worker's row had an empty step id and no index.
+
+**`cpipes_execution_status_details` has a row per step, the index and the step id together, since
+release 4.1.26** (`insertCpipesStatusDetails`, `jets/datatable/status_update.go`): the status update
+groups the run's finished worker rows by both, and inserts the rows in step order, so their keys
+follow the steps. Until then it grouped by `cpipes_step_id` alone, and two steps reading the same
+stage were one row, their nodes and counts summed. Worker rows with no index, written before it, still
+group by the step id alone, and so does a database whose `update_db` has not added the column. **The
+row carries the step index too, in its own `cpipes_step_index`, since release 4.1.26**, NULL for a step
+whose worker rows carry none; *CPIPES Execution Details* shows it as *Step Index*. A database whose
+`update_db` has added the worker rows' column and not this one writes the rows grouped by both,
+without the index; before that column, two rows of steps reading the same stage carried the same
+`cpipes_step_id`, told apart only by their order.
 
 Depend on `pipeline_config`, `pipeline_execution_status`
 

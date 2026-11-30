@@ -29,17 +29,19 @@ type FileDbObject struct {
 	UserEmail     string `json:"user_email"`
 }
 
-// Query workspace_changes table for rows by workspace_name, status, and optionally content_type (if not empty)
+// Query workspace_changes table for rows by workspace_name, and optionally content_type (if not empty).
+// Each row's status is returned with it: since release 4.1.26 a status may say
+// the row records a deletion rather than a content (wsfile.DeletedStatus).
 func QueryFileObject(dbpool *pgxpool.Pool, workspaceName, contentType string) ([]*FileDbObject, error) {
 	var stmt string
 	var rows pgx.Rows
 	var err error
 	if len(contentType) > 0 {
-		stmt = `SELECT key, file_name, content_type, user_email	FROM jetsapi.workspace_changes 
+		stmt = `SELECT key, file_name, content_type, status, user_email	FROM jetsapi.workspace_changes 
 		WHERE workspace_name = $1 AND content_type = $2`
 		rows, err = dbpool.Query(context.Background(), stmt, workspaceName, contentType)
 	} else {
-		stmt = `SELECT key, file_name, content_type, user_email	FROM jetsapi.workspace_changes 
+		stmt = `SELECT key, file_name, content_type, status, user_email	FROM jetsapi.workspace_changes 
 		WHERE workspace_name = $1`
 		rows, err = dbpool.Query(context.Background(), stmt, workspaceName)
 	}
@@ -52,7 +54,7 @@ func QueryFileObject(dbpool *pgxpool.Pool, workspaceName, contentType string) ([
 		fo := FileDbObject{
 			WorkspaceName: workspaceName,
 		}
-		if err := rows.Scan(&fo.Key, &fo.FileName, &fo.ContentType, &fo.UserEmail); err != nil {
+		if err := rows.Scan(&fo.Key, &fo.FileName, &fo.ContentType, &fo.Status, &fo.UserEmail); err != nil {
 			return nil, err
 		}
 		fileObjects = append(fileObjects, &fo)
@@ -106,6 +108,8 @@ func (fo *FileDbObject) WriteDbObject2LocalFile(dbpool *pgxpool.Pool, localFileN
 // Insert the content of fd into database with metadata specified by fo
 // Expect to have fo.workspace_name and fo.file_name available
 // Will populate fo.Oid and fo.Key
+// The row takes fo.Status, so a save (whose status is empty) of a file that
+// was recorded as deleted (wsfile.DeletedStatus) makes it a file again.
 func (fo *FileDbObject) WriteObject(dbpool *pgxpool.Pool, data []byte) (int64, error) {
 
 	// Update FileDbObject metadata

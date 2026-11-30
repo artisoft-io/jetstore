@@ -231,6 +231,13 @@ Deletes sessions past the retention window, and the agentic rows nothing still h
   after which a start that reads the session is refused. A dry run counts the rows in the
   transaction it rolls back, after the archive purge it would make. A database without the column
   has nothing marked, and the step does nothing.
+- **When a coordinator map goes**: its rows (`jetsapi.pipeline_coordinator_map`, `_map_items`,
+  `_lock`) go with the last of its sessions, never while a run of the map is pending or submitted.
+  After the session deletions, each run also deletes a map no session refers to (one whose first
+  step failed to register, having registered nothing) once it was registered more than
+  `RETENTION_DAYS` ago, and a lock whose map is gone, and logs `Purged N coordinator map rows and N
+  lock rows no session refers to`; a dry run counts them in the transaction it rolls back. See
+  [the coordinator map](/docs/install/planning/ingest-data-flow/) for the rule.
 - **When an incident goes**: after the sessions, in the same run, the purge deletes each incident no
   session it stands for is still held: its own session is gone (no registration, run, input or
   reading left) and no delivery or run still held is placed in it. Its hypotheses, remediations and

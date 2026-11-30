@@ -125,7 +125,7 @@ const emptyCase = "No claims activity on record for this member."
 // Render writes the briefing for one projected `cintel:Briefing` entity.
 //
 // `entity` is `extractAsEntity`'s map for the briefing subject
-// (`extractAsEntity`, `jets/compute_pipes/jetrules_extract_entity.go:55`), with
+// (`extractAsEntity`, `jets/compute_pipes/jetrules_extract_entity.go`), with
 // `remove_model_prefixes` applied and **no** exclusions: the specification's
 // recommendation is one representation and two callers, the exclusion list the
 // only difference between what the template sees and what the model sees. In

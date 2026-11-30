@@ -77,11 +77,10 @@ what it wrote.
 |---|---|---|
 | `pending` | waiting for a free place under the installation's limit | none yet |
 | `submitted` | started, and running | none yet |
-| `completed` | finished without errors | registered |
-| `errors` | finished, but the rules raised errors for some members; the *Process Errors* screen lists them | registered |
-| `recovered` | a worker failed, and the run still went on to the end; check its output before relying on it | registered |
-| `interrupted` | stopped part way | not registered: it is partial |
-| `failed` | stopped by an error it could not recover from | not registered |
+| `completed` | finished; the rules may have raised errors for some members, which the *Process Errors* screen lists | registered |
+| `errors` | finished, but the rules raised errors for some members; recorded only by releases before 3.1.0, and such a run is `completed` now | registered |
+| `recovered` | a worker failed, and its step was run again and succeeded; recorded only by releases from before July 2024, and a run with a failed worker is `failed` now | registered |
+| `failed` | stopped by an error, a worker that failed among them, or by its time limit | not registered |
 | `timed_out` | stayed *submitted* longer than the installation allows | not registered |
 
 *Registered* means its tables were added to the input registry, so pipelines that read them can use

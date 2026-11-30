@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -81,41 +82,28 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	b, _ := json.Marshal(*mainInputSchemaProvider)
 	log.Printf("*** Main Input Schema Provider:%s\n", string(b))
 
-	// Shard the input file keys, determine the number of shards and associated configuration
-	// Peek into the input channel config, assuming GetComputePipes(0) is the sharding step
-	pc, _, err := cpipesStartup.CpConfig.GetComputePipes(0, cpipesStartup.EnvSettings)
-	if err != nil {
-		return result, mainInputSchemaProvider, fmt.Errorf("while peeking on compute pipes step 0: %v", err)
-	}
-	inputConfigPeek := pc[0].InputChannel
-	inputConfigPeek.schemaProviderConfig = mainInputSchemaProvider
-	shardResult, err := ShardFileKeys(ctx, dbpool, args.FileKey, args.SessionId, inputConfigPeek,
-		cpipesStartup.CpConfig.ClusterConfig, cpipesStartup.IsMergeFileOnly, mainInputSchemaProvider)
+	// Shard the input file keys, determine the number of shards and associated configuration,
+	// and select the step that runs
+	pipeConfig, stepId, shardResult, err := selectShardingStep(&cpipesStartup.CpConfig, cpipesStartup.EnvSettings,
+		mainInputSchemaProvider, func(ic InputChannelConfig) (ShardFileKeyResult, error) {
+			return ShardFileKeys(ctx, dbpool, args.FileKey, args.SessionId, ic,
+				&cpipesStartup.CpConfig, cpipesStartup.IsMergeFileOnly, mainInputSchemaProvider)
+		})
 	if err != nil {
 		return result, mainInputSchemaProvider, err
 	}
 	if shardResult.clusterSpec.S3WorkerPoolSize == 0 {
 		shardResult.clusterSpec.S3WorkerPoolSize = min(shardResult.clusterShardingInfo.NbrPartitions, 20)
 	}
-
-	// Augment cpipesStartup.EnvSettings with cluster info, used in When statements
-	cpipesStartup.EnvSettings["multi_step_sharding"] = shardResult.clusterShardingInfo.MultiStepSharding
-	cpipesStartup.EnvSettings["$MULTI_STEP_SHARDING"] = shardResult.clusterShardingInfo.MultiStepSharding
-	cpipesStartup.EnvSettings["total_file_size_bytes"] = shardResult.clusterShardingInfo.TotalFileSize
-	cpipesStartup.EnvSettings["${TOTAL_FILE_SIZE}"] = shardResult.clusterShardingInfo.TotalFileSize
-	cpipesStartup.EnvSettings["total_file_size_gb"] = float64(shardResult.clusterShardingInfo.TotalFileSize) / 1024 / 1024 / 1024
-	cpipesStartup.EnvSettings["${TOTAL_FILE_SIZE_GB}"] = cpipesStartup.EnvSettings["total_file_size_gb"]
-	cpipesStartup.EnvSettings["nbr_partitions"] = shardResult.clusterShardingInfo.NbrPartitions
-	cpipesStartup.EnvSettings["$NBR_PARTITIONS"] = shardResult.clusterShardingInfo.NbrPartitions
-
 	log.Printf("%s SHARDING using %d nodes for total size %.4f gb (%d bytes)", args.SessionId, shardResult.nbrShardingNodes,
 		float64(cpipesStartup.EnvSettings["total_file_size_gb"].(float64)), shardResult.clusterShardingInfo.TotalFileSize)
-
-	stepId := 0
-	pipeConfig, stepId, err := cpipesStartup.CpConfig.GetComputePipes(stepId, cpipesStartup.EnvSettings)
-	if err != nil {
-		return result, mainInputSchemaProvider, fmt.Errorf("while getting compute pipes steps: %v", err)
+	if err = shardResult.writeShardRegistry(ctx, dbpool); err != nil {
+		return result, mainInputSchemaProvider, err
 	}
+	// The steps before the one selected were passed over for a when that is
+	// not realised: record them on the run (step_record.go).
+	recordSkippedSteps(ctx, dbpool, args.PipelineExecKey, args.SessionId,
+		cpipesStartup.CpConfig.whenFalseEntries(0, stepId))
 	if len(pipeConfig) == 0 {
 		return result, mainInputSchemaProvider, fmt.Errorf("error: compute pipes config contains no steps")
 	}
@@ -303,7 +291,7 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	// if stagePrefix == "" {
 	// 	return result, mainInputSchemaProvider, fmt.Errorf("error: missing env var JETS_s3_STAGE_PREFIX in deployment")
 	// }
-	// result.CpipesCommandsS3Key = fmt.Sprintf("%s/cpipesCommands/%s/shardingCommands.json", stagePrefix, args.SessionId)
+	// // the result would carry that key, a field ComputePipesRun no longer has (CpipesCommandsS3Key, removed 2026-11-28)
 	// // Copy the cpipesCommands to S3 as a json file
 	// // (as json, with awsi.UploadToS3: WriteCpipesArgsToS3, which did, was removed unused)
 
@@ -339,6 +327,8 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	if err != nil {
 		return result, mainInputSchemaProvider, err
 	}
+	// The sharding step's nodes run on a Lambda.
+	warnKillSwitchMin(args.SessionId, stepId, cpipesStartup.CpConfig.ClusterConfig.KillSwitchMin)
 	cpShardingConfig := &ComputePipesConfig{
 		CommonRuntimeArgs: &ComputePipesCommonArgs{
 			CpipesMode:      "sharding",
@@ -363,6 +353,7 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 			DomainKeysSpecByClass: cpipesStartup.DomainKeysSpecByClass,
 			PipelineConfigKey:     cpipesStartup.PipelineConfigKey,
 			UserEmail:             cpipesStartup.OperatorEmail,
+			StepIndex:             &stepId,
 		},
 		ClusterConfig: &ClusterSpec{
 			ShardingInfo:          shardResult.clusterShardingInfo,
@@ -370,6 +361,8 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 			S3WorkerPoolSize:      shardResult.clusterSpec.S3WorkerPoolSize,
 			DefaultMaxConcurrency: shardResult.clusterSpec.MaxConcurrency,
 			IsDebugMode:           cpipesStartup.CpConfig.ClusterConfig.IsDebugMode,
+			// The node's time limit on a Lambda (actions_kill_switch.go).
+			KillSwitchMin: cpipesStartup.CpConfig.ClusterConfig.KillSwitchMin,
 		},
 		MetricsConfig: cpipesStartup.CpConfig.MetricsConfig,
 		OutputTables:  outputTables,
@@ -469,4 +462,86 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	}
 
 	return result, mainInputSchemaProvider, nil
+}
+
+// setClusterShardingEnv sets the variables a when reads about the sharding of the
+// main input (GetComputePipes): its size, its number of partitions and whether
+// it is sharded in several steps.
+func setClusterShardingEnv(env map[string]any, info *ClusterShardingInfo) {
+	env["multi_step_sharding"] = info.MultiStepSharding
+	env["$MULTI_STEP_SHARDING"] = info.MultiStepSharding
+	env["total_file_size_bytes"] = info.TotalFileSize
+	env["${TOTAL_FILE_SIZE}"] = info.TotalFileSize
+	env["total_file_size_gb"] = float64(info.TotalFileSize) / 1024 / 1024 / 1024
+	env["${TOTAL_FILE_SIZE_GB}"] = env["total_file_size_gb"]
+	env["nbr_partitions"] = info.NbrPartitions
+	env["$NBR_PARTITIONS"] = info.NbrPartitions
+}
+
+// selectShardingStep plans the sharding of the main input with plan and selects
+// the step that runs, so that the step planned is the step that runs.
+//
+// The plan reads the selected step's input channel (its files, format and
+// compression), and a step's when may read the sizes the plan finds
+// (setClusterShardingEnv), so the sizes cannot be set before a step is planned.
+// The step is first selected with the sizes at 0, as not yet known, and
+// planned; then selected again with the sizes found. When that selects another
+// step, the other step is planned and selected again with its sizes, and the
+// selection must then hold: a step whose input's sizes select another step,
+// and the reverse, is a configuration error. Until 2026-11-29 the first plan
+// was kept whatever the second selection, so a when reading the sizes could run
+// one step with the shards planned for another.
+//
+// env is reset to what it held on entry before each selection, so it ends with
+// the sizes of the plan returned and the addl_env of the step that runs only.
+func selectShardingStep(cpConfig *ComputePipesConfig, env map[string]any, mainSp *SchemaProviderSpec,
+	plan func(ic InputChannelConfig) (ShardFileKeyResult, error)) (pipeConfig []PipeSpec, stepId int,
+	shardResult ShardFileKeyResult, err error) {
+	entryEnv := maps.Clone(env)
+	resetEnv := func(info *ClusterShardingInfo) {
+		clear(env)
+		maps.Copy(env, entryEnv)
+		setClusterShardingEnv(env, info)
+	}
+	resetEnv(&ClusterShardingInfo{})
+	plannedPipes, plannedId, err := cpConfig.GetComputePipes(0, env)
+	if err != nil {
+		err = fmt.Errorf("while peeking on compute pipes step 0: %v", err)
+		return
+	}
+	firstId := plannedId
+	for attempt := 0; ; attempt++ {
+		if len(plannedPipes) == 0 {
+			err = fmt.Errorf("error: no sharding step is selected to plan the sharding of the input (step %d of %d)",
+				plannedId, cpConfig.NbrComputePipes())
+			return
+		}
+		ic := plannedPipes[0].InputChannel
+		ic.schemaProviderConfig = mainSp
+		shardResult, err = plan(ic)
+		if err != nil {
+			return
+		}
+		// Select with the cluster info, used in When statements
+		resetEnv(shardResult.clusterShardingInfo)
+		pipeConfig, stepId, err = cpConfig.GetComputePipes(0, env)
+		if err != nil {
+			err = fmt.Errorf("while getting compute pipes steps: %v", err)
+			return
+		}
+		if stepId == plannedId || len(pipeConfig) == 0 {
+			return
+		}
+		if attempt > 0 {
+			err = fmt.Errorf("configuration error: the when of the sharding steps does not settle: the sizes of "+
+				"the input of step %q select step %q, and those of the input of step %q select step %q, "+
+				"so no step can be planned with its own input", cpConfig.GetStepName(firstId),
+				cpConfig.GetStepName(plannedId), cpConfig.GetStepName(plannedId), cpConfig.GetStepName(stepId))
+			return
+		}
+		log.Printf("Sharding planned for step %q selects step %q: planning step %q",
+			cpConfig.GetStepName(plannedId), cpConfig.GetStepName(stepId), cpConfig.GetStepName(stepId))
+		firstId = plannedId
+		plannedPipes, plannedId = pipeConfig, stepId
+	}
 }

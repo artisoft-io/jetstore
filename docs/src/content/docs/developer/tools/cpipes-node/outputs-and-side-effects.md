@@ -21,19 +21,31 @@ than inventing one, and the resolution is narrower than it looks.
 
 Go resolves the bucket in **one** place, and it is not the top of the destination switch: it is
 inside `case "output":`, inside that case's `default:` arm, in
-`jets/compute_pipes/pipe_transformation_partition_writer.go`. So:
+`jets/compute_pipes/pipe_transformation_partition_writer.go`, which calls `outputBucket`
+(`jets/compute_pipes/bucket_resolution.go`), the function the merge calls too. So:
 
 | output channel | authored `bucket` | where the file lands |
 |---|---|---|
 | `type: "stage"` | anything | **the node's own bucket**: Go never reads the field |
 | `type: "output"`, `output_location: "jetstore_s3_schema_events"` | anything | **the node's own bucket**: the arm returns first |
 | `type: "output"`, any other location | unset or `jetstore_bucket` | the node's own bucket |
-| `type: "output"`, any other location | a name | that bucket, after `ReplaceEnvVars` |
+| `type: "output"`, any other location | a name | that bucket, after `ReplaceEnvVars` and trimming; the node's own if it substitutes to `jetstore_bucket` or to nothing |
+| `type: "output"`, any other location | a name still holding a `$` after substitution | **refused**, in Go and here |
 | `type: "output"`, `output_location: "jetstore_s3_input"`, no bucket | none | the **schema provider's** bucket, which this node does not read |
 
-The sentinel is spelled twice in Go, once in the builder's `Bucket != "jetstore_bucket"` guard and
-again at the upload (`jets/awsi/awsi.go`, `jets/compute_pipes/s3_device_worker.go`), so an empty value
-and the literal both mean *the node's own*, and `store.is_own_bucket` honours both.
+The sentinel is tested by one Go function, `awsi.IsJetStoreBucket`, in `ClassifyBucket` and again at
+the upload (`jets/awsi/awsi.go`, `jets/compute_pipes/s3_device_worker.go`), so an empty value and the
+literal both mean *the node's own*, and `store.is_own_bucket` honours both.
+
+**Substitution comes before that test**, in Go since 2026-11-10 and in this node since 2026-11-28
+(`store.output_bucket`, which both the partition writer and the merge call). The node used to test
+for the sentinel first and substitute second, and so passed a name the environment did not resolve,
+such as `${CORPUS_OUT_BUCKET}` with no such variable set, to the store, where an S3 store would have
+written to a bucket literally so named. Go refuses that name (`ClassifyBucket`, and before the step
+starts `ValidateResolvedBuckets`), and the node now refuses it with `UnresolvedBucket`, a startup
+error: the partition writer when the graph is built, the merge before it reads its parts. The
+node makes no document-wide check of its own: when a Go starter dispatches it, that starter has
+made `ValidateResolvedBuckets`' check already.
 
 **The first two rows are refused here rather than reproduced**, by name, at this node's startup. Over
 the 51 authored `.pc.json` files, **no partition writer authored a bucket on a `stage` channel**, so
@@ -164,13 +176,14 @@ derived here.
 
 ## The node's side effects
 
-**Three tables through four statements.** The set was measured by enumerating every
+**Three tables through five statements.** The set was measured by enumerating every
 `INSERT INTO jetsapi.` and `UPDATE jetsapi.` under `jets/compute_pipes/` and then **reading each
 site**, which is the step that moved the answer:
 
 | table | when |
 |---|---|
-| `pipeline_execution_details` INSERT … RETURNING key | every node, before any work |
+| `pipeline_execution_details` INSERT … RETURNING key | every node, before any work, naming its step (`cpipes_step_id`) |
+| `pipeline_execution_details` UPDATE of `cpipes_step_index` | right after the INSERT, when the config carries `common_runtime_args.step_index`; best effort |
 | `pipeline_execution_details` UPDATE | every node, in a `finally` |
 | `pipeline_execution_details` INSERT, then UPDATE to `failed` | a node refused before the run's own row is opened |
 | `pipeline_execution_channel_details` INSERT ×N | after the UPDATE, additive |
@@ -178,6 +191,15 @@ site**, which is the step that moved the answer:
 
 `process_errors` is not a direct write: it is reached through a `sql` output channel, which is why
 `OperatorEnv.report_error` exists.
+
+**The row names its step from its INSERT, as the Go node's does, since release 4.1.26.** The INSERT
+writes `cpipes_step_id` (`recorded_step_id`, the mirror of `RecordedStepId`), and the step index
+follows it, a statement of its own (`SideEffects.record_step_index`, the mirror of `recordStepIndex`
+in `jets/compute_pipes/step_record.go`), on a node refused at the start too. So a node that never
+reaches its UPDATE still names its step. A database whose `update_db` has not added the column
+refuses the index, and the refusal is logged and rolled back rather than raised, so the node's record
+and its child rows still land. Until then the step id waited for the UPDATE, and the Python node wrote
+no step index.
 
 **`domain_keys_registry` is neither the node's nor the starter's.** A grep hit in
 `actions_start_common.go` reads as an INSERT and is a *commented example*. The real INSERT is in a
@@ -202,6 +224,13 @@ raised after the document is parsed and before the run's own row is opened: the 
 environment and the file keys. A document that cannot be read or parsed, or that carries no
 `common_runtime_args`, records nothing, which is Go's rule too. A failure to write the row is logged
 as a warning and the node's own error is the one raised.
+
+**The UPDATE's status is `completed`, `interrupted` or `failed`, as `ProcessFilesAndReportStatus`
+chooses it.** `interrupted` is a node the kill switch stopped (`cluster_config.kill_switch_min`, see
+[the execution model](/docs/developer/tools/cpipes-node/execution-model/)): its row carries
+`ErrKillSwitch`'s text and the rows it read before it stopped, and the node raises `KillSwitch`, so
+its invocation fails and the run is failed, as with a `failed` row. Since release 4.1.26; until then
+the status existed and nothing raised it.
 
 **A metric this runtime cannot measure is omitted and its name logged, never substituted.** Go's four
 names are `runtime.MemStats` fields; CPython publishes neither a live heap nor a cumulative allocation

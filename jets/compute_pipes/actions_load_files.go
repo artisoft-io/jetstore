@@ -9,15 +9,20 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Load multipart files to JetStore, file to load are provided by channel fileNameCh
 var (
-	ErrKillSwitch     = errors.New("ErrKillSwitch")
-	ComputePipesStart = time.Now()
+	// ErrKillSwitch is what a reader returns when cluster_config.kill_switch_min
+	// has passed since the node's invocation started (actions_kill_switch.go), so
+	// that a node stops before its time limit and records what it read rather
+	// than being stopped with nothing recorded. The node records
+	// "interrupted" in pipeline_execution_details and returns the error, so the
+	// worker fails and the run is failed; the text is what the run's failure
+	// details then carry. Until release 4.1.26 the text was the name alone.
+	ErrKillSwitch = errors.New("ErrKillSwitch: the node stopped reading its input at the kill_switch_min time limit")
 )
 
 type ReaderAtSeeker interface {

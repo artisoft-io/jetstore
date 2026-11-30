@@ -35,7 +35,7 @@ func inCompiledTestWs(t *testing.T, test func(t *testing.T)) {
 	t.Helper()
 	if os.Getenv(runChildEnv) != "" {
 		if _, err := os.Stat(filepath.Join(os.Getenv("WORKSPACES_HOME"), "test_ws", "build")); err != nil {
-			if out, err := workspace.CompileWorkspace(nil, "test_ws", "rbm",
+			if out, err := workspace.CompileWorkspace(nil, "test_ws", "test",
 				workspace.SkipAssetValidation("rulesbench tests: test_ws has no user flows")); err != nil {
 				t.Fatalf("compiling the scratch test_ws: %v\n%s", err, out)
 			}

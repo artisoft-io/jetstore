@@ -162,8 +162,11 @@ a statement no runbook step may run, such as `BEGIN`, `COMMIT`, `SET ROLE` or `C
 
 **A save can succeed with warnings.** A check may find something that does not stop the file working
 but that you should know about: in a pipeline definition, every key the pipeline does not know and so
-ignores (a misspelt setting is one that silently does not apply), and an output table column with no
-`rdf_type`, which creating the table needs; in a user flow's form, a table it draws that the
+ignores (a misspelt setting is one that silently does not apply), an output table column with no
+`rdf_type`, which creating the table needs, and a `cluster_config.kill_switch_min` of 15 or more,
+which can never stop a node of a step that runs on a Lambda, because the Lambda's 15-minute timeout
+stops it first (a step on the ECS task has no kill switch, and each step's start on a Lambda logs the
+same warning); in a user flow's form, a table it draws that the
 workspace's `table_configs/` does not hold. The file is saved, and the banner says so in the warning
 colours, listing each warning at its place in the file (a JSON Pointer such as
 `/pipes_config/0/apply/1/device_writer_type`, or a line) until you dismiss it.
@@ -186,7 +189,7 @@ installation and not yet committed.
 | **Change OID** | The identifier of the stored content. |
 | **File Name** | The file's path in the workspace. |
 | **Content Type** | The kind of file. |
-| **Change Status** | For a change to a file JetStore installs: *overrides JetStore asset*, or **JetStore asset updated since override** when a JetStore release has changed the file since the change was saved, or *overrides JetStore asset, base unknown* for a change saved before release 4.1.25. Empty for any other file. |
+| **Change Status** | *deleted* for a file deleted in the IDE (since release 4.1.26). For a change to a file JetStore installs: *overrides JetStore asset*, or **JetStore asset updated since override** when a JetStore release has changed the file since the change was saved, or *overrides JetStore asset, base unknown* for a change saved before release 4.1.25. Empty for any other file. |
 | **User Email** | Who saved it. |
 | **Last Update** | When it was saved. |
 
@@ -195,6 +198,13 @@ your saved version, not JetStore's new one. Compare the two, revert the change, 
 JetStore's new version, and make your change again on it if it is still needed. Saving the change
 again does not clear the mark, since an edit may have nothing to do with the update. The mark is set
 when the change is saved and each time JetStore starts.
+
+**A file deleted in the IDE stays deleted, since release 4.1.26.** It is listed here as *deleted*,
+every restart of the installation removes it again, **Delete/Revert Changes** brings it back as the
+workspace was deployed with it, and **Commit & Push Workspace** deletes it from the repository. A file
+added on the installation and then deleted leaves the list instead, as its revert would. Until
+release 4.1.26 a deleted file came back empty at the next restart, and a commit pushed it emptied;
+such a file is still listed here with no status, and deleting it again, or reverting it, settles it.
 
 **Delete/Revert Changes** reverts the selected overrides, and **Delete/Revert ALL Changes** reverts
 every one, each after a confirmation: the file in the image applies again. A file added since the
@@ -230,7 +240,12 @@ The *Data Model Files* and *Jet Rules Files* tabs also have **Add File**, which 
 in the section, and **Delete**, which deletes the selected files. **Add File** adds the file as
 [Adding files](#adding-files) describes, as an override listed in *Workspace Changes*: a name that is
 there already, or that the tree would not list, is refused, and so is an empty file its checks refuse,
-such as an empty `.json`. A compiled view reflects the last
+such as an empty `.json`. **Delete** refuses, since JetStore 4.1.26, what a save refuses for its
+name: a file the IDE shows read-only, such as a README outside `docs/`, a file the tree would not
+list, and a page under `docs/reference/`, where the workspace guide's generated pages go, and since
+the same release a name with no file. The selected files are all checked first, so a refused one
+deletes none of them. A deleted file is listed in *Workspace Changes* as *deleted* and stays deleted
+across restarts. A compiled view reflects the last
 compile, so it does not show an edit until the workspace is compiled again.
 
 ## See also

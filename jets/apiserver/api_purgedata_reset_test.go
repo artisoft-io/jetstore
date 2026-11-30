@@ -3,9 +3,9 @@ package main
 // The session tables of a /purgeData reset_domain_tables.
 //
 // The test needs JETS_TEST_DSN and is skipped otherwise; it rebuilds the
-// database jm_purgedata_reset. Locally:
+// database purgedata_reset_test. Locally:
 //
-//	docker run -d --rm --name jmpd-pg -e POSTGRES_PASSWORD=pw -p 55433:5432 postgres:15
+//	docker run -d --rm --name purgedata-pg -e POSTGRES_PASSWORD=pw -p 55433:5432 postgres:15
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:55433/postgres?sslmode=disable \
 //	  go test -count=1 ./jets/apiserver/ -run ResetSessionTables
 
@@ -21,7 +21,7 @@ import (
 // longer exists. It archives them instead, with their details, so no status row
 // outlives its session and the runs stay readable in pipeline_execution_history.
 func TestResetSessionTablesArchivesEveryRun(t *testing.T) {
-	pool := purgetest.DB(t, "jm_purgedata_reset")
+	pool := purgetest.DB(t, "purgedata_reset_test")
 	ctx := context.Background()
 	var keys []int
 	keys = append(keys, purgetest.Seed(t, pool, purgetest.Session{ID: "1001", Client: "c1", Registered: true,
@@ -67,7 +67,7 @@ func TestResetSessionTablesArchivesEveryRun(t *testing.T) {
 // claim-set summary can be read again: the summaries are truncated with the
 // registries. A database without the table resets as before (the test above).
 func TestResetSessionTablesClearsClaimSetSummaries(t *testing.T) {
-	pool := purgetest.DB(t, "jm_purgedata_reset")
+	pool := purgetest.DB(t, "purgedata_reset_test")
 	ctx := context.Background()
 	purgetest.Seed(t, pool, purgetest.Session{ID: "1001", Client: "c1", Registered: true,
 		DomainTables: []string{"ObjectA"}})

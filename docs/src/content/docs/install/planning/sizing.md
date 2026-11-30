@@ -85,8 +85,8 @@ Only the compute-pipes node Lambdas have a configurable size. The rest are fixed
 
 Sources: `stack/build_cpipes_lambdas.go`, `stack/build_lambdas.go`, `stack/build_registerkey_lambdas.go`
 and `stack/build_api_lambdas.go`. Fifteen minutes is Lambda's maximum, so a step that cannot finish
-within it belongs on the ECS task. The `kill_switch_min` cluster setting (below) stops a node's reading
-before the timeout, so the step fails with a message rather than a timeout.
+within it belongs on the ECS task. The `kill_switch_min` cluster setting (below) stops a Lambda node's
+reading before the timeout, so the step fails with a message naming the setting rather than a timeout.
 
 ## The state machines
 
@@ -110,8 +110,38 @@ ones below.
 - **Shards.** The input is cut into shards of `default_shard_size_mb`, or the size the matching tier
   of `cluster_sharding_tiers` gives; a tier applies when the total input size is at least its
   `when_total_size_ge_mb`, and may be limited to one input format (`selectClusterShardingTier`,
-  `jets/compute_pipes/actions_shard_file_keys.go`). The tiers are read in order, so list them from
-  the largest threshold down. Without a shard size, the input is not sharded.
+  `jets/compute_pipes/actions_shard_file_keys.go`). The format, and the compression below, are those
+  the sharding step's nodes read its input channel with: the channel's own, else those of the schema
+  provider it names, else, on a `stage` channel, the defaults `headerless_csv` and `snappy`
+  (`shardingFileSettingsOf`). Until release 4.1.26 the format was always the main input schema
+  provider's, which differs from the channel's when the sharding step is a later step (step 0
+  carries a `when` that does not hold), or when a `stage` channel names no format. The tiers are read in order, so list them from the
+  largest threshold down. Without a shard size the pipeline does not start: the start fails with an
+  invalid cluster config error, except for a pipeline that only merges files, whose input is one
+  shard. With a `shard_offset`, a file larger than the shard's maximum size is split across shards: a
+  csv, headerless_csv or fixed-width file into byte ranges, a parquet file into shares of its rows;
+  any other file, or any file without a `shard_offset`, is read whole by one node. A **compressed**
+  csv, headerless_csv or fixed-width file is never split, whatever its size: a byte range of a
+  compressed file is not one a node can read, so the file is one shard, downloaded and read whole by
+  one node, and a file too large for that node fails the pipeline there. Whether a file is compressed
+  is the input channel's `compression` as its nodes read it (`splitsFilesOf`,
+  `jets/compute_pipes/actions_shard_file_keys.go`). A fixed-width file is read compressed as a csv
+  file is, `none` or `snappy`; until release 4.1.26 the fixed-width reader ignored the compression and
+  read a `snappy` file's compressed bytes as rows. Keep the input of a sharding step uncompressed
+  (`"compression": "none"` on a `stage` channel) for its files to be split, and size
+  `default_shard_size_mb` and the node so that the largest compressed file fits. A node handed a byte
+  range of a compressed file refuses it, naming the file (`ReadCsvFile`, `ReadFixedWidthFile`). Until release 4.1.26 a
+  compressed file was split as an uncompressed one is, and each node decompressed its fragment as is,
+  reading wrong rows or failing. Only the main
+  input is sharded: the sharding step may not have a merge channel, and the start refuses one there,
+  naming the step and the channel (`validateMergeChannelPlacement`,
+  `jets/compute_pipes/merge_channel_placement.go`). Shards are cut by size, not by key, so no shard
+  holds every row of a key and a merge there is not defined. A merge channel is read by a step after
+  the sharding step, by the same partition as that step's main input. Until release 4.1.26 the
+  sharding start accepted a merge channel and split its files across shards beside the main input's,
+  numbered on their own: a shard past the main input's count was never read, and with a
+  `shard_offset` a large merge channel file, compressed by default, was split into byte ranges that
+  its reader cannot read.
 - **Partitions.** The number of partitions for the reducing steps is the number of sharding nodes,
   capped at `max_nbr_partitions`. From `multi_step_sharding_thresholds` nodes up, it is the square root
   of the node count plus one, so a large input is reduced in two levels.
@@ -122,7 +152,25 @@ ones below.
   the starter and node Lambdas; a value that is not a number gives 10.
 - **S3 workers.** `s3_worker_pool_size` is the number of concurrent S3 transfers in a node. Unset for
   the sharding step, it is the number of partitions, at most 20 (`actions_start_sharding_cp.go`).
-- **Time limit.** `kill_switch_min`, when set, stops a node reading its input after that many minutes.
+- **Time limit.** `kill_switch_min`, in whole minutes, is how long a node running on a Lambda may read
+  its input, measured from the start of that node's invocation (`newKillSwitch`,
+  `jets/compute_pipes/actions_kill_switch.go`). Every reader checks it once per row: the main input's
+  csv, fixed-width, xlsx and parquet files and its generator, and a merge channel's files, which are csv
+  or headerless_csv, the only formats a merge channel reads (`loadMergeInput`,
+  `jets/compute_pipes/actions_load_merge_input.go`). Past it, the reader
+  stops, the node records its shard `interrupted` with an error naming `kill_switch_min`, and the run
+  is `failed` (see [System tables](/docs/developer/workspace/system-tables/)). It is not checked once a
+  node has finished reading, while it writes its output, runs rules or merges files, so it needs a
+  margin below the Lambda's fifteen minutes for what the node does after it stops reading: 13 leaves
+  two minutes, and 15 or more never fires before the timeout. Saving a pipeline definition whose
+  `kill_switch_min` is 15 or more shows a warning in the Workspace IDE, and each step that runs on a
+  Lambda logs the same warning at its start. The save cannot tell where a step will run, which its
+  start decides (`use_ecs_tasks_when`), so it warns of every such definition, and the warning says it
+  applies to the steps that run on a Lambda. The time limit does not apply on the ECS task, which has
+  no such limit. The Python node applies it the same way on its Lambda, to its generator source
+  (`tools/cpipes_node/cpipes_node/kill_switch.py`); a merge step reads no rows and is not checked on
+  either node. Until release 4.1.26 the setting reached no node, so it never stopped one, and the
+  Python node did not read it.
 
 **Pipelines at once.** Separately from the cluster, the apiserver and the register-key Lambda hold a
 new pipeline as *pending* when too many are running (`checkThrottling`,

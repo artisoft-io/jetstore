@@ -3,16 +3,20 @@ package datatable
 // Session Registry's Resubmit as Pending, against a real PostgreSQL.
 // Needs JETS_TEST_DSN; skipped otherwise. Locally:
 //
-//	docker run -d --rm --name srg-e-pg -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:16
+//	docker run -d --rm --name session-delete-pg -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@localhost:55432/postgres \
 //	  go test -count=1 ./jets/datatable/ -run ResubmitSessions
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/sessionpurge"
 	"github.com/artisoft-io/jetstore/jets/sessionpurge/purgetest"
 )
@@ -29,6 +33,15 @@ func newResubmitFixture(t *testing.T) *startFixture {
 	purgetest.Exec(t, f.pool, `INSERT INTO jetsapi.session_registry
 		(session_id, source_type, client, source_period_key, month_period, week_period, day_period)
 		VALUES ('m1', 'domain_table', 'c1', 1, 313, 1357, 9497)`)
+	// The pipeline the run names, key 1, on its main input.
+	purgetest.Exec(t, f.pool, `INSERT INTO jetsapi.process_input
+		(client, object_type, table_name, source_type, entity_rdf_type, user_email)
+		VALUES ('c1', 'Claim', 'claim_table', 'file', 'a:Claim', 'system')`)
+	purgetest.Exec(t, f.pool, `INSERT INTO jetsapi.pipeline_config
+		(key, process_name, client, process_config_key, main_process_input_key, main_object_type, main_source_type, user_email)
+		VALUES (1, 'proc', 'c1', (SELECT key FROM jetsapi.process_config WHERE process_name = 'proc'),
+		        (SELECT key FROM jetsapi.process_input WHERE client = 'c1'), 'Claim', 'file', 'system')`)
+	purgetest.Exec(t, f.pool, `SELECT setval(pg_get_serial_sequence('jetsapi.pipeline_config', 'key'), 1)`)
 	return f
 }
 
@@ -141,5 +154,55 @@ func TestResubmitSessionsAsPendingRefusesAMalformedRequest(t *testing.T) {
 	if _, code, _ := f.ctx.ResubmitSessionsAsPending(&DataTableAction{
 		Data: []map[string]any{{}}}, "u@example.com", ""); code != http.StatusBadRequest {
 		t.Errorf("no session id answered %d, want 400", code)
+	}
+}
+
+// A run whose pipeline configuration no longer exists is refused, by Resubmit
+// as Pending and by resubmit_pipeline's check, naming the run, rather than
+// copied with a key that names nothing.
+func TestResubmitRefusesARunWhosePipelineIsGone(t *testing.T) {
+	f := newResubmitFixture(t)
+	var runKey int
+	if err := f.pool.QueryRow(context.Background(), `SELECT key FROM jetsapi.pipeline_execution_status
+		WHERE session_id = 'm1'`).Scan(&runKey); err != nil {
+		t.Fatal(err)
+	}
+	purgetest.Exec(t, f.pool, `DELETE FROM jetsapi.pipeline_config WHERE key = 1`)
+	want := fmt.Sprintf("run %d of session_id m1 names pipeline configuration 1, which no longer exists", runKey)
+	_, code, err := resubmit(f, "m1")
+	if code != http.StatusBadRequest || err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Resubmit as Pending answered %d, %v; want 400 and %q", code, err, want)
+	}
+	if got := pendingCopies(t, f); len(got) != 0 {
+		t.Errorf("a refused resubmission left pending runs %v", got)
+	}
+	if err := CheckResubmittable(context.Background(), f.pool, "m1"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("CheckResubmittable: %v; want %q", err, want)
+	}
+}
+
+// A client's configuration exported and loaded again keeps its pipelines'
+// keys, so a past run's resubmission still names its pipeline.
+func TestResubmitAfterAClientConfigReloadFindsThePipeline(t *testing.T) {
+	f := newResubmitFixture(t)
+	t.Setenv("JETS_SCHEMA_FILE", filepath.Join(purgetest.JetsDir(), "jets_schema.json"))
+	script, err := wsfile.ExportClientConfig(f.pool, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	purgetest.Exec(t, f.pool, script)
+	purgetest.Exec(t, f.pool, script)
+	if _, code, err := resubmit(f, "m1"); err != nil || code != http.StatusOK {
+		t.Fatalf("resubmit after a reload answered %d, %v", code, err)
+	}
+	copies := pendingCopies(t, f)
+	if len(copies) != 1 {
+		t.Fatalf("pending copies: %v, want one", copies)
+	}
+	var found bool
+	if err := f.pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM jetsapi.pipeline_config pc
+		JOIN jetsapi.pipeline_execution_status pe ON pe.pipeline_config_key = pc.key WHERE pe.session_id = $1)`,
+		copies[0]).Scan(&found); err != nil || !found {
+		t.Errorf("the resubmitted run names no pipeline after the reload (%v)", err)
 	}
 }

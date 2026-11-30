@@ -250,7 +250,7 @@ func (server *Server) checkJetStoreSchema() error {
 // checkWorkspaceVersion is that everything. On 2026-09-05 at 08:31 its insert into
 // workspace_version raised SQLSTATE 42703 on workspace_name -- a column the same
 // release had added (`UpdateWorkspaceVersionDb`,
-// `jets/workspace/compile_workspace_utils.go:563`) -- and the apiserver did not
+// `jets/workspace/compile_workspace_utils.go`) -- and the apiserver did not
 // start.
 //
 // **It is one of three system tables read or written before the old migration

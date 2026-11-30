@@ -118,14 +118,31 @@ def test_the_sentinel_is_the_literal_go_checks_against():
     Go now spells it once, in `bucket_sentinel.go`, and the upload path and the
     S3 device worker call it, so this reads the sentinel's value and the
     function's test from there, and checks that both write paths still ask it.
+
+    **The upload path asks it in `uploadToS3`, since 2026-11-27**: the two
+    exported upload functions, `UploadToS3` and `UploadToS3FromReader`, build
+    the body and hand the bucket to that one function, which resolves it. The
+    test looked for the call in `UploadToS3FromReader`'s own body and failed
+    from then on, so it now checks that both hand the bucket to
+    `uploadToS3` unchanged and that `uploadToS3` asks the question first.
     """
     from conftest import go_source
 
     sentinel = go_source("jets/awsi/bucket_sentinel.go")
     assert f'const JetStoreBucketSentinel = "{JETSTORE_BUCKET}"' in sentinel
     assert 'return name == "" || name == JetStoreBucketSentinel' in sentinel
-    upload = go_source("jets/awsi/awsi.go").split("func UploadToS3FromReader(", 1)[1]
-    assert "IsJetStoreBucket(externalBucket)" in upload.split("\n}\n", 1)[0]
+    awsi = go_source("jets/awsi/awsi.go")
+
+    def body(signature: str) -> str:
+        return awsi.split(signature, 1)[1].split("\n}\n", 1)[0]
+
+    reader_upload = body("func UploadToS3FromReader(externalBucket, ")
+    assert "return uploadToS3(s3Client, externalBucket, objKey, " in reader_upload
+    file_upload = body("func UploadToS3(bucket, ")
+    assert "return uploadToS3(s3Client, bucket, objKey, " in file_upload
+    resolve = body("func uploadToS3(s3Client *s3.Client, externalBucket, objKey string, ")
+    first = resolve.split("// Create an uploader", 1)[0]
+    assert "if IsJetStoreBucket(externalBucket) {" in first
     worker = go_source("jets/compute_pipes/s3_device_worker.go")
     assert "awsi.IsJetStoreBucket(task.ExternalBucket)" in worker
 

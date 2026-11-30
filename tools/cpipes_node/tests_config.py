@@ -42,7 +42,7 @@ from cpipes_node.config import (
     check_scope,
     parse_config,
 )
-from cpipes_node.errors import ConfigInvalid, ConfigNotFound
+from cpipes_node.errors import ConfigInvalid, ConfigNotFound, OperatorOutOfScope
 from cpipes_node.scope import TokenKind
 from cpipes_node.site import Registry
 
@@ -122,11 +122,11 @@ def test_the_contract_model_accepts_a_site_operator():
     because a widening retired on an untested premise is a widening that comes
     back.
     """
-    doc = authored_document([site_step("healthcare_corpus")])
+    doc = authored_document([site_step("example_site_op")])
     config = contract.ComputePipesConfig.model_validate(doc)
     step = config.conditional_pipes_config[0].pipes_config[0].apply[0]
     assert isinstance(step, contract.TransformationSpecSite)
-    assert step.type == "healthcare_corpus"
+    assert step.type == "example_site_op"
 
 
 def test_a_site_operator_validates_through_the_widened_model():
@@ -277,10 +277,14 @@ def test_the_authored_corpus_validates_through_both_models():
     own manifest and still validated below. The authored corpus itself moved 43 -> 44:
     two configs authored into `jets_ws` and one config removed from another
     workspace.
+
+    **44 -> 42 on 2026-11-29**: one workspace removed three pipeline configurations
+    it no longer runs, two of them at the top of its `pipes_config/`; the third, under
+    `pipes_config/test/`, was never counted, since the corpus is read one level deep.
     """
     corpus = pipes_config_corpus()
     authored = [p for p in corpus if p.name not in installed_assets(p.parent)]
-    assert len(authored) == 44, "the authored corpus moved; re-derive the count"
+    assert len(authored) == 42, "the authored corpus moved; re-derive the count"
     for path in corpus:
         doc = json.loads(path.read_text())
         contract.ComputePipesConfig.model_validate(doc)
@@ -419,3 +423,257 @@ def test_a_document_that_is_not_json_is_refused():
 def test_a_document_that_is_not_a_pipeline_is_refused():
     with pytest.raises(ConfigInvalid, match="not valid"):
         parse_config(json.dumps({"channels": [{"no_name": 1}]}))
+
+
+# --- the config block of a token in scope -----------------------------------
+
+
+def _map_record_with(config: dict) -> dict:
+    step = map_record_step()
+    step["map_record_config"] = config
+    return document([step])
+
+
+def test_a_map_record_with_a_retain_window_is_refused_by_name():
+    # Go drops the records outside the window and this node's map_record would
+    # keep them: the same document, two results. So the gate refuses it before
+    # a record moves, and names the property rather than the token, which is in
+    # scope.
+    doc = _map_record_with(
+        {"retain_window": {"column": "a", "days_before_file_date": 30}}
+    )
+    report = check_scope(contract.PipesConfig.model_validate(doc))
+    assert [f.token for f in report.out_of_scope] == ["map_record"]
+    finding = report.out_of_scope[0]
+    assert finding.where.endswith("apply[0].map_record_config.retain_window")
+    assert "map_record_config.retain_window" in finding.reason
+    with pytest.raises(OperatorOutOfScope, match="map_record_config.retain_window"):
+        report.raise_if_out_of_scope()
+
+
+def test_a_map_record_with_a_span_column_is_refused_by_name():
+    doc = _map_record_with({"calculate_span_of": "a"})
+    report = check_scope(contract.PipesConfig.model_validate(doc))
+    assert [f.where.rsplit(".", 1)[-1] for f in report.out_of_scope] == [
+        "calculate_span_of"
+    ]
+
+
+def test_an_unset_property_is_not_a_finding():
+    # An empty string is what Go reads an absent `calculate_span_of` as, so a
+    # document carrying one asks for nothing this node does not do.
+    doc = _map_record_with(
+        {"calculate_span_of": "", "on_error": "drop", "max_error_count": 3}
+    )
+    report = check_scope(contract.PipesConfig.model_validate(doc))
+    assert report.out_of_scope == []
+    assert ("transformation", "map_record") in {(k, t) for k, t, _ in report.accepted}
+
+
+def test_what_map_record_honours_is_named_off_the_contract():
+    # Every honoured name is a property of the contract's block, so a typo in
+    # the list cannot quietly honour nothing; and the two Go-only properties
+    # are properties of the block and are not honoured.
+    from cpipes_node.scope import declaration
+
+    fields = set(contract.model.MapRecordSpec.model_fields)
+    honoured = set(declaration(TokenKind.TRANSFORMATION, "map_record").config_honoured)
+    assert honoured <= fields, honoured - fields
+    assert {"retain_window", "calculate_span_of"} <= fields - honoured
+
+
+def test_the_corpus_documents_naming_either_property_are_refused():
+    # Measured over the corpus rather than asserted on a fixture: the documents
+    # whose map_record steps set either property are exactly those the gate
+    # refuses on a config property, and none is refused on another.
+    named = set()
+    refused = set()
+    for path in pipes_config_corpus():
+        text = path.read_text()
+        if '"retain_window"' in text or '"calculate_span_of"' in text:
+            named.add(path.name)
+        report = check_scope(contract.PipesConfig.model_validate(json.loads(text)))
+        for f in report.out_of_scope:
+            if ".map_record_config." in f.where:
+                assert f.where.rsplit(".", 1)[-1] in {"retain_window", "calculate_span_of"}
+                refused.add(path.name)
+    assert named, "no corpus document names either property; the check examined nothing"
+    assert refused == named
+
+
+# --- what every implemented operator honours ----------------------------------
+
+_WHEN = {
+    "lhs": {"type": "value", "expr": "1"},
+    "op": "==",
+    "rhs": {"type": "value", "expr": "1"},
+}
+
+#: One set value per honoured property of every implemented operator's block,
+#: so that each is accepted by a test rather than by the absence of one.
+_HONOURED_VALUES: dict[str, dict[str, object]] = {
+    "map_record": {
+        "comment": "c",
+        "error_channel": {"name": "errors", "type": "memory", "channel_spec_name": "out"},
+        "fail_on_error": True,
+        "file_mapping_table_name": "t",
+        "is_debug": True,
+        "max_error_count": 3,
+        "on_error": "drop",
+    },
+    "filter": {
+        "comment": "c",
+        "max_output_records": 3,
+        "row_length_strict": True,
+        "when": _WHEN,
+    },
+    "partition_writer": {
+        "comment": "c",
+        "device_writer_type": "csv_writer",
+        "jets_partition_key": "parts",
+        "partition_size": 10,
+        "sampling_max_count": 5,
+        "sampling_rate": 2,
+        "stream_data_out": True,
+    },
+    "merge_files": {"comment": "c", "first_partition_has_headers": True},
+}
+
+
+def _implemented_declarations() -> list[type]:
+    from cpipes_node.scope import _REGISTRY
+
+    return [cls for cls in _REGISTRY.values() if cls.implemented()]
+
+
+def _contract_class(kind: TokenKind, token: str) -> type:
+    model = contract.model
+    for name, (struct, key) in model._MATRIX_KEYS.items():
+        if key == token and contract.TOKEN_STRUCTS.get(struct) == kind.value:
+            return getattr(model, name)
+    raise AssertionError(f"the contract has no class for {kind.value} {token!r}")
+
+
+def _block_classes(annotation: object) -> list[type]:
+    import typing
+
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [c for arg in typing.get_args(annotation) for c in _block_classes(arg)]
+
+
+def _document_with_block(token: str, block: dict) -> dict:
+    """A minimal document whose one step of `token` carries `block` as its own."""
+    if token == "merge_files":
+        from tests_merge import merge_document
+
+        doc = merge_document()
+        doc["pipes_config"][0]["merge_file_config"] = block
+        return doc
+    if token == "partition_writer":
+        step = {
+            "type": "partition_writer",
+            "output_channel": {"name": "out", "type": "output", "channel_spec_name": "out"},
+            "partition_writer_config": {"device_writer_type": "csv_writer", **block},
+        }
+    else:
+        step = {"type": token, "output_channel": MEMORY_CHANNEL, "columns": []}
+        step[f"{token}_config"] = block
+    return document([step])
+
+
+def test_every_implemented_operator_declares_what_it_honours():
+    # A declaration naming nothing is not checked, so an implemented operator
+    # without one would run every property of its block, honoured or not. And
+    # the names are the contract's: a misspelt block or property honours nothing.
+    for cls in _implemented_declarations():
+        assert cls.config_honoured is not None, f"{cls.token} declares nothing"
+        spec = _contract_class(cls.kind, cls.token)
+        own_blocks = {
+            name
+            for name in spec.model_fields
+            if name.endswith("_config")
+            and name not in {"conditional_config", "bad_rows_config"}
+        }
+        if not cls.config_honoured:
+            assert own_blocks == set(), (cls.token, own_blocks)
+            continue
+        assert own_blocks == {cls.config_block_name()}, (cls.token, own_blocks)
+        block_fields = {
+            field
+            for block in _block_classes(spec.model_fields[cls.config_block_name()].annotation)
+            for field in block.model_fields
+        }
+        assert set(cls.config_honoured) <= block_fields, (
+            cls.token,
+            set(cls.config_honoured) - block_fields,
+        )
+        assert set(cls.config_honoured) == set(_HONOURED_VALUES[cls.token]), cls.token
+
+
+@pytest.mark.parametrize(
+    ("token", "name"),
+    [(token, name) for token, values in _HONOURED_VALUES.items() for name in values],
+)
+def test_every_honoured_property_is_accepted(token, name, monkeypatch):
+    from cpipes_node.config import _is_set
+    from cpipes_node.scope import declaration
+
+    cls = declaration(TokenKind.PIPE if token == "merge_files" else TokenKind.TRANSFORMATION, token)
+    doc = _document_with_block(token, {name: _HONOURED_VALUES[token][name]})
+    config = contract.PipesConfig.model_validate(doc)
+    assert check_scope(config).out_of_scope == []
+    # Not vacuous: the property is set, and the gate examines it, because the
+    # same document is refused by name once the declaration stops honouring it.
+    monkeypatch.setattr(
+        cls, "config_honoured", tuple(n for n in cls.config_honoured if n != name)
+    )
+    findings = check_scope(config).out_of_scope
+    assert [f.where.rsplit(".", 2)[-2:] for f in findings] == [
+        [cls.config_block_name(), name]
+    ]
+    assert _is_set(_HONOURED_VALUES[token][name])
+
+
+def test_a_property_set_by_a_conditional_override_is_refused_by_name():
+    # The override replaces the step's block after the gate has run, so a
+    # property it sets would otherwise reach the operator unexamined.
+    step = map_record_step()
+    step["conditional_config"] = [
+        {
+            "when": _WHEN,
+            "then": {
+                "map_record_config": {
+                    "retain_window": {"column": "a", "days_before_file_date": 30}
+                }
+            },
+        }
+    ]
+    report = check_scope(contract.PipesConfig.model_validate(document([step])))
+    assert [f.where.split(".apply[0].", 1)[1] for f in report.out_of_scope] == [
+        "conditional_config[0].then.map_record_config.retain_window"
+    ]
+    with pytest.raises(OperatorOutOfScope, match="map_record_config.retain_window"):
+        report.raise_if_out_of_scope()
+
+
+def test_an_honoured_property_set_by_a_conditional_override_is_accepted():
+    step = {
+        "type": "partition_writer",
+        "output_channel": {"name": "out", "type": "output", "channel_spec_name": "out"},
+        "partition_writer_config": {"device_writer_type": "csv_writer"},
+        "conditional_config": [
+            {
+                "when": _WHEN,
+                "then": {
+                    "partition_writer_config": {
+                        "device_writer_type": "csv_writer",
+                        "jets_partition_key": "parts",
+                        "stream_data_out": True,
+                    }
+                },
+            }
+        ],
+    }
+    report = check_scope(contract.PipesConfig.model_validate(document([step])))
+    assert report.out_of_scope == []

@@ -20,9 +20,9 @@ import (
 // # The vocabulary had no Go definition, and that is why it gets one here
 //
 // AutonomyTier lives in Python (`AutonomyTier`,
-// tools/jets_agentic/jets_agentic/model.py:74) and reaches Go only as SQL: the
+// tools/jets_agentic/jets_agentic/model.py) and reaches Go only as SQL: the
 // DDL emitter joins the enum's members into a string (`tiers`,
-// tools/jets_agentic/jets_agentic/ddl.py:342) and the generated
+// tools/jets_agentic/jets_agentic/ddl.py) and the generated
 // agent_audit.sql carries it as four CHECK constraints. Go has been writing
 // tier values as bare string literals with nothing asserting the set — and the
 // one non-test caller of the loop was writing `"assisted"`, which is not a
@@ -52,7 +52,7 @@ import (
 // without the compiler having something to say.
 type Tier string
 
-// The five members, mirroring model.py:74 and the CHECK constraints the DDL
+// The five members, mirroring AutonomyTier in model.py and the CHECK constraints the DDL
 // generates from it.
 const (
 	// TierT0 is Observe: read metadata and code, record analysis.

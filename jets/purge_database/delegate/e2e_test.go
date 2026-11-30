@@ -4,7 +4,7 @@ package delegate
 // jets_schema.json with the shapes a site holds, and runs purgeSessions, the
 // purge as the lambda runs it, with a real configuration. They are skipped
 // unless JETS_TEST_DSN names a PostgreSQL, and rebuild the database
-// srg_purge_e2e. See jets/sessionpurge/purgetest for how to run them, and run
+// purge_e2e_test. See jets/sessionpurge/purgetest for how to run them, and run
 // them with -count=1.
 //
 // The report is read from the log, as a site reads it, so the dry run and the
@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	e2eDB            = "srg_purge_e2e"
+	e2eDB            = "purge_e2e_test"
 	e2eRetentionDays = 30
 )
 
@@ -204,7 +204,7 @@ func (s seeder) run(id, client, status string, lu time.Time, inputSession string
 func (s seeder) m3(id string) {
 	s.reservation(id)
 	s.exec(`INSERT INTO jetsapi.pipeline_lock (state_machine_name, session_id) VALUES ('sm-' || $1, $1)`, id)
-	s.exec(`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, nbr_tasks) VALUES ('req-' || $1, 1)`, id)
+	s.exec(`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status, nbr_tasks) VALUES ('req-' || $1, 'in_progress', 1)`, id)
 	s.exec(`INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-' || $1, $1)`, id)
 	s.exec(`INSERT INTO jetsapi.pipeline_coordinator_lock (request_id, session_id) VALUES ('req-' || $1, $1)`, id)
 }
@@ -892,7 +892,7 @@ func TestE2EFailedDeletionRetriedEveryRun(t *testing.T) {
 }
 
 // A coordinator request whose items are two sessions, both past retention. The
-// request's map row goes with the last of its items, so with the second session;
+// request's map row goes once nothing of it is left, so with the second session;
 // the dry run, which runs every session under a savepoint of one transaction,
 // sees the first session's item gone as the real run does. The dry run's report
 // must be the real run's. (Skipped until jetstore#2406's defect was fixed: the dry
@@ -906,7 +906,7 @@ func TestE2ECoordinatorRequestSharedBySessions(t *testing.T) {
 	for _, id := range []string{a, b} {
 		purgetest.Seed(t, pool, purgetest.Session{ID: id, Client: "client1", Registered: true, LastUpdate: old})
 	}
-	s.exec(`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, nbr_tasks) VALUES ('req-shared', 2)`)
+	s.exec(`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status, nbr_tasks) VALUES ('req-shared', 'in_progress', 2)`)
 	s.exec(`INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-shared', $1), ('req-shared', $2)`, a, b)
 
 	dry, _ := runPurge(t, pool, dryUnset, now, now.Add(runBudget))
@@ -916,6 +916,41 @@ func TestE2ECoordinatorRequestSharedBySessions(t *testing.T) {
 	}
 	if n := one(t, pool, `SELECT count(*) FROM jetsapi.pipeline_coordinator_map`); n != 0 {
 		t.Errorf("%d coordinator map rows left", n)
+	}
+}
+
+// A coordinator map whose first step failed to register, having registered
+// nothing, is a map row and a register_step_1 lock that no session refers to.
+// The purge deletes it once it is older than RETENTION_DAYS, and keeps a younger
+// one; the dry run logs what the real run does and deletes nothing.
+func TestE2EUnreferencedCoordinatorRequest(t *testing.T) {
+	pool := purgetest.DB(t, e2eDB)
+	s := seeder{t, pool}
+	now := time.Now()
+	for id, days := range map[string]int{"req-old": e2eRetentionDays + 10, "req-young": e2eRetentionDays - 10} {
+		s.exec(`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status, created_at)
+			VALUES ($1, 'failed', $2::timestamptz)`, id, ago(now, days))
+		s.exec(`INSERT INTO jetsapi.pipeline_coordinator_lock (request_id, session_id) VALUES ($1, 'register_step_1')`, id)
+	}
+	const logged = "Purged 1 coordinator map rows and 1 lock rows no session refers to"
+	_, dryLog := runPurge(t, pool, dryUnset, now, now.Add(runBudget))
+	if !strings.Contains(dryLog, "DRY RUN, nothing written: "+logged) {
+		t.Errorf("the dry run did not report the request:\n%s", dryLog)
+	}
+	if n := one(t, pool, `SELECT count(*) FROM jetsapi.pipeline_coordinator_map`); n != 2 {
+		t.Fatalf("the dry run deleted a map row: %d left", n)
+	}
+	_, realLog := runPurge(t, pool, realRun, now, now.Add(runBudget))
+	if !strings.Contains(realLog, logged) {
+		t.Errorf("the real run did not report the request:\n%s", realLog)
+	}
+	if n := one(t, pool, `SELECT count(*) FROM jetsapi.pipeline_coordinator_map WHERE request_id = 'req-old'`) +
+		one(t, pool, `SELECT count(*) FROM jetsapi.pipeline_coordinator_lock WHERE request_id = 'req-old'`); n != 0 {
+		t.Errorf("%d rows of the old request left", n)
+	}
+	if n := one(t, pool, `SELECT count(*) FROM jetsapi.pipeline_coordinator_map WHERE request_id = 'req-young'`) +
+		one(t, pool, `SELECT count(*) FROM jetsapi.pipeline_coordinator_lock WHERE request_id = 'req-young'`); n != 2 {
+		t.Errorf("the young request lost rows: %d of 2 left", n)
 	}
 }
 

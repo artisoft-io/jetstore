@@ -281,7 +281,7 @@ export function createCpipesTemplateApply(deps: TemplateApplyDeps): ActionEscape
       // `saveFile` takes the *escaped* path — the editor hands it a node's
       // `file_name`, which the server emitted escaped — and the server
       // url-unescapes it again (`SaveWorkspaceFileContent`,
-      // `jets/datatable/workspace_data_table_action.go:963`). A raw path
+      // `jets/datatable/workspace_data_table_action.go`). A raw path
       // survives that round trip today because no character in a template name
       // is touched by it; escaping is what keeps that a fact about the code
       // rather than about the three template names currently shipped.

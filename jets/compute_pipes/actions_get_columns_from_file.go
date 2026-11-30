@@ -89,7 +89,7 @@ do_retry:
 			log.Println("Detected sep_flag:", fileInfo.SepFlag)
 		}
 		if fetchEncoding {
-			fileInfo.Encoding, err = DetectFileEncoding(fileHd, rune(fileInfo.SepFlag))
+			fileInfo.Encoding, err = DetectFileEncoding(fileHd, compression, rune(fileInfo.SepFlag))
 			if err != nil {
 				return nil, err
 			}
@@ -124,7 +124,7 @@ do_retry:
 
 	case fileFormat == "fixed_width":
 		if fetchEncoding {
-			fileInfo.Encoding, err = DetectFileEncoding(fileHd, 0)
+			fileInfo.Encoding, err = DetectFileEncoding(fileHd, compression, 0)
 			if err != nil {
 				return nil, err
 			}

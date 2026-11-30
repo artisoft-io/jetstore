@@ -40,6 +40,24 @@ aborts at startup naming the token and the scope searched, never silently skippi
 | transformation, by registration | whatever a deployment registers |
 
 ✓ is implemented; anything else declared is owed, and `cpipes-node scope` prints what owes each one.
+
+**A token in scope can still be asked for something this node does not do, and that is refused
+too.** `map_record` honours `on_error`, `fail_on_error`, `max_error_count` and `error_channel` (and
+`comment`, `file_mapping_table_name` and `is_debug`, which change no record in Go either). It does
+not implement `retain_window` or `calculate_span_of`: Go drops the records outside the window and
+records the run's input span, and this node would keep every record and record nothing. So since
+2026-11-28 a document whose `map_record_config` sets any property outside that list aborts at
+startup, out of scope, naming the property (`map_record_config.retain_window`). The list is of what
+is honoured (`Operator.config_honoured`), so a property JetStore adds later is refused until this
+node takes it on.
+**Since 2026-11-28 every implemented token declares one.** `filter` honours every property of
+`filter_config`, `partition_writer` every property of `partition_writer_config`, and `merge_files`
+both of `merge_file_config`, so none of them refuses a document today; what changes is that a
+property JetStore adds to any of those blocks is refused until this node honours it. `fan_out`,
+`generator` and `memory` have no block of their own and declare an empty list, so a block the
+contract gives them later is refused the same way. **A step's `conditional_config` is checked too**:
+a `then` that replaces the block (`conditional_config[0].then.map_record_config.retain_window`) is
+refused like the step's own, because the override is applied after the check.
 **Implemented is derived and not declared**: a token is implemented exactly when its class defines
 `build`, so a stub cannot claim to be finished and a finished operator cannot be left marked as a
 stub.

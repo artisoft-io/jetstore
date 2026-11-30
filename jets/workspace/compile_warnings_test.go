@@ -57,13 +57,13 @@ import "data_model/jets_model.jr"
 `
 
 func TestCompileOutputCarriesTheWarnings(t *testing.T) {
-	if os.Getenv("RUT_I55_CHILD") == "1" {
+	if os.Getenv("COMPILE_WARNINGS_CHILD") == "1" {
 		ctl, err := rete.LoadWorkspaceControl(filepath.Join(workspaceHome, "test_ws", "workspace_control.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctl.WorkspaceName = "test_ws"
-		out, err := compileWorkspaceV2(nil, ctl, "rut_i55")
+		out, err := compileWorkspaceV2(nil, ctl, "compile_warnings")
 		if err != nil {
 			t.Fatalf("a warning must not fail the compile: %v\n%s", err, out)
 		}
@@ -111,7 +111,7 @@ func TestCompileOutputCarriesTheWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCompileOutputCarriesTheWarnings$", "-test.count=1", "-test.v")
-	cmd.Env = append(os.Environ(), "RUT_I55_CHILD=1", "WORKSPACES_HOME="+home, "WORKSPACE=test_ws",
+	cmd.Env = append(os.Environ(), "COMPILE_WARNINGS_CHILD=1", "WORKSPACES_HOME="+home, "WORKSPACE=test_ws",
 		"JETS_WORKSPACE_DB_SCHEMA_SCRIPT="+schema)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("child compile: %v\n%s", err, out)

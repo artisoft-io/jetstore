@@ -101,13 +101,26 @@ func LoadJetRules(process_name string, rete_db_path string, lookup_db_path strin
 	defer C.free(unsafe.Pointer(lk_cstr))
 	ret := int(C.create_jetstore_hdl(cstr, lk_cstr, &js.hdl))
 	if ret != 0 {
-		fmt.Println("Error in LoadJetRules, ret code", ret)
-		if ret < -99 && ret > -200 {
-			return &js, ErrLookupTable
-		}
-		return &js, errors.New("error loading workspace, see logs")
+		err := loadJetRulesError(rete_db_path, lookup_db_path, ret)
+		fmt.Println("Error in LoadJetRules:", err)
+		return &js, err
 	}
 	return &js, nil
+}
+
+// loadJetRulesError is the error of a failed LoadJetRules: it names the workspace
+// db, the lookup db when there is one, and the C++ return code, whose cause the
+// engine has logged. A code from -100 to -199 is a lookup table's, and the error
+// wraps ErrLookupTable.
+func loadJetRulesError(rete_db_path string, lookup_db_path string, ret int) error {
+	dbs := fmt.Sprintf("workspace db %q", rete_db_path)
+	if lookup_db_path != "" {
+		dbs += fmt.Sprintf(", lookup db %q", lookup_db_path)
+	}
+	if ret < -99 && ret > -200 {
+		return fmt.Errorf("%w: %s: engine return code %d, the engine log has the cause", ErrLookupTable, dbs, ret)
+	}
+	return fmt.Errorf("error loading workspace: %s: engine return code %d, the engine log has the cause", dbs, ret)
 }
 
 func (jr *JetStore) ReleaseJetRules() error {

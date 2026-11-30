@@ -95,8 +95,8 @@ Settings given at run time add to those in the rule files and do not replace the
 ## When something goes wrong
 
 - **A rule can raise an error** on purpose, when the data breaks an expectation. It is recorded as a
-  **process error** against the member's session, with the member's key, and the run ends with the
-  status `errors`. The *Process Errors* screen lists them.
+  **process error** against the member's session, with the member's key, and the run still completes,
+  with the status `completed`. The *Process Errors* screen lists them.
 - **A runaway session is stopped.** Rules that keep adding facts forever would never end, so the
   engine counts the work done in each session and stops it past a limit, `jets:max_vertex_visits`.
   The stop is recorded as an error like any other.

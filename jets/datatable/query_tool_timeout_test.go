@@ -7,7 +7,7 @@ package datatable
 // Skipped unless JETS_TEST_DSN names a throwaway PostgreSQL whose user may
 // create databases:
 //
-//	docker run -d --rm --name jm067-pg -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 postgres:16
+//	docker run -d --rm --name query-tool-pg -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 postgres:16
 //	JETS_TEST_DSN=postgres://postgres:pw@127.0.0.1:<port>/postgres go test ./datatable -run QueryTool -count=1
 
 import (
@@ -23,18 +23,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const jm067DB = "jm067_query_tool"
+const queryToolDB = "query_tool_test"
 
-// jm067Pool returns a one-connection pool on a fresh database, so every
+// queryToolPool returns a one-connection pool on a fresh database, so every
 // statement in a test runs on the same backend unless the pool destroyed it.
-func jm067Pool(t *testing.T) *pgxpool.Pool {
+func queryToolPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("JETS_TEST_DSN")
 	if dsn == "" {
 		t.Skip("JETS_TEST_DSN is not set; see the header of this file")
 	}
 	bg := context.Background()
-	name := dbtest.CreateDatabase(t, jm067DB)
+	name := dbtest.CreateDatabase(t, queryToolDB)
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestQueryToolStatementTimeoutIsInsideTheWriteTimeout(t *testing.T) {
 }
 
 func TestQueryToolCancelsAStatementPastItsTimeout(t *testing.T) {
-	pool := jm067Pool(t)
+	pool := queryToolPool(t)
 	bg := context.Background()
 	if _, err := pool.Exec(bg, "CREATE SCHEMA jetsapi"); err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestQueryToolCancelsAStatementPastItsTimeout(t *testing.T) {
 	}
 
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = "admin@test", "jm067-test"
+	user.AdminEmail, user.ApiSecret = "admin@test", "query-tool-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 	token, err := user.CreateToken("ide@test")
 	if err != nil {

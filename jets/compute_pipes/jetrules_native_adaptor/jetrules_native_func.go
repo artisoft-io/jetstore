@@ -34,7 +34,7 @@ func (factory *JetRulesFactoryNative) NewJetRuleEngine(_ *pgxpool.Pool, processN
 
 	jsHdhle, err := bridge.LoadJetRules(processName, workspace.WorkspaceDbPath(), workspace.LookupDbPath())
 	if err != nil {
-		return nil, fmt.Errorf("while loading workspace db: %v", err)
+		return nil, fmt.Errorf("while loading the rule engine for process %s: %w", processName, err)
 	}
 	// Load the meta graph triples for the native engine
 	wc, err := compute_pipes.GetWorkspaceControl()

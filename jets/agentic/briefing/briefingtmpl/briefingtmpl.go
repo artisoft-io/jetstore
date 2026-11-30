@@ -32,7 +32,8 @@
 // **And [TestTheShippedPipelineCarriesThisDocument] compares this file with the
 // workspace's**, when it is pointed at one. It is skipped by default, on
 // `JETS_PC_CORPUS_DIR`'s established pattern
-// (`error_channel_default_corpus_test.go:37`), because the workspaces are
+// (`TestCorpusAuthoredErrorChannelsAreUntouched`,
+// `error_channel_default_corpus_test.go`), because the workspaces are
 // submodules and a test that fails when a submodule is absent is a test people
 // delete. **A skipped guard is weaker than a running one and it is stronger
 // than a sentence**, and the sentence is what this section would otherwise be:
@@ -83,7 +84,7 @@ var (
 //
 // **A compiled template is immutable and safe for concurrent use**, which is
 // what lets one of them serve every worker node of a pipeline
-// (`Template`, `jets/agentic/template/compile.go:11`). The error can only be a
+// (`Template`, `jets/agentic/template/compile.go`). The error can only be a
 // defect in the file beside this one: it is a constant of the build, so a
 // caller that ignores it is wrong on every record rather than on some.
 func Compiled() (*template.Template, error) {
@@ -144,7 +145,7 @@ func Render(entity map[string]any) (string, error) {
 // It looks at the root only, for `prefixedKey`'s own reason: `extractAsEntity`
 // passes `remove_model_prefixes` down its own recursion, so a prefixed root
 // means the whole map is prefixed and one look is the whole check
-// (`prefixedKey`, `jets/agentic/briefing/prose/entity.go:136`). **This is a
+// (`prefixedKey`, `jets/agentic/briefing/prose/entity.go`). **This is a
 // fourth copy of four lines and it is not the harmful kind of duplication**: the
 // three-way copy already recorded is of `scalar`, `asInt` and `dateLayouts`, which
 // decide what a *value* means and diverge silently. This one is a `strings.Contains`

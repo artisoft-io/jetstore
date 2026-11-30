@@ -35,6 +35,12 @@ func (r columnsRow) Scan(dest ...any) error {
 			*d = v.(int)
 		case *sql.NullString:
 			*d = sql.NullString{String: v.(string), Valid: true}
+		case *sql.NullInt64:
+			if v == nil {
+				*d = sql.NullInt64{}
+			} else {
+				*d = sql.NullInt64{Int64: int64(v.(int)), Valid: true}
+			}
 		default:
 			return fmt.Errorf("column %s: unexpected destination %T", r.columns[i], d)
 		}
@@ -65,7 +71,7 @@ func TestQueryPipelineConfigReadsEachColumnIntoItsField(t *testing.T) {
 		"pe.pipeline_config_key": 12, "pe.process_name": "a_process", "pe.input_session_id": "session",
 		"pe.user_email": "user", "pc.main_rules": "pipes_config/p.pc.json", "pc.env_json": `{"a":"b"}`,
 		"pc.state_machine_name": "cpipesSM", "sp.month_period": 1, "sp.week_period": 2, "sp.day_period": 3,
-		"sp.year": 2026, "sp.month": 10, "sp.day": 22,
+		"sp.year": 2026, "sp.month": 10, "sp.day": 22, "pe.session_id": "the_session", "plc.key": 12,
 	}}
 	r, err := queryPipelineConfig(context.Background(), db, 7)
 	if err != nil {
@@ -79,6 +85,7 @@ func TestQueryPipelineConfigReadsEachColumnIntoItsField(t *testing.T) {
 		envJson:        sql.NullString{String: `{"a":"b"}`, Valid: true},
 		stateMachine:   sql.NullString{String: "cpipesSM", Valid: true},
 		monthPeriod:    1, weekPeriod: 2, dayPeriod: 3, year: 2026, month: 10, day: 22,
+		sessionId: "the_session", pipelineKey: sql.NullInt64{Int64: 12, Valid: true},
 	}
 	if r != want {
 		t.Errorf("row %+v\nwant %+v", r, want)

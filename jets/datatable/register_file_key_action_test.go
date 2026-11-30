@@ -20,7 +20,7 @@ package datatable
 // so point it at a scratch database and not at a jetsapi you care about. On the
 // machine that wrote this:
 //
-//	docker run --rm -d --name thf-ae-pg -e POSTGRES_PASSWORD=postgres \
+//	docker run --rm -d --name register-file-key-pg -e POSTGRES_PASSWORD=postgres \
 //	  -e POSTGRES_DB=jetstest -p 5439:5432 postgres:16-alpine
 //	JETS_TEST_DSN='postgres://postgres:postgres@localhost:5439/jetstest' \
 //	  go test ./jets/datatable/ -count=1 -run TestRegisterFileKeys -v

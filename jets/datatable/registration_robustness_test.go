@@ -248,7 +248,7 @@ func TestProcessMappingNamingNoTableIsRefused(t *testing.T) {
 	pool := createTablesFromSchema(t, "users", "process_mapping")
 	bg := context.Background()
 	previousAdmin, previousSecret := user.AdminEmail, user.ApiSecret
-	user.AdminEmail, user.ApiSecret = "admin@test", "jm102-test"
+	user.AdminEmail, user.ApiSecret = "admin@test", "registration-secret"
 	t.Cleanup(func() { user.AdminEmail, user.ApiSecret = previousAdmin, previousSecret })
 	for _, s := range []string{
 		`INSERT INTO jetsapi.users (user_email, name, password, is_active, encrypted_roles) VALUES

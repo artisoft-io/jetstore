@@ -14,8 +14,9 @@ test("Home: the four tabs, a run's failure details and the session filters", asy
   await expect(runs.locator("tbody tr")).toHaveCount(9);
   await shot(page, "pipelines-status");
 
-  // The failed run's failure details.
-  await selectRow(runs, "Patient_Profile_Template", "failed");
+  // The failure details of the run that failed reading a stage; the other
+  // failed run is the one the kill switch stopped.
+  await selectRow(runs, "Patient_Profile_Template", "1767868200303");
   await press(page, "View Failure Details");
   await expect(dialog(page)).toContainText("Pipeline Failure Details");
   await shot(dialog(page), "failure-details");

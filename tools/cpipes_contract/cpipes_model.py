@@ -210,7 +210,7 @@ class ClusterSpec(_Base):
     default_shard_size_by: float | None = Field(default=None, description="[DefaultShardSizeBy] is the default value (in bytes) when not specified at ClusterShardingSpec level.")
     default_shard_size_mb: float | None = Field(default=None, description="[DefaultShardSizeMb] is the default value (in MB) when not specified at ClusterShardingSpec level.")
     is_debug_mode: bool | None = Field(default=None, description="Log trace info.")
-    kill_switch_min: int | None = Field(default=None, description="Abort the pipeline after this many minutes.")
+    kill_switch_min: int | None = Field(default=None, description="Minutes a node running on a Lambda may read its input, counted from the start of its invocation; past it the node stops reading, records its shard interrupted and the run fails. Checked per row only while reading, so leave a margin below the 15-minute Lambda timeout; ECS tasks and local runs ignore it, and 0 or unset means no limit.")
     max_nbr_partitions: int | None = Field(default=None, description="Cap on the number of partitions.")
     multi_step_sharding_thresholds: int | None = Field(default=None, description="[MultiStepShardingThresholds] is the number of partitions to trigger the use of multi step sharding. When [MultiStepShardingThresholds] > 0 then [nbrPartitions] is sqrt(nbr of sharding nodes).")
     s3_worker_pool_size: int | None = Field(default=None, description="Worker pool size for s3 operations.")
@@ -282,6 +282,7 @@ class ComputePipesCommonArgs(_Base):
     source_period_key: int | None = Field(default=None, description="The key into table source_period identifying the period the main input file belongs to.")
     sources_config: SourcesConfigSpec | None = Field(default=None, description="Carry-over configuration from table source_config: the main input's columns and domain keys, plus any merged or injected input sources.")
     stage_file_keys: list[StageFileKey] | None = Field(default=None, description="The files the nodes of a reducing step read when its main input reads the stage area through file_key, each with its node and channel. Set by the reducing starter, which re-shards those files across the step's nodes.")
+    step_index: int | None = Field(default=None, description="The step's position in the pipeline's list of steps, the sharding step 0. Set by both starters; recorded on each worker row as pipeline_execution_details.cpipes_step_index.")
     user_email: str | None = Field(default=None, description="The email of the operator who started the pipeline; recorded in the execution-status tables.")
 
 
@@ -585,7 +586,7 @@ class InferSpec(_Base):
 class InputChannelConfigBase(_Base):
     """InputChannelConfig: In memory channel chaining two compute pipes."""
     comment: str | None = Field(default=None, description="Free text for the reader; ignored by JetStore.")
-    has_grouped_rows: bool | None = Field(default=None, description="HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator.")
+    has_grouped_rows: bool | None = Field(default=None, description="HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.")
     name: str = Field(description="The channel name; must be unique across the pipes of a step.")
 
 
@@ -624,8 +625,8 @@ class InputChannelConfigInput(InputChannelConfigBase):
     read_batch_size: int | None = Field(default=None, description="ReadBatchSize: nbr of rows to read per record (format: parquet)")
     read_date_layout: str | None = Field(default=None, description="Date layout used to parse dates on read.")
     reorder_columns_on_read: list[int] | None = Field(default=None, description="Column positions used to reorder the input columns on read.")
-    sampling_max_count: int | None = Field(default=None, description="Cap on the sampled rows.")
-    sampling_rate: int | None = Field(default=None, description="Read one row in n.")
+    sampling_max_count: int | None = Field(default=None, description="The most rows a node keeps from the channel, across all its files: the first sampled, in file order.")
+    sampling_rate: int | None = Field(default=None, description="Read one row in n: the first row of each file, or of each byte range of a large file, then every n-th.")
     trim_columns: bool | None = Field(default=None, description="Trim whitespace around column values.")
     use_lazy_quotes: bool | None = Field(default=None, description="Tolerant csv quote handling; see csv.NewReader.")
     use_lazy_quotes_special: bool | None = Field(default=None, description="Variant of use_lazy_quotes; see csv.NewReader.")
@@ -658,7 +659,7 @@ class InputChannelConfigStage(InputChannelConfigBase):
     is_part_files: bool | None = Field(default=None, description="The file key is a directory of part files rather than a single file.")
     latest_session_only: bool | None = Field(default=None, description="For a stage channel read through file_key: keeps, in each period folder of the read, only the latest session whose run completed, and skips the other session folders (duplicates, and sessions mapped before a model change). A period whose session folders hold data and none of them a completed run is refused. For a feed with one delivery per period.")
     lookback_periods: str | None = Field(default=None, description="Reads earlier source periods when the input is selected by explicit file_key from the stage area: the key is expanded once per period, substituting ${PERIOD_ID}, and the file listings are concatenated. Format: 'N' reads the current period plus N periods back; 'offset:last' reads current-offset back through current-last ('1:1' is the previous period only). Values may reference env vars; ${PERIOD_ID_TYPE} must name the current period id in the env.")
-    merge_channels: list[InputChannelConfig] | None = Field(default=None, description="Input channels merged into this one.")
+    merge_channels: list[InputChannelConfig] | None = Field(default=None, description="Input channels merged into this one. Read only from the input channel of a step's first pipe, on a step after the sharding step, and that pipe may not be a splitter: the start refuses a merge channel on a step that is or may be the sharding step, and under a splitter. A splitter on a later pipe of the step is valid.")
     multi_columns_input: bool | None = Field(default=None, description="MultiColumnsInput: Indicate that input file must have multiple columns, this is used to detect if the wrong delimiter is used (csv,headerless_csv)")
     no_quotes: bool | None = Field(default=None, description="Never quote records on the csv writer, even when a record contains a quote.")
     parquet_schema: ParquetSchemaInfo | None = Field(default=None, description="Schema of the parquet file; typically populated by JetStore from the input file.")
@@ -668,8 +669,8 @@ class InputChannelConfigStage(InputChannelConfigBase):
     read_session_id: str | None = Field(default=None, description="Session id to read from, when reading another session's stage data.")
     read_step_id: str | None = Field(default=None, description="Step id under the stage location to read from.")
     reorder_columns_on_read: list[int] | None = Field(default=None, description="Column positions used to reorder the input columns on read.")
-    sampling_max_count: int | None = Field(default=None, description="Cap on the sampled rows.")
-    sampling_rate: int | None = Field(default=None, description="Read one row in n.")
+    sampling_max_count: int | None = Field(default=None, description="The most rows a node keeps from the channel, across all its files: the first sampled, in file order.")
+    sampling_rate: int | None = Field(default=None, description="Read one row in n: the first row of each file, or of each byte range of a large file, then every n-th.")
     schema_provider: str | None = Field(default=None, description="Key of a schema_providers entry; its settings are synced onto this channel.")
     source_object_type: str | None = Field(default=None, description="Names the source_config object type whose staged deliveries the channel reads with lookback_periods. When the run's client declares that object type cumulative (source_config.is_cumulative), only the latest delivery across the lookback is read: the most recent period folder holding data, and its latest session. Env vars are substituted.")
     trim_columns: bool | None = Field(default=None, description="Trim whitespace around column values.")
@@ -711,7 +712,7 @@ class JetrulesSpec(_Base):
     optimizer_statistics: bool | None = Field(default=None, description="Counts the rule optimizer's statistics over the step's sessions, after each rule set, for the predicates and constants of its antecedents; each node writes one partial file under <stage>/process_name=<process>/session_id=<session>/optimizer_statistics/, which the run_reports function merge_optimizer_statistics merges into the process's own statistics file in the workspace, jet_rules/<process>.optimizer_statistics.json, less the rule sets the report directives' optimizerStatisticsExclude names. Off by default and free when off; for a statistics process run on demand.")
     output_channels: list[OutputChannelConfig] = Field(description="OutputChannels specify the output channels to write the extracted entities from JetRules")
     pool_size: int | None = Field(default=None, description="PoolSize is the nbr of worker pool size. Engine default: 1 (validator).")
-    process_name: str | None = Field(default=None, description="ProcessName is the jetrules process name to use.")
+    process_name: str = Field(description="The rules the step runs. Once the run's env variables are substituted, it names a rule sequence of the workspace, or else a rule set by its main rule file, as workspace_control.json lists them. The start refuses a jetrules step that has none, or whose name resolves to neither, and the pipeline does not start; a name still holding a variable the start does not have, or any variable when the document has an addl_env, is left to the run.")
     rule_config: list[dict[str, Any]] | None = Field(default=None, description="RuleConfig provide additional configuration for jetrules processing.")
     use_jet_rules_go: bool | None = Field(default=None, description="Asked for the Go rules engine, retired in October 2026: true is refused when the pipeline starts, false is accepted.")
     use_jet_rules_native: bool | None = Field(default=None, description="Names the native (C++) rules engine, the only one; set or not, it is used.")

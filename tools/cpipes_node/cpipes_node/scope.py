@@ -76,6 +76,21 @@ class Operator:
     owed_by: ClassVar[str] = ""
     #: One line saying what the operator does, for `cpipes-node scope`.
     summary: ClassVar[str] = ""
+    #: The properties of this operator's own `<token>_config` block that this
+    #: node gives the meaning JetStore gives them, or None when the block is not
+    #: checked. **A list of what is honoured, not of what is refused**, so a
+    #: property JetStore adds later is refused until somebody decides this node
+    #: honours it, which is the loud direction: a document setting any other
+    #: property is out of scope (`config.check_scope`), named by the property.
+    config_honoured: ClassVar[tuple[str, ...] | None] = None
+    #: The name of that block when it is not `<token>_config`: the contract
+    #: spells `merge_files`' block `merge_file_config`. Empty means the default.
+    config_block: ClassVar[str] = ""
+
+    @classmethod
+    def config_block_name(cls) -> str:
+        """The field of the step's spec that carries this operator's own block."""
+        return cls.config_block or f"{cls.token}_config"
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

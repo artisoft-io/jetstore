@@ -214,6 +214,7 @@ SELECT
   session_id, source_period_key, status, failure_details, user_email, start_time, last_update,
   failure_class, failure_source, workspace_name, workspace_version,
   main_input_records_count, input_span_days, input_core_span_days, dropped_records_count,
+  skipped_steps,
   NULL::timestamp AS archived_at, NULL::text AS archive_reason
 FROM jetsapi.pipeline_execution_status
 UNION ALL
@@ -223,6 +224,7 @@ SELECT
   session_id, source_period_key, status, failure_details, user_email, start_time, last_update,
   failure_class, failure_source, workspace_name, workspace_version,
   main_input_records_count, input_span_days, input_core_span_days, dropped_records_count,
+  skipped_steps,
   archived_at, archive_reason
 FROM jetsapi.pipeline_execution_status_archive
 ;
@@ -393,7 +395,8 @@ ON CONFLICT DO NOTHING;
 -- process_config define jetstore internal processes:
 -- JetsLoader: process to load files into jetstore staging table (replacement of loader)
 -- Note: process_name must be unique.
-DELETE FROM jetsapi.process_config WHERE process_name IN ('Jets_Loader', 'Embed_Input_Parts');
+-- Each is inserted on its process_name and keeps its key from one run to the next, as a row that is
+-- deleted and inserted again would not: a client's pipeline configurations hold the key (2026-11-29).
 INSERT INTO jetsapi.process_config 
 (key, process_name, main_rules, is_rule_set, devmode_code, 
 state_machine_name, input_rdf_types, output_tables, user_email) VALUES
@@ -415,11 +418,15 @@ state_machine_name, input_rdf_types, output_tables, user_email) VALUES
   '{owl:Thing}',                            -- input_rdf_types
   '{}',                                     -- output_tables
   'admin')                                  -- user_email
-ON CONFLICT DO NOTHING
+ON CONFLICT (process_name) DO UPDATE SET main_rules = EXCLUDED.main_rules, is_rule_set = EXCLUDED.is_rule_set,
+  devmode_code = EXCLUDED.devmode_code, state_machine_name = EXCLUDED.state_machine_name,
+  input_rdf_types = EXCLUDED.input_rdf_types, output_tables = EXCLUDED.output_tables, user_email = EXCLUDED.user_email
 ;
 
 -- Table process_input
-DELETE FROM jetsapi."process_input" WHERE "client" IN ('Any', 'JetsA');
+-- Each is inserted on the columns of its unique constraint and keeps its key from one run to the next,
+-- as a row that is deleted and inserted again would not: pipeline configurations hold the key
+-- (2026-11-29).
 INSERT INTO jetsapi."process_input" 
 (key, client, org, object_type, table_name, source_type, lookback_periods, 
 entity_rdf_type, key_column, status, user_email) VALUES
@@ -445,7 +452,8 @@ entity_rdf_type, key_column, status, user_email) VALUES
   NULL,                       -- key_column
   'created',                  -- status
   'system')                   -- user_email
-ON CONFLICT DO NOTHING;
+ON CONFLICT (client, object_type, source_type, table_name, entity_rdf_type, lookback_periods) DO UPDATE SET
+  org = EXCLUDED.org, key_column = EXCLUDED.key_column, status = EXCLUDED.status, user_email = EXCLUDED.user_email;
 
 -- Table pipeline_config
 DELETE FROM jetsapi."pipeline_config" WHERE "client" IN ('Any', 'JetsA');

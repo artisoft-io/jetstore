@@ -1,13 +1,8 @@
 package compute_pipes
 
 import (
-	"encoding/json"
-	"fmt"
 	"log"
-	"os"
 	"regexp"
-
-	"github.com/artisoft-io/jetstore/jets/awsi"
 )
 
 // Common functions and types for cp lambda version
@@ -80,6 +75,11 @@ type ComputePipesCommonArgs struct {
 	// input reads the stage area through file_key, each with its node and channel.
 	// Set by the starter (AssignStageFileKeys).
 	StageFileKeys []StageFileKey `json:"stage_file_keys,omitempty"`
+	// StepIndex is the step's position in the pipeline's list of steps, the
+	// sharding step 0, recorded in pipeline_execution_details.cpipes_step_index
+	// (step_record.go). Set by both starters; nil in a config an earlier starter
+	// wrote, and the node then records none.
+	StepIndex *int `json:"step_index,omitempty"`
 }
 
 // SourcesConfigSpec contains carry over configuration from
@@ -138,36 +138,6 @@ type ComputePipesArgs struct {
 	ComputePipesCommonArgs
 }
 
-// This is currently not used, needed for Distributed Map (for testing purpose)
-func ReadCpipesArgsFromS3(s3Location string) ([]ComputePipesNodeArgs, error) {
-	f, err := os.CreateTemp("", "cp_args")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(f.Name()) // clean up
-
-	// Download the object
-	_, err = awsi.DownloadFromS3(os.Getenv("JETS_BUCKET"), os.Getenv("JETS_REGION"), s3Location, f)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download cpipes arg from s3: %v", err)
-	}
-	fname := f.Name()
-	err = f.Close()
-	if err != nil {
-		return nil, err
-	}
-	buf, err := os.ReadFile(fname)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read cpipes arg downloaded from s3: %v", err)
-	}
-	var cpa []ComputePipesNodeArgs
-	err = json.Unmarshal(buf, &cpa)
-	if err != nil {
-		return nil, fmt.Errorf("while unmarshaling cpipes arg downloaded from s3: %s", err)
-	}
-	return cpa, nil
-}
-
 // runReportsCommand := []string{
 // 	"-processName", processName.(string),
 // 	"-sessionId", sessionId.(string),
@@ -182,7 +152,6 @@ func ReadCpipesArgsFromS3(s3Location string) ([]ComputePipesNodeArgs, error) {
 // }
 
 // Returned by the cp_starter for a cpipes run.
-// CpipesCommandsS3Key is for Distributed Map, currently not used.
 // CpipesMaxConcurrency is passed to step function.
 // IsLastReducing is true when StartReducing is the last step.
 // NoMoreTask is true when StartReducing turned out to have nothing to do and we're past the last step,
@@ -197,7 +166,6 @@ func ReadCpipesArgsFromS3(s3Location string) ([]ComputePipesNodeArgs, error) {
 // SuccessUpdate / ErrorUpdate are the arguments for status update.
 type ComputePipesRun struct {
 	CpipesCommands        any                   `json:"cpipesCommands"`
-	CpipesCommandsS3Key   string                `json:"cpipesCommandsS3Key,omitempty"`
 	CpipesMaxConcurrency  int                   `json:"cpipesMaxConcurrency"`
 	StartReducing         StartComputePipesArgs `json:"startReducing"`
 	IsLastReducing        bool                  `json:"isLastReducing"`
@@ -216,6 +184,30 @@ type FileName struct {
 	// and StageChannel the channel reading it (stage_columns_check.go).
 	StageColumns []string
 	StageChannel string
+	// ReadChannel, when set, is the channel whose file settings (format,
+	// delimiter, compression, encoding, quoting, sampling) read the file: a
+	// merge channel's. Unset, the file is the main input's and is read with
+	// pipes_config[0].input_channel's settings, and only then are the main
+	// input's own columns (part file key components, added input columns)
+	// appended to its rows.
+	ReadChannel *InputChannelConfig
+	// RowsLeft, when positive, is what is left of the node's sampling_max_count
+	// when the file is read, and so the most rows the read may keep: a node keeps
+	// at most sampling_max_count rows across all its files, the first in file
+	// order. Zero, the reading channel's sampling_max_count caps the read. Until
+	// 2026-11-29 the count capped each file, and a node reading several files
+	// kept up to almost twice it.
+	RowsLeft int64
+}
+
+// samplingMaxCountOf is the most rows a read of the file may keep, 0 for no
+// limit: what is left of the node's count (RowsLeft), else channelCount, the
+// reading channel's sampling_max_count.
+func (f *FileName) samplingMaxCountOf(channelCount int) int64 {
+	if f.RowsLeft > 0 {
+		return f.RowsLeft
+	}
+	return int64(channelCount)
 }
 
 type CompiledPartFileComponent struct {
@@ -230,7 +222,6 @@ type ComputePipesContext struct {
 	PartFileKeyComponents []CompiledPartFileComponent
 	AddionalInputHeaders  []string
 	EnvSettings           map[string]any
-	SamplingCount         int
 	JetStoreTempFolder    string
 	InputFileKeys         [][]*FileKeyInfo
 	JetRules              JetRulesProxy
@@ -238,7 +229,6 @@ type ComputePipesContext struct {
 	// in every stock build, and it travels exactly the route JetRules does.
 	SiteOperators      map[string]SiteOperatorFactory
 	ChResults          *ChannelResults
-	KillSwitch         chan struct{}
 	MainMergeDone      *chan struct{}
 	Done               chan struct{}
 	ErrCh              chan error
@@ -246,6 +236,7 @@ type ComputePipesContext struct {
 	DownloadS3ResultCh chan DownloadS3Result // avoid to modify ChannelResult for now...
 	S3DeviceMgr        *S3DeviceManager
 	SchemaManager      *SchemaManager
+	killSwitch         killSwitch // when the readers stop (actions_kill_switch.go)
 }
 
 func (cpCtx *ComputePipesContext) DoneAll(err error) {

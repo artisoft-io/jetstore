@@ -46,7 +46,11 @@ Most screens are built around one or more tables, and every table works the same
   Manifest* to a completed run for example, stays disabled for the others. **Hover over a disabled
   button to see why**: no row selected, the wrong kind of row, or a capability your account lacks.
 - **Sorting.** Each table opens sorted by one column, marked ▲ or ▼. Press a column heading to sort
-  by it, and press it again to reverse the order.
+  by it, and press it again to reverse the order. The column is sorted by its kind of value:
+  numbers as numbers, so 9 before 10, dates as dates, and text as text. Rows with the same value
+  in that column are ordered by the table's columns from left to right, hidden ones included and
+  calculated ones such as a duration left out, each by its kind of value too. So the order is the
+  same each time, and paging never shows a row twice or skips one.
 - **Copying a value.** Click a cell to copy its whole value to the clipboard, even when the cell
   shows it shortened: a file key shown as `.../eligibility.csv`, for example.
 - **Pages.** A table with more rows than fit on one page has a footer: *Rows per page*, the range
@@ -67,7 +71,9 @@ Hover over a column heading to see what the column holds.
 A dialog opens over the screen and keeps it until you close it with its own button: *Close*,
 *Cancel* or *Save*. A field that fails its check says why beneath it, and the dialog stays open
 until you correct it. Messages from JetStore, such as *Pending pipelines checked*, or an error from
-the server, appear in a banner at the top of the screen.
+the server, appear in a banner at the top of the screen. While a dialog is open the banner is drawn
+over it, at the same place, so an error raised from inside a dialog can be read and dismissed
+without closing the dialog first.
 
 ## User flows
 

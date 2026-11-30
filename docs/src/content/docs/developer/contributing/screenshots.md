@@ -37,7 +37,10 @@ npm run build-bin                          # builds JetStore's binaries into it
 `JETS_BIN_DIR` holds the binaries the stack runs: the apiserver, `update_db`, the workspace
 compiler, the rule engine and the rest, built from your checkout, with a `BUILD_INFO` file naming the
 commit. Rebuild it when the Go or C++ code you are documenting changes. Several checkouts can share
-one directory. Never use `/usr/local/bin`: what is there was installed from somewhere else.
+one directory: the binaries in it are the last build's, from whichever checkout ran it, and each
+checkout builds the rule engine in a CMake tree of its own under `cmake-build/`, named for the
+checkout's path, so a build from another checkout does not undo yours. Never use `/usr/local/bin`:
+what is there was installed from somewhere else.
 
 ## Take the screenshots
 
@@ -80,7 +83,8 @@ written nowhere.
 
 A full run takes several minutes even when the binaries already exist: about five and a half when
 last measured, in November 2026, on a development workstation. At the end it says which images it
-wrote:
+wrote. Here is the end of a run of November 2026, when the specs took 145 images, in which one of
+them had changed; the counts are that run's, and a run today counts the images the specs take now:
 
 ```text
 [shots] 0 new, 1 rewritten, 144 unchanged
@@ -116,7 +120,8 @@ killed before it can clean up, the next run takes its stack down first, or run `
 
 A spec is `docs/screenshots/specs/<area>/<page>.spec.ts`, one per documentation page, and it writes
 its images to `docs/src/assets/screenshots/<the page's path>/`. The example,
-`specs/example/home-tabs.spec.ts`, captures the four tabs of Home for this page:
+`specs/example/home-tabs.spec.ts`, takes this page's two images, the whole window on Home's first
+tab and one table on another:
 
 ```ts
 import { test } from "@playwright/test";
@@ -124,18 +129,22 @@ import { openScreen, openTab, screenshotsFor, signIn, waitForTable } from "../..
 
 const { shot } = screenshotsFor("developer/contributing/screenshots");
 
-test("Home, one image per tab", async ({ page }) => {
+test("Home, the whole window and one table", async ({ page }) => {
   await signIn(page);
   await openScreen(page, "Home");
   await waitForTable(page);
   await shot(page, "home-pipelines-status");
 
-  await openTab(page, "Data Registry");
-  await waitForTable(page);
-  await shot(page, "home-data-registry");
-  // ...
+  // An image cropped to one element: the archived runs' table alone.
+  await openTab(page, "Archived Pipelines");
+  const table = await waitForTable(page);
+  await shot(table, "home-archived-pipelines-table");
 });
 ```
+
+`waitForTable` returns the table it waited for, so the second `shot` takes that element alone:
+
+![The Archived Pipelines tab of Home, cropped to its table and the buttons above it, as the example spec captures it: two archived Patient_Profile_Template runs of the CI client, both completed, from November and December 2025.](../../../../assets/screenshots/developer/contributing/screenshots/home-archived-pipelines-table.png)
 
 The helpers, in `docs/screenshots/lib/shots.ts`:
 
@@ -185,7 +194,7 @@ What `00_base.sql` provides, all for the client `CI` and its org `D1`:
 |---|---|
 | The three files loaded on 2026-01-05, eligibility (22 rows), medical claims (301) and pharmacy claims (257) | `input_loader_status`, `input_registry`, `session_registry`, and the staging tables `CI_D1_hc:Eligibility`, `CI_D1_hc:MedicalClaim` and `CI_D1_hc:PharmacyClaim` |
 | `Map_Eligibility`, `Map_MedicalClaim` and `Map_PharmacyClaim`, completed | `pipeline_execution_status` and its details; the domain tables `hc:Eligibility`, `hc:MedicalClaim` and `hc:PharmacyClaim`, registered in `input_registry` |
-| `Patient_Profile_Template` runs: completed, with errors, failed, interrupted, in progress and pending | `pipeline_execution_status`, `pipeline_execution_details`, `cpipes_execution_status_details`, `pipeline_execution_channel_details`; the completed run's 22 records in `cintel:Patient_Profile`; the run with errors' 27 rows in `process_errors` |
+| `Patient_Profile_Template` runs: two completed (the rules of one raised process errors), two failed (one stopped by the kill switch), in progress and pending | `pipeline_execution_status`, `pipeline_execution_details`, `cpipes_execution_status_details`, `pipeline_execution_channel_details`; the first completed run's 22 records in `cintel:Patient_Profile`; the other's 27 rows in `process_errors` |
 | Two archived runs, one of a session a user deleted | `pipeline_execution_status_archive`, `session_deletion` |
 
 No pipeline runs on the stack: running one needs an S3 bucket. So a screen that shows a pipeline's

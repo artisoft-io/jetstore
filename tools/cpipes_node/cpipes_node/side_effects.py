@@ -8,19 +8,21 @@ was enumerated and **each site was then read to decide whether it is reachable
 and whose it is** — which is the step that changes the answer, and the step the
 assessment's list of six had not taken.
 
-# The measurement: three tables over four statements
+# The measurement: three tables over five statements
 
 **Two counts and two subjects, kept apart deliberately.** The assessment counts
 six *tables* and the measurements count five; this node writes **three
-tables** through **four statements**, and a sentence carrying one of those
-numbers without saying which is a known defect.
+tables** through **five statements**, and a sentence carrying one of those
+numbers without saying which is a known defect. It was four statements until
+2026-11-28, when the step index's UPDATE was added.
 
 | table | op | where | when |
 |---|---|---|---|
-| `pipeline_execution_details` | INSERT … RETURNING key | `actions_process_file.go:304` | every node, first act |
-| `pipeline_execution_details` | UPDATE | `actions_process_file.go:325` | every node, last act |
-| `pipeline_execution_channel_details` | INSERT ×N | `compute_pipes_results.go:271` | every node, after the UPDATE |
-| `cpipes_metrics` | INSERT ×N | `runtime_metrics.go:10` | only with a `metrics_config` interval |
+| `pipeline_execution_details` | INSERT … RETURNING key | `actions_process_file.go`, `InsertPipelineExecutionStatus` | every node, first act; names the step (`cpipes_step_id`) since 2026-11-28 |
+| `pipeline_execution_details` | UPDATE `cpipes_step_index` | `step_record.go`, `setStepIndexStmt` | right after the INSERT, when the config carries a step index; best effort |
+| `pipeline_execution_details` | UPDATE | `actions_process_file.go`, `UpdatePipelineExecutionStatus` | every node, last act |
+| `pipeline_execution_channel_details` | INSERT ×N | `compute_pipes_results.go`, `InsertChannelExecutionDetails` | every node, after the UPDATE |
+| `cpipes_metrics` | INSERT ×N | `runtime_metrics.go`, `ReportMetrics` | only with a `metrics_config` interval |
 | `process_errors` | — | not a direct write | through a `sql` **output channel** |
 
 **How six became three, and it is three separate findings rather than one.**
@@ -32,7 +34,7 @@ nothing at all. And `cpipes_execution_status` is behind a guard no document this
 node accepts can pass. Each is below with its own citation.
 
 **`cpipes_results` is written by nothing.** Its only INSERT is in
-`SaveResultsContext.Save` (`compute_pipes_results.go:136`), and every call site
+`SaveResultsContext.Save` (`compute_pipes_results.go`), and every call site
 of that method is commented out in `actions_process_file.go` — five of them,
 commented on 2024-07-18 and never restored. `purge_database` still purges the
 table and `jets_schema.json` still creates it. So the Go node has not written it
@@ -42,11 +44,11 @@ this repository's standing class in its money form: a function defined,
 exported, tested by nothing and reached from nowhere. Recorded as an issue.
 
 **`cpipes_execution_status` is not a write this node can reach, and the guard is
-two conditions rather than one.** `compute_pipes.go:126` has
+two conditions rather than one.** `StartComputePipes` (`compute_pipes.go`) has
 `if cpCtx.NodeId == 0` around the UPDATE, which is the condition the brief named
-— and that `if` sits **inside** `if inputSchemaCh != nil` (`:87`), and
+— and that `if` sits **inside** `if inputSchemaCh != nil`, and
 `inputSchemaCh` is non-nil only when the input format is parquet **and**
-`cpipes_mode` is `sharding` (`actions_load_files.go:55-59`). This node refuses
+`cpipes_mode` is `sharding` (`LoadFiles`, `actions_load_files.go`). This node refuses
 every non-generator channel and every sharding-mode document
 (`node._file_keys`), so **no document it accepts can reach the Go write**.
 Implementing it would be a path no document can take — and writing it
@@ -97,6 +99,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, Self
 
 from .errors import NodeError
+from .kill_switch import ERR_KILL_SWITCH
 
 log = logging.getLogger(__name__)
 
@@ -110,8 +113,8 @@ INSERT_EXECUTION_DETAILS = (
     "INSERT INTO jetsapi.pipeline_execution_details ("
     "status, pipeline_config_key, pipeline_execution_status_key, "
     "client, process_name, main_input_session_id, session_id, source_period_key, "
-    "shard_id, jets_partition, user_email) "
-    "VALUES ('in progress', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "shard_id, jets_partition, user_email, cpipes_step_id) "
+    "VALUES ('in progress', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
     "RETURNING key"
 )
 
@@ -121,6 +124,15 @@ UPDATE_EXECUTION_DETAILS = (
     "input_bad_records_count, input_files_size_mb, input_files_count, "
     "rete_sessions_count, output_records_count, last_update) "
     "= (%s, %s, %s, %s, %s, %s, %s, %s, %s, DEFAULT) WHERE key = %s"
+)
+
+#: `setStepIndexStmt` (`jets/compute_pipes/step_record.go`): the worker row's
+#: step index, right after the INSERT, a statement of its own rather than a
+#: column of it,
+#: because a database whose `update_db` has not added `cpipes_step_index`
+#: refuses it and the worker's own record must not fail for it.
+UPDATE_STEP_INDEX = (
+    "UPDATE jetsapi.pipeline_execution_details SET cpipes_step_index = %s WHERE key = %s"
 )
 
 INSERT_CHANNEL_DETAILS = (
@@ -139,8 +151,11 @@ INSERT_METRIC = (
 
 #: The three statuses `ProcessFilesAndReportStatus` writes, and the switch that
 #: chooses between them: nil is `completed`, the kill switch is `interrupted`,
-#: anything else is `failed`. Three and not two — an interrupted node is not a
-#: failed one, and the state machine reads the difference.
+#: anything else is `failed`. `interrupted` says which shard stopped at
+#: `kill_switch_min` and that it recorded what it had read; the run is failed
+#: either way (`StatusUpdate.CoordinateWork`, since 2026-11-28), and its failure
+#: details carry a failed shard's error first and an interrupted one's otherwise
+#: (`getNodeErrorMessage`, `jets/datatable/status_update.go`).
 STATUS_COMPLETED = "completed"
 STATUS_INTERRUPTED = "interrupted"
 STATUS_FAILED = "failed"
@@ -154,12 +169,23 @@ SINK_OUTPUT_FILE = "output_file"
 
 
 class KillSwitch(NodeError):
-    """The run was stopped from outside, which is `ErrKillSwitch`.
+    """The node reached `cluster_config.kill_switch_min`, which is `ErrKillSwitch`.
+
+    Raised by `graph.run` when the reader stopped at the kill switch's deadline
+    (`kill_switch.py`), after the graph has finished what was read, so `result`
+    carries the figures the shard's row records. Its text is `ErrKillSwitch`'s,
+    which is the row's `error_message`. It is not a cancellation: nothing from
+    outside the node stops it, and the node raises it so that the invocation
+    fails, as the Go node returns `ErrKillSwitch` so that its worker fails.
 
     A type of its own because it is the one failure that writes `interrupted`
-    rather than `failed`, and a caller that could not tell them apart would
-    report an operator's cancellation as a defect.
+    rather than `failed`. The run is failed either way.
     """
+
+    def __init__(self, message: str = "", result: Any = None) -> None:
+        super().__init__(message or ERR_KILL_SWITCH)
+        #: What the graph did before it stopped, a `graph.RunResult`.
+        self.result = result
 
 
 # --- the error row ----------------------------------------------------------
@@ -172,7 +198,7 @@ class KillSwitch(NodeError):
 #: channel spec written before `cpipes_step_id`, `error_channel` and
 #: `operator_type` existed still works and gets NULLs for them.
 #:
-#: Read off `DefaultProcessErrorColumns` (`error_channel_default.go:113`), which
+#: Read off `DefaultProcessErrorColumns` (`error_channel_default.go`), which
 #: is the list the synthesised channel declares, and asserted against it.
 PROCESS_ERROR_COLUMNS: tuple[str, ...] = (
     "pipeline_execution_status_key",
@@ -469,6 +495,15 @@ class SideEffects:
     node_id: int = 0
     jets_partition_label: str = ""
     user_email: str = ""
+    #: `common_runtime_args.step_index`: the step's position in the pipeline's
+    #: list of steps, the sharding step 0. None in a config an earlier starter
+    #: wrote, and then no step index is recorded, as on the Go node.
+    step_index: int | None = None
+    #: The step id the worker row records (`recorded_step_id`, Go's
+    #: `RecordedStepId`), written by the INSERT since 2026-11-28 so
+    #: that a worker that never reaches its UPDATE still names its step, and by
+    #: the UPDATE as before.
+    cpipes_step_id: str = ""
     #: The key the INSERT returned, which the UPDATE and every child row need.
     #: None until `begin()` has run, and every later method refuses without it —
     #: because a child row inserted against no parent is an orphan no query
@@ -476,13 +511,16 @@ class SideEffects:
     details_key: int | None = None
 
     def begin(self) -> int:
-        """`InsertPipelineExecutionStatus`: the `in progress` row, RETURNING key.
+        """`InsertPipelineExecutionStatus`: the `in progress` row, RETURNING key,
+        then `recordStepIndex`.
 
         The node's **first** act, before any work: `ProcessFilesAndReportStatus`
         inserts it and returns the error rather than proceeding, so a node that
         cannot record itself does not run. Mirrored, including that the failure
         is fatal — the alternative is a worker whose completion nothing can be
-        joined to.
+        joined to. The row names its step from the start, `cpipes_step_id` in
+        the INSERT and the step index right after it, as the Go node does since
+        2026-11-28; until then both waited for `finish`.
         """
         with self.connection.cursor() as cur:
             cur.execute(
@@ -498,6 +536,7 @@ class SideEffects:
                     self.node_id,
                     self.jets_partition_label,
                     self.user_email,
+                    self.cpipes_step_id,
                 ),
             )
             row = cur.fetchone()
@@ -508,6 +547,7 @@ class SideEffects:
             )
         self.details_key = int(row[0])
         self.connection.commit()
+        self.record_step_index()
         return self.details_key
 
     def finish(
@@ -559,6 +599,47 @@ class SideEffects:
             )
         self.connection.commit()
         self.record_channels(channel_results)
+
+    def record_step_index(self) -> bool:
+        """`recordStepIndex`: the worker row's `cpipes_step_index`, best effort.
+
+        Written when the config carries a step index, right after the row's
+        INSERT, as the Go node writes it since 2026-11-28 (after the UPDATE
+        until then). **A failure is logged and not raised**: a database whose
+        `update_db` has not added the column refuses the statement, and the
+        node's record must not fail for it. The transaction the refusal aborted
+        is rolled back, when the connection can, so the statements that follow
+        are not refused with it. Returns whether the
+        index was written. Until 2026-11-28 this node wrote none, so
+        its rows grouped by `cpipes_step_id` alone in
+        `cpipes_execution_status_details`.
+        """
+        if self.step_index is None:
+            return False
+        key = self._require_key("record_step_index")
+        try:
+            with self.connection.cursor() as cur:
+                cur.execute(UPDATE_STEP_INDEX, (self.step_index, key))
+            self.connection.commit()
+        except Exception as error:
+            rollback = getattr(self.connection, "rollback", None)
+            if callable(rollback):
+                try:
+                    rollback()
+                except Exception:
+                    log.exception("rolling back after the step index was refused")
+            log.warning(
+                "%s node %d WARNING: could not record the step index %d of "
+                "pipeline_execution_details row %d (update_db may not have added "
+                "cpipes_step_index): %s",
+                self.session_id,
+                self.node_id,
+                self.step_index,
+                key,
+                error,
+            )
+            return False
+        return True
 
     def record_channels(self, channel_results: Sequence[WriterResult]) -> None:
         """`InsertChannelExecutionDetails`: one row per edge, as children.
@@ -663,11 +744,12 @@ class SideEffects:
         node's own error, so the reason the node failed is never replaced by the
         reason its record could not be written.
         """
+        self.cpipes_step_id = cpipes_step_id or self.cpipes_step_id
         self.begin()
         self.finish(
             status=STATUS_FAILED,
             error_message=str(error),
-            cpipes_step_id=cpipes_step_id,
+            cpipes_step_id=self.cpipes_step_id,
         )
 
     def _require_key(self, what: str) -> int:
@@ -703,6 +785,9 @@ class NoSideEffects:
     def finish(self, **kwargs: Any) -> None:
         return None
 
+    def record_step_index(self) -> bool:
+        return False
+
     def record_channels(self, channel_results: Sequence[WriterResult]) -> None:
         return None
 
@@ -722,9 +807,9 @@ NONE = NoSideEffects()
 def status_for(error: BaseException | None) -> str:
     """`ProcessFilesAndReportStatus`' three-way switch on the run's error.
 
-    Three statuses and not two: an interrupted node is not a failed one, and the
-    state machine reads the difference. Derived from the exception rather than
-    set by a caller, so the two cannot disagree.
+    Three statuses and not two: `interrupted` names the shard the kill switch
+    stopped, though the run is failed either way. Derived from the exception
+    rather than set by a caller, so the two cannot disagree.
     """
     if error is None:
         return STATUS_COMPLETED
@@ -803,6 +888,7 @@ __all__ = [
     "STATUS_INTERRUPTED",
     "UNMEASURABLE_METRICS",
     "UPDATE_EXECUTION_DETAILS",
+    "UPDATE_STEP_INDEX",
     "ChannelExecutionDetail",
     "Connection",
     "KillSwitch",

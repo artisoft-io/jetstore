@@ -67,6 +67,28 @@ or two off, pointing at the neighbouring field's declaration, which a reader wou
 Compute a citation by locating the field in the source rather than typing it. A citation that a
 program cannot follow is one nobody will follow either.
 
+**A name counts only as a whole identifier, spelt exactly.** `spec.DistinctOn`, `DistinctOn:` and
+`"distinct_on"` name `DistinctOn`; `hasDistinctOn(`, a local `distinctOn` and `errorChannelConfig`
+name nothing. A constraint's member counts by its json key, by the key in Go spelling
+(`group_by_name` as `GroupByName`), or by the Go name of the field rows that carry that key. A json
+key that is also a Go keyword (`type`) counts only inside a string, a tag or a comment, so
+`type PipeSpec struct {` does not name the `type` field. Until 2026-11-28 the rule was a
+case-insensitive substring with underscores removed, and a review of 369 relocated citations found
+46 on the wrong line that it had passed.
+
+**A `builder` or `validator` citation must be a line of code**: not a comment, and not a struct
+field's declaration. A declaration says a field exists and a doc comment says what it is for, which
+is evidence for a `comment` row and for nothing else. A composite literal is code
+(`PipesConfig: pipeConfig,`), so the test is the block the line sits in, not its indentation.
+
+`--code` also resolves every `file:line` written in the `notes` and `description` columns: the
+file, given as a path from the repository root or as a bare name that names one file (or the one
+beside the row's own citation), exists, and the line, or both ends of a range such as
+`pipe_transformation_merge.go:261-262`, is inside it. A line number with no file in front of it
+(`(:258)`) is refused, because nothing can follow it. A line of a named commit, written
+`62467b89:jets/compute_pipes/pipe_transformation_jetrules.go:92` as `git show` reads it, is a
+snapshot kept on purpose and is not checked.
+
 A citation into `workspaces/` (generator evidence, which lives in a deployment's own code) resolves
 against the folder holding `workspaces/`: `--corpus` when it is given, otherwise the folder holding
 the `--code` root. Where that workspace is not in the checkout, the citation is not checked and
@@ -138,6 +160,26 @@ follows every citation, not only the rejected ones, and reports as `MISPLACED` e
 not where its history says it went. With `--apply` it carries them, and it exits non-zero while
 any remain. The test suite runs the same check over the matrix
 (`test_every_citation_is_where_its_history_says`) when the checkout has its full history.
+
+**A citation whose line the code corrected is followed from the code commit that corrected it.**
+When the cited line does not name what it cites at the commit that wrote the citation, but a later
+version of the file names it on that line (the code was written after the citation, or a code
+change moved the right line onto it rather than a matrix change moving the citation), `relocate`
+follows the line from the first such version, and every check above applies from there. A carry
+says so, `anchored at <commit>`. Until 2026-11-28 such a citation was reported by `--all` as one
+whose history could not be followed, on every run, although `--code` accepted it.
+
+A `builder` or `validator` citation is carried only onto a line of code. When the cited code
+moves into a new function and the old one keeps only a comment or a declaration naming the field,
+the citation is left for a reader rather than carried onto that line, which until 2026-11-28 it
+was, and reported as carried.
+
+`relocate` follows the `file:line` references in `notes` and `description` the same way, from
+the commit that wrote each one, and with `--apply` rewrites them in place. A line of prose names
+no identifier the carried line can be asked to hold, so the carry is the diff's alone: a line
+edited where it stands keeps its place, and one a diff deletes or moves inside a changed block is
+left for a reader. Prose is outside the review stamp, so carrying it re-approves nothing. The
+suite runs this too, in `test_every_citation_is_where_its_history_says`.
 
 `relocate` never touches `review` or `reviewed_hash`, so a reviewed row whose citation moved reads
 "changed since it was reviewed" until it is re-approved with `stamp --restamp`.

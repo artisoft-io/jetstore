@@ -19,7 +19,7 @@
 //
 // **What changed since, and it matters before you extend this file.** cpipes
 // later split that operator behind an inferBackend seam
-// (pipe_transformation_infer.go:54), and the seam is prompt-in / bytes-out:
+// (pipe_transformation_infer.go), and the seam is prompt-in / bytes-out:
 // BuildRequest(prompt) and CallOnce(ctx, payload), with no records, no channels
 // and no pool in it. The second bullet above is therefore still true of the
 // *operator* and no longer true of the *backend* — which is the part this

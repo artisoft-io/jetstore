@@ -371,7 +371,7 @@ type SchemaProviderSpec struct {
 	// (actions_start_common.go) and a schema event may carry any others. One key is read by
 	// JetStore rather than substituted:
 	// ${JETS_IGNORE_FILE}: a '|'-delimited list of path suffixes, extension included
-	// (e.g. "test_harness_filters.txt|notes/readme.txt"), excluded from the input folder
+	// (e.g. "run_properties.txt|notes/readme.txt"), excluded from the input folder
 	// listing by ShardFileKeys so that a control or property file dropped beside the data is
 	// neither loaded nor counted towards the sharding tier. It applies to the "input"
 	// channel type only, the stage folder being JetStore's own, and absent or empty
@@ -689,7 +689,7 @@ type SiteOperatorSpec struct {
 	// Lookups names the document's own `lookup_tables` entries this operator
 	// reads, by their `key`. The builder resolves each one to the loaded table
 	// and hands them over on OperatorArgs.Lookups, which is OutputChannels' move
-	// on the other field §12.6 withholds: `lookupTableManager` stays out of
+	// on the other field operators are denied: `lookupTableManager` stays out of
 	// OperatorEnv and the operator names no table its own step did not.
 	//
 	// **Declaring one is what makes it load, and that is this field's first
@@ -1250,7 +1250,7 @@ type SortSpec struct {
 }
 
 // JetrulesSpec configuration
-// ProcessName is the jetrules process name to use.
+// ProcessName (required) names, after env substitution, a rule sequence or else a rule set (main rule file); the start refuses none or neither.
 // UseJetRulesNative names the C++ engine, the only one; set or not, it is used.
 // UseJetRulesGo asked for the Go engine, retired in October 2026: true is refused
 // when the pipeline starts (validateNoGoEngine), false is accepted.

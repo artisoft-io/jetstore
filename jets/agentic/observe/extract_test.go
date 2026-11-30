@@ -84,7 +84,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("found %d of the %d execution tables in %s", found, len(executionTables), schemaPath)
 	}
 	// jetsapi.anomaly rides the audit store's generated DDL, which is where
-	// update_db installs it from too (jets/update_db/main.go:71).
+	// update_db installs it from too (MigrateSystemTables, jets/migratedb/migrate.go).
 	if err := audit.InstallSchema(context.Background(), pool); err != nil {
 		t.Fatalf("installing the agentic DDL: %v", err)
 	}
@@ -244,8 +244,8 @@ func TestStepBaselinesAggregatesPerSourceAndStep(t *testing.T) {
 	// A second object type is a second source, and must not be folded in.
 	insertRun(t, pool, client, "p", "other", client+"_other", "completed", false, base,
 		[]worker{{stepId: "reducing01", status: StatusCompleted, in: i64(1), out: i64(1)}})
-	// An empty step label is one of the corpus's ten unlabelled reducing steps, and the baseline
-	// has to say it cannot tell them apart.
+	// An empty step label is a row written before release 4.1.26 by a step that read the stage
+	// by file_key, and the baseline has to say it cannot tell such steps apart.
 	insertRun(t, pool, client, "p", "obj", client+"_nostep", "completed", false, base,
 		[]worker{{stepId: "", status: StatusCompleted, in: i64(1), out: i64(1)}})
 	// And an orphan, which is excluded from the aggregate and counted.

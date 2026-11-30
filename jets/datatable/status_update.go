@@ -13,6 +13,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -111,13 +112,16 @@ func GetOutputTables(dbpool *pgxpool.Pool, pipelineExecutionKey int) ([]string, 
 }
 
 // getNodeErrorMessage returns the error message recorded by the first node that failed,
-// empty when no node recorded one.
+// or, when none did, by the first node the kill switch stopped; empty when no such node
+// recorded one. Until release 4.1.26 it read failed nodes only, and a node the kill
+// switch stops records "interrupted".
 func getNodeErrorMessage(dbpool *pgxpool.Pool, pipelineExecutionKey int) (string, error) {
 	var errMessage string
 	err := dbpool.QueryRow(context.Background(),
 		`SELECT error_message FROM jetsapi.pipeline_execution_details
-		 WHERE pipeline_execution_status_key = $1 AND status = 'failed' AND error_message <> ''
-		 ORDER BY last_update, key LIMIT 1`,
+		 WHERE pipeline_execution_status_key = $1 AND status IN ('failed', 'interrupted')
+		   AND error_message <> ''
+		 ORDER BY status = 'failed' DESC, last_update, key LIMIT 1`,
 		pipelineExecutionKey).Scan(&errMessage)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -181,13 +185,14 @@ func updateStatus(dbpool *pgxpool.Pool, pipelineExecutionKey int, status string,
 // outputsAreUsable reports whether a run that ended with status, as
 // CoordinateWork computes it, produced outputs the next process may read, and
 // so whether they are registered in input_registry. A failed run's outputs are
-// not; nor are an interrupted run's, which are partial.
+// not, and that is also what a run with a worker that failed or that the kill
+// switch stopped is. Its callers pass the status CoordinateWork has just
+// computed, "completed" or "failed", never a status read from
+// pipeline_execution_status. Until release 4.1.26 it accepted "recovered" and
+// "errors" and refused "interrupted", three statuses CoordinateWork no longer
+// computes.
 func outputsAreUsable(status string) bool {
-	switch status {
-	case "completed", "recovered", "errors":
-		return true
-	}
-	return false
+	return status == "completed"
 }
 
 // Package Main Functions
@@ -279,8 +284,33 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	log.Printf("%s Status '%s' for %s with notification override '%s'\n", sessionId, ca.Status, ca.FileKey,
 		ca.NotifyApiGatewayOverride)
 
-	// Report the error of the failed node rather than only what the state machine got,
-	// before the notification so it carries it as well
+	// The workers' statuses, read before the notification so that it and every
+	// reader after it see the run's outcome. An error is returned once the
+	// notification is sent, as it was when the read came after it.
+	statusCountMap, countErr := getStatusCount(ca.Dbpool, ca.PeKey)
+
+	// A worker that recorded "failed", or "interrupted" when the kill switch
+	// stopped its node, returned its error, so its Lambda or ECS task failed
+	// and the state machine passes "failed": no map of build_cpipes_sm.go
+	// tolerates a failed item or retries one. A dev-mode run passes "failed"
+	// too, the local driver exiting on the node's error. The run is failed: its
+	// outputs are partial and the next step did not run. Should a run reach
+	// here on the success path with such a worker, it is failed all the same.
+	// Until release 4.1.26 the switch below had an "interrupted" arm and a
+	// "recovered" arm, a failed worker on the success path, which only that
+	// path could reach. "recovered" was a map retrying a failed item and the
+	// retry succeeding, and no map has retried one since 2024-07-08; a run
+	// recorded so before then still displays and filters as it did.
+	if countErr == nil && ca.Status != "failed" &&
+		(statusCountMap["failed"] > 0 || statusCountMap["interrupted"] > 0) {
+		log.Printf("%s %d node(s) failed and %d stopped by the kill switch on the success path: the run is failed\n",
+			sessionId, statusCountMap["failed"], statusCountMap["interrupted"])
+		ca.Status = "failed"
+	}
+
+	// Report the error of the failed node, or of the node the kill switch
+	// stopped, rather than only what the state machine got, before the
+	// notification so it carries it as well
 	if ca.Status == "failed" {
 		nodeErrMessage, err := getNodeErrorMessage(ca.Dbpool, ca.PeKey)
 		if err != nil {
@@ -295,10 +325,9 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// Ignore if the notification fails
 	ca.notifyApiGateway(schemaProvider)
 
-	// Update the pipeline_execution_status based on worst case status
-	statusCountMap, err := getStatusCount(ca.Dbpool, ca.PeKey)
-	if err != nil {
-		return err
+	// Record the run's status in pipeline_execution_status
+	if countErr != nil {
+		return countErr
 	}
 	// runStatus is the status this function computed and recorded. Until
 	// 2026-10-27 it was not always ca.Status: the "interrupted" arm recorded
@@ -307,26 +336,20 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// recorded an interrupted run as completed and its partial outputs were
 	// registered. Every arm now sets ca.Status, so the two agree and the
 	// readers below see the run's outcome. The manifest branch reads runStatus.
+	// A run with a worker that failed or that the kill switch stopped is
+	// "failed" (above).
+	//
+	// Until release 4.1.26 the switch had an "errors" arm, a worker recorded
+	// "errors". Only the rules server and the loader wrote that worker status,
+	// and both were removed in release 3.1.0; the compute pipes nodes write
+	// "completed", "interrupted" or "failed", and a rule execution error is a
+	// row of process_errors on a completed worker. A run recorded "errors"
+	// before then still displays and filters as it did.
 	var runStatus string
 	switch {
 	case ca.Status == "failed":
 		runStatus = "failed"
 		err = updateStatus(ca.Dbpool, ca.PeKey, "failed", ca.failureInfo())
-
-	case statusCountMap["interrupted"] > 0:
-		ca.Status = "interrupted"
-		runStatus = "interrupted"
-		err = updateStatus(ca.Dbpool, ca.PeKey, "interrupted", ca.failureInfo())
-
-	case statusCountMap["failed"] > 0:
-		ca.Status = "recovered"
-		runStatus = "recovered"
-		err = updateStatus(ca.Dbpool, ca.PeKey, "recovered", ca.failureInfo())
-
-	case statusCountMap["errors"] > 0:
-		ca.Status = "errors"
-		runStatus = "errors"
-		err = updateStatus(ca.Dbpool, ca.PeKey, "errors", nil)
 
 	default:
 		ca.Status = "completed"
@@ -348,10 +371,10 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// runSuccessStatusLambdaTask are the same object (build_cpipes_sm.go) -- so
 	// a producer that writes before branching writes a manifest for a run that
 	// failed, which is the one outcome a manifest exists to make impossible.
-	// Four of the five statuses this switch computes leave no manifest at all,
-	// "recovered" among them: a recovered run is one where a worker failed and
-	// the state machine took the success path anyway, which is exactly the
-	// half-written prefix the manifest is meant to make detectable.
+	// Of the two statuses this switch computes, "failed" leaves no manifest.
+	// A run with a worker that failed is "failed" whichever path the state
+	// machine took (above), and such a run is exactly the half-written prefix
+	// the manifest is meant to make detectable.
 	//
 	// **Additive, in InsertChannelExecutionDetails' own shape**: the error is
 	// logged and the run is not failed for it, because a pipeline that ran
@@ -374,38 +397,7 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	if ca.CpipesMode {
 		// Put cpipes run stats in cpipes_execution_status_details table
 		// this is to track file size and help set the thresholds for nbr_nodes (nbr_nodes_lookup)
-		stmt := `
-		INSERT INTO jetsapi.cpipes_execution_status_details (
-				session_id,
-				process_name,
-				cpipes_step_id,
-				nbr_nodes,
-				total_input_files_size_mb,
-				total_input_records_count,
-				total_input_bad_records_count,
-				total_output_records_count
-			) (
-				SELECT 
-					ped.session_id,
-					pe.process_name,
-					ped.cpipes_step_id,
-					count(*) AS nbr_nodes,
-					sum(ped.input_files_size_mb) AS total_input_files_size_mb,
-					sum(ped.input_records_count) AS total_input_records_count,
-					sum(ped.input_bad_records_count) AS total_input_bad_records_count,
-					sum(ped.output_records_count) AS total_output_records_count
-				FROM jetsapi.pipeline_execution_details ped,
-					jetsapi.pipeline_execution_status pe
-				WHERE ped.pipeline_execution_status_key = $1
-					AND ped.status != 'in progress'
-					AND ped.pipeline_execution_status_key = pe.key
-				GROUP BY ped.cpipes_step_id,
-					ped.session_id,
-					pe.process_name
-			)`
-		_, err = ca.Dbpool.Exec(context.Background(), stmt, ca.PeKey)
-		if err != nil {
-			err = fmt.Errorf("while inserting in jetsapi.cpipes_execution_status_details: %v", err)
+		if err = insertCpipesStatusDetails(context.Background(), ca.Dbpool, sessionId, ca.PeKey); err != nil {
 			log.Printf("%s %s\n", sessionId, err)
 			return err
 		}
@@ -437,8 +429,8 @@ func (ca *StatusUpdate) CoordinateWork() error {
 				return err
 			}
 			// Register origin file to input_registry since process is "Jets_Loader".
-			// A failed load has always registered its file and still does; an
-			// interrupted one registers nothing.
+			// A failed load has always registered its file and still does, the
+			// load the kill switch stopped among them.
 			isJetsLoader = true
 			if outputsAreUsable(ca.Status) || ca.Status == "failed" {
 				err = ca.RegisterFileInputSource()
@@ -560,6 +552,93 @@ func (ca *StatusUpdate) registerRunOutputs(sessionId, schemaProviderJson string)
 		} else {
 			log.Printf("%s Skipping registering db_table to input_registry since ${REGISTER_DB_TABLE} is set to %v which is not a non zero int", sessionId, registerDbTable)
 		}
+	}
+	return nil
+}
+
+// cpipesStatusDetailsStmt inserts a run's rows of cpipes_execution_status_details,
+// one per step, from the run's worker rows that are no longer in progress.
+// %[1]s is the inserted step index column, %[2]s its value, %[3]s the step's
+// grouping and %[4]s the order the rows are inserted in, so that their keys
+// follow the steps (cpipesStatusDetailsShapes).
+//
+// **A step is its cpipes_step_index and its cpipes_step_id, since release
+// 4.1.26.** cpipes_step_id is the step a worker read from, so two steps that
+// read the same step were one row, their nodes and counts summed. A worker row
+// written before the step index was recorded has none, and the rows of a run
+// with none group by cpipes_step_id alone, as before (GROUP BY puts NULLs
+// together). The row carries the step index too, so two steps that read the
+// same step are told apart in the table, not only by the order of their keys.
+const cpipesStatusDetailsStmt = `
+		INSERT INTO jetsapi.cpipes_execution_status_details (
+				session_id,
+				process_name,%[1]s
+				cpipes_step_id,
+				nbr_nodes,
+				total_input_files_size_mb,
+				total_input_records_count,
+				total_input_bad_records_count,
+				total_output_records_count
+			) (
+				SELECT 
+					ped.session_id,
+					pe.process_name,%[2]s
+					ped.cpipes_step_id,
+					count(*) AS nbr_nodes,
+					sum(ped.input_files_size_mb) AS total_input_files_size_mb,
+					sum(ped.input_records_count) AS total_input_records_count,
+					sum(ped.input_bad_records_count) AS total_input_bad_records_count,
+					sum(ped.output_records_count) AS total_output_records_count
+				FROM jetsapi.pipeline_execution_details ped,
+					jetsapi.pipeline_execution_status pe
+				WHERE ped.pipeline_execution_status_key = $1
+					AND ped.status != 'in progress'
+					AND ped.pipeline_execution_status_key = pe.key
+				GROUP BY %[3]s
+					ped.session_id,
+					pe.process_name
+				ORDER BY %[4]s
+			)`
+
+// cpipesStatusDetailsShapes are the statements insertCpipesStatusDetails tries,
+// in order, each when the one before refers to a column the database lacks:
+// the step index recorded and grouped by; grouped by but not recorded, on a
+// database whose update_db has added pipeline_execution_details.cpipes_step_index
+// (release 4.1.26) and not cpipes_execution_status_details.cpipes_step_index;
+// and grouped by cpipes_step_id alone, as before release 4.1.26.
+var cpipesStatusDetailsShapes = []struct {
+	stmt, warning string
+}{
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "\n\t\t\t\tcpipes_step_index,", "\n\t\t\t\t\tped.cpipes_step_index,",
+		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id"), ""},
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "",
+		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id"),
+		"cpipes_execution_status_details has no column cpipes_step_index (update_db has not run), " +
+			"its rows are written without the step index"},
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "", "ped.cpipes_step_id,", "ped.cpipes_step_id"),
+		"pipeline_execution_details has no column cpipes_step_index (update_db has not run), " +
+			"cpipes_execution_status_details groups the steps by cpipes_step_id alone"},
+}
+
+// insertCpipesStatusDetails writes the run peKey's rows of
+// cpipes_execution_status_details (cpipesStatusDetailsStmt). On a database
+// whose update_db has not added the step index columns it falls back to the
+// statements of cpipesStatusDetailsShapes and logs a warning: a status update
+// must not fail for it.
+func insertCpipesStatusDetails(ctx context.Context, dbpool *pgxpool.Pool, sessionId string, peKey int) error {
+	var err error
+	for i, shape := range cpipesStatusDetailsShapes {
+		if i > 0 {
+			log.Printf("%s WARNING: %s: %v", sessionId, shape.warning, err)
+		}
+		_, err = dbpool.Exec(ctx, shape.stmt, peKey)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42703" { // undefined_column
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("while inserting in jetsapi.cpipes_execution_status_details: %v", err)
 	}
 	return nil
 }

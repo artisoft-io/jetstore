@@ -7,13 +7,13 @@
 // status would write a manifest for a run that failed, which is the one outcome
 // a manifest exists to make impossible.
 //
-// So this drives CoordinateWork through all five statuses it can compute and
-// asserts one manifest and four absences. It drives "errors" too, although
-// nothing on the cpipes path produces that status today: the only caller of
-// UpdatePipelineExecutionStatus writes completed, interrupted or failed
-// (actions_process_file.go), so the arm is offered and unselected. A test of an
-// unreachable branch costs one table row and is the only thing standing between
-// "unreachable today" and "reachable and wrong tomorrow".
+// So this drives CoordinateWork through both statuses it can compute, the two
+// ways a run whose node the kill switch stopped can reach it, and a worker that
+// failed on the success path, and asserts two manifests and four absences. One
+// of the manifests is a worker recorded "errors", which no worker writes since
+// release 3.1.0: the Go and Python nodes write completed, interrupted or failed
+// (ProcessFilesAndReportStatus, status_for). Until release 4.1.26 CoordinateWork
+// recorded such a run "errors" and left no manifest; it is completed now.
 //
 // Needs JETS_TEST_DSN; skipped otherwise. Locally:
 //
@@ -46,8 +46,15 @@ var manifestRunTables = []string{
 	"source_period",
 }
 
+// killSwitchNodeError is the error_message a node the kill switch stopped
+// records: ProcessFilesAndReportStatus joins the reader's error and the same
+// error as the pipes received it.
+var killSwitchNodeError = compute_pipes.ErrKillSwitch.Error() +
+	",got error from Compute Pipes processing: " + compute_pipes.ErrKillSwitch.Error()
+
 // seedRun writes one cpipes run whose workers ended with the given statuses,
-// and returns its pipeline execution key.
+// and returns its pipeline execution key. A worker that ended "interrupted"
+// records the kill switch's error, as one does.
 func seedRun(t *testing.T, pool *pgxpool.Pool, sessionId string, workerStatuses []string) int {
 	t.Helper()
 	ctx := context.Background()
@@ -78,6 +85,21 @@ func seedRun(t *testing.T, pool *pgxpool.Pool, sessionId string, workerStatuses 
 		ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatalf("process_config: %v", err)
 	}
+	// The pipeline configuration the run names, key 1, where the test's
+	// schema has the table: a resubmission refuses a run whose pipeline is gone.
+	var hasPipelines bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('jetsapi.pipeline_config') IS NOT NULL`).Scan(&hasPipelines); err != nil {
+		t.Fatal(err)
+	}
+	if hasPipelines {
+		if _, err := pool.Exec(ctx, `INSERT INTO jetsapi.pipeline_config
+			(key, process_name, client, process_config_key, main_process_input_key, main_object_type, main_source_type, user_email)
+			VALUES (1, 'myprocess', 'acme', (SELECT key FROM jetsapi.process_config WHERE process_name = 'myprocess'),
+			        0, 'claim', 'file', 'x@y.z')
+			ON CONFLICT DO NOTHING`); err != nil {
+			t.Fatalf("pipeline_config: %v", err)
+		}
+	}
 	var peKey int
 	if err := pool.QueryRow(ctx, `INSERT INTO jetsapi.pipeline_execution_status
 		(pipeline_config_key, main_input_registry_key, merged_input_registry_keys, client, process_name,
@@ -87,15 +109,19 @@ func seedRun(t *testing.T, pool *pgxpool.Pool, sessionId string, workerStatuses 
 		t.Fatalf("pipeline_execution_status: %v", err)
 	}
 	for i, st := range workerStatuses {
+		var errMessage string
+		if st == "interrupted" {
+			errMessage = killSwitchNodeError
+		}
 		// cpipes_step_id is not null in cpipes_execution_status_details, which
 		// CoordinateWork fills from these rows.
 		if _, err := pool.Exec(ctx, `INSERT INTO jetsapi.pipeline_execution_details
 			(pipeline_config_key, pipeline_execution_status_key, client, process_name,
 			 main_input_session_id, session_id, source_period_key, shard_id, status, user_email,
 			 cpipes_step_id, input_records_count, output_records_count, input_files_size_mb,
-			 input_bad_records_count)
-			VALUES (1, $1, 'acme', 'myprocess', $2, $2, $3, $4, $5, 'x@y.z', 'step1', 10, 10, 1, 0)`,
-			peKey, sessionId, periodKey, i, st); err != nil {
+			 input_bad_records_count, error_message)
+			VALUES (1, $1, 'acme', 'myprocess', $2, $2, $3, $4, $5, 'x@y.z', 'step1', 10, 10, 1, 0, $6)`,
+			peKey, sessionId, periodKey, i, st, errMessage); err != nil {
 			t.Fatalf("pipeline_execution_details: %v", err)
 		}
 	}
@@ -148,15 +174,16 @@ func TestOnlyACompletedRunLeavesAManifest(t *testing.T) {
 		wantManifest   bool
 	}{
 		{"completed", "completed", []string{"completed", "completed"}, "completed", true},
-		{"recovered", "completed", []string{"completed", "failed"}, "recovered", false},
-		{"errors", "completed", []string{"completed", "errors"}, "errors", false},
-		{"interrupted", "completed", []string{"completed", "interrupted"}, "interrupted", false},
+		{"failed worker on the success path", "completed", []string{"completed", "failed"}, "failed", false},
+		{"errors, which no worker writes", "completed", []string{"completed", "errors"}, "completed", true},
+		{"kill switch", "failed", []string{"completed", "interrupted"}, "failed", false},
+		{"kill switch on the success path", "completed", []string{"completed", "interrupted"}, "failed", false},
 		{"failed", "failed", []string{"failed"}, "failed", false},
 	}
 	manifests := 0
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			sessionId := "sess-" + c.name
+			sessionId := "sess-" + strings.ReplaceAll(c.name, " ", "-")
 			peKey := seedRun(t, pool, sessionId, c.workerStatuses)
 			ca := &StatusUpdate{
 				CpipesMode: true,
@@ -208,8 +235,8 @@ func TestOnlyACompletedRunLeavesAManifest(t *testing.T) {
 			}
 		})
 	}
-	if manifests != 1 {
-		t.Fatalf("%d of the five statuses left a manifest, want exactly 1", manifests)
+	if manifests != 2 {
+		t.Fatalf("%d of the six cases left a manifest, want exactly 2", manifests)
 	}
 }
 

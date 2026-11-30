@@ -89,7 +89,9 @@ Writing the `pipeline_execution_status` row runs the post-processing hook of `In
 minutes), and checks the throttling
 limits (`checkThrottling`); over the limit, the row waits as `pending`. Otherwise
 `startStateMachine` (`jets/datatable/pipeline_execution.go`) starts the named state machine,
-`cpipesSM`, `cpipesNativeSM` or `reportsSM`, with the execution named by the session id.
+`cpipesSM`, `cpipesNativeSM` or `reportsSM`, with the execution named by the session id. A process
+row naming any other state machine is refused before the run's row is written
+(`checkStateMachineName`).
 
 **Which state machine runs a pipeline is a column of its process row, not a deployment setting.**
 `DEPLOY_CPIPES_NATIVE` only decides whether `cpipesNativeSM` exists. A pipeline started by hand from

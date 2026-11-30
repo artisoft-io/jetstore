@@ -129,6 +129,7 @@ var statusColumns = []string{
 	"session_id", "source_period_key", "status", "failure_details", "user_email", "start_time", "last_update",
 	"failure_class", "failure_source", "workspace_name", "workspace_version",
 	"main_input_records_count", "input_span_days", "input_core_span_days", "dropped_records_count",
+	"skipped_steps",
 }
 
 var archiveStmt = func() string {
@@ -290,9 +291,10 @@ func ExecuteRequests(ctx context.Context, db *pgxpool.Pool, reqs []Request, opts
 // The price is that a dry run holds the row locks it takes until it ends. They are
 // the locks a real run would take one session at a time, and they touch only rows
 // of the sessions it deletes: their rows in every table, and, by the coordinator
-// rule in deleteRows, the map row of a request whose items are all theirs, never
-// one that still has a live session. A pipeline start inserts new rows and touches
-// none of them, so a start never waits on a dry run.
+// rule in deleteRows, the map and lock rows of a request of which nothing is left
+// once they are gone, never one that still has a live session or a running run. A
+// pipeline start inserts new rows and touches none of them, so a start never waits
+// on a dry run.
 //
 // A dry run takes no session lock (LockSession) and no coordinator map-row lock,
 // both of which a real run takes. It writes nothing, so it has nothing to order
@@ -513,10 +515,10 @@ func deleteRows(ctx context.Context, tx pgx.Tx, r *Request, tables []table, clai
 		}
 	}
 	// The coordinator tables. The session's lock and item rows go; a request's map
-	// row goes only when the last of its items has gone, so a request shared with
-	// a live session keeps its map row, and one whose sessions are all deleted loses
-	// it with the last of them. A finished request's map and lock rows also go
-	// once nothing of it is left (finishedRequestsStmt).
+	// row, and a lock row no session holds, go only once the request is finished
+	// and nothing of it is left (finishedRequestsStmt), so a request shared with a
+	// live session, or with a run still running, keeps its map row, and one whose
+	// sessions are all deleted loses it with the last of them.
 	requests, err := touchedRequests(ctx, tx, r.SessionID, registered)
 	if err != nil {
 		return res, err
@@ -544,25 +546,13 @@ func deleteRows(ctx context.Context, tx pgx.Tx, r *Request, tables []table, clai
 		`DELETE FROM jetsapi.pipeline_coordinator_lock WHERE session_id = $1`, r.SessionID); err != nil {
 		return res, err
 	}
-	rows, err := tx.Query(ctx, `DELETE FROM jetsapi.pipeline_coordinator_map_items WHERE session_id = $1
-		RETURNING request_id`, r.SessionID)
-	if err != nil {
-		return res, fmt.Errorf("on jetsapi.pipeline_coordinator_map_items: %w", err)
+	// The map row no longer goes with the request's last item, as it did until
+	// release 4.1.26: a run of the map still running needs it (coordinator.go).
+	if err = exec("jetsapi.pipeline_coordinator_map_items",
+		`DELETE FROM jetsapi.pipeline_coordinator_map_items WHERE session_id = $1`, r.SessionID); err != nil {
+		return res, err
 	}
-	itemRequests, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return res, fmt.Errorf("on jetsapi.pipeline_coordinator_map_items: %w", err)
-	}
-	res.rows["jetsapi.pipeline_coordinator_map_items"] += int64(len(itemRequests))
 	res.rows["jetsapi.pipeline_coordinator_map"] += 0 // reported, as every table is, when nothing goes
-	if len(itemRequests) > 0 {
-		if err = exec("jetsapi.pipeline_coordinator_map", `DELETE FROM jetsapi.pipeline_coordinator_map m
-			WHERE m.request_id = ANY($1::text[])
-				AND NOT EXISTS (SELECT 1 FROM jetsapi.pipeline_coordinator_map_items i WHERE i.request_id = m.request_id)`,
-			itemRequests); err != nil {
-			return res, err
-		}
-	}
 	if len(requests) > 0 {
 		stmt, err := finishedRequestsStmt(ctx, tx)
 		if err != nil {

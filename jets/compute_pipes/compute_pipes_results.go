@@ -165,17 +165,18 @@ func (ctx *SaveResultsContext) Save(category string, result *ComputePipesResult)
 // The parent row in pipeline_execution_details is one per worker and its
 // output_records_count is the sum over these, which is why this table is a
 // child of it rather than a re-graining of it: three readers in
-// jets/datatable/status_update.go (:53, :75 and cpipes_execution_status_details
-// at :249), one in jets/compute_pipes/actions_start_reducing_cp.go (:61,
+// jets/datatable/status_update.go (getStatusCount, getOutputRecordCount and the
+// cpipes_execution_status_details insert, cpipesStatusDetailsStmt), one in
+// jets/compute_pipes/actions_start_reducing_cp.go (StartReducingComputePipes,
 // main_input_row_count) and one in jets/run_reports/delegate/run_reports.go
-// (:615) read the worker grain, and the input-side sums among them would
-// multiply by the output fan-out under any other.
+// (GetOutputRecordCount) read the worker grain, and the input-side sums among
+// them would multiply by the output fan-out under any other.
 //
 // SinksCount is the number of sink instances folded into the row. A splitter
 // writes one output channel into many jets_partitions — one result each, up to
-// the 15000-buffer of pipes_runtime_model.go:218 — and the edge is their sum;
-// EntityName is carried only when the row has a single sink, so an aggregate is
-// never mistaken for an instance.
+// the 15000-buffer BuildComputeGraph gives a splitter (pipes_runtime_model.go) —
+// and the edge is their sum; EntityName is carried only when the row has a single
+// sink, so an aggregate is never mistaken for an instance.
 //
 // OutputLocation is the destination of the edge, identical across the sinks it
 // folds; RowCountUnknown makes RowCount NULL in the row rather than 0, since 0

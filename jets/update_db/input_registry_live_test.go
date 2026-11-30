@@ -45,7 +45,7 @@ func TestInputRegistryLiveColumns(t *testing.T) {
 // The view holds the rows whose deleted_at is NULL, and jets_init_db.sql
 // recreates it over a view already deployed.
 func TestInputRegistryLive(t *testing.T) {
-	pool := purgetest.DB(t, "srg_input_registry_live")
+	pool := purgetest.DB(t, "registry_live_test")
 	ctx := context.Background()
 	purgetest.Exec(t, pool, `INSERT INTO jetsapi.input_registry
 		(client, object_type, source_period_key, table_name, source_type, session_id, user_email, deleted_at)

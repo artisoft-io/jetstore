@@ -274,7 +274,7 @@ func (w *Writer) Run(ctx context.Context, db DB, sessionId string) (*SessionResu
 	if !w.DryRun && (!targets.Ready() || !targets.RunFinding) {
 		return nil, fmt.Errorf("shadow mode has nowhere to write: %v absent from this database. "+
 			"They are created by `update_db -migrateDb`, which calls audit.InstallSchema "+
-			"(jets/update_db/main.go:71) — the same run that installs jetsapi.anomaly",
+			"(through migratedb.MigrateSystemTables) — the same run that installs jetsapi.anomaly",
 			targets.Missing())
 	}
 

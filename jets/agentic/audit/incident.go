@@ -150,7 +150,7 @@ func inVocabulary(vocab []string, v string) bool {
 //
 // **`Statement` is the only property in the whole domain model carrying
 // `data_classification = "PHI"`** (`statement`,
-// `tools/jets_agentic/jets_agentic/model.py:661`), and the marker reaches the
+// `tools/jets_agentic/jets_agentic/model.py`), and the marker reaches the
 // workspace as a rule-visible triple.
 //
 // **~~Nothing in Go or in the browser reads that marker.~~ It was given a
@@ -270,9 +270,13 @@ type IncidentSummary struct {
 	Confounders     []string
 	ModelVersion    string
 	HypothesisCount int
-	// Client and ObjectType are the registration of the incident's session,
-	// "" when nothing registered it or the registration has been purged.
-	// Only the paged list reads them (ListIncidentPage); see listing.go.
+	// Client is the client the incident's session is registered to, "" when
+	// nothing registered it or the registration has been purged. ObjectType is
+	// the object type of the session's file, file_key_staging.object_type by
+	// file key (a run's main input file, a delivery's file), and not the
+	// registry's object_type column, which holds the domain key; "" when the
+	// input is not a staged file. Only the paged list reads them
+	// (ListIncidentPage); see listing.go.
 	Client     string
 	ObjectType string
 }

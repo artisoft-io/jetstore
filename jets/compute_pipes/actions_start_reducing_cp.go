@@ -90,10 +90,16 @@ startStepId:
 		result.NoMoreTask = true
 		return result, nil
 	}
+	requestedStepId := stepId
 	pipeConfig, stepId, err := cpipesStartup.CpConfig.GetComputePipes(stepId, cpipesStartup.EnvSettings)
 	if err != nil {
 		return result, fmt.Errorf("while getting compute pipes steps: %v", err)
 	}
+	// The steps GetComputePipes passed over, for a when that is not realised,
+	// are recorded on the run (step_record.go); past the last step, every one
+	// from requestedStepId on.
+	recordSkippedSteps(ctx, dbpool, args.PipelineExecKey, args.SessionId,
+		cpipesStartup.CpConfig.whenFalseEntries(requestedStepId, stepId))
 	if pipeConfig == nil {
 		// Got past last step, nothing to do
 		// The last step must have a when that is not realized.
@@ -193,9 +199,18 @@ startStepId:
 		}
 	}
 
-	// Check if there are no partitions for the step, then move to next step
+	// Check if there are no partitions for the step, then move to next step,
+	// unless the stage was written to and lost (stage_lost_guard.go)
 	if len(partitions) == 0 {
+		err = checkEmptyStageNotLost(ctx, dbpool, cpipesStartup.ProcessName, args.SessionId,
+			inputChannelConfig, stepId, stepName)
+		if err != nil {
+			log.Println(args.SessionId, err)
+			return result, err
+		}
 		log.Println("WARNING: no partitions found during start reducing for step", stepId, "moving on to next step")
+		recordSkippedSteps(ctx, dbpool, args.PipelineExecKey, args.SessionId,
+			[]string{cpipesStartup.CpConfig.skippedStepEntry(stepId, SkipEmptyStage)})
 		stepId += 1
 		goto startStepId
 	}
@@ -242,6 +257,8 @@ startStepId:
 		DefaultMaxConcurrency: cpipesStartup.CpConfig.ClusterConfig.DefaultMaxConcurrency,
 		S3WorkerPoolSize:      cpipesStartup.CpConfig.ClusterConfig.S3WorkerPoolSize,
 		IsDebugMode:           cpipesStartup.CpConfig.ClusterConfig.IsDebugMode,
+		// The node's time limit on a Lambda (actions_kill_switch.go).
+		KillSwitchMin: cpipesStartup.CpConfig.ClusterConfig.KillSwitchMin,
 	}
 	if clusterSpec.S3WorkerPoolSize == 0 {
 		clusterSpec.S3WorkerPoolSize = min(len(partitions), 20)
@@ -251,6 +268,9 @@ startStepId:
 	result.UseECSReducingTask, err = cpipesStartup.EvalUseEcsTask(stepId)
 	if err != nil {
 		return result, fmt.Errorf("while calling UseECSReducingTask: %v", err)
+	}
+	if !result.UseECSReducingTask {
+		warnKillSwitchMin(args.SessionId, stepId, clusterSpec.KillSwitchMin)
 	}
 
 	// Determine if using the Python cp_node for this stepId.
@@ -314,6 +334,7 @@ startStepId:
 			PipelineConfigKey:     cpipesStartup.PipelineConfigKey,
 			UserEmail:             cpipesStartup.OperatorEmail,
 			StageFileKeys:         stageFileKeys,
+			StepIndex:             &stepId,
 		},
 		ClusterConfig: clusterSpec,
 		MetricsConfig: cpipesStartup.CpConfig.MetricsConfig,
@@ -420,7 +441,7 @@ startStepId:
 	// 	return result, fmt.Errorf("error: missing env var JETS_s3_STAGE_PREFIX in deployment")
 	// }
 	// // write to location: stage_prefix/cpipesCommands/session_id/reducingXCommands.json
-	// result.CpipesCommandsS3Key = fmt.Sprintf("%s/cpipesCommands/%s/%sCommands.json", stagePrefix, args.SessionId, *args.InputStepId)
+	// // the result would carry that key, a field ComputePipesRun no longer has (CpipesCommandsS3Key, removed 2026-11-28)
 	// // Copy the cpipesCommands to S3 as a json file
 	// // (as json, with awsi.UploadToS3: WriteCpipesArgsToS3, which did, was removed unused)
 

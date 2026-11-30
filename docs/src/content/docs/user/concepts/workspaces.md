@@ -81,6 +81,19 @@ Config* on the *Workspaces* screen writes it to `process_config/<client>_workspa
 with `jets_ws`: the file `ci_workspace_init_db.sql` defines the client, its vendor, its three source
 configurations and their mappings, and its pipelines.
 
+A file exported since 2026-11-29 names the inputs and processes a pipeline uses by what identifies
+them, not by the numbers one database gave them, so it loads into any installation. Loading it again
+leaves each pipeline configuration it holds unchanged, so a past run of the pipeline can still be
+resubmitted; one whose values changed in the file is replaced. Loading it stops,
+and changes nothing, when it names an input or a process the installation does not have, and the
+error names each one: a client whose pipelines use another client's inputs is loaded after that
+client. The export refuses a client one of whose pipelines names an input or a process that no longer
+exists, and names the pipeline, so that a file is never written that would not load. A file exported
+before that date still loads, but only into an installation whose numbering does not collide with the
+file's, so export it again before carrying it to a new installation. How the file is written is
+described for developers in
+[the client configuration scripts](/docs/developer/workspace/system-tables/#the-client-configuration-scripts).
+
 ## Why the workspace is separate from JetStore
 
 JetStore is released by ArtiSoft, on its own schedule, for every installation. A workspace changes

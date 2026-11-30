@@ -1,7 +1,7 @@
 package sessionpurge
 
 // Tests against a real PostgreSQL, skipped unless JETS_TEST_DSN names one; each
-// rebuilds the database srg_sessionpurge. See jets/sessionpurge/purgetest for how
+// rebuilds the database sessionpurge_test. See jets/sessionpurge/purgetest for how
 // to run them.
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const testDB = "srg_sessionpurge"
+const testDB = "sessionpurge_test"
 
 var ctx = context.Background()
 
@@ -459,7 +459,7 @@ func TestCoordinatorRequestWithLiveSessionKept(t *testing.T) {
 	pool := purgetest.DB(t, testDB)
 	purgetest.Seed(t, pool, purgetest.Session{ID: "old", Client: "c1", Registered: true, LastUpdate: days(200)})
 	purgetest.Seed(t, pool, purgetest.Session{ID: "live", Client: "c1", Registered: true})
-	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_coordinator_map (request_id, nbr_tasks) VALUES ('req-mixed', 2);
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status, nbr_tasks) VALUES ('req-mixed', 'in_progress', 2);
 		INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-mixed', 'old'), ('req-mixed', 'live');
 		INSERT INTO jetsapi.pipeline_coordinator_lock (request_id, session_id) VALUES ('req-mixed', 'live')`)
 	liveBefore := purgetest.SessionRows(t, pool, "live")
@@ -641,7 +641,7 @@ func TestOrphanCandidatesReachM3(t *testing.T) {
 		for _, stmt := range []string{
 			`INSERT INTO jetsapi.session_reservation (session_id) VALUES ($1)`,
 			`INSERT INTO jetsapi.pipeline_lock (state_machine_name, session_id) VALUES ('sm-' || $1, $1)`,
-			`INSERT INTO jetsapi.pipeline_coordinator_map (request_id) VALUES ('req-' || $1)`,
+			`INSERT INTO jetsapi.pipeline_coordinator_map (request_id, status) VALUES ('req-' || $1, 'in_progress')`,
 			`INSERT INTO jetsapi.pipeline_coordinator_map_items (request_id, session_id) VALUES ('req-' || $1, $1)`,
 			`INSERT INTO jetsapi.pipeline_coordinator_lock (request_id, session_id) VALUES ('req-' || $1, $1)`,
 		} {

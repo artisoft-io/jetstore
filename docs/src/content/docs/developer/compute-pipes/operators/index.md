@@ -60,14 +60,54 @@ built, so a feed's override that is not a non-negative integer stops the run at 
 
 | Type | What it does |
 |---|---|
-| [`group_by`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecgroupby) | Groups consecutive input records into bundles, by a composite key, a domain key or a fixed count; each output record is one bundle (`pipe_transformation_group_by.go`). |
-| [`merge`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecmerge) | Merges records from several input channels, all sorted in the same order, into bundles on a grouping key (`pipe_transformation_merge.go`). |
+| [`group_by`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecgroupby) | Groups consecutive input records into bundles, by a composite key, a domain key or a fixed count; each output record is one bundle (`pipe_transformation_group_by.go`). A `splitter` may not read its output (see [below](#merge-channels-splitters-and-bundles)). |
+| [`merge`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecmerge) | Merges records from several input channels, all sorted in the same order, into bundles on a grouping key (`pipe_transformation_merge.go`). Its other input channels are the `merge_channels` of the step's first pipe, which may be used only on a step after the sharding step, and not when that pipe is a `splitter`; a `splitter` may not read its output either (see [below](#merge-channels-splitters-and-bundles)). |
+
+#### Merge channels, splitters and bundles
+
+A step's merge channels are read from its first pipe's `input_channel.merge_channels`, by that pipe's
+operators: `merge`, and `jetrules`, which asserts their classes. Three placements are not defined, and the
+start refuses them, naming the step and the channel; the workspace IDE refuses to save the configuration
+too (`validateMergeChannelPlacement`, `merge_channel_placement.go`):
+
+- **A merge channel on any pipe but the first.** Every reader of merge channels, from the listing of their
+  files to the `merge` and `jetrules` operators, reads the first pipe's, so one on a later pipe would be
+  read by nothing, and a `merge` in that pipe would merge only the first pipe's merge channels. The
+  refusal names the pipe too. Put the merge channels and the `merge` in the first pipe.
+- **A merge channel on the sharding step.** The sharding step cuts its main input into shards by size,
+  not by key, so no node holds every row of a key, and a merge channel's files cut the same way would
+  not meet the main input rows of their keys. A step after the sharding step reads each merge channel
+  by the same partition as its main input, which the step before wrote by key: merge there. The check
+  reads no `when`, so a step that only steps with a `when` precede counts as the sharding step, since it
+  is the one that runs when none of those holds; so does the first step of `reducing_pipes_config`.
+- **A merge channel on a step whose first pipe is a `splitter`.** A splitter builds its operators once
+  per split value, while the node reads each merge channel into one channel, so each split's `merge`
+  would take some of the merge channel's rows and none would see them all. Merge in a `fan_out`, and
+  split its output in a later pipe.
+
+A merge channel on a `fan_out` first pipe, with a `splitter` on a later pipe of the same step reading
+another channel, such as the rules' output, is valid: that splitter never reads the merge channels.
+
+A `splitter` may not read **grouped rows**: a channel whose records are bundles, declared by
+`input_channel.has_grouped_rows`, or written by a `group_by` or `merge` operator of the step, a
+`conditional_config` override included (`validateSplitterInputs`, same file). A splitter reads each
+record as one row, so on a bundle its column or `shard_on` key is taken by position among the bundle's
+rows, and the split is not by any value of the rows. Split the rows before they are grouped.
+
+All four were accepted until release 4.1.26; a merge channel on a later pipe was ignored.
+
+A `splitter` of `splitter_config.type` `ext_count` cuts each split value's rows into partitions of
+`partition_row_count` rows, and each partition's operators read their rows as the first partition's do,
+with the input channel's domain keys: a `group_by` or `sort` on a domain key works in every partition.
+Until release 4.1.26 the partitions after the first read their rows without the domain keys: an
+operator on a domain key failed to build in them, and a `hash` computing a domain key ignored the
+domain keys' hashing override (`jets:hashing_override`) there (`splitInputChannel`, `pipe_executor_splitter.go`).
 
 ### Run rules
 
 | Type | What it does |
 |---|---|
-| [`jetrules`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecjetrules) | Runs each input record or bundle as a rule session on a pool of workers, and extracts the output records from the session by type, one output channel per type; it has no single `output_channel` (`pipe_transformation_jetrules.go`). |
+| [`jetrules`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecjetrules) | Runs each input record or bundle as a rule session on a pool of workers, and extracts the output records from the session by type, one output channel per type; it has no single `output_channel` (`pipe_transformation_jetrules.go`). Its `jetrules_config.process_name`, once the run's variables are substituted, names a rule sequence of the workspace or a rule set (a main rule file), as `workspace_control.json` lists them, the rule sequence taken first. The start refuses a step whose name is neither, or that has none, naming the process, the step and the value: the pipeline does not start. Until release 4.1.26 the start accepted it and every node of the step failed. A name holding a variable the start does not have, or any variable when the document has an `addl_env`, is left to the run. |
 
 ### Profile and protect data
 
