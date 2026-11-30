@@ -277,10 +277,14 @@ def test_the_authored_corpus_validates_through_both_models():
     own manifest and still validated below. The authored corpus itself moved 43 -> 44:
     two configs authored into `jets_ws` and one config removed from another
     workspace.
+
+    **44 -> 42 on 2026-11-29**: one workspace removed three pipeline configurations
+    it no longer runs, two of them at the top of its `pipes_config/`; the third, under
+    `pipes_config/test/`, was never counted, since the corpus is read one level deep.
     """
     corpus = pipes_config_corpus()
     authored = [p for p in corpus if p.name not in installed_assets(p.parent)]
-    assert len(authored) == 44, "the authored corpus moved; re-derive the count"
+    assert len(authored) == 42, "the authored corpus moved; re-derive the count"
     for path in corpus:
         doc = json.loads(path.read_text())
         contract.ComputePipesConfig.model_validate(doc)

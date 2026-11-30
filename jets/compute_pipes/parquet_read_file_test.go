@@ -183,7 +183,7 @@ func TestAParquetSampleStopsAtItsMaxCount(t *testing.T) {
 		b.Release()
 		ch := make(chan []any, 10)
 		var samplingCount int64
-		_, rows, done, err := cpCtx.processRecord(ch, record, NewParquetSchemaInfo(schema), 2, nil, false, nil, nil,
+		_, rows, done, err := cpCtx.processRecord(ch, record, NewParquetSchemaInfo(schema), 2, nil, 0, false, nil, nil,
 			0, 0, c.rate, c.maxCount, &samplingCount, 0, 0)
 		if err != nil {
 			t.Fatal(err)

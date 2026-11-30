@@ -116,6 +116,11 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 			os.Remove(localInFile.LocalFileName)
 			continue
 		}
+		if samplingMaxCount > 0 {
+			// The node's count caps the node's rows, not each file's: the read
+			// keeps at most what is left of it.
+			localInFile.RowsLeft = samplingMaxCount - totalRowCount
+		}
 		if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
 			log.Printf("%s node %d Loading main file '%s'", cpCtx.SessionId, cpCtx.NodeId, localInFile.InFileKeyInfo.key)
 		}

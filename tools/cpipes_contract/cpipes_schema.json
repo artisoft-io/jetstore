@@ -7910,7 +7910,7 @@
             }
           ],
           "default": null,
-          "description": "Cap on the sampled rows.",
+          "description": "The most rows a node keeps from the channel, across all its files: the first sampled, in file order.",
           "title": "Sampling Max Count"
         },
         "sampling_rate": {
@@ -7923,7 +7923,7 @@
             }
           ],
           "default": null,
-          "description": "Read one row in n: each file's first row, then every n-th.",
+          "description": "Read one row in n: the first row of each file, or of each byte range of a large file, then every n-th.",
           "title": "Sampling Rate"
         },
         "trim_columns": {
@@ -8553,7 +8553,7 @@
             }
           ],
           "default": null,
-          "description": "Cap on the sampled rows.",
+          "description": "The most rows a node keeps from the channel, across all its files: the first sampled, in file order.",
           "title": "Sampling Max Count"
         },
         "sampling_rate": {
@@ -8566,7 +8566,7 @@
             }
           ],
           "default": null,
-          "description": "Read one row in n: each file's first row, then every n-th.",
+          "description": "Read one row in n: the first row of each file, or of each byte range of a large file, then every n-th.",
           "title": "Sampling Rate"
         },
         "schema_provider": {
@@ -9092,17 +9092,9 @@
           "title": "Pool Size"
         },
         "process_name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "ProcessName is the jetrules process name to use.",
-          "title": "Process Name"
+          "description": "The rules the step runs. Once the run's env variables are substituted, it names a rule sequence of the workspace, or else a rule set by its main rule file, as workspace_control.json lists them. The start refuses a jetrules step that has none, or whose name resolves to neither, and the pipeline does not start; a name still holding a variable the start does not have, or any variable when the document has an addl_env, is left to the run.",
+          "title": "Process Name",
+          "type": "string"
         },
         "rule_config": {
           "anyOf": [
@@ -9149,7 +9141,8 @@
         }
       },
       "required": [
-        "output_channels"
+        "output_channels",
+        "process_name"
       ],
       "title": "JetrulesSpec",
       "type": "object"

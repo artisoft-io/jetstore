@@ -718,7 +718,11 @@ def test_the_fixtures_fill_two_of_the_twenty_five_empty_types():
     #
     # **34 the same day**: `ClaimSetSummarySpec`, the operator's configuration block,
     # arrived with its two modes, for the same reason.
-    assert len(cov["empty"]) == 34
+    #
+    # **33 on 2026-11-29**, when the library was regenerated after three pipeline
+    # configurations left the corpus: `RetainWindowSpec` left `empty`, its first four
+    # corpus instances having arrived in the mapping pipelines of one workspace since.
+    assert len(cov["empty"]) == 33
     assert cov["filled_by_fixtures"] == ["DomainKeysSpec", "OllamaServerSpec", "OllamaSpec"]
 
 

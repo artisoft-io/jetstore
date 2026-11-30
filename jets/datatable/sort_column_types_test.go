@@ -55,12 +55,14 @@ func TestSortColumnOfAJoinIsCastToItsType(t *testing.T) {
 			FromClauses: join, Columns: []Column{{Column: "n"}},
 			SortColumn: "n", SortAscending: true,
 		}, `"n"`},
-		{"a DISTINCT ON read keeps the name it is distinct on", &DataTableAction{
+		// The DISTINCT ON expression leads, cast to its type as the sort
+		// column is (since 2026-11-29; it was the bare name, the text column).
+		{"a DISTINCT ON read leads with the column it is distinct on, in its type", &DataTableAction{
 			FromClauses: join, Columns: []Column{{Column: "n"}},
 			DistinctOnClauses: []string{"n"},
 			SortColumn:        "n", SortAscending: true,
 			columnTypes: []uint32{pgtype.Int4OID},
-		}, `"n"`},
+		}, `"n"::int4`},
 		{"a column that names its table is qualified, not cast", &DataTableAction{
 			FromClauses: join, Columns: []Column{{Table: "a", Column: "n"}},
 			SortColumn: "n", SortAscending: true,

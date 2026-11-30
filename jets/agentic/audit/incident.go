@@ -270,9 +270,13 @@ type IncidentSummary struct {
 	Confounders     []string
 	ModelVersion    string
 	HypothesisCount int
-	// Client and ObjectType are the registration of the incident's session,
-	// "" when nothing registered it or the registration has been purged.
-	// Only the paged list reads them (ListIncidentPage); see listing.go.
+	// Client is the client the incident's session is registered to, "" when
+	// nothing registered it or the registration has been purged. ObjectType is
+	// the object type of the session's file, file_key_staging.object_type by
+	// file key (a run's main input file, a delivery's file), and not the
+	// registry's object_type column, which holds the domain key; "" when the
+	// input is not a staged file. Only the paged list reads them
+	// (ListIncidentPage); see listing.go.
 	Client     string
 	ObjectType string
 }
