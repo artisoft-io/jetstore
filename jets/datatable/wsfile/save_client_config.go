@@ -59,6 +59,10 @@ func SaveClientConfig(dbpool *pgxpool.Pool, workspaceName, clientName, userEmail
 //     rule_config's and rule_configv2's process_config_key as a lookup of
 //     process_config by process_name, which is unique. A workspace authors most
 //     process keys, but JetStore's own processes take theirs from the serial.
+//   - pipeline_config has no unique columns but its key, so its rows are
+//     matched with the client's on every column (matchingStatement): a
+//     pipeline the script names as the database holds it keeps its key, which
+//     the client's past runs name (pipeline_execution_status.pipeline_config_key).
 //   - before each table whose rows hold lookups, a DO block checks that every
 //     row they name exists, and stops the script with an error naming the ones
 //     that do not. The whole script runs as one statement batch, which
@@ -110,7 +114,7 @@ func ExportClientConfig(dbpool *pgxpool.Pool, clientName string) (string, error)
 		{table: "process_input", whereColumn: "client", skipKey: true, oneLinePerRow: true,
 			orderBy:  strings.Join(processInputAltKey, ", "),
 			upsertOn: processInputAltKey},
-		{table: "pipeline_config", whereColumn: "client", orderBy: "key", skipKey: true, refs: map[string]refKind{
+		{table: "pipeline_config", whereColumn: "client", orderBy: "key", skipKey: true, matchAll: true, refs: map[string]refKind{
 			"process_config_key":          processKeyRef,
 			"main_process_input_key":      inputKeyRef,
 			"merged_process_input_keys":   inputKeysRef,
@@ -249,6 +253,12 @@ type tableExport struct {
 	// the rows of whereValue it does not name, and inserts the rest ON CONFLICT
 	// on those columns DO UPDATE, so a row keeps its key.
 	upsertOn []string
+	// matchAll is for a table with no unique columns but its key: the script's
+	// rows are matched with the rows of whereValue on every column it writes,
+	// a row that matches keeps its key, the rows the script does not name are
+	// deleted and the others inserted. Identical rows are matched one for one,
+	// so a script naming a row twice holds two.
+	matchAll bool
 }
 
 // sqlExpr is a value written into the script as it is.
@@ -482,7 +492,13 @@ func exportTable(dbpool *pgxpool.Pool, jetsSchema *map[string]schema.TableDefini
 			insert.WriteString(",\n")
 		}
 		nrows++
-		writeRow(t.oneLinePerRow, &insert, &columnValues)
+		if t.matchAll {
+			// The row's place in the script, so its rows are inserted in order.
+			ordered := append([]any{sqlExpr(fmt.Sprint(nrows))}, columnValues...)
+			writeRow(t.oneLinePerRow, &insert, &ordered)
+		} else {
+			writeRow(t.oneLinePerRow, &insert, &columnValues)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("while reading from table %s: %v", t.table, err)
@@ -490,6 +506,15 @@ func exportTable(dbpool *pgxpool.Pool, jetsSchema *map[string]schema.TableDefini
 	if nrows == 0 {
 		buf.WriteString(deleteStmt + ";\n")
 		buf.WriteString(fmt.Sprintf("-- Table %s has no row for %s = %s\n", t.table, t.whereColumn, t.whereValue))
+		return nil
+	}
+	if t.matchAll {
+		stmt, err := matchingStatement(jetsSchema, t, columnNames, insert.String())
+		if err != nil {
+			return err
+		}
+		buf.WriteString(checkBlock(t.table, t.whereValue, used))
+		buf.WriteString(stmt)
 		return nil
 	}
 	if len(t.upsertOn) > 0 {
@@ -685,4 +710,52 @@ func getJetsSchema() (*map[string]schema.TableDefinition, error) {
 		result[schemaDef[i].TableName] = schemaDef[i]
 	}
 	return &result, nil
+}
+
+// matchingStatement is the one statement that brings the rows of t.whereValue
+// in t.table to the script's rows, values, without a unique constraint to
+// insert on. The script's rows and the table's are each numbered within their
+// groups of identical rows (copy), and matched on every column and that number,
+// with IS NOT DISTINCT FROM, so a NULL matches a NULL and an array matches the
+// same keys in the same order. A table row with no match in the script is
+// deleted, a script row with no match in the table inserted; a row that matches
+// is left as it is and keeps its key. Both sides read the table as it was when
+// the statement began.
+func matchingStatement(jetsSchema *map[string]schema.TableDefinition, t tableExport, columnNames []string, values string) (string, error) {
+	tableDef, ok := (*jetsSchema)[t.table]
+	if !ok {
+		return "", fmt.Errorf("table definition not found for table %s", t.table)
+	}
+	types := map[string]string{}
+	for _, c := range tableDef.Columns {
+		pgType, err := schema.ToPgType(c.DataType)
+		if err != nil {
+			return "", fmt.Errorf("table %s, column %s: %v", t.table, c.ColumnName, err)
+		}
+		if c.IsArray {
+			pgType += "[]"
+		}
+		types[c.ColumnName] = pgType
+	}
+	cols := strings.Join(columnNames, ", ")
+	typed := make([]string, len(columnNames))
+	match := make([]string, len(columnNames))
+	for i, c := range columnNames {
+		typed[i] = fmt.Sprintf("CAST(%s AS %s) AS %s", c, types[c], c)
+		match[i] = fmt.Sprintf("w.%s IS NOT DISTINCT FROM e.%s", c, c)
+	}
+	matched := strings.Join(match, "\n      AND ")
+	var b strings.Builder
+	b.WriteString("-- The client's rows are matched with the rows below on every column. A row that matches keeps its\n")
+	b.WriteString("-- key, the client's rows that match none are deleted and the rows below that match none inserted.\n")
+	b.WriteString(fmt.Sprintf("WITH script (row_order, %s) AS (VALUES\n%s),\n", cols, values))
+	b.WriteString(fmt.Sprintf("typed AS (\n  SELECT row_order, %s\n  FROM script),\n", strings.Join(typed, ",\n    ")))
+	b.WriteString(fmt.Sprintf("wanted AS (\n  SELECT *, row_number() OVER (PARTITION BY %s) AS copy FROM typed),\n", cols))
+	b.WriteString(fmt.Sprintf("existing AS (\n  SELECT key, %s,\n    row_number() OVER (PARTITION BY %s ORDER BY key) AS copy\n"+
+		"  FROM jetsapi.\"%s\" WHERE \"%s\" = '%s'),\n", cols, cols, t.table, t.whereColumn, escapeTics(t.whereValue)))
+	b.WriteString(fmt.Sprintf("removed AS (\n  DELETE FROM jetsapi.\"%s\" d USING existing e\n  WHERE d.key = e.key\n"+
+		"    AND NOT EXISTS (SELECT 1 FROM wanted w WHERE w.copy = e.copy\n      AND %s))\n", t.table, matched))
+	b.WriteString(fmt.Sprintf("INSERT INTO jetsapi.\"%s\" (%s)\nSELECT %s FROM wanted w\n"+
+		"WHERE NOT EXISTS (SELECT 1 FROM existing e WHERE e.copy = w.copy\n      AND %s)\nORDER BY w.row_order;\n\n", t.table, cols, cols, matched))
+	return b.String(), nil
 }

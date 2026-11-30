@@ -462,3 +462,113 @@ func TestClientConfigLoadsAsTheIDELogin(t *testing.T) {
 		t.Errorf("the client differs after loading as the IDE login:\n%s", strings.Join(d, "\n"))
 	}
 }
+
+// pipelineKeys is the client's pipeline_config rows, each as its key and what it
+// holds with its references resolved, sorted.
+func pipelineKeys(t *testing.T, pool *pgxpool.Pool, client string) []string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), `SELECT key::text || ' ' || process_name || ' ' || coalesce(description, '<null>')
+		|| ' ' || merged_process_input_keys::text FROM jetsapi.pipeline_config WHERE client = $1 ORDER BY key`, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// A pipeline keeps its key when its client's script is loaded again, as a past
+// run names it by that key: pipeline_config has no unique columns, so the
+// script matches the client's rows on every column. Two identical rows stay
+// two, a NULL matches a NULL, and two pipelines whose inputs differ only in
+// their order stay apart. A row the script no longer names is deleted, and a
+// row whose values changed is a new row.
+func TestClientConfigReloadKeepsPipelineKeys(t *testing.T) {
+	src := keysSourceDb(t, "keys_src_reload")
+	for _, stmt := range []string{
+		// An exact duplicate of a pipeline.
+		`INSERT INTO jetsapi.pipeline_config (process_name, client, process_config_key, main_process_input_key,
+			merged_process_input_keys, injected_process_input_keys, main_object_type, main_source_type, source_period_type,
+			automated, max_rete_sessions_saved, rule_config_json, description, user_email)
+		 SELECT process_name, client, process_config_key, main_process_input_key, merged_process_input_keys,
+			injected_process_input_keys, main_object_type, main_source_type, source_period_type, automated,
+			max_rete_sessions_saved, rule_config_json, description, user_email
+		 FROM jetsapi.pipeline_config WHERE client = 'Kc' AND process_name = 'Map_A'`,
+		// The merge pipeline again, its merged inputs in another order and no description.
+		`INSERT INTO jetsapi.pipeline_config (process_name, client, process_config_key, main_process_input_key,
+			merged_process_input_keys, injected_process_input_keys, main_object_type, main_source_type, description, user_email)
+		 SELECT process_name, client, process_config_key, main_process_input_key,
+			ARRAY[merged_process_input_keys[3], merged_process_input_keys[2], merged_process_input_keys[1]],
+			injected_process_input_keys, main_object_type, main_source_type, NULL, user_email
+		 FROM jetsapi.pipeline_config WHERE client = 'Kc' AND process_name = 'Merge_A'`,
+	} {
+		keysExec(t, src, "a pipeline", stmt)
+	}
+	kd, kc := keysExport(t, src, "Kd"), keysExport(t, src, "Kc")
+
+	dst := purgetest.DB(t, "keys_reload")
+	keysExec(t, dst, "jets_init_db.sql", keysInitDbScript(t))
+	keysExec(t, dst, "the base script", keysBaseScript)
+	keysExec(t, dst, "the other client's export", kd)
+	keysExec(t, dst, "the client's export", kc)
+	want := clientConfigSnapshot(t, src, "Kc")
+	if d := diffSnapshots(want, clientConfigSnapshot(t, dst, "Kc")); len(d) > 0 {
+		t.Fatalf("the client differs after the first load:\n%s", strings.Join(d, "\n"))
+	}
+	first := pipelineKeys(t, dst, "Kc")
+	if len(first) != 5 {
+		t.Fatalf("pipelines after the first load: %v, want 5", first)
+	}
+
+	keysExec(t, dst, "the client's export, again", kc)
+	if got := pipelineKeys(t, dst, "Kc"); strings.Join(got, "\n") != strings.Join(first, "\n") {
+		t.Errorf("a reload changed the pipelines' keys:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(first, "\n"))
+	}
+
+	// One of the two identical rows is deleted in the database: the reload
+	// inserts it again, and the other keeps its key.
+	keysExec(t, dst, "deleting a duplicate", `DELETE FROM jetsapi.pipeline_config
+		WHERE key = (SELECT max(key) FROM jetsapi.pipeline_config WHERE client = 'Kc' AND process_name = 'Map_A')`)
+	keysExec(t, dst, "the client's export, again", kc)
+	got := pipelineKeys(t, dst, "Kc")
+	if len(got) != 5 || got[0] != first[0] {
+		t.Errorf("after deleting a duplicate and reloading:\n%s\nwant five rows, the first\n%s", strings.Join(got, "\n"), first[0])
+	}
+	if d := diffSnapshots(want, clientConfigSnapshot(t, dst, "Kc")); len(d) > 0 {
+		t.Errorf("the client differs after the reload:\n%s", strings.Join(d, "\n"))
+	}
+
+	// The configuration changes where it was exported from: a pipeline is
+	// deleted and another's description edited.
+	keysExec(t, src, "deleting a pipeline", `DELETE FROM jetsapi.pipeline_config WHERE client = 'Kc' AND description IS NULL`)
+	keysExec(t, src, "editing a pipeline", `UPDATE jetsapi.pipeline_config SET description = 'load the files' WHERE client = 'Kc' AND process_name = 'Jets_Loader'`)
+	before := map[string]string{}
+	for _, r := range pipelineKeys(t, dst, "Kc") {
+		key, rest, _ := strings.Cut(r, " ")
+		before[rest+"#"+key] = key
+	}
+	keysExec(t, dst, "the changed export", keysExport(t, src, "Kc"))
+	if d := diffSnapshots(clientConfigSnapshot(t, src, "Kc"), clientConfigSnapshot(t, dst, "Kc")); len(d) > 0 {
+		t.Errorf("the client differs after loading the changed export:\n%s", strings.Join(d, "\n"))
+	}
+	kept, added := 0, 0
+	for _, r := range pipelineKeys(t, dst, "Kc") {
+		key, rest, _ := strings.Cut(r, " ")
+		if before[rest+"#"+key] == key {
+			kept++
+		} else {
+			added++
+		}
+	}
+	if kept != 3 || added != 1 {
+		t.Errorf("after the changed export %d pipelines kept their keys and %d are new, want 3 and 1:\n%s",
+			kept, added, strings.Join(pipelineKeys(t, dst, "Kc"), "\n"))
+	}
+}

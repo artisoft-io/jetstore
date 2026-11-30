@@ -81,7 +81,7 @@ selected, on the same page of the table and in the same order.
 | **View Failure Details** | Opens the run's failure details, the error that stopped it, in a dialog. Empty for a run that did not fail. | |
 | **View Execution Stats** | Opens [CPIPES Execution Details](/docs/user/screens/cpipes-execution-details/) for the run in a pop-up: each step, totalled over its nodes. | |
 | **View Incident** | Opens the incidents the run belongs to on the [Incidents](/docs/user/screens/incidents/#finding-a-sessions-incidents) screen: those on its own session, and those of the input it read, including the incident of a feed's standing condition that the input's delivery joined without an incident of its own. | `agent_supervision` |
-| **Resubmit** | Runs the selected run again, on the same inputs, under a new session, with the workspace as it is compiled now. Refused when an input the run read has since been deleted, and for a job's failure, which has no pipeline to run again. | `run_pipelines` |
+| **Resubmit** | Runs the selected run again, on the same inputs, under a new session, with the workspace as it is compiled now. Refused when an input the run read has since been deleted, for a job's failure, which has no pipeline to run again, and when the run's pipeline configuration no longer exists (since release 4.1.26): start the pipeline again instead. | `run_pipelines` |
 | **Get Run Manifest** | Copies the run's manifest to the clipboard: the document a completed run writes, describing what it delivered (see [The run manifest](/docs/developer/compute-pipes/run-manifest/)). Enabled for a completed run only. | `jetstore_read` |
 | **Get Schema Event** | Copies to the clipboard the schema event of the input the run was started from. | `jetstore_read` |
 
@@ -150,7 +150,7 @@ it has been deleted. It is where sessions are deleted. See
 | Button | What it does | Capability |
 |---|---|---|
 | **Delete** | Deletes the selected sessions and every session derived from them. It first lists all of them, and asks you to confirm; nothing is deleted before you do. Disabled for a session whose deletion is already requested or done. | `delete_session` |
-| **Resubmit as Pending** | Copies the run of each selected session into a new session with status `pending`, after you confirm, and starts nothing. A `file` session has no run of its own and is skipped, as is a run that already has a pending copy. Refused when an input the run read is deleted or queued for deletion. The sessions stay selected afterwards. | `run_pipelines` |
+| **Resubmit as Pending** | Copies the run of each selected session into a new session with status `pending`, after you confirm, and starts nothing. A `file` session has no run of its own and is skipped, as is a run that already has a pending copy. Refused when an input the run read is deleted or queued for deletion, and when a run's pipeline configuration no longer exists (since release 4.1.26), naming the run. The sessions stay selected afterwards. | `run_pipelines` |
 | **Refresh** | Reads the table again. | |
 | **Set Filters** | Opens the *Session Registry Filters* dialog, below. | |
 | **Set Session Id** | Asks for session ids, separated by commas, or a range, `from..to`, either end of which may be left empty (`1000..` or `..2000`). | |

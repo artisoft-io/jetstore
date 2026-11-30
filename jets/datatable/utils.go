@@ -102,5 +102,34 @@ func CheckResubmittable(ctx context.Context, dbpool *pgxpool.Pool, sessionId str
 		return fmt.Errorf("error: the input of session_id %s is no longer registered, "+
 			"it was purged after the retention period: load the file again to run it", sessionId)
 	}
-	return nil
+	return CheckRunsPipelines(ctx, dbpool, sessionId)
+}
+
+// CheckRunsPipelines refuses the runs of sessionId when one names a pipeline
+// configuration that no longer exists: the run would be copied with a key
+// that names nothing, and the copy would run without its pipeline's
+// configuration or fail at its end. A client configuration script loaded
+// before 2026-11-29 gave the client's pipelines new keys at every load, so a
+// run recorded before such a load can name a key no pipeline has; so can a run
+// of a pipeline deleted since. A job's failure (pipeline_config_key 0) names
+// no pipeline and is not refused here.
+func CheckRunsPipelines(ctx context.Context, dbpool interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, sessionId string) error {
+	var runKey, configKey int
+	err := dbpool.QueryRow(ctx, `
+		SELECT pe.key, pe.pipeline_config_key
+		FROM jetsapi.pipeline_execution_status pe
+		WHERE pe.session_id = $1 AND pe.pipeline_config_key <> 0
+			AND NOT EXISTS (SELECT 1 FROM jetsapi.pipeline_config pc WHERE pc.key = pe.pipeline_config_key)
+		ORDER BY pe.key LIMIT 1`, sessionId).Scan(&runKey, &configKey)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("while checking the pipeline of session_id %s: %v", sessionId, err)
+	}
+	return fmt.Errorf("error: run %d of session_id %s names pipeline configuration %d, which no longer exists "+
+		"(the pipeline was deleted, or its client's configuration was loaded again with new keys): "+
+		"start the pipeline again rather than resubmit this run", runKey, sessionId, configKey)
 }

@@ -30,14 +30,32 @@ func (ca *StatusUpdate) RegisterDomainTables() error {
 	_, globalDevMode := os.LookupEnv("JETSTORE_DEV_MODE")
 
 	var mainInputFileKey string
+	// The run's pipeline and process are joined to it, not with it, so that a
+	// run naming a pipeline that no longer exists, or a pipeline naming a
+	// process that does not, is reported as such rather than as no row.
+	var pipelineConfigKey int
+	var pipelineName, processName *string
+	var tables []string
 	err = ca.Dbpool.QueryRow(context.Background(),
-		`SELECT pe.client, pc.output_tables, pe.main_input_file_key, pe.session_id, pe.source_period_key, pe.user_email 
-		FROM jetsapi.process_config pc, jetsapi.pipeline_config plnc, jetsapi.pipeline_execution_status pe 
-		WHERE pc.process_name = plnc.process_name AND plnc.key = pe.pipeline_config_key AND pe.key = $1`,
-		ca.PeKey).Scan(&client, &outTables, &mainInputFileKey, &sessionId, &sourcePeriodKey, &userEmail)
-	if err != nil {
-		return fmt.Errorf("while getting output_tables from process config: %v", err)
+		`SELECT pe.client, COALESCE(pc.output_tables, '{}'), pe.main_input_file_key, pe.session_id, pe.source_period_key, pe.user_email,
+			pe.pipeline_config_key, plnc.process_name, pc.process_name
+		FROM jetsapi.pipeline_execution_status pe
+		LEFT JOIN jetsapi.pipeline_config plnc ON plnc.key = pe.pipeline_config_key
+		LEFT JOIN jetsapi.process_config pc ON pc.process_name = plnc.process_name
+		WHERE pe.key = $1`,
+		ca.PeKey).Scan(&client, &tables, &mainInputFileKey, &sessionId, &sourcePeriodKey, &userEmail,
+		&pipelineConfigKey, &pipelineName, &processName)
+	switch {
+	case err != nil:
+		return fmt.Errorf("while getting output_tables from process config for run %d: %v", ca.PeKey, err)
+	case pipelineName == nil:
+		return fmt.Errorf("error: run %d of session %s names pipeline configuration %d, which no longer exists: "+
+			"its domain tables are not registered", ca.PeKey, sessionId, pipelineConfigKey)
+	case processName == nil:
+		return fmt.Errorf("error: run %d of session %s: the process %s of its pipeline configuration %d does not exist: "+
+			"its domain tables are not registered", ca.PeKey, sessionId, *pipelineName, pipelineConfigKey)
 	}
+	outTables = tables
 	log.Printf("Registring Domain Tables with sessionId '%s' and sourcePeriodKey %d", sessionId, sourcePeriodKey)
 
 	// Get the source period details

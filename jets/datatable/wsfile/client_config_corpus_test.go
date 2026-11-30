@@ -165,6 +165,25 @@ func corpusRoundTrip(t *testing.T, i int, dir, outDir string) {
 		t.Errorf("  the export %s does not load: %s", name, firstLine(msg))
 	}
 
+	// Loading every export again keeps every pipeline's and every input's key.
+	keysBefore := corpusKeys(t, dst)
+	for _, name := range exported {
+		if _, err := dst.Exec(ctx, exports[name]); err != nil {
+			t.Errorf("  the export %s does not load a second time: %s", name, firstLine(err.Error()))
+		}
+	}
+	keysAfter := corpusKeys(t, dst)
+	changed := 0
+	for table, keys := range keysBefore {
+		if strings.Join(keys, ",") != strings.Join(keysAfter[table], ",") {
+			changed++
+			t.Errorf("  a second load of every export changed the keys of %s: %d rows before, %d after",
+				table, len(keys), len(keysAfter[table]))
+		}
+	}
+	t.Logf("a second load of every export: %d pipeline and %d input keys, %d tables whose keys changed",
+		len(keysBefore["pipeline_config"]), len(keysBefore["process_input"]), changed)
+
 	var diffs []string
 	counts := map[string]int{}
 	for _, c := range clients {
@@ -232,4 +251,28 @@ func processStats(t *testing.T, pool *pgxpool.Pool, state string) {
 		t.Logf("%s, %s: %d rows, %d whose process key names no process, %d whose process name names none, %d whose key names another process",
 			state, table, n, keyMissing, nameMissing, disagree)
 	}
+}
+
+// corpusKeys is the keys of every pipeline_config and process_input row, each
+// with its client, sorted.
+func corpusKeys(t *testing.T, pool *pgxpool.Pool) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
+	for _, table := range []string{"pipeline_config", "process_input"} {
+		rows, err := pool.Query(context.Background(),
+			fmt.Sprintf(`SELECT client || '=' || key FROM jetsapi.%s ORDER BY client, key`, table))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			out[table] = append(out[table], s)
+		}
+		rows.Close()
+	}
+	return out
 }
