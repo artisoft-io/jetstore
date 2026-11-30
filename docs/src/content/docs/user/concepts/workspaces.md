@@ -90,7 +90,10 @@ error names each one: a client whose pipelines use another client's inputs is lo
 client. The export refuses a client one of whose pipelines names an input or a process that no longer
 exists, and names the pipeline, so that a file is never written that would not load. A file exported
 before that date still loads, but only into an installation whose numbering does not collide with the
-file's, so export it again before carrying it to a new installation. How the file is written is
+file's, so export it again before carrying it to a new installation. *All clients* in the export dialog
+(since release 4.1.27) writes every client's file at once, so one export brings a workspace's files to
+the new form. A client it cannot export is named, with the reason, and the others are still written.
+How the file is written is
 described for developers in
 [the client configuration scripts](/docs/developer/workspace/system-tables/#the-client-configuration-scripts).
 

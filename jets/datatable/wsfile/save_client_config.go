@@ -35,6 +35,61 @@ func SaveClientConfig(dbpool *pgxpool.Pool, workspaceName, clientName, userEmail
 	return nil
 }
 
+// AllClients is the client the export dialog sends to export every client.
+const AllClients = "*"
+
+// PlatformClients are the clients jets_init_db.sql writes itself, with their
+// process inputs. No workspace carries their configuration, so an export of
+// all clients leaves them out: a workspace script for one of them would write
+// JetStore's own rows a second time.
+var PlatformClients = []string{"Any", "JetsA"}
+
+// ExportableClients is every registered client but JetStore's own, by name:
+// the clients an export of all clients writes.
+func ExportableClients(dbpool *pgxpool.Pool) ([]string, error) {
+	rows, err := dbpool.Query(context.Background(),
+		`SELECT client FROM jetsapi.client_registry WHERE client <> ALL($1) ORDER BY client`, PlatformClients)
+	if err != nil {
+		return nil, fmt.Errorf("while listing the clients to export: %v", err)
+	}
+	clients, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("while listing the clients to export: %v", err)
+	}
+	return clients, nil
+}
+
+// SaveAllClientConfigs writes every exportable client's configuration, as
+// SaveClientConfig does for one, and returns the clients it wrote. A client
+// whose export is refused (a dangling reference, say) does not stop the
+// others: the error names each one refused, with its reason.
+func SaveAllClientConfigs(dbpool *pgxpool.Pool, workspaceName, userEmail string) ([]string, error) {
+	return saveEachClient(dbpool, func(client string) error {
+		return SaveClientConfig(dbpool, workspaceName, client, userEmail)
+	})
+}
+
+func saveEachClient(dbpool *pgxpool.Pool, save func(client string) error) ([]string, error) {
+	clients, err := ExportableClients(dbpool)
+	if err != nil {
+		return nil, err
+	}
+	saved := make([]string, 0, len(clients))
+	var refused []string
+	for _, client := range clients {
+		if err := save(client); err != nil {
+			refused = append(refused, fmt.Sprintf("%s: %v", client, err))
+			continue
+		}
+		saved = append(saved, client)
+	}
+	if len(refused) > 0 {
+		return saved, fmt.Errorf("exported %d of %d clients; not exported: %s",
+			len(saved), len(clients), strings.Join(refused, "; "))
+	}
+	return saved, nil
+}
+
 // ExportClientConfig returns the script that loads a client's configuration
 // into a database: the script update_db runs for the client.
 //

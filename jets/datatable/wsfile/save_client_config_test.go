@@ -121,3 +121,20 @@ func TestExportedFeedProfileLoadsBack(t *testing.T) {
 		t.Errorf("loaded back %v and %v, want %s and NULL", got, none, profile)
 	}
 }
+
+// The clients an export of all clients leaves out are the ones jets_init_db.sql
+// writes itself: the two lists must not drift apart.
+func TestPlatformClientsAreTheInitScripts(t *testing.T) {
+	buf, err := os.ReadFile("../../jets_init_db.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := make([]string, len(PlatformClients))
+	for i, c := range PlatformClients {
+		quoted[i] = "'" + c + "'"
+	}
+	want := "DELETE FROM jetsapi.client_registry WHERE client IN (" + strings.Join(quoted, ", ") + ");"
+	if !strings.Contains(string(buf), want) {
+		t.Errorf("jets_init_db.sql does not register exactly %v: no line %q", PlatformClients, want)
+	}
+}

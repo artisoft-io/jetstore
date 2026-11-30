@@ -117,8 +117,19 @@ function stubServer(active = { name: "jets_ws", branch: "jets_ai", uri: "git@exa
         for (const name of Object.keys(map)) result_map[name] = [["acme"], ["globex"]];
         return new Response(JSON.stringify({ result_map }), { status: 200 });
       }
+      case "save_workspace_client_config": {
+        // A refused export, as the server answers it since 2026-11-30: a 422
+        // naming the row, not a 200 carrying an error the dialog never showed.
+        const client = (body["data"] as Record<string, unknown>[] | undefined)?.[0]?.["client"];
+        if (client === "globex") {
+          return new Response(
+            JSON.stringify({ error: "pipeline Map_A of client globex names process input 99999, which no row has" }),
+            { status: 422 },
+          );
+        }
+        return new Response(JSON.stringify(client === "*" ? { exported: ["acme"] } : {}), { status: 200 });
+      }
       case "workspace_insert_rows":
-      case "save_workspace_client_config":
         return new Response("{}", { status: 200 });
       default:
         return new Response(
@@ -734,5 +745,33 @@ describe("the export dialog's item query", () => {
     // It resolves no statement out of `sqlInsertStmts`, so it carries no table.
     expect(sent["fromClauses"]).toBeUndefined();
     expect((sent["data"] as Record<string, unknown>[])[0]!["client"]).toBe("acme");
+  });
+
+  async function exportClient(value: string) {
+    const mounted = await mount();
+    await selectRow("acme_ws");
+    await waitFor(() => expect(button("Export Client Config").hasAttribute("disabled")).toBe(false));
+    fireEvent.click(button("Export Client Config"));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByText("acme")).toBeTruthy());
+    fireEvent.change(within(dialog).getByLabelText(/Client/), { target: { value } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export Client Config" }));
+    return mounted;
+  }
+
+  it("offers All clients, which posts the client *", async () => {
+    const { posts } = await exportClient("*");
+    await waitFor(() =>
+      expect(posts.some((p) => p.body["action"] === "save_workspace_client_config")).toBe(true),
+    );
+    const sent = posts.find((p) => p.body["action"] === "save_workspace_client_config")!.body;
+    expect((sent["data"] as Record<string, unknown>[])[0]!["client"]).toBe("*");
+  });
+
+  it("shows a refused export's message", async () => {
+    await exportClient("globex");
+    expect(
+      await screen.findByText(/pipeline Map_A of client globex names process input 99999/),
+    ).toBeTruthy();
   });
 });

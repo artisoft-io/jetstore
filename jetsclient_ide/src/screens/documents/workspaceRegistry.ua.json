@@ -141,7 +141,7 @@
     },
 
     "exportClientConfigOk": {
-      "description": "Export the chosen client's configuration from the database into the workspace",
+      "description": "Export the chosen client's configuration, or every client's but JetStore's own, from the database into the workspace",
       "steps": [
         { "do": "validate" },
         { "do": "post", "endpoint": "/dataTable", "action": "save_workspace_client_config",
