@@ -744,7 +744,7 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_DB_POOL_SIZE (optional, read by cpipes_native_server in the compute pipes ecs task, default 3, never less than 3)
 // CPIPES_DB_POOL_SIZE (optional, default is 3, used for cpipes node, may run jetrules as cpipes operator)
 // JETS_PIPELINE_THROTTLING_JSON json configuration ThrottlingSpec
-// RETENTION_DAYS site global rentention days, delete sessions if > 0
+// RETENTION_DAYS site global rentention days, delete sessions if > 0; with DOMAIN_TABLES_RETENTION_DAYS and AGENT_AUDIT_RETENTION_DAYS, also given to the apiserver for the Session Registry's Preview Purge (stack/purge_settings.go)
 // PURGE_DATA_SCHEDULED_HOUR_UTC hour of day to run purge_data, default 7 UTC
 // PURGE_DRY_RUN the purge lambda deletes only when exactly "false"; unset or anything else is a dry run
 // DOMAIN_TABLES_RETENTION_DAYS (optional) days a session's rows in the domain tables and process_errors are kept, the session itself kept to RETENTION_DAYS; unset, RETENTION_DAYS; capped to it

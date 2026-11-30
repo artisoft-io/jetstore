@@ -12,6 +12,7 @@ package delegate
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/url"
 	"os"
 	"testing"
@@ -84,7 +85,7 @@ func TestPurgeRulesUnitTestRuns(t *testing.T) {
 		}
 	}
 	// A dry run counts what a real run deletes and leaves every row.
-	runs, checks := purgeRulesUnitTestRuns(pool, time.Now().Add(-30*24*time.Hour), true)
+	runs, checks := purgeRulesUnitTestRuns(pool, time.Now().Add(-30*24*time.Hour), true, log.Printf)
 	if runs != 2 || checks != 2 {
 		t.Errorf("the dry run counts %d runs and %d checks, want 2 and 2", runs, checks)
 	}
@@ -93,7 +94,7 @@ func TestPurgeRulesUnitTestRuns(t *testing.T) {
 	if left != len(keys) {
 		t.Errorf("the dry run left %d of %d runs", left, len(keys))
 	}
-	runs, checks = purgeRulesUnitTestRuns(pool, time.Now().Add(-30*24*time.Hour), false)
+	runs, checks = purgeRulesUnitTestRuns(pool, time.Now().Add(-30*24*time.Hour), false, log.Printf)
 	if runs != 2 || checks != 2 {
 		t.Errorf("purged %d runs and %d checks, want 2 and 2", runs, checks)
 	}
@@ -127,7 +128,7 @@ func TestPurgeDetectionRuns(t *testing.T) {
 		}
 	}
 	// A dry run counts what a real run deletes and leaves every row.
-	if n := purgeDetectionRuns(pool, time.Now().Add(-30*24*time.Hour), true); n != 2 {
+	if n := purgeDetectionRuns(pool, time.Now().Add(-30*24*time.Hour), true, log.Printf); n != 2 {
 		t.Errorf("the dry run counts %d, want 2", n)
 	}
 	var left int
@@ -135,7 +136,7 @@ func TestPurgeDetectionRuns(t *testing.T) {
 	if left != len(rows) {
 		t.Errorf("the dry run left %d of %d records", left, len(rows))
 	}
-	if n := purgeDetectionRuns(pool, time.Now().Add(-30*24*time.Hour), false); n != 2 {
+	if n := purgeDetectionRuns(pool, time.Now().Add(-30*24*time.Hour), false, log.Printf); n != 2 {
 		t.Errorf("purged %d, want 2", n)
 	}
 	for ref, want := range map[string]int{"old ok": 0, "old failed": 0, "old requested": 1, "recent ok": 1} {

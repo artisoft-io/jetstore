@@ -782,6 +782,30 @@ body {
 /* The clipboard fallback's text (`components/TextDialog.tsx`): the file a browser
    refused to copy, in the mono face so a manifest's or a CSV's columns line up. Not a `.field`, so the rule above does not reach it. */
 .text-dialog__text { width: 100%; box-sizing: border-box; font-family: var(--mono); }
+/* The Session Registry's Preview Purge (`components/PurgePreviewDialog.tsx`,
+   2026-11-30): the purge's report as it logs it, one line per line, so it
+   scrolls both ways rather than wrapping a table name onto the next line. */
+.purge-preview__lines {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  max-height: 55vh;
+  overflow: auto;
+  white-space: pre;
+  margin: 0.5rem 0;
+  padding: 0.5rem;
+  background: var(--surface-2);
+}
+.purge-preview__settings { margin: 0.25rem 0 0.5rem; padding-left: 1.25rem; }
+.purge-preview__running { display: flex; align-items: center; gap: 0.5rem; }
+.purge-preview__spinner {
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--surface-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: purge-preview-spin 0.8s linear infinite;
+}
+@keyframes purge-preview-spin { to { transform: rotate(360deg); } }
 /* The app's own `confirm` and `prompt` (`shell/prompts.tsx`). `pre-wrap` because a
    native prompt keeps the message's line breaks. */
 .prompt-dialog__message { margin: 0; white-space: pre-wrap; }

@@ -151,6 +151,7 @@ it has been deleted. It is where sessions are deleted. See
 |---|---|---|
 | **Delete** | Deletes the selected sessions and every session derived from them. It first lists all of them, and asks you to confirm; nothing is deleted before you do. Disabled for a session whose deletion is already requested or done. | `delete_session` |
 | **Resubmit as Pending** | Copies the run of each selected session into a new session with status `pending`, after you confirm, and starts nothing. A `file` session has no run of its own and is skipped, as is a run that already has a pending copy. Refused when an input the run read is deleted or queued for deletion, and when a run's pipeline configuration no longer exists (since release 4.1.26), naming the run. The sessions stay selected afterwards. | `run_pipelines` |
+| **Preview Purge** | Runs the scheduled purge's dry run now and shows its report, in the *Purge Preview* dialog, below. **It never deletes anything.** Needs no selection (since release 4.1.27). | `delete_session` |
 | **Refresh** | Reads the table again. | |
 | **Set Filters** | Opens the *Session Registry Filters* dialog, below. | |
 | **Set Session Id** | Asks for session ids, separated by commas, or a range, `from..to`, either end of which may be left empty (`1000..` or `..2000`). | |
@@ -166,6 +167,26 @@ on the same sessions since they stay selected, and finally press **Check Pending
 Status*, which starts the pending runs. Resubmit before you delete: a run whose input is queued for
 deletion is refused. The new runs read the inputs as they are when they start, so they do not read
 the sessions you deleted.
+
+**Purge Preview.** The installation's purge runs once a day, on a schedule, and deletes the
+sessions past their retention; until `PURGE_DRY_RUN` is set to delete, it only reports what it
+would delete, in a log an operator reads in the cloud console. *Preview Purge* runs the same dry
+run now, from the same settings, so the report can be read on the day of a deployment, by anyone
+with `delete_session`. The dialog shows a spinner while it runs, then says plainly
+*A preview: nothing was deleted*, lists the settings it ran with (the sessions' cutoff and
+`RETENTION_DAYS`, the table data's cutoff and `DOMAIN_TABLES_RETENTION_DAYS`, and whether the agent
+audit trail is kept or its `AGENT_AUDIT_RETENTION_DAYS`), and shows the report's lines as the
+scheduled dry run logs them, in a box that scrolls. Only the first line differs: it names the run
+a preview. **A preview never deletes, whatever `PURGE_DRY_RUN` says, and records nothing**: a
+session it would fail to delete is in its report, not on *Pipelines Status*. The schedule is still
+the only thing that deletes. When `RETENTION_DAYS` is not set, or a setting is not a whole number
+of days, the dialog says which and nothing runs; and one preview runs at a time, so a second one
+while the first runs is refused with a message. A preview starts sessions for 45 seconds and
+reports the rest as not reached, where the scheduled run has 12 minutes. While it runs, it holds
+the rows of the sessions it reaches, so a scheduled run or a *Delete* reaching one of them waits for
+it to end, about a minute at most. See
+[Deleting a session](/docs/user/concepts/pipelines-and-sessions/#deleting-a-session) for what the
+purge deletes.
 
 **Session Registry Filters.** Leave a field blank for no filter. Saving replaces the tab's filters,
 a session id filter included, and the dialog opens again with the values you last saved. The

@@ -139,6 +139,12 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		uiEnvironment[k] = v
 	}
 
+	// The session purge's settings, for the Session Registry's Preview Purge, which
+	// runs the purge Lambda's dry run in the apiserver: the same three the Lambda
+	// is given, from the same variables (purge_settings.go). Present whether or
+	// not the stack builds the Lambda; unset, the preview says so.
+	addPurgeSettings(uiEnvironment)
+
 	// Define the container
 	jsComp.UiTaskContainer = jsComp.UiTaskDefinition.AddContainer(jsii.String("uiContainer"), &awsecs.ContainerDefinitionOptions{
 		// Use JetStore Image in ecr

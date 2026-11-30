@@ -282,6 +282,15 @@ Deletes sessions past the retention window, and the agentic rows nothing still h
   the marked registrations included, and deletes nothing. The log opens with both
   clocks, and has one line per table under `Session purge:`, `Table data purge:` (lines
   `table data: N rows from T`, and the sessions held for a summary), `Incident retention:` and `Agent audit retention:`.
+- **Preview from the UI** (since release 4.1.27): the *Session Registry* tab's *Preview Purge* runs
+  the same dry run in the apiserver, on demand, and shows these lines; it does not invoke the
+  Lambda, so the apiserver's role needs nothing new. The UI service is given `RETENTION_DAYS`,
+  `DOMAIN_TABLES_RETENTION_DAYS` and `AGENT_AUDIT_RETENTION_DAYS` from the same deploy variables as
+  the Lambda. A preview is a dry run whatever `PURGE_DRY_RUN` says, records no failure of the purge
+  job, runs one at a time per apiserver, and starts sessions for 45 seconds and incidents for 15
+  more, where the Lambda has 12 minutes and one more; what it does not reach it reports as not
+  reached before the deadline. Its dry run holds the row locks of the sessions it reaches until it
+  ends, so a scheduled run or a *Delete* reaching one of those rows waits for it.
 - **Deployment**: `RETENTION_DAYS` non-empty. `PURGE_DATA_SCHEDULED_HOUR_UTC` sets the daily
   EventBridge cron hour, default 7 UTC.
 - **IAM / SG**: **own generated role** with `RdsSecret.GrantRead`; `VpcEndpointsSg` + `RdsAccessSg`;

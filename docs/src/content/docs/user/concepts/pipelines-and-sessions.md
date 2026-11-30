@@ -110,7 +110,8 @@ until that run ends. Deleted runs leave their status rows on the *Archived Pipel
 record of what ran survives the data.
 
 Deleting a session needs the `delete_session` capability. An installation may also delete sessions
-older than its retention period on a schedule, by the same path.
+older than its retention period on a schedule, by the same path. *Preview Purge*, on the same tab,
+shows what the next scheduled run would delete, and deletes nothing (since release 4.1.27).
 
 An installation may also keep a session's **table data** for less time than the session. The
 scheduled purge then deletes, at the shorter age, the session's rows in the data and staging tables

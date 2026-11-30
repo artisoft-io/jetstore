@@ -239,6 +239,18 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			server.runUserDeletions()
 		}
 
+	case "preview_purge":
+		// Session Registry's Preview Purge (2026-11-30): the scheduled purge's dry
+		// run, run in this process, answered with the lines it would log
+		// (previewPurge, api_purge_preview.go). It deletes and records nothing. Asked
+		// for delete_session, as Delete is: what it shows is what the purge would
+		// delete.
+		if code, err = ctx.RequireCapability(datatable.CapabilityDeleteSession, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		results, code, err = server.previewPurge(r.Context(), user)
+
 	case "workspace_insert_rows":
 		results, code, err = ctx.WorkspaceInsertRows(&dataTableAction, token)
 	case "workspace_query_structure":
