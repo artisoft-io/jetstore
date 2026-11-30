@@ -191,6 +191,23 @@ type FileName struct {
 	// input's own columns (part file key components, added input columns)
 	// appended to its rows.
 	ReadChannel *InputChannelConfig
+	// RowsLeft, when positive, is what is left of the node's sampling_max_count
+	// when the file is read, and so the most rows the read may keep: a node keeps
+	// at most sampling_max_count rows across all its files, the first in file
+	// order. Zero, the reading channel's sampling_max_count caps the read. Until
+	// 2026-11-29 the count capped each file, and a node reading several files
+	// kept up to almost twice it.
+	RowsLeft int64
+}
+
+// samplingMaxCountOf is the most rows a read of the file may keep, 0 for no
+// limit: what is left of the node's count (RowsLeft), else channelCount, the
+// reading channel's sampling_max_count.
+func (f *FileName) samplingMaxCountOf(channelCount int) int64 {
+	if f.RowsLeft > 0 {
+		return f.RowsLeft
+	}
+	return int64(channelCount)
 }
 
 type CompiledPartFileComponent struct {

@@ -19,9 +19,17 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 
 	var fwScanner *bufio.Scanner
 	var err error
-	inputChannelConfig := cpCtx.CpConfig.PipesConfig[0].InputChannel
+	// The main input's file is read with the main input channel's settings, a
+	// merge channel's with its own (FileName.ReadChannel), as the csv reader
+	// reads them. Until 2026-11-29 every file was read with the main input
+	// channel's.
+	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
+	mainInput := filePath.ReadChannel == nil
+	if !mainInput {
+		inputChannelConfig = filePath.ReadChannel
+	}
 	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
-	samplingMaxCount := int64(inputChannelConfig.SamplingMaxCount)
+	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 	encoding := inputChannelConfig.Encoding
 	nbrColumns := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns)
 	shardOffset := cpCtx.CpConfig.ClusterConfig.ShardOffset
@@ -30,6 +38,10 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	var enforceRowMinLength, enforceRowMaxLength bool
 	switch cpCtx.CpConfig.CommonRuntimeArgs.CpipesMode {
 	case "sharding":
+		if !mainInput {
+			// The row length checks and the added columns are the main input's
+			break
+		}
 		// SourcesConfig.MainInput.InputColumns include the partfile_key_component and the add'l ones from input channel
 		inputColumns =
 			cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns[:nbrColumns-len(cpCtx.PartFileKeyComponents)-
@@ -63,6 +75,10 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 
 	if fwEncodingInfo == nil {
 		return 0, 0, fmt.Errorf("error: loading fixed_width file, no encodeding info available")
+	}
+	if !mainInput {
+		// Another channel's file: its rows hold the columns of its encoding only
+		nbrColumns = fixedWidthRecordLength(fwEncodingInfo)
 	}
 	// Setup a fixed-width reader, of the compressions the csv reader reads. Until
 	// 2026-11-29 the compression was ignored and a snappy file was read raw.
@@ -121,7 +137,10 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 
 	var inputRowCount, badRowCount int64
 	var record []any
-	var line, nextLine string
+	// line is the line sampled and parsed. Reading a range, pending is the line
+	// read last, held until the next read shows it is not the range's partial
+	// last record.
+	var line, pending string
 	var recordTypeOffset int
 	// CHECK FOR OFFSET POSITIONING -- check if we drop the last record
 	dropLastRow := false
@@ -141,29 +160,34 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 				return 0, 0, fmt.Errorf("error while reading first input record (ReadFixedWidthFile): %v", err)
 			}
 		}
-		line = fwScanner.Text()
-		// log.Println("***FIRST LINE:", line[0:int(math.Min(40, float64(len(line))))],"size:",len(line))
+		pending = fwScanner.Text()
 	}
 loop_record:
 	for {
 		// read and put the rows into computePipesInputCh
 		ok := fwScanner.Scan()
 		if ok {
+			// Reading a range, the line sampled is the pending one, and the line
+			// just read is pending whether that one is kept or not: the range keeps
+			// the sample a whole read of its lines keeps. Until 2026-11-29 a line
+			// the sample skipped left the pending line in place, and a range kept
+			// lines 0, 1, 4, 7 at sampling_rate 3 where a whole read keeps 0, 3, 6, 9.
+			if dropLastRow {
+				line, pending = pending, fwScanner.Text()
+			} else {
+				line = fwScanner.Text()
+			}
 			samplingCount += 1
 			if inputRowCount > 0 && samplingRate > 0 && samplingCount < samplingRate {
 				continue
 			}
 			if samplingMaxCount > 0 && inputRowCount >= samplingMaxCount {
-				continue
+				// The sample is complete, as the csv reader's is. Until 2026-11-29
+				// the rest of the file was read for its lines to be dropped here.
+				return inputRowCount, badRowCount, nil
 			}
 			samplingCount = 0
 			record = make([]any, nbrColumns)
-			if dropLastRow {
-				nextLine = fwScanner.Text()
-				// log.Println("NEXT LINE:", nextLine,"size:",len(nextLine))
-			} else {
-				line = fwScanner.Text()
-			}
 			// log.Println("***CURRENT LINE:", line[:int(math.Min(40, float64(len(line))))],"size:",len(line))
 			ll := len(line)
 			// split the line into the record according to the record type
@@ -181,7 +205,6 @@ loop_record:
 					log.Printf("%s node %d No record info for record type '%s' in read fixed_width record, skipping record.",
 						cpCtx.SessionId, cpCtx.NodeId, recordType)
 				}
-				line = nextLine
 				continue loop_record
 			} else {
 				recordTypeOffset, ok = fwEncodingInfo.ColumnsOffsetMap[recordType]
@@ -220,7 +243,6 @@ loop_record:
 								return inputRowCount, badRowCount, nil
 							}
 							badRowCount += 1
-							line = nextLine
 							continue loop_record
 						} else {
 							return inputRowCount, badRowCount + 1,
@@ -244,7 +266,6 @@ loop_record:
 							return inputRowCount, badRowCount, nil
 						}
 						badRowCount += 1
-						line = nextLine
 						continue loop_record
 					} else {
 						return inputRowCount, badRowCount + 1,
@@ -252,74 +273,70 @@ loop_record:
 					}
 				}
 			}
-			line = nextLine
 		} else {
+			// The read's end. Reading a range, the pending line is the range's
+			// last, read whole by the next range: dropped.
 			err = fwScanner.Err()
-			if err == nil {
-				err = io.EOF
+			switch {
+			case err == nil:
+				return inputRowCount, badRowCount, nil
+			case strings.Contains(err.Error(), "token too long"):
+				return 0, 0, fmt.Errorf(
+					"error while reading input fixed_width records: %v, is this Base64 encoded data? Individual lines exceed 64KB without any line breaks, this is not a proper fixed-width file",
+					err)
 			}
+			return 0, 0, fmt.Errorf("error while reading input fixed_width records: %v", err)
+		}
+		if err != nil {
+			// A value that does not cast to its column's type
+			return 0, 0, fmt.Errorf("error while reading input fixed_width records: %v", err)
 		}
 
-		// Add the columns from the partfile_key_component
+		// Add the columns from the partfile_key_component, to this record before
+		// it is sent. Until 2026-11-29 they were added after the read's last
+		// record was sent, into that record, or into none, a panic, when the read
+		// sent no record.
 		if len(extColumns) > 0 {
 			offset := len(inputColumns)
-			// log.Println("**!@@",cpCtx.SessionId,"partfile_key_component GOT[0]",cpCtx.PartFileKeyComponents[0].ColumnName,"offset",offset,"InputColumn",cpCtx.InputColumns[offset])
 			for i := range extColumns {
 				record[offset+i] = extColumns[i]
 			}
 		}
-		// // Add placeholders for the additional input headers/columns
-		// if len(cpCtx.AddionalInputHeaders) > 0 {
-		// 	for range cpCtx.AddionalInputHeaders {
-		// 		record = append(record, nil)
-		// 	}
-		// }
 
 		// Kill Switch - prevent lambda timeout
 		if cpCtx.killSwitch.reached(time.Now()) {
 			return inputRowCount, badRowCount, ErrKillSwitch
 		}
 
-		switch {
-		case err == io.EOF:
-			// expected exit route
-			// ---------------------------------------------------
+		if len(reorderColumnsOnRead) > 0 {
+			m := min(len(reorderColumnsOnRead), len(record))
+			row := make([]any, len(record))
+			for i := range m {
+				row[i] = record[reorderColumnsOnRead[i]]
+			}
+			for i := m; i < len(record); i++ {
+				row[i] = record[i]
+			}
+			record = row
+		}
+		select {
+		case computePipesInputCh <- record:
+		case <-cpCtx.Done:
+			log.Println("loading input fixed_width row from file interrupted")
 			return inputRowCount, badRowCount, nil
+		}
+		inputRowCount += 1
+	}
+}
 
-		case err != nil:
-			if strings.Contains(err.Error(), "token too long") {
-				return 0, 0, fmt.Errorf(
-					"error while reading input fixed_width records: %v, is this Base64 encoded data? Individual lines exceed 64KB without any line breaks, this is not a proper fixed-width file",
-					err)
-			}
-			return 0, 0, fmt.Errorf("error while reading input fixed_width records: %v", err)
-
-		default:
-
-			if len(reorderColumnsOnRead) > 0 {
-				m := min(len(reorderColumnsOnRead), len(record))
-				row := make([]any, len(record))
-				for i := range m {
-					row[i] = record[reorderColumnsOnRead[i]]
-				}
-				for i := m; i < len(record); i++ {
-					row[i] = record[i]
-				}
-				record = row
-			}
-			// // Remove invalid utf-8 sequence from input record
-			// for i := range record {
-			// 	record[i] = strings.ToValidUTF8(record[i], "")
-			// }
-			// log.Println(cpCtx.SessionId,"node",cpCtx.NodeId, "push record to computePipesInputCh with",len(record),"columns")
-			// log.Println("PUSH RECORD:", record)
-			select {
-			case computePipesInputCh <- record:
-			case <-cpCtx.Done:
-				log.Println("loading input fixed_width row from file interrupted")
-				return inputRowCount, badRowCount, nil
-			}
-			inputRowCount += 1
+// fixedWidthRecordLength is the length of a record read with the encoding: the
+// columns of every record type, each type's at its own offset in the record.
+func fixedWidthRecordLength(info *FixedWidthEncodingInfo) int {
+	n := 0
+	for recordType, columns := range info.ColumnsMap {
+		if columns != nil {
+			n = max(n, info.ColumnsOffsetMap[recordType]+len(*columns))
 		}
 	}
+	return n
 }

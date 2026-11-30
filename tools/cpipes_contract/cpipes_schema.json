@@ -7910,7 +7910,7 @@
             }
           ],
           "default": null,
-          "description": "Cap on the sampled rows.",
+          "description": "The most rows a node keeps from the channel, across all its files: the first sampled, in file order.",
           "title": "Sampling Max Count"
         },
         "sampling_rate": {
@@ -7923,7 +7923,7 @@
             }
           ],
           "default": null,
-          "description": "Read one row in n: each file's first row, then every n-th.",
+          "description": "Read one row in n: the first row of each file, or of each byte range of a large file, then every n-th.",
           "title": "Sampling Rate"
         },
         "trim_columns": {
@@ -8553,7 +8553,7 @@
             }
           ],
           "default": null,
-          "description": "Cap on the sampled rows.",
+          "description": "The most rows a node keeps from the channel, across all its files: the first sampled, in file order.",
           "title": "Sampling Max Count"
         },
         "sampling_rate": {
@@ -8566,7 +8566,7 @@
             }
           ],
           "default": null,
-          "description": "Read one row in n: each file's first row, then every n-th.",
+          "description": "Read one row in n: the first row of each file, or of each byte range of a large file, then every n-th.",
           "title": "Sampling Rate"
         },
         "schema_provider": {
