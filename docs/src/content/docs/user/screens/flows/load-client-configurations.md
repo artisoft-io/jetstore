@@ -45,3 +45,8 @@ them.
 The load runs on the installation. Its output is added to the workspace's last log: on *Workspaces*,
 select the workspace and press *View Last Log*. The workspace's status shows `error` if the load
 failed.
+
+Each client's file loads whole or not at all. A file exported since release 4.1.26 stops when one of
+its pipelines names an input or a process the installation does not have, and the log names each one
+missing (`process_input not found: ...` or `process_config not found: ...`): load the client or the
+workspace configuration that defines it first, then load again.

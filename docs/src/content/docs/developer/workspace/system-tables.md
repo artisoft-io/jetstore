@@ -261,9 +261,10 @@ not unique for a `client`.
 This is to allow to load data set in different tables for the same `object_type`
 for testing or for exploring a data set.
 
-As a consequence the `key` column of this table is used in table `process_input` to
-associate `table_name` to `object_type` and therefore to the associated canonical
-rdf type of the input data.
+As a consequence a `process_input` row names its source configuration by `table_name`, which is
+unique, to associate `table_name` to `object_type` and therefore to the associated canonical rdf type
+of the input data. (Until 2026-11-29 this page said `process_input` held this table's `key`; it has
+no such column.)
 
 The possible values for `object_type` is defined in the workspace, see `process_input` table below.
 
@@ -329,8 +330,11 @@ However when the `source_type` is `file` this association is not unique and is d
 The `entity_rdf_type` is uniquely defined by `object_type`.
 This unique mapping is defined in the JetStore workspace (rule file definition).
 
-To avoid duplication, a unique `table_name` constraint is put
-on the table.
+A row is identified by its **alternate key**, the columns of its unique constraint
+`process_input_unique_cstraintv4`: `client`, `object_type`, `source_type`, `table_name`,
+`entity_rdf_type` and `lookback_periods`. (Until 2026-11-29 this page named a unique `table_name`
+constraint, which the table does not have.) Its `key` is a serial, so the same input has a different
+key in each database; see [the client configuration scripts](#the-client-configuration-scripts).
 
 Depends on: `source_config` (for `file`) and `object_type_definition` (workspace) tables
 
@@ -399,6 +403,46 @@ The pipeline config brings together all the configuration information required t
 - The `rule_config` rows are specified via `process_name` and `client`
 
 Depends on `process_config` and `process_input` tables and indirectly on `rule_config` table.
+
+### The client configuration scripts
+
+*Export Client Config* writes a client's rows of `client_registry`, `client_org_registry`,
+`source_config`, `rule_config`, `rule_configv2`, `process_input`, `pipeline_config` and
+`process_mapping` to `process_config/<client>_workspace_init_db.sql`
+(`ExportClientConfig`, `jets/datatable/wsfile/save_client_config.go`), and `update_db` loads it, as
+one statement batch and so one transaction, on the `jets_ide` login. **Since 2026-11-29 the script
+names a row of another table by its alternate key, never by its serial key**, so it loads into any
+database whatever keys that database has assigned:
+
+- `process_input` is written without its `key` and inserted on its alternate key: a row the database
+  has keeps its key and takes the script's other values, a new one takes the next serial, and the
+  client's rows the script does not name are deleted. Loading the script twice changes nothing.
+- `pipeline_config`'s `main_process_input_key`, `merged_process_input_keys` and
+  `injected_process_input_keys` are written as lookups of `process_input` by its alternate key, the
+  arrays in their order; the `process_config_key` of `pipeline_config`, `rule_config` and
+  `rule_configv2` as a lookup of `process_config` by `process_name`.
+- Before each table whose rows hold such lookups, a `DO` block checks that every row they name exists.
+  **A script naming a process input or a process the database does not have stops there**, with an
+  error naming each one missing, and loads nothing. A script naming another client's input loads after
+  that client's script; `update_db` loads them in the order of their file names.
+- **The export refuses a client one of whose rows names a key no row has** (a pipeline naming a
+  process input that was deleted, say), naming the row and the key: such a reference has no alternate
+  key to be written by. Correct or delete the row, then export again.
+
+A script written before that date carries the keys of the database it was exported from, and still
+loads as it always has. It loads correctly only into a database whose serial keys do not collide with
+those numbers: on a new installation `jets_init_db.sql` takes keys 1 and 2 for JetStore's own process
+inputs, and an input of the script with one of those keys is skipped by `ON CONFLICT DO NOTHING`
+without an error. The next export of the client writes the new form.
+
+`jets_init_db.sql` inserts JetStore's own processes (`Jets_Loader`, `Embed_Input_Parts`) on
+`process_name` and its own process inputs (clients `Any` and `JetsA`) on their alternate key, so each
+keeps its key from one release to the next (since 2026-11-29; it used to delete and insert them again,
+with new keys, at every run).
+
+`source_config`, `client_registry`, `client_org_registry` and `process_mapping` hold no other table's
+serial key: a mapping names its source configuration by `table_name`. A `pipeline_config` row is still
+deleted and inserted again at every load of its client's script, so it takes a new `key` each time.
 
 ## Table `pipeline_execution_status`
 
