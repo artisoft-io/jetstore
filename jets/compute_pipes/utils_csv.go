@@ -126,10 +126,26 @@ func DetectEncoding(data []byte, delimit rune) (string, error) {
 // longer file and its last character may be cut: an invalid character there is
 // not counted.
 //
+// Before all of these, a sample whose NUL bytes fall on one byte of each pair
+// (utf16ByNulBytes) is tried as UTF-16 of that byte order: UTF-8 reads such a
+// file without an invalid character, its NULs as NUL characters. A sample with
+// no NUL byte is detected as it was.
+//
 // Until 2026-11-29 only the first row was decoded, so a file whose header is
-// plain ASCII was detected as UTF-8 whatever its rows held.
+// plain ASCII was detected as UTF-8 whatever its rows held, and a UTF-16 file
+// with no byte order mark whose text is plain ASCII was detected as UTF-8.
 func detectEncoding(data []byte, delimit rune, truncated bool) (string, error) {
 	log.Println("Detect Encoding called")
+	dataHasLf := bytes.IndexByte(data, '\n') >= 0
+	if encoding := utf16ByNulBytes(data); encoding != "" {
+		ok, err := decodesAs(data, encoding, delimit, truncated, dataHasLf)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return encoding, nil
+		}
+	}
 	// Check if chardet gets a high confidence match
 	detector := chardet.NewTextDetector()
 	dresult, err := detector.DetectBest(data)
@@ -149,57 +165,13 @@ func detectEncoding(data []byte, delimit rune, truncated bool) (string, error) {
 			// continue to homemade detection
 		}
 	}
-	dataHasLf := bytes.IndexByte(data, '\n') >= 0
 	for _, encoding := range testEncoding {
-		r, _ := WrapReaderWithDecoder(bytes.NewReader(data), encoding)
-		decoded, err := io.ReadAll(r)
-		if len(decoded) == 0 {
-			return "", ErrEOFTooEarly
-		}
-		txt := string(decoded)
-		// the first row, as bufio.ScanLines reads it
-		firstRow, _, _ := strings.Cut(txt, "\n")
-		firstRow = strings.TrimSuffix(firstRow, "\r")
-		delimitCount := 0
-		if delimit > 0 {
-			delimitCount = strings.Count(firstRow, string(delimit))
-		}
-		// count the nbr of rune error
-		ec := 0
-		zc := 0
+		ok, err := decodesAs(data, encoding, delimit, truncated, dataHasLf)
 		if err != nil {
-			ec++
+			return "", err
 		}
-		for i, r := range txt {
-			switch {
-			case r == utf8.RuneError:
-				if !truncated || i+utf8.RuneLen(r) < len(txt) {
-					ec++
-				}
-			case i == 0 && (r == by || r == yb):
-				ec++
-			case r == 0:
-				zc++
-			}
-		}
-		if dataHasLf && !strings.Contains(txt, "\n") {
-			ec++
-		}
-		if delimit > 0 {
-			log.Printf("Detect Encoding: %s has %d errors, %d zeros, delimit count: %d", encoding, ec, zc, delimitCount)
-		} else {
-			log.Printf("Detect Encoding: %s has %d errors and %d zeros", encoding, ec, zc)
-		}
-		if ec == 0 {
-			switch {
-
-			case strings.HasPrefix(firstRow, "PK\u0003\u0004"):
-				log.Println(ErrFileZipArchive.Error())
-				return "", ErrFileZipArchive
-
-			case delimit == 0 || delimitCount > 0:
-				return encoding, nil
-			}
+		if ok {
+			return encoding, nil
 		}
 	}
 	s, _ := json.Marshal(string(data))
@@ -211,6 +183,90 @@ func detectEncoding(data []byte, delimit rune, truncated bool) (string, error) {
 		return "", ErrUnknownEncodingOrWrongDelimit
 	}
 	return "", ErrUnknownEncoding
+}
+
+// decodesAs reports whether encoding decodes the sample data without an invalid
+// character, with a line break when the bytes hold one, and, when delimit is
+// not 0, with delimit in its first row (see detectEncoding). It fails with
+// ErrEOFTooEarly on a sample that decodes to nothing and ErrFileZipArchive on a
+// ZIP archive.
+func decodesAs(data []byte, encoding string, delimit rune, truncated, dataHasLf bool) (bool, error) {
+	r, _ := WrapReaderWithDecoder(bytes.NewReader(data), encoding)
+	decoded, err := io.ReadAll(r)
+	if len(decoded) == 0 {
+		return false, ErrEOFTooEarly
+	}
+	txt := string(decoded)
+	// the first row, as bufio.ScanLines reads it
+	firstRow, _, _ := strings.Cut(txt, "\n")
+	firstRow = strings.TrimSuffix(firstRow, "\r")
+	delimitCount := 0
+	if delimit > 0 {
+		delimitCount = strings.Count(firstRow, string(delimit))
+	}
+	// count the nbr of rune error
+	ec := 0
+	zc := 0
+	if err != nil {
+		ec++
+	}
+	for i, r := range txt {
+		switch {
+		case r == utf8.RuneError:
+			if !truncated || i+utf8.RuneLen(r) < len(txt) {
+				ec++
+			}
+		case i == 0 && (r == by || r == yb):
+			ec++
+		case r == 0:
+			zc++
+		}
+	}
+	if dataHasLf && !strings.Contains(txt, "\n") {
+		ec++
+	}
+	if delimit > 0 {
+		log.Printf("Detect Encoding: %s has %d errors, %d zeros, delimit count: %d", encoding, ec, zc, delimitCount)
+	} else {
+		log.Printf("Detect Encoding: %s has %d errors and %d zeros", encoding, ec, zc)
+	}
+	if ec > 0 {
+		return false, nil
+	}
+	if strings.HasPrefix(firstRow, "PK\u0003\u0004") {
+		log.Println(ErrFileZipArchive.Error())
+		return false, ErrFileZipArchive
+	}
+	return delimit == 0 || delimitCount > 0, nil
+}
+
+// utf16ByNulBytes is the UTF-16 byte order the NUL bytes of the sample data
+// point to, or "" when they point to none. Text in UTF-16 whose characters are
+// mostly below U+0100, as Latin text is, has a NUL as the high byte of most code
+// units: the second byte of each pair in little endian, the first in big
+// endian. So at least half the pairs must hold a NUL on one side, and the other
+// side at most a tenth as many: a single-byte file padded with runs of NULs has
+// them on both sides alike.
+func utf16ByNulBytes(data []byte) string {
+	var even, odd int
+	units := len(data) / 2
+	for i := 0; i+1 < len(data); i += 2 {
+		if data[i] == 0 {
+			even++
+		}
+		if data[i+1] == 0 {
+			odd++
+		}
+	}
+	switch {
+	case units == 0:
+		return ""
+	case 2*odd >= units && 10*even <= odd:
+		return "UTF-16LE"
+	case 2*even >= units && 10*odd <= even:
+		return "UTF-16BE"
+	}
+	return ""
 }
 
 func WrapReaderWithDecompressor(r io.Reader, compression string) io.Reader {
