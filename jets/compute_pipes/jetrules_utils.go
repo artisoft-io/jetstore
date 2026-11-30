@@ -28,7 +28,9 @@ var workspaceControlMx sync.Mutex
 
 // ruleEngineCache is a map mainRuleName -> *ReteMetaStoreFactory
 // var ruleEngineCache *sync.Map = new(sync.Map) // not used
-var inputMappingCache *sync.Map = new(sync.Map)
+// inputMappingCache is a map tableName -> []InputMappingExpr. A sync.Map is safe
+// for concurrent use, and ClearJetrulesCaches empties it in place.
+var inputMappingCache sync.Map
 
 var dataPropertyInfoMap map[string]*rete.PropertyNode
 var dataPropertyInfoMx sync.Mutex
@@ -50,14 +52,14 @@ func init() {
 
 // Function to clear local caches, needed for when workspace have been updated and need to force the lambda to
 // reload the worspace metadata from jetstore db (syncComputePipesWorkspace).
-// Note: This must be called before starting goroutines: the caches behind a mutex
-// are cleared under it, but inputMappingCache is replaced without one.
+// Each cache is cleared under its own lock, or in place for the sync.Map, so a
+// reader running at the same time sees the cache before or after the clear.
 func ClearJetrulesCaches() {
 	workspaceControlMx.Lock()
 	workspaceControl = nil
 	workspaceControlMx.Unlock()
 	// ruleEngineCache = new(sync.Map)
-	inputMappingCache = new(sync.Map)
+	inputMappingCache.Clear()
 	dataPropertyInfoMx.Lock()
 	dataPropertyInfoMap = nil
 	dataPropertyInfoMx.Unlock()
