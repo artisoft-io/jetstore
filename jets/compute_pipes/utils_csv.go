@@ -72,9 +72,19 @@ func DetectCrAsEol(fileHd ReaderAtSeeker, compression string) (bool, error) {
 	return result, nil
 }
 
-func DetectFileEncoding(fileHd ReaderAtSeeker, delimit rune) (encoding string, err error) {
+// DetectFileEncoding detects the encoding of the file fileHd, of compression,
+// from its first 25000 bytes once decompressed, as the readers read it
+// (WrapReaderWithDecompressor), and returns to the beginning of the file. Until
+// 2026-11-29 it read the bytes as stored, so the encoding of a compressed file
+// was detected on its compressed bytes.
+func DetectFileEncoding(fileHd ReaderAtSeeker, compression string, delimit rune) (encoding string, err error) {
 	buf := make([]byte, 25000)
-	n, err2 := fileHd.Read(buf)
+	// A decompressor returns a block at a time: read until the buffer is full
+	// or the file ends.
+	n, err2 := io.ReadFull(WrapReaderWithDecompressor(fileHd, compression), buf)
+	if err2 == io.ErrUnexpectedEOF {
+		err2 = nil
+	}
 	if err2 != nil {
 		err = fmt.Errorf("error while reading first few bytes of file: %v", err2)
 		return

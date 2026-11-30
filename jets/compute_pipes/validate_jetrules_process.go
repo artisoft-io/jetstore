@@ -85,10 +85,3 @@ func validateJetrulesProcessNames(cpConfig *ComputePipesConfig, processName stri
 			"the pipeline is not started", processName, site.where, named)
 	})
 }
-
-// loadStartWorkspaceControl reads the workspace control of the workspace the
-// start synced. It is read from the file, not through GetWorkspaceControl,
-// whose cache a warm start would keep across a workspace sync.
-func loadStartWorkspaceControl() (*rete.WorkspaceControl, error) {
-	return rete.LoadWorkspaceControl(fmt.Sprintf("%s/%s/workspace_control.json", workspaceHome, wsPrefix))
-}

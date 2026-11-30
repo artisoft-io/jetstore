@@ -13,7 +13,6 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/utils"
-	"github.com/artisoft-io/jetstore/jets/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -113,8 +112,9 @@ func (args *StartComputePipesArgs) shardingInitializeCpipes(ctx context.Context,
 	cpipesStartup := &CpipesStartup{}
 	var err error
 
-	// Check if we need to sync the workspace files
-	_, err = workspace.SyncComputePipesWorkspace(dbpool)
+	// Check if we need to sync the workspace files (a sync that brings new files
+	// clears what is cached from the old ones)
+	_, err = syncComputePipesWorkspace(dbpool)
 	if err != nil {
 		return nil, fmt.Errorf("error while synching workspace files from db: %v", err)
 	}
@@ -520,7 +520,7 @@ wrapUp:
 	// the starter's failure notification like any other start error.
 	err = validateNoRulesOnCpipesSM(&cpipesStartup.CpConfig, cpipesStartup.ProcessName, row.stateMachine.String)
 	if err == nil {
-		err = validateJetrulesProcessNames(&cpipesStartup.CpConfig, cpipesStartup.ProcessName, cpipesStartup.EnvSettings, loadStartWorkspaceControl)
+		err = validateJetrulesProcessNames(&cpipesStartup.CpConfig, cpipesStartup.ProcessName, cpipesStartup.EnvSettings, GetWorkspaceControl)
 	}
 	return cpipesStartup, err
 }

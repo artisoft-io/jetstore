@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
-	"github.com/artisoft-io/jetstore/jets/workspace"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -35,7 +34,6 @@ func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, db
 	nodeStart := time.Now()
 	var cpErr, err error
 	cpOpts := applyCPOptions(opts)
-	var didSync bool
 	var inFolderPath []string
 	var cpContext *ComputePipesContext
 	var fileKeyComponents map[string]any
@@ -51,13 +49,10 @@ func (args *ComputePipesNodeArgs) CoordinateComputePipes(ctx context.Context, db
 	var nbrMergeChannels int
 
 	// Check if we need to sync the workspace files
-	didSync, err = workspace.SyncComputePipesWorkspace(dbpool)
+	// (a sync that brings new files clears what is cached from the old ones)
+	_, err = syncComputePipesWorkspace(dbpool)
 	if err != nil {
 		return fmt.Errorf("error while synching workspace files from db: %v", err)
-	}
-	if didSync {
-		// The workspace content changed under us, so what is cached is stale.
-		ClearJetrulesCaches()
 	}
 	// **Pre-load on both paths, not only after a fetch.** `didSync` is true only
 	// when the workspace was pulled from the database; the image-workspace skip

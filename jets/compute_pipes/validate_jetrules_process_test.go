@@ -116,8 +116,9 @@ func TestValidateJetrulesProcessNames(t *testing.T) {
 }
 
 // The start reads the workspace control of the workspace it synced, at
-// WORKSPACES_HOME/WORKSPACE.
-func TestLoadStartWorkspaceControl(t *testing.T) {
+// WORKSPACES_HOME/WORKSPACE, through GetWorkspaceControl, whose cache a sync
+// clears (TestASyncClearsTheCachedWorkspaceControl).
+func TestTheStartReadsTheWorkspaceControl(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, "ws"), 0o755); err != nil {
 		t.Fatal(err)
@@ -129,8 +130,12 @@ func TestLoadStartWorkspaceControl(t *testing.T) {
 	}
 	savedHome, savedPrefix := workspaceHome, wsPrefix
 	workspaceHome, wsPrefix = home, "ws"
-	defer func() { workspaceHome, wsPrefix = savedHome, savedPrefix }()
-	wc, err := loadStartWorkspaceControl()
+	ClearJetrulesCaches()
+	defer func() {
+		workspaceHome, wsPrefix = savedHome, savedPrefix
+		ClearJetrulesCaches()
+	}()
+	wc, err := GetWorkspaceControl()
 	if err != nil {
 		t.Fatal(err)
 	}
