@@ -22,9 +22,28 @@
 -- are this file's; a later fixture takes its keys from its own range (10_ from
 -- 10000, 20_ from 20000, 30_ from 30000), and the sequences continue at 100000,
 -- so a row a spec creates through the app never takes one of them.
+--
+-- The keys of the configuration jets_ws loads are not this file's: a pipeline's
+-- key is its position in the client's configuration file, so a pipeline added
+-- to or removed from that file moves every one after it. A run names its
+-- pipeline by client and process name instead, looked up by shots_pipeline_key
+-- below, which stops the load when the name finds no pipeline or more than one.
 
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
+
+CREATE OR REPLACE FUNCTION pg_temp.shots_pipeline_key(c text, p text) RETURNS int LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  n bigint;
+  k int;
+BEGIN
+  SELECT count(*), min(key) INTO n, k FROM jetsapi.pipeline_config WHERE client = c AND process_name = p;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'fixture: % pipeline_config rows for client % and process %, expected one', n, c, p;
+  END IF;
+  RETURN k;
+END
+$$;
 
 -- ---------------------------------------------------------------------------
 -- Source periods: the day a file was received, as InsertSourcePeriod computes
@@ -152,10 +171,14 @@ $$;
 CREATE TEMP TABLE shots_map_run (
   pes_key int, pipeline_config_key int, process_name text, file_ir_key int, file_session text,
   domain_table text, session_id text, ir_key int, started timestamp, finished timestamp, rows int);
-INSERT INTO shots_map_run VALUES
-  (101, 3, 'Map_Eligibility',   101, '1767603600101', 'hc:Eligibility',   '1767604500201', 111, '2026-01-05 09:15:00', '2026-01-05 09:16:41',  22),
-  (102, 4, 'Map_MedicalClaim',  102, '1767603600102', 'hc:MedicalClaim',  '1767604560202', 112, '2026-01-05 09:16:00', '2026-01-05 09:17:52', 301),
-  (103, 5, 'Map_PharmacyClaim', 103, '1767603600103', 'hc:PharmacyClaim', '1767604620203', 113, '2026-01-05 09:17:00', '2026-01-05 09:18:37', 257);
+INSERT INTO shots_map_run
+SELECT v.pes_key, pg_temp.shots_pipeline_key('CI', v.process_name), v.process_name, v.file_ir_key, v.file_session,
+       v.domain_table, v.session_id, v.ir_key, v.started::timestamp, v.finished::timestamp, v.rows
+  FROM (VALUES
+    (101, 'Map_Eligibility',   101, '1767603600101', 'hc:Eligibility',   '1767604500201', 111, '2026-01-05 09:15:00', '2026-01-05 09:16:41',  22),
+    (102, 'Map_MedicalClaim',  102, '1767603600102', 'hc:MedicalClaim',  '1767604560202', 112, '2026-01-05 09:16:00', '2026-01-05 09:17:52', 301),
+    (103, 'Map_PharmacyClaim', 103, '1767603600103', 'hc:PharmacyClaim', '1767604620203', 113, '2026-01-05 09:17:00', '2026-01-05 09:18:37', 257)
+  ) AS v(pes_key, process_name, file_ir_key, file_session, domain_table, session_id, ir_key, started, finished, rows);
 
 DO $$
 BEGIN
@@ -228,7 +251,7 @@ SELECT ped.session_id, ped.process_name, ped.cpipes_step_index, ped.cpipes_step_
 -- 3. Patient_Profile_Template, in each status.
 --
 -- Its main input is the eligibility domain table and it merges the two claim
--- tables (pipeline_config 8). Seven steps: three shard, three sort, and one
+-- tables (its pipeline_config row). Seven steps: three shard, three sort, and one
 -- that runs the rules and writes Patient_Profile and Briefing records.
 -- Two runs completed: 111, and 112, whose rules raised process errors for
 -- some members, which a run records as completed.
@@ -261,7 +284,7 @@ INSERT INTO jetsapi.pipeline_execution_status
    client, process_name, main_object_type, input_session_id, session_id, source_period_key, status,
    failure_details, failure_class, failure_source, user_email, start_time, last_update,
    workspace_name, workspace_version)
-SELECT r.pes_key, 8, 111, pg_temp.shots_file_key(f), '{112,113}',
+SELECT r.pes_key, pg_temp.shots_pipeline_key('CI', 'Patient_Profile_Template'), 111, pg_temp.shots_file_key(f), '{112,113}',
        'CI', 'Patient_Profile_Template', 'hc:Eligibility', '1767604500201', r.session_id, 103, r.status,
        r.failure_details, r.failure_class, r.failure_source, 'admin@localhost.test', r.started, r.finished,
        'jets_ws', '1767225600'
@@ -293,7 +316,7 @@ INSERT INTO jetsapi.pipeline_execution_details
    session_id, source_period_key, shard_id, cpipes_step_id, cpipes_step_index, status, error_message,
    input_records_count, input_bad_records_count, input_files_size_mb, input_files_count, rete_sessions_count,
    output_records_count, user_email, start_time, last_update)
-SELECT 8, r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.session_id, 103, 0, s.step, s.n,
+SELECT pg_temp.shots_pipeline_key('CI', 'Patient_Profile_Template'), r.pes_key, 'CI', 'Patient_Profile_Template', '1767604500201', r.session_id, 103, 0, s.step, s.n,
        CASE WHEN s.n < r.last_step OR r.status = 'completed' THEN 'completed'
             WHEN r.status = 'submitted' THEN 'in progress'
             WHEN r.pes_key = 114 THEN 'interrupted'
@@ -385,12 +408,12 @@ INSERT INTO jetsapi.pipeline_execution_status_archive
    user_email, start_time, last_update, workspace_name, workspace_version, archived_at, archive_reason,
    skipped_steps)
 VALUES
-  (91, 8, 91, 'jetstore/input/client=CI/org=D1/object_type=hc:Eligibility/year=2025/month=11/day=3/M021-M040_M007_M008_eligibility.csv',
+  (91, pg_temp.shots_pipeline_key('CI', 'Patient_Profile_Template'), 91, 'jetstore/input/client=CI/org=D1/object_type=hc:Eligibility/year=2025/month=11/day=3/M021-M040_M007_M008_eligibility.csv',
    '{92,93}', 'CI', 'Patient_Profile_Template', 'hc:Eligibility', '1762162200191', '1762164000401', 101, 'completed',
    'admin@localhost.test', '2025-11-03 10:00:00', '2025-11-03 10:04:51', 'jets_ws', '1761955200',
    '2026-01-02 02:00:00', 'retention',
    '1 Shard PharmacyClaim Data (PharmacyClaim): empty stage | 4 Sort PharmacyClaim Data (PharmacyClaim.sharded): empty stage'),
-  (92, 8, 94, 'jetstore/input/client=CI/org=D1/object_type=hc:Eligibility/year=2025/month=12/day=1/M021-M040_M007_M008_eligibility.csv',
+  (92, pg_temp.shots_pipeline_key('CI', 'Patient_Profile_Template'), 94, 'jetstore/input/client=CI/org=D1/object_type=hc:Eligibility/year=2025/month=12/day=1/M021-M040_M007_M008_eligibility.csv',
    '{95,96}', 'CI', 'Patient_Profile_Template', 'hc:Eligibility', '1764581400194', '1764583200402', 102, 'completed',
    'admin@localhost.test', '2025-12-01 10:00:00', '2025-12-01 10:04:22', 'jets_ws', '1761955200',
    '2026-01-06 14:12:09', 'user', NULL);
