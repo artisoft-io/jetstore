@@ -92,14 +92,33 @@ INSERT INTO jetsapi.users (user_email, name, password, encrypted_roles, is_activ
 
 -- ---------------------------------------------------------------------------
 -- 3. Rule configurations (Rules Configuration screen): per process and client,
--- the objects the rules read at the start of each session.
-INSERT INTO jetsapi.rule_configv2 (key, process_config_key, process_name, client, rule_config_json, user_email, last_update) VALUES
-  (20001, 50105, 'Patient_Profile_Template', 'CI',
+-- the objects the rules read at the start of each session. A row names its
+-- process, and its process_config key is the key the loaded configuration gave
+-- that process, looked up by name: the load stops when the name finds no row.
+CREATE OR REPLACE FUNCTION pg_temp.shots_process_config_key(p text) RETURNS int LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  n bigint;
+  k int;
+BEGIN
+  SELECT count(*), min(key) INTO n, k FROM jetsapi.process_config WHERE process_name = p;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'fixture: % process_config rows for process %, expected one', n, p;
+  END IF;
+  RETURN k;
+END
+$$;
+
+INSERT INTO jetsapi.rule_configv2 (key, process_config_key, process_name, client, rule_config_json, user_email, last_update)
+SELECT v.key, pg_temp.shots_process_config_key(v.process_name), v.process_name, v.client, v.rule_config_json,
+       v.user_email, v.last_update::timestamp
+  FROM (VALUES
+  (20001, 'Patient_Profile_Template', 'CI',
    '[{"jets:key":{"value":"jets:iState","type":"text"},"rdf:type":{"value":"jets:State","type":"resource"},"jets:max_vertex_visits":{"value":"500000","type":"int"}}]',
    'admin@localhost.test', '2026-01-04 11:00:00'),
-  (20002, 50101, 'Patient_Profile', 'CI',
+  (20002, 'Patient_Profile', 'CI',
    '[{"jets:key":{"value":"iRuleConfig001","type":"text"},"rdf:type":{"value":"cintel:RuleConfig","type":"resource"},"cintel:breakOnMemberID":{"value":"M007","type":"text"}}]',
-   'admin@localhost.test', '2026-01-04 11:05:00');
+   'admin@localhost.test', '2026-01-04 11:05:00')
+  ) AS v(key, process_name, client, rule_config_json, user_email, last_update);
 
 -- ---------------------------------------------------------------------------
 -- 4. Agent change proposals (Proposals screen). Three authoring runs, each
