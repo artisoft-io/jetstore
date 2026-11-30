@@ -30,7 +30,8 @@ func DetectCsvDelimitor(fileHd ReaderAtSeeker, compression string) (jcsv.Chartyp
 	if err != nil {
 		return 0, fmt.Errorf("error while ready first few bytes of file: %v", err)
 	}
-	d, err := jcsv.DetectDelimiter(buf)
+	// Only the bytes read: a reader may use the rest of buf as scratch space
+	d, err := jcsv.DetectDelimiter(buf[:n])
 	if err != nil {
 		return d, fmt.Errorf("while calling jcsv.DetectDelimiter: %v", err)
 	}
@@ -53,8 +54,9 @@ func DetectCrAsEol(fileHd ReaderAtSeeker, compression string) (bool, error) {
 	}
 	nCr := 0
 	nLf := 0
-	for i := range buf {
-		switch buf[i] {
+	// Only the bytes read: a reader may use the rest of buf as scratch space
+	for _, c := range buf[:n] {
+		switch c {
 		case '\r':
 			nCr++
 		case '\n':
