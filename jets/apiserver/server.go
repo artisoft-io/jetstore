@@ -36,6 +36,8 @@ type Server struct {
 	LastSecretRotation *time.Time
 	// userDeletions is the single flight of runUserDeletions.
 	userDeletions singleFlight
+	// purgePreview is held while a preview_purge runs (previewPurge).
+	purgePreview sync.Mutex
 }
 
 var server = Server{}

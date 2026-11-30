@@ -308,27 +308,7 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 			Bundling: &awslambdago.BundlingOptions{
 				GoBuildFlags: &[]*string{jsii.String(`-buildvcs=false -ldflags "-s -w"`)},
 			},
-			// PURGE_DRY_RUN unset, or anything but "false", is a dry run: the purge
-			// reports what it would delete and deletes nothing (delegate.IsDryRun).
-			// AGENT_AUDIT_RETENTION_DAYS unset, the agent audit trail is never purged
-			// (delegate.AuditRetentionDays). DOMAIN_TABLES_RETENTION_DAYS unset, a
-			// session's table data goes with the session, on RETENTION_DAYS
-			// (delegate.DomainTablesRetentionDays).
-			Environment: &map[string]*string{
-				"JETS_DSN_SECRET":              jsComp.RdsSecret.SecretName(),
-				"JETS_REGION":                  jsii.String(os.Getenv("AWS_REGION")),
-				"JETS_PIVOT_YEAR_TIME_PARSING": jsii.String(os.Getenv("JETS_PIVOT_YEAR_TIME_PARSING")),
-				"RETENTION_DAYS":               jsii.String(os.Getenv("RETENTION_DAYS")),
-				"PURGE_DRY_RUN":                jsii.String(os.Getenv("PURGE_DRY_RUN")),
-				"AGENT_AUDIT_RETENTION_DAYS":   jsii.String(os.Getenv("AGENT_AUDIT_RETENTION_DAYS")),
-				"DOMAIN_TABLES_RETENTION_DAYS": jsii.String(os.Getenv("DOMAIN_TABLES_RETENTION_DAYS")),
-				"JETS_s3_INPUT_PREFIX":         jsii.String(os.Getenv("JETS_s3_INPUT_PREFIX")),
-				"JETS_s3_OUTPUT_PREFIX":        jsii.String(os.Getenv("JETS_s3_OUTPUT_PREFIX")),
-				"JETS_s3_STAGE_PREFIX":         jsii.String(GetS3StagePrefix()),
-				"JETS_s3_SCHEMA_TRIGGERS":      jsii.String(GetS3SchemaTriggersPrefix()),
-				"WORKSPACES_HOME":              jsii.String("/tmp/workspaces"),
-				"WORKSPACE":                    jsii.String(os.Getenv("WORKSPACE")),
-			},
+			Environment:    purgeDataLambdaEnvironment(jsComp.RdsSecret.SecretName()),
 			MemorySize:     jsii.Number(128),
 			Timeout:        awscdk.Duration_Millis(jsii.Number(60000 * 15)),
 			Vpc:            jsComp.Vpc,
@@ -358,4 +338,31 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 			}),
 		})
 	}
+}
+
+// purgeDataLambdaEnvironment is the purge Lambda's environment. RETENTION_DAYS,
+// DOMAIN_TABLES_RETENTION_DAYS and AGENT_AUDIT_RETENTION_DAYS come from
+// addPurgeSettings, which gives the apiserver the same three for the Session
+// Registry's Preview Purge.
+//
+// PURGE_DRY_RUN unset, or anything but "false", is a dry run: the purge reports
+// what it would delete and deletes nothing (delegate.IsDryRun).
+// AGENT_AUDIT_RETENTION_DAYS unset, the agent audit trail is never purged
+// (delegate.AuditRetentionDays). DOMAIN_TABLES_RETENTION_DAYS unset, a session's
+// table data goes with the session, on RETENTION_DAYS
+// (delegate.DomainTablesRetentionDays).
+func purgeDataLambdaEnvironment(dsnSecretName *string) *map[string]*string {
+	env := addPurgeSettings(map[string]*string{
+		"JETS_DSN_SECRET":              dsnSecretName,
+		"JETS_REGION":                  jsii.String(os.Getenv("AWS_REGION")),
+		"JETS_PIVOT_YEAR_TIME_PARSING": jsii.String(os.Getenv("JETS_PIVOT_YEAR_TIME_PARSING")),
+		"PURGE_DRY_RUN":                jsii.String(os.Getenv("PURGE_DRY_RUN")),
+		"JETS_s3_INPUT_PREFIX":         jsii.String(os.Getenv("JETS_s3_INPUT_PREFIX")),
+		"JETS_s3_OUTPUT_PREFIX":        jsii.String(os.Getenv("JETS_s3_OUTPUT_PREFIX")),
+		"JETS_s3_STAGE_PREFIX":         jsii.String(GetS3StagePrefix()),
+		"JETS_s3_SCHEMA_TRIGGERS":      jsii.String(GetS3SchemaTriggersPrefix()),
+		"WORKSPACES_HOME":              jsii.String("/tmp/workspaces"),
+		"WORKSPACE":                    jsii.String(os.Getenv("WORKSPACE")),
+	})
+	return &env
 }

@@ -192,6 +192,13 @@ export interface EscapeHost {
    * inside `actions/` would make the escape untestable outside a browser.
    */
   showText?(title: string, text: string): void;
+  /**
+   * Opens the purge preview, which runs the scheduled purge's dry run on the
+   * server and shows its report (`purgePreview.ts`, 2026-11-30). On the host
+   * because the report is a response body, which `post` drops, and a dialog
+   * is the screen's to draw. Optional: only Home offers it.
+   */
+  showPurgePreview?(): void;
 }
 
 /**

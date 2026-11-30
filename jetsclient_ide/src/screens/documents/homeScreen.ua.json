@@ -126,6 +126,10 @@
         }
       ]
     },
+    "previewPurge": {
+      "description": "Run the scheduled purge's dry run now and show its report; nothing is deleted",
+      "steps": [{ "do": "escape", "name": "previewPurge" }]
+    },
     "setSessionRegistryFilters": {
       "description": "Record the Session Registry filters",
       "steps": [
