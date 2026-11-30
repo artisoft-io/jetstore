@@ -1,7 +1,6 @@
 package compute_pipes
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -91,6 +90,8 @@ func DetectFileEncoding(fileHd ReaderAtSeeker, compression string, delimit rune)
 		err = fmt.Errorf("error while reading first few bytes of file: %v", err2)
 		return
 	}
+	// A full buffer is a sample the buffer may have cut inside a character
+	truncated := n == len(buf)
 	buf = buf[:n]
 	defer func() {
 		_, err2 := fileHd.Seek(0, 0)
@@ -98,7 +99,7 @@ func DetectFileEncoding(fileHd ReaderAtSeeker, compression string, delimit rune)
 			err = err2
 		}
 	}()
-	encoding, err = DetectEncoding(buf, delimit)
+	encoding, err = detectEncoding(buf, delimit, truncated)
 	return
 }
 
@@ -110,7 +111,24 @@ var ErrUnknownEncodingOrWrongDelimit error = errors.New("unable to detect the fi
 var ErrFileZipArchive error = errors.New("the file is a ZIP archive")
 var testEncoding []string = []string{"UTF-8", "UTF-16LE", "UTF-16BE", "ISO-8859-1", "ISO-8859-2"}
 
+// DetectEncoding detects the encoding of the sample data, a whole file or its
+// first bytes, with the delimiter delimit (0 for none): see detectEncoding.
 func DetectEncoding(data []byte, delimit rune) (string, error) {
+	return detectEncoding(data, delimit, false)
+}
+
+// detectEncoding detects the encoding of the sample data: chardet's when it is
+// confident, else the first of testEncoding that decodes the whole sample
+// without an invalid character and, when delimit is not 0, finds delimit in its
+// first row. A decoding that finds no line break in a sample whose bytes hold
+// one reads the bytes in units of the wrong size, as UTF-16 reads a single-byte
+// file, and is refused too. When truncated, the sample is the first bytes of a
+// longer file and its last character may be cut: an invalid character there is
+// not counted.
+//
+// Until 2026-11-29 only the first row was decoded, so a file whose header is
+// plain ASCII was detected as UTF-8 whatever its rows held.
+func detectEncoding(data []byte, delimit rune, truncated bool) (string, error) {
 	log.Println("Detect Encoding called")
 	// Check if chardet gets a high confidence match
 	detector := chardet.NewTextDetector()
@@ -131,43 +149,42 @@ func DetectEncoding(data []byte, delimit rune) (string, error) {
 			// continue to homemade detection
 		}
 	}
-	var r io.Reader
+	dataHasLf := bytes.IndexByte(data, '\n') >= 0
 	for _, encoding := range testEncoding {
-		delimitCount := 0
-		r, _ = WrapReaderWithDecoder(bytes.NewReader(data), encoding)
-		br := bufio.NewScanner(r)
-		// read the first row
-		ok := br.Scan()
-		if !ok {
+		r, _ := WrapReaderWithDecoder(bytes.NewReader(data), encoding)
+		decoded, err := io.ReadAll(r)
+		if len(decoded) == 0 {
 			return "", ErrEOFTooEarly
 		}
-		txt := br.Text()
-		// fmt.Println("Got this:", txt)
+		txt := string(decoded)
+		// the first row, as bufio.ScanLines reads it
+		firstRow, _, _ := strings.Cut(txt, "\n")
+		firstRow = strings.TrimSuffix(firstRow, "\r")
+		delimitCount := 0
+		if delimit > 0 {
+			delimitCount = strings.Count(firstRow, string(delimit))
+		}
 		// count the nbr of rune error
 		ec := 0
 		zc := 0
+		if err != nil {
+			ec++
+		}
 		for i, r := range txt {
-			if delimit > 0 && r == delimit {
-				delimitCount++
-			}
 			switch {
 			case r == utf8.RuneError:
-				// fmt.Printf("[%s] ", string(r))
-				ec++
+				if !truncated || i+utf8.RuneLen(r) < len(txt) {
+					ec++
+				}
 			case i == 0 && (r == by || r == yb):
 				ec++
 			case r == 0:
 				zc++
-			default:
-				// fmt.Printf("%s ", string(r))
 			}
 		}
-		// // Make sure it's valid
-		// ok = br.Scan()
-		// if !ok {
-		// 	// Got EOF already
-		// 	ec += 2
-		// }
+		if dataHasLf && !strings.Contains(txt, "\n") {
+			ec++
+		}
 		if delimit > 0 {
 			log.Printf("Detect Encoding: %s has %d errors, %d zeros, delimit count: %d", encoding, ec, zc, delimitCount)
 		} else {
@@ -176,7 +193,7 @@ func DetectEncoding(data []byte, delimit rune) (string, error) {
 		if ec == 0 {
 			switch {
 
-			case strings.HasPrefix(txt, "PK\u0003\u0004"):
+			case strings.HasPrefix(firstRow, "PK\u0003\u0004"):
 				log.Println(ErrFileZipArchive.Error())
 				return "", ErrFileZipArchive
 
