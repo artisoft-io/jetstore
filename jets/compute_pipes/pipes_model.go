@@ -1250,7 +1250,7 @@ type SortSpec struct {
 }
 
 // JetrulesSpec configuration
-// ProcessName is the jetrules process name to use.
+// ProcessName (required) names, after env substitution, a rule sequence or else a rule set (main rule file); the start refuses none or neither.
 // UseJetRulesNative names the C++ engine, the only one; set or not, it is used.
 // UseJetRulesGo asked for the Go engine, retired in October 2026: true is refused
 // when the pipeline starts (validateNoGoEngine), false is accepted.
