@@ -572,3 +572,40 @@ func TestClientConfigReloadKeepsPipelineKeys(t *testing.T) {
 			kept, added, strings.Join(pipelineKeys(t, dst, "Kc"), "\n"))
 	}
 }
+
+// An export of all clients writes every registered client but JetStore's own,
+// and a client whose export is refused does not stop the others: the error
+// names it and its reason, and the rest are written.
+func TestExportOfAllClientsNamesTheRefusedAndWritesTheRest(t *testing.T) {
+	src := keysSourceDb(t, "keys_all_clients")
+	clients, err := ExportableClients(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(clients, ","); got != "Kc,Kd" {
+		t.Fatalf("the clients to export are %s, want Kc,Kd (not JetStore's own Any and JetsA)", got)
+	}
+	export := func(client string) error {
+		_, err := ExportClientConfig(src, client)
+		return err
+	}
+	saved, err := saveEachClient(src, export)
+	if err != nil || strings.Join(saved, ",") != "Kc,Kd" {
+		t.Fatalf("exported %v with %v, want Kc and Kd and no error", saved, err)
+	}
+
+	keysExec(t, src, "a dangling reference",
+		`UPDATE jetsapi.pipeline_config SET merged_process_input_keys = '{99999}' WHERE client = 'Kc' AND process_name = 'Map_A'`)
+	saved, err = saveEachClient(src, export)
+	if strings.Join(saved, ",") != "Kd" {
+		t.Errorf("exported %v, want Kd alone: the refused client must not stop the others", saved)
+	}
+	if err == nil {
+		t.Fatal("no error for a client whose export is refused")
+	}
+	for _, want := range []string{"exported 1 of 2 clients", "Kc: ", "Map_A", "99999"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q: %v", want, err)
+		}
+	}
+}

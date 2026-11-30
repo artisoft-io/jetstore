@@ -435,6 +435,14 @@ those numbers: on a new installation `jets_init_db.sql` takes keys 1 and 2 for J
 inputs, and an input of the script with one of those keys is skipped by `ON CONFLICT DO NOTHING`
 without an error. The next export of the client writes the new form.
 
+**Since release 4.1.27 the export can write every client at once.** The dialog's *All clients* sends
+the client `*` (`wsfile.AllClients`), and `SaveAllClientConfigs` exports each row of `client_registry`
+except JetStore's own clients, `Any` and `JetsA` (`wsfile.PlatformClients`). `jets_init_db.sql`
+writes those two, with their process inputs, and a test keeps the two lists in step. A client whose
+export is refused does not stop the others. The answer is then a 422 naming each client not
+exported, with its reason, and the rest are written. A refused export of one client is a 422 too:
+until 4.1.27 it was a 200 carrying the error, which the IDE read as success.
+
 `jets_init_db.sql` inserts JetStore's own processes (`Jets_Loader`, `Embed_Input_Parts`) on
 `process_name` and its own process inputs (clients `Any` and `JetsA`) on their alternate key, so each
 keeps its key from one release to the next (since 2026-11-29; it used to delete and insert them again,
