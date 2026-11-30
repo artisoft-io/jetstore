@@ -85,6 +85,21 @@ func seedRun(t *testing.T, pool *pgxpool.Pool, sessionId string, workerStatuses 
 		ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatalf("process_config: %v", err)
 	}
+	// The pipeline configuration the run names, key 1, where the test's
+	// schema has the table: a resubmission refuses a run whose pipeline is gone.
+	var hasPipelines bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('jetsapi.pipeline_config') IS NOT NULL`).Scan(&hasPipelines); err != nil {
+		t.Fatal(err)
+	}
+	if hasPipelines {
+		if _, err := pool.Exec(ctx, `INSERT INTO jetsapi.pipeline_config
+			(key, process_name, client, process_config_key, main_process_input_key, main_object_type, main_source_type, user_email)
+			VALUES (1, 'myprocess', 'acme', (SELECT key FROM jetsapi.process_config WHERE process_name = 'myprocess'),
+			        0, 'claim', 'file', 'x@y.z')
+			ON CONFLICT DO NOTHING`); err != nil {
+			t.Fatalf("pipeline_config: %v", err)
+		}
+	}
 	var peKey int
 	if err := pool.QueryRow(ctx, `INSERT INTO jetsapi.pipeline_execution_status
 		(pipeline_config_key, main_input_registry_key, merged_input_registry_keys, client, process_name,

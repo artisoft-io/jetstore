@@ -128,6 +128,12 @@ func (args *StartComputePipesArgs) shardingInitializeCpipes(ctx context.Context,
 	if err != nil {
 		return cpipesStartup, fmt.Errorf("query pipeline configurations failed: %v", err)
 	}
+	// A run naming a pipeline configuration that no longer exists would run
+	// without the pipeline's rule configuration and fail when it registers its
+	// domain tables: refuse it at its start.
+	if err = row.pipelineMissing(args.PipelineExecKey); err != nil {
+		return cpipesStartup, err
+	}
 	client, org, objectType, tableName, sourceType := row.client, row.org, row.objectType, row.tableName, row.sourceType
 	schemaProviderJson, cpipesConfigFN, envJson := row.schemaProviderJson, row.cpipesConfigFN, row.envJson
 	monthPeriod, weekPeriod, dayPeriod := row.monthPeriod, row.weekPeriod, row.dayPeriod
@@ -526,16 +532,20 @@ wrapUp:
 }
 
 // pipelineConfigStmt reads what the sharding start needs about a pipeline execution:
-// its input registry entry, its process (process_config) and its source period.
+// its input registry entry, its process (process_config) and its source period,
+// and whether its pipeline configuration exists (plc.key is NULL when it does
+// not).
 const pipelineConfigStmt = `
 	SELECT	ir.client, ir.org, ir.object_type, ir.source_period_key, ir.schema_provider_json, 
 		ir.table_name, ir.source_type,
 		pe.pipeline_config_key, pe.process_name, pe.input_session_id, pe.user_email,
 		pc.main_rules, pc.env_json, pc.state_machine_name,
 		sp.month_period, sp.week_period, sp.day_period,
-		sp.year, sp.month, sp.day
+		sp.year, sp.month, sp.day,
+		pe.session_id, plc.key
 	FROM 
-		jetsapi.pipeline_execution_status pe,
+		jetsapi.pipeline_execution_status pe
+		LEFT JOIN jetsapi.pipeline_config plc ON plc.key = pe.pipeline_config_key,
 		jetsapi.input_registry ir,
 		jetsapi.process_config pc,
 		jetsapi.source_period sp
@@ -557,6 +567,10 @@ type pipelineConfigRow struct {
 	cpipesConfigFN, envJson, stateMachine      sql.NullString
 	monthPeriod, weekPeriod, dayPeriod         int
 	year, month, day                           int
+	sessionId                                  string
+	// pipelineKey is the run's pipeline configuration's key, not valid when no
+	// pipeline_config row has the key the run names.
+	pipelineKey sql.NullInt64
 }
 
 // rowQuerier is the one method of *pgxpool.Pool queryPipelineConfig uses, so that a
@@ -565,12 +579,24 @@ type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// pipelineMissing is the refusal of the run peKey, whose row r is, when its
+// pipeline configuration does not exist.
+func (r pipelineConfigRow) pipelineMissing(peKey int) error {
+	if r.pipelineKey.Valid {
+		return nil
+	}
+	return fmt.Errorf("error: run %d of session %s names pipeline configuration %d, which no longer exists "+
+		"(the pipeline was deleted, or its client's configuration was loaded again with new keys): start the pipeline again",
+		peKey, r.sessionId, r.pipelineConfigKey)
+}
+
 // queryPipelineConfig reads pipelineConfigStmt's row for the pipeline execution peKey.
 func queryPipelineConfig(ctx context.Context, db rowQuerier, peKey int) (r pipelineConfigRow, err error) {
 	err = db.QueryRow(ctx, pipelineConfigStmt, peKey).Scan(
 		&r.client, &r.org, &r.objectType, &r.sourcePeriodKey, &r.schemaProviderJson, &r.tableName, &r.sourceType,
 		&r.pipelineConfigKey, &r.processName, &r.inputSessionId, &r.operatorEmail,
-		&r.cpipesConfigFN, &r.envJson, &r.stateMachine, &r.monthPeriod, &r.weekPeriod, &r.dayPeriod, &r.year, &r.month, &r.day)
+		&r.cpipesConfigFN, &r.envJson, &r.stateMachine, &r.monthPeriod, &r.weekPeriod, &r.dayPeriod, &r.year, &r.month, &r.day,
+		&r.sessionId, &r.pipelineKey)
 	return r, err
 }
 

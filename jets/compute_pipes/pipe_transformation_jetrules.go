@@ -246,13 +246,13 @@ func (ctx *BuilderContext) NewJetrulesTransformationPipe(source *InputChannel, _
 		}
 	}
 
-	// Get pipeline / client specific rule config from pipeline_config
-	ruleConfigJson = ""
-	err = ctx.dbpool.QueryRow(context.Background(),
-		`SELECT rule_config_json FROM jetsapi.pipeline_config WHERE key = $1`,
-		ctx.cpConfig.CommonRuntimeArgs.PipelineConfigKey).Scan(&ruleConfigJson)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("while reading rule_config_json from pipeline_config table: %v", err)
+	// Get pipeline / client specific rule config from pipeline_config. A run
+	// names its pipeline by key; when no pipeline has that key the run would
+	// lose the pipeline's rule configuration without a word, so it is an
+	// error, not a pipeline with no rule configuration.
+	ruleConfigJson, err = readPipelineRuleConfig(ctx.dbpool, ctx.cpConfig.CommonRuntimeArgs)
+	if err != nil {
+		return nil, err
 	}
 	if len(ruleConfigJson) > 0 {
 		// parse and append to ruleConfig
@@ -381,4 +381,24 @@ func parseRuleConfigCsv(config []map[string]any, ruleConfig *string) ([]map[stri
 		}
 	}
 	return config, err
+}
+
+// readPipelineRuleConfig reads the rule_config_json of the run's pipeline
+// configuration, args.PipelineConfigKey, and fails, naming the session and the
+// key, when no pipeline_config row has the key.
+func readPipelineRuleConfig(db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, args *ComputePipesCommonArgs) (string, error) {
+	var ruleConfigJson string
+	err := db.QueryRow(context.Background(),
+		`SELECT rule_config_json FROM jetsapi.pipeline_config WHERE key = $1`,
+		args.PipelineConfigKey).Scan(&ruleConfigJson)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", fmt.Errorf("error: the run of session %s names pipeline configuration %d, which no longer exists: "+
+			"its rule configuration cannot be read", args.SessionId, args.PipelineConfigKey)
+	case err != nil:
+		return "", fmt.Errorf("while reading rule_config_json from pipeline_config table: %v", err)
+	}
+	return ruleConfigJson, nil
 }

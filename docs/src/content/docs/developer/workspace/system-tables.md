@@ -441,8 +441,27 @@ keeps its key from one release to the next (since 2026-11-29; it used to delete 
 with new keys, at every run).
 
 `source_config`, `client_registry`, `client_org_registry` and `process_mapping` hold no other table's
-serial key: a mapping names its source configuration by `table_name`. A `pipeline_config` row is still
-deleted and inserted again at every load of its client's script, so it takes a new `key` each time.
+serial key: a mapping names its source configuration by `table_name`.
+
+**A `pipeline_config` row keeps its key when its client's script is loaded again** (since 2026-11-29;
+until then each load deleted the client's pipelines and inserted them again, with new keys). A run
+names its pipeline by that key (`pipeline_execution_status.pipeline_config_key`). The table has no
+unique columns but its key, and none was added: two pipelines of one client may legitimately differ
+only by their description or their source period type. So the script's pipelines are matched with the
+client's on every column it writes, the references by their lookups, with `IS NOT DISTINCT FROM`, and
+identical rows one for one. A pipeline that matches is left as it is and keeps its key; the client's
+pipelines that match none are deleted, and the script's that match none inserted. A pipeline whose
+values changed in the script is therefore a new row with a new key, and the old one is deleted. A
+script written before that date still deletes the client's pipelines and inserts them again.
+
+**A run whose pipeline no longer exists is refused.** A run recorded before a load of the old kind, or
+a run of a pipeline deleted since, names a key no `pipeline_config` row has. *Resubmit* and *Resubmit
+as Pending* refuse it (`CheckResubmittable`, `jets/datatable/utils.go`), as does the run's start
+(`pipelineMissing`, `jets/compute_pipes/actions_start_common.go`), naming the run and its session:
+start the pipeline again instead. The rules step reads the pipeline's rule configuration by the same
+key (`readPipelineRuleConfig`, `jets/compute_pipes/pipe_transformation_jetrules.go`) and fails when
+there is no such pipeline, where it used to run without it; the registration of the run's domain
+tables names the missing pipeline too.
 
 ## Table `pipeline_execution_status`
 
