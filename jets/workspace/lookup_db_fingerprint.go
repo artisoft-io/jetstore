@@ -57,7 +57,10 @@ import (
 // 3: and "y", so a Y does too.
 // 4: an empty bool cell packages as NULL, served as rdf null, not 0; a value
 // outside the accepted spellings stops the compile.
-var lookupDbFormatVersion = 4
+// 5: an empty integer or double cell packages as NULL, where it stopped the
+// compile; a value that is not a number stops it, naming where, where some
+// (1e5 in an integer column, an expression) used to reach SQLite as written.
+var lookupDbFormatVersion = 5
 
 // lookupDbMetaTable holds the fingerprint. The double underscores keep it out
 // of the namespace of lookup names, which are rule-file resources.

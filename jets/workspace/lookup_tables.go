@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -207,10 +208,17 @@ func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, s
 						switch col.Type {
 						case "text", "string", "resource", "date", "datetime":
 							outputRec[i+2] = quote(val)
-						case "int", "int32", "int64", "uint", "long", "ulong":
-							outputRec[i+2] = val
-						case "double":
-							outputRec[i+2] = val
+						case "int", "int32", "int64", "uint", "long", "ulong", "double":
+							// Written unquoted, so an empty cell used to leave a
+							// bare ",," and stop the compile with a syntax error.
+							// Empty is NULL, as for bool, and anything that is not
+							// a number stops the compile, naming where.
+							v, err := numericLookupCell(val, col.Type)
+							if err != nil {
+								return fmt.Errorf("lookup table %s, csv file %s, row %d, column %s: %v",
+									lookupTbl.Name, filePath, irec+2, col.Name, err)
+							}
+							outputRec[i+2] = v
 						case "bool":
 							// Empty is null and anything outside the accepted
 							// spellings stops the compile, naming where.
@@ -306,6 +314,33 @@ func makeCreateStatement(lookupTbl *rete.LookupTableNode) string {
 	buf.WriteString("CREATE INDEX IF NOT EXISTS " + sqliteIdent(lookupTbl.Name+"_key_idx") + " ON " + tbl + " (__key__);\n")
 
 	return buf.String()
+}
+
+// numericLookupCell returns the SQL literal for a cell of an integer or double
+// lookup column: NULL when the cell is empty or blank, which the engine serves
+// as rdf null like any SQL NULL, else the number as written, once it parses.
+// A value that does not parse is an error: it used to go into the insert as it
+// was, where SQLite read it as an identifier, an expression or a syntax error.
+// An integer is read as a 64-bit signed integer, SQLite's INTEGER, and a double
+// must be finite, since SQLite has no literal for NaN or infinity.
+func numericLookupCell(val, colType string) (string, error) {
+	s := strings.TrimSpace(val)
+	if s == "" {
+		return "NULL", nil
+	}
+	if colType == "double" {
+		// ParseFloat also reads hexadecimal and underscored forms, which
+		// SQLite does not: the text is written into the insert as it is.
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || strings.ContainsAny(s, "xX_") {
+			return "", fmt.Errorf("%q is not a finite number", val)
+		}
+		return s, nil
+	}
+	if _, err := strconv.ParseInt(s, 10, 64); err != nil {
+		return "", fmt.Errorf("%q is not an integer", val)
+	}
+	return s, nil
 }
 
 func convertJetruleType(jrType string) string {

@@ -24,6 +24,16 @@ the set is the directory's contents, embedded into the installer binary by
 | `jets_loader.pc.json` | The platform loader: reads a client's input file and copies it into the staging table. | `Jets_Loader`, in `jets/jets_init_db.sql` |
 | `embed_input_parts.pc.json` | The embeddings pipeline: reads a csv of parts, calls the infer server once per row, writes the vector back onto the row. | `Embed_Input_Parts`, same file |
 
+**The loader's `session_id` requires `$ORIGIN_SESSIONID`, since release 4.1.27.** The column is a
+`value` whose expression is that variable, and a `value` column replaces the variables it finds and
+keeps whatever is left, so a run whose environment lacked it wrote the text `$ORIGIN_SESSIONID` as
+every row's session id. Under a linguistic collation that text sorts after every numeric id, so a
+report that took the latest load with `MAX(session_id)` read those rows as the newest load. The
+column now sets `"max_env_var_substitution": 1`, which reads the expression as exactly one variable
+and fails the run at its start, naming the variable, when it is missing. A test
+(`loader_origin_session_test.go`) reads the shipped file and checks the setting is there. Selecting the
+latest load is still safer done numerically.
+
 **A `.pc.json` here is inert until a `process_config` row names it.** That row is JetStore's too and
 lives in `jets/jets_init_db.sql`, which the apiserver loads at deployment — so a configuration added
 here needs a row added there in the same change, and neither half does anything alone. Every field a
