@@ -53,9 +53,11 @@
               "type": "map_record",
               "columns": [
                 {
+                  "comment": "Read as exactly one variable: a run without $ORIGIN_SESSIONID fails at the start, naming it, rather than writing the variable's name as every row's session_id",
                   "name": "session_id",
                   "type": "value",
-                  "expr": "$ORIGIN_SESSIONID"
+                  "expr": "$ORIGIN_SESSIONID",
+                  "max_env_var_substitution": 1
                 }
               ],
               "output_channel": {

@@ -524,11 +524,18 @@ specification:
 |---|---|---|
 | Rule-file bool literal | null | compile error naming file and line (`checkBoolLiteral`, compilerv2); refused at load by the engine |
 | Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null | compile error naming lookup, CSV row, column and value |
+| Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null | compile error naming lookup, CSV row, column and value |
 | Rule configuration (`ParseRdfNodeValue`) | null | pipeline fails at start |
 | Text a rule tests for truth: filter, `and`, `or`, `not` | null; a filter does not pass; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
 | `map_record` bool cell | null (an empty cell is never cast) | record-level error under the operator's `on_error` |
 | Typed file read (`castToRdfTypeFromTxt`) | null | the read fails, as for a bad date or int: JetStore wrote the file |
 | Rules unit test expected bool | null | the check errors |
+
+**An empty integer or double lookup cell stopped the compile until release 4.1.27.** The packager
+wrote a numeric cell into its insert unquoted, so an empty one left a bare `,,`, a syntax error, and
+any other text reached SQLite as written. It is now `NULL`, as an empty bool cell is, and a value that
+is not a number (a word, `NaN`, a hexadecimal or underscored form, `1e5` in an integer column) is a
+compile error naming where it is.
 
 **Three things that were wrong on the way, and are fixed with it.** `bool x = "false";` kept its
 quotes, so both engines received `"false"` with the quote characters: true on C++, false on Go.
