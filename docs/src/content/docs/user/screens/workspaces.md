@@ -47,6 +47,7 @@ and most are disabled until a row is selected.
 
 The *Add / Update Workspace* dialog has **Workspace Name**, **Workspace URI** (the repository),
 **Workspace Branch**, **Feature Branch** and **Description**. All but the description are required.
+The feature branch must differ from the workspace branch (since release 4.1.27).
 The name and the branch cannot be changed on the active workspace. **Add / Update** registers the
 workspace and, when its folder does not exist yet, checks the branch out from the repository.
 
@@ -58,8 +59,8 @@ workspace and, when its folder does not exist yet, checks the branch out from th
 |---|---|
 | **Compile Workspace** | Compiles the selected workspace: the rules into `workspace.db`, the lookups into `lookup.db`, with the user flows and table documents checked. The status shows `in progress` until it finishes; **Refresh** to see it change. Only the active workspace can be compiled. |
 | **Rules Unit Tests** | Opens the [Rules Unit Tests](/docs/user/screens/flows/rules-unit-tests/) flow for the selected workspace. |
-| **Commit & Push Workspace** | Opens a dialog asking for a **Commit Message**, then commits the workspace's changes, the saved overrides included, to its branch and pushes them. A file deleted in the IDE is deleted from the branch (since release 4.1.26; until then the commit pushed it emptied). Once pushed, the overrides are cleared, since the repository now holds them. **A saved change to a file JetStore installs is left out** and stays an override of this installation, and the commit's log names it: JetStore replaces such a file on every build and the build refuses an edited copy in the repository. |
-| **Push Only** | Pushes commits already made, without compiling. Changes no commit carries, the overrides included, are not sent; the log says so. |
+| **Commit & Push Workspace** | Opens a dialog asking for a **Commit Message**, then commits the workspace's changes, the saved overrides included, to its branch and pushes them. A file deleted in the IDE is deleted from the branch (since release 4.1.26; until then the commit pushed it emptied). Once pushed, the overrides are cleared, since the repository now holds them. **A saved change to a file JetStore installs is left out** and stays an override of this installation, and the commit's log names it: JetStore replaces such a file on every build and the build refuses an edited copy in the repository. **It is refused when the workspace is on its workspace branch** rather than on a feature branch, and nothing is committed: set a feature branch with *Add/Update* first (since release 4.1.27; until then the commit went to the workspace branch, the one the installation builds from). |
+| **Push Only** | Pushes commits already made, without compiling. Changes no commit carries, the overrides included, are not sent; the log says so. Refused, like the commit, on the workspace branch (since release 4.1.27). |
 | **Pull Workspace** | Opens the [Pull Workspace Changes](/docs/user/screens/flows/pull-workspace-changes/) flow. A workspace registered without a repository opens it too, with the URI empty. |
 | **Git Status** | Opens a dialog that runs `git status` in the installation's copy of the workspace. |
 | **Git Command** | Opens a dialog that runs the git commands you type, one per line, in the installation's copy of the workspace. |
