@@ -248,3 +248,37 @@ func TestACommitKeepsTheOverridesOfOwnedAssets(t *testing.T) {
 		t.Errorf("rows left %v, want the owned asset's override and the compiled asset", left)
 	}
 }
+
+// An override of an asset package's file is an override of an owned file:
+// Commit Workspace leaves it out, nested path and all, as it leaves out one of
+// JetStore's. The package's manifest is the evidence.
+func TestACommitKeepsTheOverridesOfAnAssetPackagesFiles(t *testing.T) {
+	pool := changesDB(t)
+	home := t.TempDir()
+	t.Setenv("WORKSPACES_HOME", home)
+	const ws = "test_ws"
+	const pkgFile = "jet_rules/pricing/main.jr"
+	dir := filepath.Join(home, ws, workspace_assets.PackageManifestDir)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := json.Marshal(map[string]any{"package": "example_pkg", "version": "1.0.0",
+		"assets": map[string]string{pkgFile: sha("v1")}})
+	if err := os.WriteFile(filepath.Join(home, ws, filepath.FromSlash(workspace_assets.PackageManifestPath("example_pkg"))),
+		m, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{pkgFile, "jet_rules/pricing/mine.jr"} {
+		fo := dbutils.FileDbObject{WorkspaceName: ws, FileName: name, ContentType: "x", UserEmail: "system"}
+		if _, err := fo.WriteObject(pool, []byte("edited")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owned, err := OwnedAssetOverrides(pool, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 1 || owned[0] != pkgFile {
+		t.Fatalf("OwnedAssetOverrides = %v, want [%s]", owned, pkgFile)
+	}
+}

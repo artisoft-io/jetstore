@@ -46,3 +46,29 @@ func TestSummaryOfAFreshInstall(t *testing.T) {
 		t.Errorf("summary %q, want it to start %q and remove nothing", got, want)
 	}
 }
+
+// An asset package's files are counted under the package, apart from
+// JetStore's groups, and listed by workspace-relative path.
+func TestSummaryCountsAPackageApart(t *testing.T) {
+	results := []workspace_assets.Result{
+		{Dir: "data_model", Name: "a.json", Action: workspace_assets.Unchanged},
+		{Dir: "jet_rules/pricing", Name: "main.jr", Action: workspace_assets.Installed, Package: "example_pkg"},
+		{Dir: "lookups", Name: "codes.csv", Action: workspace_assets.Updated, Package: "example_pkg"},
+		{Dir: "user_flows", Name: "old.uf.json", Action: workspace_assets.Removed, Package: "example_pkg"},
+	}
+	got := summary("/ws", results)
+	for _, want := range []string{
+		"3 asset(s) in /ws (", "1 in data_model", "0 in user_flows", "2 of asset package example_pkg",
+		"; 1 retired file(s) removed (1 of asset package example_pkg)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("summary %q lacks %q", got, want)
+		}
+	}
+	lines := strings.Join(packageLines(results), "\n")
+	for _, want := range []string{"asset package example_pkg:", "jet_rules/pricing/main.jr", "user_flows/old.uf.json"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("package lines %q lack %q", lines, want)
+		}
+	}
+}

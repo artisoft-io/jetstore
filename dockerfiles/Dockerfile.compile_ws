@@ -79,9 +79,35 @@ RUN chmod -R a+rX $WORKSPACES_REPO/$WORKSPACE
 # into the JetStore source tree. It fails the build rather than overwrite a
 # JetStore-owned file the workspace has changed locally — see
 # jets/workspace_assets/install.go.
+#
+# **And the asset packages the workspace names, when the build provides them**
+# (2026-12-03, jets/workspace_assets/package.go). A workspace naming a package
+# in workspace_control.json's "asset_packages" takes it at the version it
+# names; the deployment's build fetches that release and extracts it into a
+# directory of the build context, one package per subdirectory, each with its
+# jets_asset_package.json, and passes that directory, relative to the
+# workspace, as ASSET_PACKAGES_DIR:
+#
+#   docker build --build-arg ASSET_PACKAGES_DIR=.asset_packages ...
+#
+# It must be a subdirectory of the workspace, which the step checks before it
+# reads it, because it is deleted afterwards. The COPY above brought it in
+# with the workspace; it is removed once installed, so that neither the
+# compile nor the archive it builds sees it. A workspace naming no package
+# needs no argument and reads no directory, and a workspace naming one the
+# build does not provide fails here, naming it.
+ARG ASSET_PACKAGES_DIR
 RUN \
   echo "Installing JetStore-owned assets into $WORKSPACES_REPO/$WORKSPACE" \
-  && WORKSPACES_HOME=${WORKSPACES_REPO} /app/install_workspace_assets -w=${WORKSPACE}
+  && if [ -n "${ASSET_PACKAGES_DIR}" ]; then \
+       case "/${ASSET_PACKAGES_DIR}/" in \
+         */../*|*/./*|//*) echo "ASSET_PACKAGES_DIR must name a subdirectory of the workspace, got ${ASSET_PACKAGES_DIR}" && exit 1 ;; \
+       esac \
+       && export JETS_ASSET_PACKAGES_DIR="$WORKSPACES_REPO/$WORKSPACE/${ASSET_PACKAGES_DIR}" \
+       && echo "Asset packages provided in $JETS_ASSET_PACKAGES_DIR"; \
+     fi \
+  && WORKSPACES_HOME=${WORKSPACES_REPO} /app/install_workspace_assets -w=${WORKSPACE} \
+  && if [ -n "${ASSET_PACKAGES_DIR}" ]; then rm -rf "$WORKSPACES_REPO/$WORKSPACE/${ASSET_PACKAGES_DIR}"; fi
 
 # **The compile validates the workspace's user_flows/ and table_configs/ first,
 # and an invalid document fails this build** (2026-10-01;
