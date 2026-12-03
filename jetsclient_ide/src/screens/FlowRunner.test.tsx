@@ -27,6 +27,7 @@ import lfFileKeyStagingTable from "../../../jets/workspace_assets/table_configs/
 import lfSourceConfigTable from "../../../jets/workspace_assets/table_configs/lfSourceConfigTable.tc.json";
 import wpClientList from "../../../jets/workspace_assets/table_configs/wpClientList.tc.json";
 import wpClientListRO from "../../../jets/workspace_assets/table_configs/wpClientListRO.tc.json";
+import irDomainKeyCheckAllTable from "../../../jets/workspace_assets/table_configs/irDomainKeyCheckAllTable.tc.json";
 import otherWorkspaceActionOptions from "../../../jets/workspace_assets/table_configs/otherWorkspaceActionOptions.tc.json";
 import wpPullWorkspaceConfirmOptions from "../../../jets/workspace_assets/table_configs/wpPullWorkspaceConfirmOptions.tc.json";
 import workspacePullActions from "../../../jets/workspace_assets/user_flows/workspacePullUF.ua.json";
@@ -85,6 +86,7 @@ const files: Record<string, string> = {
   "user_flows/loadConfigUF.form.json": serialise(loadConfigForms),
   "table_configs/wpClientList.tc.json": serialise(wpClientList),
   "table_configs/wpClientListRO.tc.json": serialise(wpClientListRO),
+  "table_configs/irDomainKeyCheckAllTable.tc.json": serialise(irDomainKeyCheckAllTable),
   "user_flows/workspacePullUF.uf.json": serialise(workspacePullFlow),
   "user_flows/workspacePullUF.ua.json": serialise(workspacePullActions),
   "user_flows/workspacePullUF.form.json": serialise(workspacePullForms),

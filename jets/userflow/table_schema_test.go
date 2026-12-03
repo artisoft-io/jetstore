@@ -93,7 +93,11 @@ func TestShippingTablesValidate(t *testing.T) {
 	//
 	// **63 -> 64 on 2026-11-12**: the Session Registry filters' process list
 	// (srProcessTable), a table of that tab's Set Filters dialog.
-	if len(files) != 64 {
+	//
+	// **64 -> 66 on 2026-12-03**: the domain key check's two tables
+	// (irDomainKeyCheckTable, irDomainKeyCheckAllTable), shown by Source
+	// Configuration after a save and by Load Client Config after a load.
+	if len(files) != 66 {
 		t.Fatalf("expected the flows' table configurations plus the non-flow ones, found %d", len(files))
 	}
 	for _, path := range files {

@@ -352,6 +352,15 @@ export const InsertTargetSchema = z
     "pull_workspace",
     "load_workspace_config",
     /**
+     * The domain key repair (`jets/datatable/input_registry_domain_keys.go`,
+     * `RepairInputRegistryDomainKeys`). It writes no row of its own: it brings
+     * file registrations into line with their source configuration's domain
+     * keys, those of the one `table_name` its row names, or all when it is
+     * empty. `sourceConfigUF` and `loadConfigUF` post it from their check pages.
+     * Gated by `client_config`, the capability that saves a source configuration.
+     */
+    "repair/input_registry_domain_keys",
+    /**
      * The two `/userAdmin` writes.
      *
      * **These are the only two entries in `sql_stmts.go` carrying

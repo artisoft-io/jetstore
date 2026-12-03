@@ -75,6 +75,16 @@ var sqlInsertStmts = map[string]*SqlInsertDefinition{
 		ColumnKeys: []string{"object_type", "client", "org", "table_name", "domain_keys_json", "code_values_mapping_json", "input_columns_json", "input_columns_positions_csv", "input_format", "is_part_files", "input_format_data_json", "domain_keys", "schema_provider_json", "user_email", "is_cumulative", "feed_profile_json", "exclude_file_names_json"},
 		Capability: "client_config",
 	},
+	// repair/input_registry_domain_keys runs no statement of its own: InsertRows
+	// hands it to RepairInputRegistryDomainKeys (input_registry_domain_keys.go),
+	// which adds and deletes input_registry rows so a file's domain keys are its
+	// source configuration's. The capability is the one that writes a source
+	// configuration, whose save the repair follows.
+	RepairDomainKeysTable: {
+		Stmt:       "",
+		ColumnKeys: []string{"table_name"},
+		Capability: "client_config",
+	},
 	"update/source_config": {
 		Stmt: `UPDATE jetsapi.source_config SET
 			(object_type, client, org, automated, table_name, domain_keys_json, code_values_mapping_json, input_columns_json, input_columns_positions_csv, input_format, is_part_files, input_format_data_json, domain_keys, schema_provider_json, user_email, is_cumulative, feed_profile_json, exclude_file_names_json, last_update) 

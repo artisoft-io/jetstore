@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "label": "Files to Repair",
+  "columns": [
+    {
+      "name": "key",
+      "label": "Key",
+      "tooltip": "The registration's lowest input registry key",
+      "isNumeric": true,
+      "isHidden": true
+    },
+    {
+      "name": "client",
+      "label": "Client",
+      "tooltip": "Client the file came from"
+    },
+    {
+      "name": "org",
+      "label": "Organization",
+      "tooltip": "Clients org the file came from"
+    },
+    {
+      "name": "object_type",
+      "label": "Object Type",
+      "tooltip": "Object type of the source configuration"
+    },
+    {
+      "name": "file_key",
+      "label": "File Key",
+      "tooltip": "The file registered"
+    },
+    {
+      "name": "registered_domain_keys",
+      "label": "Registered Domain Keys",
+      "tooltip": "The domain keys the file is registered under"
+    },
+    {
+      "name": "configured_domain_keys",
+      "label": "Configured Domain Keys",
+      "tooltip": "The domain keys of its source configuration, which the repair gives it"
+    },
+    {
+      "name": "session_id",
+      "label": "Session ID",
+      "tooltip": "The session the file was registered in"
+    },
+    {
+      "name": "last_update",
+      "label": "Registered",
+      "tooltip": "When the file was registered"
+    }
+  ],
+  "sortColumn": "last_update",
+  "rowsPerPage": 20,
+  "isReadOnly": true,
+  "noCopy2Clipboard": true,
+  "formStateBinding": {
+    "keyColumnIdx": 0
+  },
+  "source": "query",
+  "from": [
+    {
+      "schema": "jetsapi",
+      "table": "input_registry_domain_key_check"
+    }
+  ],
+  "where": [
+    {
+      "column": "table_name",
+      "formStateKey": "dk_check_table_name"
+    }
+  ]
+}

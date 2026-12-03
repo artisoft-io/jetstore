@@ -32,13 +32,25 @@ Its key is `loadConfigUF`.
 | **Select Clients** | the clients the installation knows, *Client Name* and *Client details*. Tick the clients to load, as many as you like; at least one is required |
 
 **Load All Clients Config**, below the table, loads the workspace's whole configuration, its base
-configuration and every client's, at once, without going to step 2.
+configuration and every client's, at once, without going to step 2, and returns to *Workspaces*, or
+first to the check below.
 
 ### 2. Confirm the clients whose configuration to load
 
 The workspace again, and the table *Clients Selected*: the clients ticked in step 1, and only those.
-**Confirm** loads their configuration and returns to *Workspaces*; *Previous* goes back to change
-them.
+**Confirm** loads their configuration and returns to *Workspaces*, or first to the check below;
+*Previous* goes back to change them.
+
+### Files registered under other domain keys
+
+A file keeps the domain keys it was registered under when it arrived, so a file that arrived before
+its source configuration's domain keys were loaded, or changed, is registered under other ones, and
+a pipeline keyed by the configuration's domain keys does not list it. When a load leaves any such
+file, of any client, the flow lists them before returning to *Workspaces*, with the columns and the
+rules described in
+[Source Configuration](/docs/user/screens/flows/source-configuration/#files-registered-under-other-domain-keys).
+**Close** returns to *Workspaces* and changes nothing; **Repair**, which needs `client_config`, gives
+every file listed its source configuration's domain keys, then returns. No pipeline is started.
 
 ## The result
 

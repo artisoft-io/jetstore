@@ -135,7 +135,38 @@ are in [Declare a feed profile](/docs/user/how-to/declare-a-feed-profile/).
 The summary shows the **Client**, **Vendor/Org**, **Object Type**, **Staging Table Name**, **File
 Format**, single or multi-part, whether deliveries are cumulative, and the files not to register.
 **Save** saves the source
-configuration, clearing the settings its format does not use, and returns to the list.
+configuration, clearing the settings its format does not use, and returns to the list, or first to
+the page below when files of this source are registered under other domain keys.
+
+## Files registered under other domain keys
+
+A file is registered under the domain keys its source configuration names **when it arrives**, and
+keeps them. A file that arrived before the configuration's domain keys were set, or before they
+changed, is registered under other ones, and a pipeline whose main input is one of the
+configuration's domain keys does not list it among the files it can start on.
+
+So after **Save**, when files of the saved source configuration are registered under domain keys
+other than the configuration's, the flow shows them before returning to the list:
+
+| Column | What it shows |
+|---|---|
+| **Client**, **Organization**, **Object Type** | The source configuration. |
+| **File Key** | The file. |
+| **Registered Domain Keys** | The domain keys it is registered under. |
+| **Configured Domain Keys** | The configuration's, which a repair gives it. |
+| **Session ID**, **Registered** | The registration's session, and when the file arrived. |
+
+| Button | What it does |
+|---|---|
+| **Skip** | Returns to the list and changes nothing. |
+| **Repair** | Gives each file listed the configuration's domain keys, removes its registrations under domain keys the configuration no longer names, and returns to the list. Needs `client_config`. |
+
+**A registration a pipeline run has read is kept**, as the record of what the run read; the file
+gains the configuration's domain keys beside it. **No pipeline is started**: start the file's pipelines
+from *Start Pipeline* once it is repaired. A file registered under no domain key at all, or one whose
+source configuration names none, is not listed.
+
+*Load Client Configurations* makes the same check after a load, over every source configuration.
 
 ## See also
 

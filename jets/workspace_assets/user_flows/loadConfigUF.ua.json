@@ -8,7 +8,7 @@
       ]
     },
     "wpLoadAllClientConfigUF": {
-      "description": "Load every client's configuration, without going to the confirmation page",
+      "description": "Load every client's configuration, without going to the confirmation page, then go to check_domain_keys when files are registered under domain keys other than their source configuration's, or close",
       "steps": [
         { "do": "remove", "keys": ["wpClientList"] },
         { "do": "post", "endpoint": "/dataTable", "action": "workspace_insert_rows", "table": "load_workspace_config",
@@ -22,11 +22,14 @@
               { "key": "workspace_name", "as": { "fromKey": "workspace_name" } }
             ]
           } },
-        { "do": "close" }
+        { "do": "query", "name": "domainKeyCheckCount", "into": { "dk_check_count": "count" } },
+        { "do": "goToState", "state": "check_domain_keys",
+          "when": { "op": "not", "condition": { "op": "equals", "key": "dk_check_count", "value": "0" } } },
+        { "do": "close", "when": { "op": "equals", "key": "dk_check_count", "value": "0" } }
       ]
     },
     "wpLoadConfigOkUF": {
-      "description": "Load the selected clients' configuration",
+      "description": "Confirm: load the selected clients' configuration, then go to check_domain_keys when files are registered under domain keys other than their source configuration's, or close",
       "steps": [
         { "do": "post", "endpoint": "/dataTable", "action": "workspace_insert_rows", "table": "load_workspace_config",
           "spinner": true,
@@ -38,7 +41,21 @@
               { "key": "updateDbClients", "as": { "csvFromKey": "wpClientList" } },
               { "key": "workspace_name", "as": { "fromKey": "workspace_name" } }
             ]
-          } }
+          } },
+        { "do": "query", "name": "domainKeyCheckCount", "into": { "dk_check_count": "count" } },
+        { "do": "goToState", "state": "check_domain_keys",
+          "when": { "op": "not", "condition": { "op": "equals", "key": "dk_check_count", "value": "0" } } },
+        { "do": "close", "when": { "op": "equals", "key": "dk_check_count", "value": "0" } }
+      ]
+    },
+    "wpRepairDomainKeysUF": {
+      "description": "Repair on the check page: give every file listed its source configuration's domain keys (repair/input_registry_domain_keys, with no table name), then close",
+      "steps": [
+        { "do": "post", "endpoint": "/dataTable", "action": "insert_rows", "table": "repair/input_registry_domain_keys",
+          "spinner": true,
+          "data": { "rows": "fields", "fields": { "table_name": { "literal": "" } } } },
+        { "do": "notify", "level": "info", "message": "The files now have their source configuration's domain keys. A row a pipeline run read is kept." },
+        { "do": "close" }
       ]
     }
   }

@@ -45,6 +45,7 @@ import fmFileMappingTable from "../../../jets/workspace_assets/table_configs/fmF
 import scSourceConfigKey from "../../../jets/workspace_assets/table_configs/scSourceConfigKey.tc.json";
 import scSingleOrMultiPart from "../../../jets/workspace_assets/table_configs/scSingleOrMultiPartFileOption.tc.json";
 import inputFormatTable from "../../../jets/workspace_assets/table_configs/input_format.tc.json";
+import irDomainKeyCheckTable from "../../../jets/workspace_assets/table_configs/irDomainKeyCheckTable.tc.json";
 import hfProcessTable from "../../../jets/workspace_assets/table_configs/hfProcessTableUF.tc.json";
 import hfStatusTable from "../../../jets/workspace_assets/table_configs/hfStatusTableUF.tc.json";
 import hfFileKeyFilterTypeTable from "../../../jets/workspace_assets/table_configs/hfFileKeyFilterTypeTableUF.tc.json";
@@ -756,19 +757,24 @@ const sourceConfigWorkspace = () => ({
   [tablePath("scSourceConfigKey")]: serialise(scSourceConfigKey),
   [tablePath("scSingleOrMultiPartFileOption")]: serialise(scSingleOrMultiPart),
   [tablePath("input_format")]: serialise(inputFormatTable),
+  [tablePath("irDomainKeyCheckTable")]: serialise(irDomainKeyCheckTable),
 });
 
 describe("sourceConfigUF against the shipping registry", () => {
-  it("loads twelve forms for twelve states, and all three of its tables", async () => {
+  it("loads thirteen forms for thirteen states, and all four of its tables", async () => {
     const { store } = storeFor(sourceConfigWorkspace(), productionRegistry);
     const loaded = await store.load("sourceConfigUF");
     // Twelve since 2026-11-21: `edit_feed_profile` and its form, the feed profile's page.
-    expect(Object.keys(loaded.flow.states)).toHaveLength(12);
-    // Twelve for twelve: every form is named by a state and the flow owes no
+    // Thirteen since 2026-12-03: `check_domain_keys` and its form, the page a
+    // save goes to when a file registration's domain keys are not the saved
+    // configuration's, with its table, `irDomainKeyCheckTable`.
+    expect(Object.keys(loaded.flow.states)).toHaveLength(13);
+    // Thirteen for thirteen: every form is named by a state and the flow owes no
     // dialog form, which is why `dialogCancel` is not one of its arms.
-    expect(Object.keys(loaded.forms.forms)).toHaveLength(12);
+    expect(Object.keys(loaded.forms.forms)).toHaveLength(13);
     expect(Object.keys(loaded.tables).sort()).toEqual([
       "input_format",
+      "irDomainKeyCheckTable",
       "scSingleOrMultiPartFileOption",
       "scSourceConfigKey",
     ]);
