@@ -25,13 +25,6 @@
       "tooltip": "Type of objects in file"
     },
     {
-      "name": "automated",
-      "label": "Automated",
-      "tooltip": "Is load automated? (true: 1, false: 0)",
-      "isNumeric": true,
-      "isHidden": true
-    },
-    {
       "name": "table_name",
       "label": "Table Name",
       "tooltip": "Table where to load the file"
@@ -127,56 +120,52 @@
         "columnIdx": 3
       },
       {
-        "stateKey": "automated",
+        "stateKey": "table_name",
         "columnIdx": 4
       },
       {
-        "stateKey": "table_name",
+        "stateKey": "domain_keys_json",
         "columnIdx": 5
       },
       {
-        "stateKey": "domain_keys_json",
+        "stateKey": "code_values_mapping_json",
         "columnIdx": 6
       },
       {
-        "stateKey": "code_values_mapping_json",
+        "stateKey": "input_columns_json",
         "columnIdx": 7
       },
       {
-        "stateKey": "input_columns_json",
+        "stateKey": "input_columns_positions_csv",
         "columnIdx": 8
       },
       {
-        "stateKey": "input_columns_positions_csv",
+        "stateKey": "input_format",
         "columnIdx": 9
       },
       {
-        "stateKey": "input_format",
+        "stateKey": "is_part_files",
         "columnIdx": 10
       },
       {
-        "stateKey": "is_part_files",
+        "stateKey": "input_format_data_json",
         "columnIdx": 11
       },
       {
-        "stateKey": "input_format_data_json",
+        "stateKey": "schema_provider_json",
         "columnIdx": 12
       },
       {
-        "stateKey": "schema_provider_json",
+        "stateKey": "is_cumulative",
         "columnIdx": 13
       },
       {
-        "stateKey": "is_cumulative",
+        "stateKey": "feed_profile_json",
         "columnIdx": 14
       },
       {
-        "stateKey": "feed_profile_json",
-        "columnIdx": 15
-      },
-      {
         "stateKey": "exclude_file_names_json",
-        "columnIdx": 16
+        "columnIdx": 15
       }
     ]
   },

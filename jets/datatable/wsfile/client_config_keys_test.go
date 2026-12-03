@@ -144,7 +144,9 @@ func clientConfigSnapshot(t testing.TB, pool *pgxpool.Pool, client string) map[s
 	queries := map[string]string{
 		"client_registry":     `SELECT (to_jsonb(t) - 'last_update')::text FROM jetsapi.client_registry t WHERE client = $1`,
 		"client_org_registry": `SELECT (to_jsonb(t) - 'last_update')::text FROM jetsapi.client_org_registry t WHERE client = $1`,
-		"source_config":       `SELECT (to_jsonb(t) - 'key' - 'last_update')::text FROM jetsapi.source_config t WHERE client = $1`,
+		// automated is deprecated and not exported (notExported), so a round trip
+		// gives it the column's default: it is not part of what must survive.
+		"source_config": `SELECT (to_jsonb(t) - 'key' - 'last_update' - 'automated')::text FROM jetsapi.source_config t WHERE client = $1`,
 		"rule_config": `SELECT ((to_jsonb(t) - 'process_config_key') || jsonb_build_object('process', ` + process + `))::text
 			FROM jetsapi.rule_config t WHERE client = $1`,
 		"rule_configv2": `SELECT ((to_jsonb(t) - 'key' - 'last_update' - 'process_config_key') || jsonb_build_object('process', ` + process + `))::text
@@ -288,6 +290,21 @@ func TestClientConfigRoundTripsByAlternateKey(t *testing.T) {
 	// The export names no serial key.
 	if strings.Contains(kc, "setval") || strings.Contains(kc, "(key,") {
 		t.Errorf("the export still writes process_input's serial key:\n%s", kc)
+	}
+	// Nor source_config's deprecated automated, which the source database's
+	// rows set to 1: a script that does not name it loads whether or not the
+	// column is still there.
+	sourceConfigInserts := 0
+	for _, line := range strings.Split(kc, "\n") {
+		if strings.HasPrefix(line, `INSERT INTO jetsapi."source_config"`) {
+			sourceConfigInserts++
+			if strings.Contains(line, "automated") {
+				t.Errorf("the export still writes source_config.automated: %s", line)
+			}
+		}
+	}
+	if sourceConfigInserts == 0 {
+		t.Errorf("the export has no source_config insert to check:\n%s", kc)
 	}
 
 	dst := purgetest.DB(t, "keys_dst")

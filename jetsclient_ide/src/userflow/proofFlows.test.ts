@@ -1823,7 +1823,6 @@ describe("configure_files, end to end", () => {
       client: "ACME",
       org: "EAST",
       object_type: "claim",
-      automated: "1",
       table_name: "acme_east_claim",
       domain_keys_json: null,
       code_values_mapping_json: null,
@@ -2105,8 +2104,9 @@ describe("configure_files, end to end", () => {
     ] as const) {
       expect([key, h.formState.getValue(0, key)]).toEqual([key, value]);
     }
-    // Not the table's `automated`: the arm overwrites it with a literal `'0'`.
-    expect(h.formState.getValue(0, "automated")).toBe("0");
+    // `automated` is neither published nor set since 2026-12-03: the column is
+    // deprecated, and the save no longer writes it.
+    expect(h.formState.getValue(0, "automated") ?? null).toBeNull();
     expect(h.formState.getValue(0, "scSingleOrMultiPartFileOption")).toBe("scMultiPartFileOption");
   });
 

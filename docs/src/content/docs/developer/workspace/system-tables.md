@@ -268,6 +268,14 @@ no such column.)
 
 The possible values for `object_type` is defined in the workspace, see `process_input` table below.
 
+**`automated` is deprecated (2026-12-03).** Nothing has read it since the loader became a compute
+pipes pipeline (2026-01-21): **`pipeline_config.automated`** decides which pipelines start when a
+file arrives (`getPipelineConfig`, `jets/datatable/pipeline_start_with_input_registry.go`). The
+*Source Configuration* flow no longer reads or writes it, and an export of a client's configuration
+leaves it out (`notExported`, `jets/datatable/wsfile/save_client_config.go`). **The column is
+kept, not dropped**: every client's configuration script names it, so dropping it would stop those
+scripts loading. A script that names it still loads, and its value is stored and ignored.
+
 Depends on `object_type_definition` (workspace) and `client_registry` tables
 
 ## Table `input_loader_status`

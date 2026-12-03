@@ -329,9 +329,10 @@ describe("the flows' action documents", () => {
     // client and org deletes do. Posted as arrays they panicked the server's
     // domain-keys hook (a 502 at a client). **Sixteen since 2026-11-21**, with
     // the feed profile's column, and **seventeen since 2026-11-27**, with the
-    // excluded file names'.
+    // excluded file names'. **Sixteen again since 2026-12-03**: `automated` is
+    // deprecated and the table no longer publishes it.
     expect(steps.map((s) => s.do)).toEqual([
-      "confirm", ...Array<string>(17).fill("set"), "post", "clearSelection", "remove",
+      "confirm", ...Array<string>(16).fill("set"), "post", "clearSelection", "remove",
     ]);
   });
 

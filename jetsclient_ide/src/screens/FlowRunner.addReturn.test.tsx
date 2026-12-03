@@ -78,10 +78,11 @@ const files: Record<string, string> = {
 /**
  * `source_config`'s columns, in `scSourceConfigKey.tc.json`'s order.
  * Sixteen since Release 4.0.4 (2026-10-15), with `is_cumulative`; eighteen since
- * 2026-11-27, with `feed_profile_json` and `exclude_file_names_json`.
+ * 2026-11-27, with `feed_profile_json` and `exclude_file_names_json`. Seventeen
+ * since 2026-12-03: `automated` is deprecated and the table no longer reads it.
  */
 const SOURCE_CONFIG_COLUMNS = [
-  "key", "client", "org", "object_type", "automated", "table_name", "domain_keys_json",
+  "key", "client", "org", "object_type", "table_name", "domain_keys_json",
   "code_values_mapping_json", "input_columns_json", "input_columns_positions_csv",
   "input_format", "is_part_files", "input_format_data_json", "schema_provider_json", "is_cumulative",
   "feed_profile_json", "exclude_file_names_json", "last_update",
@@ -112,12 +113,12 @@ function stubServer(fillers = 0, domainKeyCheck = 0) {
   const clients: JetsRow[] = [["GLOBEX", "the first client", "2026-09-30"]];
   const sources: JetsRow[] = [
     ...Array.from({ length: fillers }, (_, i): JetsRow => [
-      String(100 + i), "GLOBEX", `ORG${i}`, "claim", "0", `GLOBEX_ORG${i}_claim`,
+      String(100 + i), "GLOBEX", `ORG${i}`, "claim", `GLOBEX_ORG${i}_claim`,
       null, null, null, null, "csv", "0", "", null, "0", null, null, "2026-09-30",
     ]),
     // Record 42 is cumulative, has a feed profile and excludes a file name, so
     // an edit that drops any of them is visible.
-    ["42", "GLOBEX", "EAST", "claim", "0", "GLOBEX_EAST_claim", null, null, null, null, "csv", "0", "", null, "1",
+    ["42", "GLOBEX", "EAST", "claim", "GLOBEX_EAST_claim", null, null, null, null, "csv", "0", "", null, "1",
       RECORD_42_PROFILE, RECORD_42_EXCLUDED, "2026-09-30"],
   ];
   let nextKey = 43;
@@ -448,7 +449,7 @@ describe("Source Configuration opens on its table, adds and edits, and returns t
     expect(await screen.findByText("GLOBEX_WEST_claim")).toBeTruthy();
     expect(inserts(posts)).toEqual(["update/source_config", "source_config"]);
     // Both records are there: the edit did not get overwritten by the add.
-    expect(sources.map((r) => [r[0], r[5]])).toEqual([
+    expect(sources.map((r) => [r[0], r[SOURCE_CONFIG_COLUMNS.indexOf("table_name")]])).toEqual([
       ["42", "GLOBEX_EAST_claim"],
       ["43", "GLOBEX_WEST_claim"],
     ]);
@@ -678,7 +679,7 @@ describe("Source Configuration opens on its table, adds and edits, and returns t
     expect(inserts(posts)).toEqual(["update/source_config"]);
     const update = posts.find((p) => p.body["action"] === "insert_rows")!;
     expect((update.body["data"] as Record<string, unknown>[])[0]!["key"]).toBe("42");
-    expect(sources.find((r) => r[0] === "42")![6]).toBeNull();
+    expect(sources.find((r) => r[0] === "42")![SOURCE_CONFIG_COLUMNS.indexOf("domain_keys_json")]).toBeNull();
   });
 
   it("leaves the flow from the table with Close, which needs no selection", async () => {

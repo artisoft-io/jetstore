@@ -153,8 +153,8 @@ func install(ctx context.Context, pool *pgxpool.Pool, feeds []Feed, profiles map
 			cumulative = 1
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO jetsapi.source_config
-			(object_type, client, org, automated, table_name, domain_keys, input_format, is_cumulative, user_email, last_update)
-			VALUES ($1, $2, $3, 0, $4, $5, 'csv', $6, 'fixture', $7)`,
+			(object_type, client, org, table_name, domain_keys, input_format, is_cumulative, user_email, last_update)
+			VALUES ($1, $2, $3, $4, $5, 'csv', $6, 'fixture', $7)`,
 			f.ObjectType, f.Client, f.Org, f.TableName, []string{DomainKey}, cumulative, SyncTime); err != nil {
 			return Counts{}, fmt.Errorf("source_config %s: %w", f.TableName, err)
 		}
