@@ -45,8 +45,8 @@ import (
 //   - a start with no database connection.
 //
 // The targets are read with their own query rather than through GetInputMapping,
-// whose cache lives as long as the process: a warm start function would
-// otherwise keep refusing a mapping the user had since corrected.
+// whose cache serves one pipeline execution and is filled by the nodes: the start
+// reads the table as it stands when the step starts.
 
 // mappingTargetsQuery reads the distinct target columns of a mapping table.
 const mappingTargetsQuery = `SELECT DISTINCT data_property FROM jetsapi.process_mapping WHERE table_name = $1`
