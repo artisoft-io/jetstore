@@ -7,12 +7,22 @@
       "description": "Select the clients whose configuration to load",
       "formConfig": "wpLoadConfigUF",
       "stateAction": "wpLoadConfigConfirmUF",
+      "goToStates": [
+        "check_domain_keys"
+      ],
       "defaultNextState": "confirm"
     },
     "confirm": {
       "description": "Confirm the clients whose configuration to load",
       "formConfig": "wpConfirmLoadConfigUF",
-      "stateAction": "wpLoadConfigOkUF",
+      "goToStates": [
+        "check_domain_keys"
+      ],
+      "isEnd": true
+    },
+    "check_domain_keys": {
+      "description": "Offer to repair the files registered under domain keys other than their source configuration's",
+      "formConfig": "wpCheckDomainKeysUF",
       "isEnd": true
     }
   }

@@ -168,8 +168,15 @@ const FLOW_DOCUMENTS = [
  * (`validateTableActions`). The Flutter app's nearest relative is
  * `rfkSubmitSchemaEvent`, which had a file-key field and a different capability;
  * this is a new dialog, not a port of that one.
+ *
+ * `loadConfigUF/wpCheckDomainKeysUF`: added 2026-12-03. The page a load goes to
+ * when a file registration's domain keys are not its source configuration's,
+ * with *Close* and *Repair*. The Flutter app had no such check.
  */
-const NO_DART_ORIGINAL = new Set(["homeFiltersUF/putSchemaEventDialog"]);
+const NO_DART_ORIGINAL = new Set([
+  "homeFiltersUF/putSchemaEventDialog",
+  "loadConfigUF/wpCheckDomainKeysUF",
+]);
 
 function documentForms(): Array<{ document: string; form: string; config: DocForm }> {
   const out: Array<{ document: string; form: string; config: DocForm }> = [];
@@ -208,6 +215,21 @@ const RENAMED_BY_THE_RUNTIME: Record<string, string> = {
   "dialog.cancelAction": "dialogCancel",
   "mapper.ok": "mapperOk",
   "mapper.draft": "mapperDraft",
+};
+
+/**
+ * Buttons that run a different action than the Dart's, keyed
+ * `<document>/<form>/<Dart button key>`, with the action the document names.
+ *
+ *  - `loadConfigUF/wpConfirmLoadConfigUF/ufCompleted` → `wpLoadConfigOkUF`
+ *    (2026-12-03). *Confirm* ran `ufCompleted`, which runs the state's action,
+ *    `wpLoadConfigOkUF`, and leaves the flow. Since the domain key check the load
+ *    may go on to the check page, so the button runs the action itself, which
+ *    closes the flow or goes to that page. The label, capability and enablement
+ *    are still the Dart's.
+ */
+const REWIRED_SINCE_THE_DART: Record<string, string> = {
+  "loadConfigUF/wpConfirmLoadConfigUF/ufCompleted": "wpLoadConfigOkUF",
 };
 
 /**
@@ -367,7 +389,9 @@ describe("the ported flows' buttons against the Dart", () => {
         ["action bar", dartBar(d), docBar(config)],
         ["in-field", dartInField(d), docInField(config)],
       ] as Array<[string, DartButton[], DocButton[]]>) {
-        const want = a.map((x) => renamed(x.key));
+        const want = a.map(
+          (x) => REWIRED_SINCE_THE_DART[`${document}/${form}/${x.key}`] ?? renamed(x.key),
+        );
         const got = b.map((x) => x.action);
         if (want.join(",") !== got.join(",")) {
           differences.push(`${document}/${form} ${where}: dart ${want} vs document ${got}`);

@@ -317,6 +317,29 @@ to it by `input_session_id`, `main_input_registry_key` or `merged_input_registry
 - **Write the table.** A column added to `input_registry` in `jets_schema.json` is added to the
   view's column list too; `TestInputRegistryLiveColumns` (`jets/update_db`) fails until it is.
 
+**A file's registration has one row per domain key, written once.** `RegisterFileKeys`
+(`jets/datatable/register_file_key_action.go`) writes a row for each of the file's
+`source_config.domain_keys` as its `object_type` (`jets:hashing_override` is not one) when the file
+arrives, and nothing revisits them. A file that arrived before its source configuration's domain keys
+were set, or changed, keeps the keys it arrived under, so a pipeline whose `main_object_type` is one
+of the configuration's keys does not list it (`main_input_registry_key.tc.json` filters on
+`object_type = main_object_type`). Since release 4.1.27:
+
+- **The view `jetsapi.input_registry_domain_key_check`** (`jets_init_db.sql`) lists the live `file`
+  registrations, one row per (client, org, table, session), whose domain keys a repair would change:
+  those lacking one of the configuration's keys, and those holding a key the configuration no longer
+  names on a row no run read. A configuration naming no domain key lists nothing.
+- **`datatable.RepairInputRegistryDomainKeys`** (`jets/datatable/input_registry_domain_keys.go`)
+  repairs them in one transaction, those of one table or all: it adds a row for each missing key, a
+  copy of the registration's row, and deletes the rows of keys no longer configured, unless
+  `pipeline_execution_history` names the row as a run's main or merged input, in which case the row
+  is kept and named in the result. It starts no pipeline.
+- **The flows reach it** as the `insert_rows` target `repair/input_registry_domain_keys`
+  (capability `client_config`), one row whose `table_name` limits the repair, or is empty for all.
+  *Source Configuration* counts the saved table's rows of the view after a save
+  (`domainKeyCheckCountForTable`) and *Load Client Configurations* counts every row after a load
+  (`domainKeyCheckCount`); either goes to its `check_domain_keys` page when the count is not 0.
+
 ## Table `process_input`
 
 Defines the details of the input data. `source_type` can be `file` (for data coming from `source_config`)

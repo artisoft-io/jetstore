@@ -1387,6 +1387,14 @@ func (ctx *DataTableContext) InsertRows(dataTableAction *DataTableAction, token 
 		return
 	}
 
+	// The domain key repair writes no row of its own: it brings file
+	// registrations into line with their source configuration
+	// (input_registry_domain_keys.go).
+	if dataTableAction.FromClauses[0].Table == RepairDomainKeysTable {
+		httpStatus, err = ctx.repairDomainKeysAction(dataTableAction, caller.Email, results)
+		return
+	}
+
 	// Check if we delegate to InsertPipelineExecutionStatus
 	switch dataTableAction.FromClauses[0].Table {
 	case "input_loader_status", "pipeline_execution_status":

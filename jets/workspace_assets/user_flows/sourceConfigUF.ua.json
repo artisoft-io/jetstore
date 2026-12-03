@@ -12,7 +12,7 @@
           "domain_keys_json", "code_values_mapping_json", "input_columns_json",
           "input_columns_positions_csv", "input_format", "is_part_files", "input_format_data_json",
           "schema_provider_json", "scSingleOrMultiPartFileOption", "currentSheet", "is_cumulative",
-          "feed_profile_json", "exclude_file_names_json"
+          "feed_profile_json", "exclude_file_names_json", "dk_check_table_name", "dk_check_count"
         ] },
         { "do": "goToState", "state": "add_source_config" }
       ]
@@ -101,11 +101,23 @@
       ]
     },
     "addSourceConfig.ok": {
-      "description": "Save the file configuration, nulling the fields its file type does not use, then clear the table's selection as Cancel does",
+      "description": "Save the file configuration, nulling the fields its file type does not use, then count its files registered under other domain keys (confirm_state goes to check_domain_keys when there are any) and clear the table's selection as Cancel does. The table name is kept in dk_check_table_name first, since clearing the selection clears table_name",
       "steps": [
         { "do": "validate" },
         { "do": "escape", "name": "saveSourceConfigForFileType" },
+        { "do": "set", "key": "dk_check_table_name", "value": { "fromKey": "table_name" } },
+        { "do": "query", "name": "domainKeyCheckCountForTable", "into": { "dk_check_count": "count" } },
         { "do": "clearSelection", "key": "scSourceConfigKey" }
+      ]
+    },
+    "scRepairDomainKeysUF": {
+      "description": "Repair on the check page: give the saved configuration's files its domain keys (repair/input_registry_domain_keys), then return to the source config table",
+      "steps": [
+        { "do": "post", "endpoint": "/dataTable", "action": "insert_rows", "table": "repair/input_registry_domain_keys",
+          "spinner": true,
+          "data": { "rows": "fields", "fields": { "table_name": { "fromKey": "dk_check_table_name" } } } },
+        { "do": "notify", "level": "info", "message": "The files now have the source configuration's domain keys. A row a pipeline run read is kept." },
+        { "do": "goToState", "state": "select_source_config" }
       ]
     },
     "deleteSourceConfig": {
