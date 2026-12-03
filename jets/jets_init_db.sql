@@ -429,11 +429,10 @@ ON CONFLICT DO NOTHING
 
 -- Table source_config
 DELETE FROM jetsapi."source_config" WHERE "client" IN ('Any', 'JetsA');
-INSERT INTO jetsapi."source_config" (object_type,client,org,automated,table_name,domain_keys_json,domain_keys,code_values_mapping_json,input_columns_json,input_columns_positions_csv,input_format,compression,input_format_data_json,is_part_files,schema_provider_json,compute_pipes_json,user_email) VALUES
+INSERT INTO jetsapi."source_config" (object_type,client,org,table_name,domain_keys_json,domain_keys,code_values_mapping_json,input_columns_json,input_columns_positions_csv,input_format,compression,input_format_data_json,is_part_files,schema_provider_json,compute_pipes_json,user_email) VALUES
   ('Any',
    'Any',
    '',
-   0,
    'Any_Any',
    NULL,
    '{Any}',
@@ -450,7 +449,6 @@ INSERT INTO jetsapi."source_config" (object_type,client,org,automated,table_name
   ('jetsa:EmbeddedData',
    'JetsA',
    DEFAULT,
-   1,
    'JetsA_jetsa:EmbeddedData',
    NULL,
    '{jetsa:EmbeddedData}',

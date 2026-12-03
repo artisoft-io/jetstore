@@ -608,9 +608,11 @@
       },
       {
         "columnName": "automated",
+        "description": "Deprecated 2026-12-03: nothing reads it since the loader became a cpipes pipeline (2026-01-21); pipeline_config.automated decides which pipelines start when a file arrives. No longer written, nor exported",
         "dataType": "bool",
         "default": "0",
-        "isNotNull": true
+        "isNotNull": true,
+        "deprecated": true
       },
       {
         "columnName": "table_name",

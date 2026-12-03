@@ -648,7 +648,7 @@ func getColumns(jetsSchema *map[string]schema.TableDefinition, skipKeyColumn boo
 	}
 	for i := range tableDef.Columns {
 		name := tableDef.Columns[i].ColumnName
-		if name == "last_update" || (skipKeyColumn && name == "key") {
+		if !isExported(tableName, &tableDef.Columns[i], skipKeyColumn) {
 			continue
 		}
 		columnNames = append(columnNames, name)
@@ -661,6 +661,35 @@ func getColumns(jetsSchema *map[string]schema.TableDefinition, skipKeyColumn boo
 	return selectList, columnNames, nil
 }
 
+// notExported names the columns an export leaves out of the scripts it writes,
+// by table, each with its reason.
+//
+// source_config.automated: deprecated 2026-12-03 (jets_schema.json). Nothing
+// reads it; pipeline_config.automated decides which pipelines start. The column
+// is kept, not dropped, because every client's existing scripts name it; the
+// scripts exported from now on simply do not.
+//
+// This is a list rather than every column marked deprecated, deliberately:
+// process_config_key is deprecated too, and the export rewrites it as a
+// reference (processRef) rather than leaving it out.
+var notExported = map[string]map[string]bool{
+	"source_config": {"automated": true},
+}
+
+// isExported reports whether an export writes the column: not last_update,
+// not the key when the table's scripts reference rows by alternate key, not a
+// column marked deleted (it is not in the database), and not one notExported
+// names. getColumns and makeColumnValues must agree, row value for column.
+func isExported(tableName string, col *schema.ColumnDefinition, skipKeyColumn bool) bool {
+	switch {
+	case col.ColumnName == "last_update", skipKeyColumn && col.ColumnName == "key", col.Deleted:
+		return false
+	case notExported[tableName][col.ColumnName]:
+		return false
+	}
+	return true
+}
+
 // Prepare the container that will hold a row of values
 // The returned []any is a list of pointers to the proper sql type based on the schema
 func makeColumnValues(jetsSchema *map[string]schema.TableDefinition, skipKeyColumn bool, tableName string) ([]any, error) {
@@ -670,7 +699,7 @@ func makeColumnValues(jetsSchema *map[string]schema.TableDefinition, skipKeyColu
 		return nil, fmt.Errorf("table definition not found for table %s", tableName)
 	}
 	for i := range tableDef.Columns {
-		if tableDef.Columns[i].ColumnName != "last_update" && (!skipKeyColumn || tableDef.Columns[i].ColumnName != "key") {
+		if isExported(tableName, &tableDef.Columns[i], skipKeyColumn) {
 			switch tableDef.Columns[i].DataType {
 			case "int", "bool":
 				if tableDef.Columns[i].IsArray {

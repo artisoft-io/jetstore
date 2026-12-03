@@ -20,11 +20,10 @@ ON CONFLICT DO NOTHING;
 
 -- Table source_config
 DELETE FROM jetsapi."source_config" WHERE "client" = 'UTest';
-INSERT INTO jetsapi."source_config" (object_type,client,org,automated,table_name,domain_keys_json,domain_keys,code_values_mapping_json,input_columns_json,input_columns_positions_csv,input_format,compression,input_format_data_json,is_part_files,compute_pipes_json,user_email) VALUES
+INSERT INTO jetsapi."source_config" (object_type,client,org,table_name,domain_keys_json,domain_keys,code_values_mapping_json,input_columns_json,input_columns_positions_csv,input_format,compression,input_format_data_json,is_part_files,compute_pipes_json,user_email) VALUES
   ('FW_Thing',
    'UTest',
    'Test',
-   0,
    'UTest_Test_FW_Thing',
    NULL,
    '{FW_Thing}',
@@ -40,7 +39,6 @@ INSERT INTO jetsapi."source_config" (object_type,client,org,automated,table_name
   ('HF_Person',
    'UTest',
    'Test',
-   0,
    'UTest_Test_HF_Person',
    NULL,
    '{HF_Person}',
