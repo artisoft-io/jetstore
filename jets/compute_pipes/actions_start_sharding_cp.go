@@ -319,6 +319,15 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 		return result, mainInputSchemaProvider, err
 	}
 
+	// Refuse a map_record step whose mapping table names a target column its output
+	// channel does not have, naming them all, rather than failing on the nodes one
+	// column per run. After ValidatePipeSpecConfig, which resolves the output
+	// channels' spec names (map_record_targets_check.go).
+	err = validateMapRecordTargets(ctx, dbpool, &cpipesStartup.CpConfig, pipeConfig, cpipesStartup.EnvSettings, stepId)
+	if err != nil {
+		return result, mainInputSchemaProvider, err
+	}
+
 	// Refuse a step whose document names a bucket that substitution did not reach,
 	// here rather than at the write: the write succeeds into a bucket literally
 	// named ${SOMETHING} and nothing reports it. After ValidatePipeSpecConfig,
