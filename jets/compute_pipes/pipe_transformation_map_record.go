@@ -218,7 +218,7 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 		fileMappingTableName = utils.ReplaceEnvVars(config.FileMappingTableName, ctx.env)
 		// Load the mapping spec from jetsapi.process_mapping
 		var err error
-		inputMappingItems, err = GetInputMapping(ctx.dbpool, fileMappingTableName)
+		inputMappingItems, err = GetInputMapping(ctx.dbpool, ctx.peKey, fileMappingTableName)
 		if err != nil {
 			return nil, fmt.Errorf("while getting mapping details from jetstore db: %v", err)
 		}
