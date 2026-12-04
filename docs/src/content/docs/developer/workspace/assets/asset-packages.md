@@ -83,12 +83,20 @@ installed, and neither is a hidden file or directory. A symbolic link refuses th
   carry nothing: the package's manifest is the whole evidence.
 - **`lookups/` is for public lookup files.** A lookup the client supplies under its own licence is not
   in the package.
-- **`process_config/` is loaded by `update_db -initWorkspaceDb`**, which walks the directory,
-  subdirectories included, and runs every file it finds as SQL, except `base__workspace_init_db.sql`.
-  So a package's `process_config/` holds **only `.sql` files, at its top level**: a README or a JSON
-  file there would be run as SQL. Name each file so that it collides with none of a client's, for
-  example `example_pkg_workspace_init_db.sql`; it is then also loadable on its own with
-  `update_db -clients example_pkg`.
+- **`process_config/` is loaded by the base init**, `update_db -initBaseWorkspaceDb`, which a
+  compile and a new release run: after `base__workspace_init_db.sql`, it runs every `.sql` file under
+  `process_config/` that an installed package's manifest records, ordered by package name and then by
+  path. So the registry rows a package's object types need are current at every compile, and a new
+  release of the package changes them at the next one. A workspace with no package loads what it
+  always did.
+- **`update_db -initWorkspaceDb` loads it too**: it walks the directory, subdirectories included, and
+  runs every file it finds as SQL, except `base__workspace_init_db.sql` and a package's file the base
+  init has run in the same invocation. So a package's `process_config/` holds **only `.sql` files, at
+  its top level**: a README or a JSON file there would be run as SQL. Name each file so that it
+  collides with none of a client's, for example `example_pkg_workspace_init_db.sql`; it is then also
+  loadable on its own with `update_db -clients example_pkg`. To load a client workspace's registry by
+  hand, run `update_db -initBaseWorkspaceDb -clients <client>`: the base init brings the packages'
+  rows, and `-clients` the client's own.
 - **`reports/config.json` is the workspace's.** A package ships report SQL under names of its own.
 
 ## One path, one owner

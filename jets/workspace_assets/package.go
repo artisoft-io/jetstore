@@ -100,7 +100,11 @@ const (
 // process_config/ carries registry rows as .sql: update_db -initWorkspaceDb
 // loads every file in that directory but base__workspace_init_db.sql, so a
 // package's file there is loaded with the client's own, and is named so that
-// it collides with none of them. reports/ carries report SQL; reports/config.json
+// it collides with none of them. Since 2026-12-03 the base init
+// (-initBaseWorkspaceDb, which a compile and a release run) also loads every
+// .sql under process_config/ that a package's manifest records, after the
+// workspace's base script (update_db's packageInitScripts), so a package's
+// registry is current at every compile. reports/ carries report SQL; reports/config.json
 // is the workspace's and a package that ships one claims it.
 var PackageDirs = []string{
 	"data_model",

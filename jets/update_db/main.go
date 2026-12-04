@@ -37,7 +37,7 @@ var usingSshTunnel = flag.Bool("usingSshTunnel", false, "Connect  to DB using ss
 var clients = flag.String("clients", "", "list of clients to load config, alternate to -initWorkspaceDb")
 var migrateDb = flag.Bool("migrateDb", false, "migrate JetStore system table to latest version (default: false)")
 var initWorkspaceDb = flag.Bool("initWorkspaceDb", false, "initialize the jetsapi database with all client-specific scripts, not the base ones: pair it with -initBaseWorkspaceDb (default: false)")
-var initBaseWorkspaceDb = flag.Bool("initBaseWorkspaceDb", false, "initialize the jetsapi database, base init only (default: false)")
+var initBaseWorkspaceDb = flag.Bool("initBaseWorkspaceDb", false, "initialize the jetsapi database, base init only: jets_init_db.sql, base__workspace_init_db.sql and the installed asset packages' process_config scripts (default: false)")
 var dsn, dsnJson, jetsDbInitPath, jetsDbInitScriptPath, awsRegion, awsDsnSecret string
 var dbPoolSize int = 5
 var workspaceHome, wprefix string
@@ -111,14 +111,17 @@ func doJob() error {
 		return p, nil
 	}
 
-	// Perform the base workspace initialozation
+	// Perform the base workspace initialozation, which since 2026-12-03 runs
+	// the installed asset packages' registry scripts too; loadedByBase names
+	// them, so that the client scripts below do not run one twice.
+	var loadedByBase map[string]bool
 	if *initBaseWorkspaceDb {
 		log.Println("Initialize jetsapi database using base initalization script only")
 		ws, err := workspacePool()
 		if err != nil {
 			return err
 		}
-		err = InitializeBaseJetsapiDb(dbpool, ws, &jetsDbInitPath)
+		loadedByBase, err = InitializeBaseJetsapiDb(dbpool, ws, &jetsDbInitPath)
 		if err != nil {
 			return err
 		}
@@ -131,7 +134,7 @@ func doJob() error {
 		if err != nil {
 			return err
 		}
-		err = InitializeJetsapiDb(ws, &jetsDbInitPath)
+		err = InitializeJetsapiDb(ws, &jetsDbInitPath, loadedByBase)
 		if err != nil {
 			return err
 		}
@@ -142,7 +145,7 @@ func doJob() error {
 		if err != nil {
 			return err
 		}
-		err = InitializeJetsapiDb4Clients(ws, &jetsDbInitPath, clients)
+		err = InitializeJetsapiDb4Clients(ws, &jetsDbInitPath, clients, loadedByBase)
 		if err != nil {
 			return err
 		}
