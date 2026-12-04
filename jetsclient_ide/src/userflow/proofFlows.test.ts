@@ -38,7 +38,7 @@ import {
   sourceConfigFormValidator,
 } from "../actions/sourceConfig";
 import { runAction, type ActionHost } from "../actions/interpret";
-import { previewClientPurge } from "../actions/clientPurge";
+import { previewClientPurge, previewOrgPurge } from "../actions/clientPurge";
 import type { JetsRow } from "../datatable/types";
 import { ActionDocumentSchema, type ActionDocument } from "../actions/schema";
 import clientRegistryActionsDoc from "../../../jets/workspace_assets/user_flows/clientRegistryUF.ua.json";
@@ -599,7 +599,7 @@ describe("client_registry, end to end", () => {
     blockers: [],
     script: "process_config/acme_workspace_init_db.sql",
   };
-  const purgeRegistry: EscapeRegistry = { ...emptyRegistry, actions: { previewClientPurge } };
+  const purgeRegistry: EscapeRegistry = { ...emptyRegistry, actions: { previewClientPurge, previewOrgPurge } };
   const setup = () =>
     harness(clientRegistryFlowDoc, clientRegistryActionsDoc, clientRegistryFormsDoc, purgeRegistry, undefined,
       async () => [plan as unknown as JetsRow]);
@@ -702,17 +702,18 @@ describe("client_registry, end to end", () => {
     expect(h.formState.getValue(0, "client_purge_preview")).toBeUndefined();
   });
 
-  it("deletes an organization with both of its bound columns present", async () => {
+  it("purges an organization with its client, its org and the sessions the preview listed", async () => {
     const h = setup();
     h.formState.setValue(0, "client", "ACME");
     h.formState.setValue(0, "org", ["ACME_EAST"]);
-    expect(await h.press("deleteOrgAction")).toBeNull();
+    expect(await h.press("purgeOrgAction")).toBeNull();
     const body = h.posts[0]!.body as Record<string, unknown>;
-    expect(body["fromClauses"]).toEqual([{ table: "delete/org" }]);
+    expect(body["action"]).toBe("purge_org");
     const row = (body["data"] as Record<string, unknown>[])[0]!;
-    expect(row["client"]).toBe("ACME");
-    expect(row["org"]).toBe("ACME_EAST");
+    expect(row).toEqual({ client: "ACME", org: "ACME_EAST", expected: ["s1"] });
     expect(h.formState.getValue(0, "org")).toBeUndefined();
+    expect(h.formState.getValue(0, "org_purge_expected")).toBeUndefined();
+    expect(h.formState.getValue(0, "org_purge_preview")).toBeUndefined();
     // The client survives: the user stays on this client's organizations.
     expect(h.formState.getValue(0, "client")).toBe("ACME");
   });

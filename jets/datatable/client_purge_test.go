@@ -14,7 +14,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/artisoft-io/jetstore/jets/sessionpurge"
 	"github.com/artisoft-io/jetstore/jets/sessionpurge/purgetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -22,38 +24,46 @@ import (
 const clientPurgeDB = "client_purge_test"
 
 // newClientPurgeFixture is two clients. c1, the one purged, has a registration,
-// an org, two source configurations, their mappings, a process input, a
-// pipeline, two rule configurations and a staged file key; a registered file
-// session f1, a completed run r1 reading it that never registered, and a failed
-// run u1 that read nothing and never registered. c2 has a registration, a
-// source configuration, its mapping, and a registered session g1.
+// two orgs, o1 and "", a source configuration and its staging table for each
+// (c1_claim of o1, c1_member of ""), their mappings, a process input reading
+// each (11, 12), a pipeline reading each (1 the claims, 2 the members), two
+// rule configurations and a staged file key of o1; a registered file session
+// f1 of o1, a completed run r1 of pipeline 1 reading it that never registered,
+// and a failed run u1 of pipeline 1 that read nothing and never registered. c2
+// has a registration, a source configuration, its staging table and mapping,
+// and a registered session g1.
 func newClientPurgeFixture(t *testing.T) (*pgxpool.Pool, *DataTableContext) {
 	t.Helper()
 	pool := purgetest.DB(t, clientPurgeDB)
 	for _, stmt := range []string{
 		`INSERT INTO jetsapi.client_registry (client, details) VALUES ('c1', 'one'), ('c2', 'two')`,
-		`INSERT INTO jetsapi.client_org_registry (client, org) VALUES ('c1', 'o1')`,
+		`INSERT INTO jetsapi.client_org_registry (client, org) VALUES ('c1', 'o1'), ('c1', '')`,
+		`CREATE TABLE public.c1_claim (session_id text)`,
+		`CREATE TABLE public.c1_member (session_id text)`,
+		`CREATE TABLE public.c2_claim (session_id text)`,
 		`INSERT INTO jetsapi.source_config (object_type, client, org, table_name, user_email) VALUES
 			('Claim', 'c1', 'o1', 'c1_claim', 'system'), ('Member', 'c1', '', 'c1_member', 'system'),
 			('Claim', 'c2', '', 'c2_claim', 'system')`,
 		`INSERT INTO jetsapi.process_mapping (table_name, data_property, user_email) VALUES
 			('c1_claim', 'p1', 'system'), ('c1_member', 'p2', 'system'), ('c2_claim', 'p1', 'system')`,
-		`INSERT INTO jetsapi.process_input (key, client, object_type, table_name, source_type, entity_rdf_type, user_email)
-			VALUES (11, 'c1', 'Claim', 'c1_claim', 'file', 'rdf:Claim', 'system')`,
-		`INSERT INTO jetsapi.pipeline_config (process_name, client, process_config_key, main_process_input_key, main_object_type,
-			main_source_type, user_email) VALUES ('proc', 'c1', 1, 11, 'Claim', 'file', 'system')`,
+		`INSERT INTO jetsapi.process_input (key, client, org, object_type, table_name, source_type, entity_rdf_type, user_email)
+			VALUES (11, 'c1', 'o1', 'Claim', 'c1_claim', 'file', 'rdf:Claim', 'system'),
+			(12, 'c1', '', 'Member', 'c1_member', 'file', 'rdf:Member', 'system')`,
+		`INSERT INTO jetsapi.pipeline_config (key, process_name, client, process_config_key, main_process_input_key, main_object_type,
+			main_source_type, user_email) VALUES (1, 'proc', 'c1', 1, 11, 'Claim', 'file', 'system'),
+			(2, 'proc', 'c1', 1, 12, 'Member', 'file', 'system')`,
 		`INSERT INTO jetsapi.rule_config (process_config_key, process_name, client, subject, predicate, object, rdf_type)
 			VALUES (1, 'proc', 'c1', 's', 'p', 'o', 'text')`,
 		`INSERT INTO jetsapi.rule_configv2 (process_config_key, process_name, client, rule_config_json, user_email)
 			VALUES (1, 'proc', 'c1', '[]', 'system')`,
-		`INSERT INTO jetsapi.file_key_staging (client, object_type, file_key, source_period_key)
-			VALUES ('c1', 'Claim', 'k1', 1)`,
+		`INSERT INTO jetsapi.file_key_staging (client, org, object_type, file_key, source_period_key)
+			VALUES ('c1', 'o1', 'Claim', 'k1', 1)`,
 		`INSERT INTO jetsapi.session_registry (session_id, source_type, client, source_period_key, month_period,
 			week_period, day_period) VALUES ('f1', 'file', 'c1', 1, 313, 1357, 9497),
 			('g1', 'file', 'c2', 1, 313, 1357, 9497)`,
-		`INSERT INTO jetsapi.input_registry (client, object_type, file_key, source_period_key, table_name,
-			source_type, session_id, user_email) VALUES ('c1', 'Claim', 'k1', 1, 'c1_claim', 'file', 'f1', 'system'),
-			('c2', 'Claim', 'k2', 1, 'c2_claim', 'file', 'g1', 'system')`,
+		`INSERT INTO jetsapi.input_registry (client, org, object_type, file_key, source_period_key, table_name,
+			source_type, session_id, user_email) VALUES ('c1', 'o1', 'Claim', 'k1', 1, 'c1_claim', 'file', 'f1', 'system'),
+			('c2', '', 'Claim', 'k2', 1, 'c2_claim', 'file', 'g1', 'system')`,
 		`INSERT INTO jetsapi.pipeline_execution_status (pipeline_config_key, client, process_name, main_object_type,
 			input_session_id, session_id, source_period_key, status, user_email) VALUES
 			(1, 'c1', 'proc', 'Claim', 'f1', 'r1', 1, 'completed', 'system'),
@@ -115,8 +125,8 @@ func TestPreviewClientPurgeListsWhatItDeletes(t *testing.T) {
 	for _, tbl := range plan.Tables {
 		tables[tbl.Table] = tbl.Rows
 	}
-	want := map[string]int64{"process_mapping": 2, "pipeline_config": 1, "process_input": 1, "rule_config": 1,
-		"rule_configv2": 1, "source_config": 2, "file_key_staging": 1, "client_org_registry": 1, "client_registry": 1}
+	want := map[string]int64{"process_mapping": 2, "pipeline_config": 2, "process_input": 2, "rule_config": 1,
+		"rule_configv2": 1, "source_config": 2, "file_key_staging": 1, "client_org_registry": 2, "client_registry": 1}
 	if !reflect.DeepEqual(tables, want) {
 		t.Errorf("tables %v, want %v", tables, want)
 	}
@@ -141,6 +151,14 @@ func TestPurgeClientQueuesItsSessionsAndDeletesItsConfiguration(t *testing.T) {
 	if (*res)["queued"] != 3 || (*res)["sessions"] != 3 {
 		t.Errorf("answered %v, want 3 of 3 queued", *res)
 	}
+	if got := (*res)["dropped"]; !reflect.DeepEqual(got, []string{"c1_claim", "c1_member"}) {
+		t.Errorf("dropped %v, want c1's two staging tables", got)
+	}
+	for tbl, want := range map[string]bool{"c1_claim": false, "c1_member": false, "c2_claim": true} {
+		if got := count(t, pool, `SELECT count(*) FROM pg_class WHERE oid = to_regclass($1)`, "public."+tbl) == 1; got != want {
+			t.Errorf("staging table %s exists: %v, want %v", tbl, got, want)
+		}
+	}
 	if n := count(t, pool, `SELECT count(*) FROM jetsapi.session_deletion
 		WHERE session_id IN ('f1', 'r1', 'u1') AND reason = 'user' AND requested_by = 'admin@example.com'`); n != 3 {
 		t.Errorf("%d of c1's sessions queued by the user, want 3", n)
@@ -162,6 +180,16 @@ func TestPurgeClientQueuesItsSessionsAndDeletesItsConfiguration(t *testing.T) {
 	// The sessions' own rows are the executor's: queued, not yet deleted.
 	if n := count(t, pool, `SELECT count(*) FROM jetsapi.session_registry WHERE session_id = 'f1'`); n != 1 {
 		t.Error("f1's registration was deleted by the purge itself rather than by the executor")
+	}
+	// The executor then deletes them, its staging table dropped under it: it
+	// looks each table up first and skips one that is gone.
+	report, err := sessionpurge.Execute(context.Background(), pool, sessionpurge.Options{
+		Reasons: []sessionpurge.Reason{sessionpurge.ReasonUser}, Deadline: time.Now().Add(time.Minute)})
+	if err != nil || report.Done != 3 || report.Failed != 0 {
+		t.Fatalf("the executor after the purge: %s, %v; want 3 done", report.Summary(), err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM jetsapi.session_registry WHERE session_id IN ('f1', 'g1')`); n != 1 {
+		t.Errorf("%d of f1 and g1 registered after the executor, want g1 alone", n)
 	}
 }
 
@@ -203,9 +231,13 @@ func TestClientPurgeBlockers(t *testing.T) {
 			source_period_key, status, user_email) VALUES (1, 'c2', 'proc', 'Claim', 'f1', 'x2', 1, 'completed', 'system')`,
 			"session x2 of client c2 reads session f1", []any{"f1", "r1", "u1", "x2"}},
 		{"another client's pipeline reading one of this client's process inputs", `INSERT INTO jetsapi.pipeline_config
-			(process_name, client, process_config_key, main_process_input_key, merged_process_input_keys, main_object_type, main_source_type,
-			user_email) VALUES ('proc2', 'c2', 1, 99, '{11}', 'Claim', 'file', 'system')`,
+			(key, process_name, client, process_config_key, main_process_input_key, merged_process_input_keys, main_object_type, main_source_type,
+			user_email) VALUES (9, 'proc2', 'c2', 1, 99, '{11}', 'Claim', 'file', 'system')`,
 			"c2 pipeline", []any{"f1", "r1", "u1"}},
+		{"another client's process input reading one of this client's staging tables", `INSERT INTO jetsapi.process_input
+			(key, client, object_type, table_name, source_type, entity_rdf_type, user_email)
+			VALUES (21, 'c2', 'Claim', 'c1_claim', 'file', 'rdf:Claim', 'system')`,
+			"reads staging table c1_claim", []any{"f1", "r1", "u1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool, ctx := newClientPurgeFixture(t)
@@ -223,6 +255,9 @@ func TestClientPurgeBlockers(t *testing.T) {
 			}
 			if n := configRows(t, pool, "c1")["source_config"]; n != 2 {
 				t.Error("a refused purge deleted the client's configuration")
+			}
+			if n := count(t, pool, `SELECT count(*) FROM pg_class WHERE oid = to_regclass('public.c1_claim')`); n != 1 {
+				t.Error("a refused purge dropped a staging table")
 			}
 		})
 	}
@@ -254,5 +289,133 @@ func TestPreviewClientPurgeOfAnUnknownClient(t *testing.T) {
 	_, code, _ = ctx.PreviewClientPurge(&DataTableAction{Data: []map[string]any{{"client": "c1"}, {"client": "c2"}}})
 	if code != http.StatusBadRequest {
 		t.Errorf("preview of two clients answered %d, want 400", code)
+	}
+}
+
+func previewOrgOf(t *testing.T, ctx *DataTableContext, client, org string) *ClientPurgePlan {
+	t.Helper()
+	res, code, err := ctx.PreviewOrgPurge(&DataTableAction{Data: []map[string]any{{"client": client, "org": org}}})
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("preview_org_purge %s %q answered %d, %v", client, org, code, err)
+	}
+	rows, ok := (*res)["rows"].([]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("preview_org_purge answered %v, want one row", *res)
+	}
+	return rows[0].(*ClientPurgePlan)
+}
+
+func planTables(plan *ClientPurgePlan) map[string]int64 {
+	out := map[string]int64{}
+	for _, tbl := range plan.Tables {
+		out[tbl.Table] = tbl.Rows
+	}
+	return out
+}
+
+func stagingExists(t *testing.T, pool *pgxpool.Pool, table string) bool {
+	t.Helper()
+	return count(t, pool, `SELECT count(*) FROM pg_class WHERE oid = to_regclass($1)`, "public."+table) == 1
+}
+
+// Purging o1 deletes its file session and the runs of the pipelines reading
+// its process input, its source configuration, mapping, process input, both
+// pipelines reading that input (pipeline 3 of the org "" merges it), its staged
+// file key and registration, and drops its staging table. The org "" keeps the
+// rest, and the client keeps its registration and rule configurations.
+func TestPurgeOrgDeletesTheOrgAndWhatReadsIt(t *testing.T) {
+	pool, ctx := newClientPurgeFixture(t)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_config (key, process_name, client, process_config_key,
+		main_process_input_key, merged_process_input_keys, main_object_type, main_source_type, user_email)
+		VALUES (3, 'proc', 'c1', 1, 12, '{11}', 'Member', 'file', 'system')`)
+	plan := previewOrgOf(t, ctx, "c1", "o1")
+	if plan.Org == nil || *plan.Org != "o1" {
+		t.Errorf("org %v, want o1", plan.Org)
+	}
+	if ids := plan.sessionIDs(); !reflect.DeepEqual(ids, []string{"f1", "r1", "u1"}) {
+		t.Errorf("sessions %v, want f1, r1, u1", ids)
+	}
+	want := map[string]int64{"process_mapping": 1, "pipeline_config": 2, "process_input": 1, "source_config": 1,
+		"file_key_staging": 1, "client_org_registry": 1}
+	if got := planTables(plan); !reflect.DeepEqual(got, want) {
+		t.Errorf("tables %v, want %v", got, want)
+	}
+	if !reflect.DeepEqual(plan.StagingTables, []string{"c1_claim"}) || len(plan.Blockers) != 0 {
+		t.Errorf("staging tables %v, blockers %v; want c1_claim and none", plan.StagingTables, plan.Blockers)
+	}
+	res, code, err := ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{
+		{"client": "c1", "org": "o1", "expected": []any{"f1", "r1", "u1"}}}}, "admin@example.com")
+	if err != nil || code != http.StatusOK || (*res)["queued"] != 3 {
+		t.Fatalf("purge_org answered %v, %d, %v", res, code, err)
+	}
+	if stagingExists(t, pool, "c1_claim") || !stagingExists(t, pool, "c1_member") {
+		t.Error("want c1_claim dropped and c1_member kept")
+	}
+	left := configRows(t, pool, "c1")
+	if want := map[string]int{"process_mapping": 1, "pipeline_config": 1, "process_input": 1, "rule_config": 1,
+		"rule_configv2": 1, "source_config": 1, "file_key_staging": 0, "client_org_registry": 1, "client_registry": 1}; !reflect.DeepEqual(left, want) {
+		t.Errorf("c1 left %v, want %v", left, want)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM jetsapi.pipeline_config WHERE key = 2`); n != 1 {
+		t.Error("the org \"\"'s own pipeline was deleted")
+	}
+}
+
+// The org "" is an org: its purge takes c1_member and what reads it, and
+// leaves o1's.
+func TestPurgeOrgOfTheEmptyOrg(t *testing.T) {
+	pool, ctx := newClientPurgeFixture(t)
+	plan := previewOrgOf(t, ctx, "c1", "")
+	if len(plan.Sessions) != 0 || !reflect.DeepEqual(plan.StagingTables, []string{"c1_member"}) {
+		t.Errorf("sessions %v, staging tables %v; want none and c1_member", plan.Sessions, plan.StagingTables)
+	}
+	_, code, err := ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{
+		{"client": "c1", "org": "", "expected": []any{}}}}, "admin@example.com")
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("purge_org answered %d, %v", code, err)
+	}
+	if !stagingExists(t, pool, "c1_claim") || stagingExists(t, pool, "c1_member") {
+		t.Error("want c1_member dropped and c1_claim kept")
+	}
+	for stmt, want := range map[string]int{
+		`SELECT count(*) FROM jetsapi.pipeline_config WHERE client = 'c1'`:                    1,
+		`SELECT count(*) FROM jetsapi.process_input WHERE client = 'c1' AND key = 11`:         1,
+		`SELECT count(*) FROM jetsapi.client_org_registry WHERE client = 'c1' AND org = 'o1'`: 1,
+		`SELECT count(*) FROM jetsapi.client_org_registry WHERE client = 'c1' AND org = ''`:   0,
+	} {
+		if n := count(t, pool, stmt); n != want {
+			t.Errorf("%s: %d, want %d", stmt, n, want)
+		}
+	}
+}
+
+func TestPurgeOrgNeedsTheOrg(t *testing.T) {
+	_, ctx := newClientPurgeFixture(t)
+	_, code, err := ctx.PreviewOrgPurge(&DataTableAction{Data: []map[string]any{{"client": "c1"}}})
+	if code != http.StatusBadRequest || err == nil {
+		t.Errorf("preview_org_purge with no org answered %d, %v; want 400", code, err)
+	}
+	_, code, _ = ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{{"client": "c1", "org": nil, "expected": []any{}}}},
+		"admin@example.com")
+	if code != http.StatusBadRequest {
+		t.Errorf("purge_org with a null org answered %d, want 400", code)
+	}
+}
+
+// Another client's pipeline reading the org's process input blocks the org's
+// purge, as it does the client's.
+func TestOrgPurgeBlockedByAnotherClientsPipeline(t *testing.T) {
+	pool, ctx := newClientPurgeFixture(t)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_config (key, process_name, client, process_config_key,
+		main_process_input_key, merged_process_input_keys, main_object_type, main_source_type, user_email)
+		VALUES (9, 'proc2', 'c2', 1, 99, '{11}', 'Claim', 'file', 'system')`)
+	plan := previewOrgOf(t, ctx, "c1", "o1")
+	if !strings.Contains(strings.Join(plan.Blockers, "\n"), "c2 pipeline") {
+		t.Errorf("blockers %v, want c2's pipeline", plan.Blockers)
+	}
+	_, code, _ := ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{
+		{"client": "c1", "org": "o1", "expected": plan.sessionIDs()}}}, "admin@example.com")
+	if code != http.StatusConflict || !stagingExists(t, pool, "c1_claim") {
+		t.Errorf("purge_org answered %d; want 409 and c1_claim kept", code)
 	}
 }

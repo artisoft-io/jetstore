@@ -274,6 +274,36 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			server.runUserDeletions()
 		}
 
+	case "preview_org_purge":
+		// The Clients & Vendors screen's Purge Organization (2026-12-04), which
+		// replaced Delete Organization: preview_client_purge for one org of the
+		// client, the data row carrying client and org (datatable.PreviewOrgPurge).
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		if code, err = ctx.RequireCapability(datatable.CapabilityDeleteSession, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		results, code, err = ctx.PreviewOrgPurge(&dataTableAction)
+
+	case "purge_org":
+		// purge_client for one org of the client (datatable.PurgeOrg), gated and
+		// followed by the executor as purge_client is.
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		if code, err = ctx.RequireCapability(datatable.CapabilityDeleteSession, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		results, code, err = ctx.PurgeOrg(&dataTableAction, user)
+		if err == nil {
+			server.runUserDeletions()
+		}
+
 	case "preview_purge":
 		// Session Registry's Preview Purge (2026-11-30): the scheduled purge's dry
 		// run, run in this process, answered with the lines it would log
