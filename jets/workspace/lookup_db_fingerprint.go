@@ -39,7 +39,11 @@ import (
 //     would change lookup.db for the same inputs**;
 //  4. the SQLite library version, which is written into the file header, so a
 //     driver upgrade rebuilds instead of leaving a file a rebuild would not
-//     reproduce.
+//     reproduce;
+//  5. when the workspace declares client-supplied lookups, the manifest entries
+//     recorded for them (lookup_overlay_manifest.go), which are written into
+//     lookup.db. A workspace with none hashes exactly what it hashed before, so
+//     this needed no lookupDbFormatVersion bump.
 //
 // **File modification times are deliberately not used**: a git checkout, a
 // Docker COPY and the database sync all rewrite them.
@@ -99,6 +103,13 @@ func sqliteLibraryVersion() (string, error) {
 // paths are relative to. Every component is length-prefixed or a fixed-size
 // digest, so no two different inputs frame to the same byte stream.
 func lookupDbFingerprint(tables []*rete.LookupTableNode, wsDir, sqliteVersion string) (string, error) {
+	return lookupDbFingerprintWith(tables, wsDir, sqliteVersion, nil)
+}
+
+// lookupDbFingerprintWith is lookupDbFingerprint over the client-supplied
+// lookups' records as well, which lookup.db stores. With none it is the same
+// hash.
+func lookupDbFingerprintWith(tables []*rete.LookupTableNode, wsDir, sqliteVersion string, clientLookups []ClientLookupRecord) (string, error) {
 	h := sha256.New()
 	writeFramed(h, []byte("jetstore lookup.db"))
 	writeFramed(h, []byte(strconv.Itoa(lookupDbFormatVersion)))
@@ -118,6 +129,14 @@ func lookupDbFingerprint(tables []*rete.LookupTableNode, wsDir, sqliteVersion st
 			return "", fmt.Errorf("while hashing csv file of lookup table %s: %w", tbl.Name, err)
 		}
 		h.Write(digest)
+	}
+	if len(clientLookups) > 0 {
+		recs, err := json.Marshal(clientLookups)
+		if err != nil {
+			return "", fmt.Errorf("while encoding the client-supplied lookups: %w", err)
+		}
+		writeFramed(h, []byte("client-supplied lookups"))
+		writeFramed(h, recs)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -203,6 +222,9 @@ type LookupDbResult struct {
 	Reason      string
 	Fingerprint string
 	Elapsed     time.Duration
+	// Notes about the client-supplied lookups, one line each; none when the
+	// workspace declares none.
+	Notes []string
 }
 
 func (r LookupDbResult) String() string {
@@ -210,11 +232,15 @@ func (r LookupDbResult) String() string {
 	if len(short) > 12 {
 		short = short[:12]
 	}
+	var notes string
+	for _, n := range r.Notes {
+		notes += n + "\n"
+	}
 	if r.Rebuilt {
-		return fmt.Sprintf("Lookup tables packaged into lookup.db in %v (%s; inputs sha256 %s)\n",
+		return notes + fmt.Sprintf("Lookup tables packaged into lookup.db in %v (%s; inputs sha256 %s)\n",
 			r.Elapsed.Round(time.Millisecond), r.Reason, short)
 	}
-	return fmt.Sprintf("lookup.db is up to date, packaging skipped in %v (inputs sha256 %s unchanged)\n",
+	return notes + fmt.Sprintf("lookup.db is up to date, packaging skipped in %v (inputs sha256 %s unchanged)\n",
 		r.Elapsed.Round(time.Millisecond), short)
 }
 
@@ -230,11 +256,19 @@ func ensureLookupDb(lookupTables []*rete.LookupTableNode, wsDir, dbPath string) 
 	start := time.Now()
 	tables := uniqueLookupTables(lookupTables)
 	var res LookupDbResult
+	// Before anything is hashed: an absent client-supplied file is refused by
+	// name with every other problem, not reported by the hash or the packager
+	// as the first file they failed to open.
+	clientLookups, notes, err := checkClientSuppliedLookups(tables, wsDir)
+	if err != nil {
+		return res, err
+	}
+	res.Notes = notes
 	sqliteVersion, err := sqliteLibraryVersion()
 	if err != nil {
 		return res, fmt.Errorf("while reading the sqlite library version: %w", err)
 	}
-	fingerprint, err := lookupDbFingerprint(tables, wsDir, sqliteVersion)
+	fingerprint, err := lookupDbFingerprintWith(tables, wsDir, sqliteVersion, clientLookups)
 	if err != nil {
 		// Let the packager report the missing or unreadable file in its own words.
 		res.Reason = fmt.Sprintf("could not fingerprint the inputs: %v", err)
@@ -256,7 +290,7 @@ func ensureLookupDb(lookupTables []*rete.LookupTableNode, wsDir, dbPath string) 
 		}
 	}
 	res.Rebuilt = true
-	if err = packageLookupTables(tables, wsDir, dbPath, fingerprint, sqliteVersion); err != nil {
+	if err = packageLookupTables(tables, wsDir, dbPath, fingerprint, sqliteVersion, clientLookups); err != nil {
 		return res, err
 	}
 	res.Elapsed = time.Since(start)

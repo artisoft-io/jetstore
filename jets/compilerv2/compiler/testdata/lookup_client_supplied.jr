@@ -1,0 +1,15 @@
+# Lookup tables: one the client's workspace supplies, one shipped as usual.
+
+lookup_table ClientCodeLookup {
+  $csv_file = "lookups/example_codes/codes.csv",
+  # The client's workspace supplies the file, pinned in lookups/manifest.yaml
+  $client_supplied = "example_codes",
+  $key = ["CODE"],
+  $columns = ["DESCRIPTION" as text]
+};
+
+lookup_table ShippedLookup {
+  $csv_file = "lookups/shipped.csv",
+  $key = ["CODE"],
+  $columns = ["NAME" as text]
+};

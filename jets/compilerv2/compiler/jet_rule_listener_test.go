@@ -167,6 +167,33 @@ func TestJetRuleListener_Lookup(t *testing.T) {
 	}
 }
 
+// $client_supplied marks a lookup whose file the client's workspace supplies,
+// naming its entry in lookups/manifest.yaml; a lookup without it is unchanged.
+func TestJetRuleListener_LookupClientSupplied(t *testing.T) {
+	jrCompiler, err := CompileJetRuleFiles("./testdata", "lookup_client_supplied.jr", false, true, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if jrCompiler.ErrorLog().Len() > 0 {
+		t.Fatal(jrCompiler.ErrorLog().String())
+	}
+	got := map[string]string{}
+	for _, lt := range jrCompiler.JetRuleModel().LookupTables {
+		got[lt.Name] = lt.ClientSupplied
+	}
+	if len(got) != 2 || got["ClientCodeLookup"] != "example_codes" || got["ShippedLookup"] != "" {
+		t.Errorf("ClientSupplied by lookup: %v", got)
+	}
+	// An ordinary lookup's JSON carries no new key, so its lookup.db
+	// fingerprint and every compiled artefact naming it are unchanged.
+	for _, lt := range jrCompiler.JetRuleModel().LookupTables {
+		b, _ := json.Marshal(lt)
+		if has := strings.Contains(string(b), `"client_supplied":`); has != (lt.Name == "ClientCodeLookup") {
+			t.Errorf("%s: %s", lt.Name, b)
+		}
+	}
+}
+
 func TestJetRuleListener_JetRule0(t *testing.T) {
 
 	jrCompiler, err := CompileJetRuleFiles("./testdata", "jetrule0.jr", false, true, false)

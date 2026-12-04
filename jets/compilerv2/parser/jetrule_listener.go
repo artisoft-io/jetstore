@@ -125,6 +125,9 @@ type JetRuleListener interface {
 	// EnterCsvLocation is called when entering the csvLocation production.
 	EnterCsvLocation(c *CsvLocationContext)
 
+	// EnterClientSupplied is called when entering the clientSupplied production.
+	EnterClientSupplied(c *ClientSuppliedContext)
+
 	// EnterStringList is called when entering the stringList production.
 	EnterStringList(c *StringListContext)
 
@@ -307,6 +310,9 @@ type JetRuleListener interface {
 
 	// ExitCsvLocation is called when exiting the csvLocation production.
 	ExitCsvLocation(c *CsvLocationContext)
+
+	// ExitClientSupplied is called when exiting the clientSupplied production.
+	ExitClientSupplied(c *ClientSuppliedContext)
 
 	// ExitStringList is called when exiting the stringList production.
 	ExitStringList(c *StringListContext)
