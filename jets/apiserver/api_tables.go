@@ -239,6 +239,41 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			server.runUserDeletions()
 		}
 
+	case "preview_client_purge":
+		// The Clients screen's Purge Client (2026-12-04), which replaced Delete
+		// Client: what purging the data row's client would delete, answered as
+		// {"rows": [plan]}; it writes nothing (datatable.PreviewClientPurge). It asks
+		// for what purge_client asks for, because it is that purge's confirmation.
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		if code, err = ctx.RequireCapability(datatable.CapabilityDeleteSession, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		results, code, err = ctx.PreviewClientPurge(&dataTableAction)
+
+	case "purge_client":
+		// Queues every session of the client for deletion, when they are the ones
+		// the caller previewed, and deletes the client's configuration in the same
+		// transaction (datatable.PurgeClient); then starts this process's
+		// executor, as delete_sessions does. It asks for client_config, which the
+		// configuration's own statements require, and delete_session, which Delete
+		// requires of the sessions.
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		if code, err = ctx.RequireCapability(datatable.CapabilityDeleteSession, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		results, code, err = ctx.PurgeClient(&dataTableAction, user)
+		if err == nil {
+			server.runUserDeletions()
+		}
+
 	case "preview_purge":
 		// Session Registry's Preview Purge (2026-11-30): the scheduled purge's dry
 		// run, run in this process, answered with the lines it would log

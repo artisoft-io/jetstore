@@ -25,12 +25,9 @@ var sqlInsertStmts = map[string]*SqlInsertDefinition{
 		ColumnKeys: []string{"client", "org", "details"},
 		Capability: "client_config",
 	},
-	// Client & Org Admin: delete org
-	"delete/client": {
-		Stmt:       `DELETE FROM jetsapi.client_registry WHERE client = $1`,
-		ColumnKeys: []string{"client"},
-		Capability: "client_config",
-	},
+	// Client & Org Admin: "delete/client" deleted the client_registry row alone
+	// and left the client's orgs, configuration and data; removed 2026-12-04,
+	// when Purge Client replaced Delete Client (purge_client, client_purge.go).
 	// Client & Org Admin: delete org
 	"delete/org": {
 		Stmt:       `DELETE FROM jetsapi.client_org_registry WHERE client = $1 AND org=$2`,

@@ -38,6 +38,8 @@ import {
   sourceConfigFormValidator,
 } from "../actions/sourceConfig";
 import { runAction, type ActionHost } from "../actions/interpret";
+import { previewClientPurge } from "../actions/clientPurge";
+import type { JetsRow } from "../datatable/types";
 import { ActionDocumentSchema, type ActionDocument } from "../actions/schema";
 import clientRegistryActionsDoc from "../../../jets/workspace_assets/user_flows/clientRegistryUF.ua.json";
 import fileMappingActionsDoc from "../../../jets/workspace_assets/user_flows/fileMappingUF.ua.json";
@@ -579,12 +581,28 @@ describe("pull_workspace, end to end", () => {
  * `setValue(…, null)` **deletes the key** (`datatable/formState.ts`, `setValue`),
  * and `wholeState` is a snapshot taken when the `post` step runs. The coverage
  * document transcribed the Dart's line order, which puts `clearSelection` before
- * the post — and `delete/client` takes `client` as its only bound parameter
- * (`jets/datatable/sql_stmts.go`, `"delete/client"`), so the delete would have
- * run with a NULL, matched nothing, and returned 200.
+ * the post — and `delete/client` took `client` as its only bound parameter, so
+ * the delete would have run with a NULL, matched nothing, and returned 200.
+ *
+ * **The same order holds for *Purge Client*, which replaced that delete on
+ * 2026-12-04** (`purge_client`, `jets/datatable/client_purge.go`): it reads
+ * `client` off its one row, so a cleared selection would be a 400 rather than a
+ * silent no-op, but the selection is still cleared only after the post.
  */
 describe("client_registry, end to end", () => {
-  const setup = () => harness(clientRegistryFlowDoc, clientRegistryActionsDoc, clientRegistryFormsDoc);
+  /** The preview's one row: the plan of purging ACME, one session. */
+  const plan = {
+    client: "ACME",
+    sessions: [{ session_id: "s1", client: "ACME", reads_session: "", object_type: "claim", active: false }],
+    tables: [{ table: "client_registry", rows: 1 }],
+    staging_tables: [],
+    blockers: [],
+    script: "process_config/acme_workspace_init_db.sql",
+  };
+  const purgeRegistry: EscapeRegistry = { ...emptyRegistry, actions: { previewClientPurge } };
+  const setup = () =>
+    harness(clientRegistryFlowDoc, clientRegistryActionsDoc, clientRegistryFormsDoc, purgeRegistry, undefined,
+      async () => [plan as unknown as JetsRow]);
 
   /**
    * **Since 2026-10-01**: the flow opens on
@@ -670,14 +688,18 @@ describe("client_registry, end to end", () => {
     expect(h.events).not.toContain("exit");
   });
 
-  it("deletes the client it posted, not the one it has just cleared", async () => {
+  it("purges the client it posted, with the sessions the preview listed, not the one it has just cleared", async () => {
     const h = setup();
     h.formState.setValue(0, "client", ["ACME"]);
-    expect(await h.press("deleteClientAction")).toBeNull();
+    expect(await h.press("purgeClientAction")).toBeNull();
+    expect(h.posts[0]!.body["action"]).toBe("purge_client");
     const row = (h.posts[0]!.body["data"] as Record<string, unknown>[])[0]!;
-    expect(row["client"]).toBe("ACME");
-    // Cleared afterwards, which is the whole ordering question.
+    expect(row).toEqual({ client: "ACME", expected: ["s1"] });
+    // Cleared afterwards, which is the whole ordering question, and the
+    // preview's keys with it.
     expect(h.formState.getValue(0, "client")).toBeUndefined();
+    expect(h.formState.getValue(0, "client_purge_expected")).toBeUndefined();
+    expect(h.formState.getValue(0, "client_purge_preview")).toBeUndefined();
   });
 
   it("deletes an organization with both of its bound columns present", async () => {
@@ -704,7 +726,7 @@ describe("client_registry, end to end", () => {
     const posts: unknown[] = [];
     const actions = ActionDocumentSchema.parse(clientRegistryActionsDoc) as ActionDocument;
     const { message: outcome } = await runAction({
-      action: actions.actions["deleteClientAction"]!,
+      action: actions.actions["purgeClientAction"]!,
       host: {
         validate: () => true,
         confirm: async () => false,
@@ -713,7 +735,7 @@ describe("client_registry, end to end", () => {
           return { statusCode: 200 };
         },
         query: async () => null,
-        read: async () => [],
+        read: async () => [plan as unknown as JetsRow],
         download: () => undefined,
         notify: () => undefined,
         setBusy: () => undefined,
@@ -724,7 +746,7 @@ describe("client_registry, end to end", () => {
       },
       formState,
       field,
-      registry: emptyRegistry,
+      registry: purgeRegistry,
       flowKey: "test",
     });
     expect(outcome).toBeNull();

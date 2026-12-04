@@ -299,6 +299,22 @@ export const ServerActionSchema = z
     "preview_session_deletion",
     "delete_sessions",
     /**
+     * Preview and run the purge of a client: *Clients & Vendors*' *Purge
+     * Client* (2026-12-04), which replaced *Delete Client*. Both are gated by
+     * `client_config` and `delete_session` in their arms of
+     * `DoDataTableAction`, take no `table`, and read `client` off the rows of
+     * `data`.
+     *
+     * `preview_client_purge` writes nothing and answers `{rows: [plan]}`: the sessions
+     * the purge queues, the configuration rows it deletes by table, what blocks
+     * it, and the client's init script. `purge_client` also reads `expected`,
+     * the session ids the preview listed (possibly none), answers 409 when they
+     * changed or something blocks it, and otherwise queues the sessions, deletes
+     * the configuration and answers `{queued, sessions, deleted, script}`.
+     */
+    "preview_client_purge",
+    "purge_client",
+    /**
      * Copy the selected sessions' runs into new sessions with status `pending`,
      * and start nothing: *Session Registry*'s *Resubmit as Pending* (added
      * 2026-11-12). Gated by `run_pipelines` in its arm of `DoDataTableAction`,
@@ -335,7 +351,6 @@ export const InsertTargetSchema = z
   .enum([
     "client_registry",
     "client_org_registry",
-    "delete/client",
     "delete/org",
     "pipeline_config",
     "update/pipeline_config",

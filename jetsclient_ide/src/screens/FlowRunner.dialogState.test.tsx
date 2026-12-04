@@ -55,7 +55,7 @@ interface Posted {
  * purpose**: two serial columns collide as a matter of course, which is what made
  * the defect an overwrite of an unrelated row rather than a miss.
  */
-function stubServer() {
+function stubServer(purgeBlockers: string[] = []) {
   const posts: Posted[] = [];
   // `pcPipelineConfigTable`'s sixteen columns.
   const pipelineConfigs: JetsRow[] = [
@@ -86,7 +86,7 @@ function stubServer() {
         name: "Test User",
         user_email: "user@example.com",
         is_admin: false,
-        capabilities: ["workspace_ide", "client_config", "run_pipelines"],
+        capabilities: ["workspace_ide", "client_config", "run_pipelines", "delete_session"],
       });
     }
     const table = ((body["fromClauses"] as { table: string }[] | undefined) ?? [])[0]?.table;
@@ -114,6 +114,30 @@ function stubServer() {
       case "insert_rows":
       case "insert_raw_rows":
         return ok({});
+      // Purge Client's two (`jets/datatable/client_purge.go`): the plan, one
+      // row, and the purge.
+      case "preview_client_purge":
+        return ok({
+          rows: [
+            {
+              client: "ACME",
+              sessions: [
+                { session_id: "s1", client: "ACME", source_type: "file", month_period: 330, reads_session: "",
+                  process_name: "", object_type: "claim", active: false },
+              ],
+              tables: [
+                { table: "source_config", rows: 1 },
+                { table: "rule_config", rows: 0 },
+                { table: "client_registry", rows: 1 },
+              ],
+              staging_tables: ["ACME_EAST_claim"],
+              blockers: purgeBlockers,
+              script: "process_config/acme_workspace_init_db.sql",
+            },
+          ],
+        });
+      case "purge_client":
+        return ok({ queued: 1, sessions: 1, deleted: [], script: "process_config/acme_workspace_init_db.sql" });
       default:
         return new Response(JSON.stringify({ error: `unexpected action ${String(body["action"])}` }), { status: 422 });
     }
@@ -131,8 +155,8 @@ function Banners() {
   );
 }
 
-async function mount(flowKey: string) {
-  const server = stubServer();
+async function mount(flowKey: string, purgeBlockers: string[] = []) {
+  const server = stubServer(purgeBlockers);
   const api = new ApiClient("", server.fetchImpl);
   await api.login("user@example.com", "pw");
   render(
@@ -370,33 +394,50 @@ describe("the other flow dialogs, on their own state", () => {
   });
 });
 
-describe("Delete Client", () => {
-  it("deletes the selected client and says so in the status banner", async () => {
-    // 2026-10-02: a successful delete showed nothing, so it read as
-    // the button not working. The banner comes after the post, which stops the
-    // action on a failure, so it only ever reports a delete that happened.
+describe("Purge Client", () => {
+  // Replaced Delete Client on 2026-12-04, which deleted the client_registry
+  // row and nothing else. The banner comes after the post, which stops the
+  // action on a failure, so it only ever reports a purge that happened.
+  const purges = (posts: Posted[]) =>
+    posts.filter((p) => p.body["action"] === "purge_client").map((p) => p.body["data"]);
+
+  it("shows the server's plan, and on OK purges the client with the sessions it listed", async () => {
     const { posts } = await mount("clientRegistryUF");
     await screen.findByText("the client");
     tick("the client");
-    fireEvent.click(button("Delete Client"));
-    // Asked in the app's own dialog: the
-    // embedded browser pane never shows `window.confirm`, which answered false
-    // there, so the button did nothing. Nothing is posted until *OK*.
-    await screen.findByRole("dialog");
-    expect(writes(posts)).toEqual([]);
+    fireEvent.click(button("Purge Client"));
+    // Asked in the app's own dialog, with the preview as its detail: nothing
+    // is posted until *OK*.
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("s1: claim, client ACME, month period 330");
+    expect(dialog.textContent).toContain("source_config: 1");
+    expect(dialog.textContent).not.toContain("rule_config");
+    expect(dialog.textContent).toContain("process_config/acme_workspace_init_db.sql");
+    expect(purges(posts)).toEqual([]);
     await answerConfirm("OK");
-    await waitFor(() => expect(writes(posts)).toEqual([{ table: "delete/client", row: { client: "ACME" } }]));
-    expect((await screen.findByRole("status")).textContent).toBe("Client deleted");
+    await waitFor(() => expect(purges(posts)).toEqual([[{ client: "ACME", expected: ["s1"] }]]));
+    expect((await screen.findByRole("status")).textContent).toMatch(/^Client purged/);
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(writes(posts)).toEqual([]);
   });
 
   it("posts nothing when the confirmation is cancelled", async () => {
     const { posts } = await mount("clientRegistryUF");
     await screen.findByText("the client");
     tick("the client");
-    fireEvent.click(button("Delete Client"));
+    fireEvent.click(button("Purge Client"));
     await answerConfirm("Cancel");
-    expect(writes(posts)).toEqual([]);
+    expect(purges(posts)).toEqual([]);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("stops with the blockers rather than asking a question the server would refuse", async () => {
+    const { posts } = await mount("clientRegistryUF", ["session s1 has a pending or submitted run"]);
+    await screen.findByText("the client");
+    tick("the client");
+    fireEvent.click(button("Purge Client"));
+    expect((await screen.findByRole("alert")).textContent).toContain("session s1 has a pending or submitted run");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(purges(posts)).toEqual([]);
   });
 });
