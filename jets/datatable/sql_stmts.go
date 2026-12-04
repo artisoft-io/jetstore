@@ -28,12 +28,8 @@ var sqlInsertStmts = map[string]*SqlInsertDefinition{
 	// Client & Org Admin: "delete/client" deleted the client_registry row alone
 	// and left the client's orgs, configuration and data; removed 2026-12-04,
 	// when Purge Client replaced Delete Client (purge_client, client_purge.go).
-	// Client & Org Admin: delete org
-	"delete/org": {
-		Stmt:       `DELETE FROM jetsapi.client_org_registry WHERE client = $1 AND org=$2`,
-		ColumnKeys: []string{"client", "org"},
-		Capability: "client_config",
-	},
+	// "delete/org" likewise deleted the client_org_registry row alone; removed the
+	// same day, when Purge Organization replaced Delete Organization (purge_org).
 
 	// object type registry
 	"object_type_registry": {

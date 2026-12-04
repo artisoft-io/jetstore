@@ -315,6 +315,15 @@ export const ServerActionSchema = z
     "preview_client_purge",
     "purge_client",
     /**
+     * The same for one org of a client: *Purge Organization* (2026-12-04),
+     * which replaced *Delete Organization*. They read `client` and `org` (which
+     * may be `""`, an org's name) off the rows of `data`, and answer as the
+     * client's two do. Both purges also drop the staging tables of the source
+     * configurations they delete, and answer them as `dropped`.
+     */
+    "preview_org_purge",
+    "purge_org",
+    /**
      * Copy the selected sessions' runs into new sessions with status `pending`,
      * and start nothing: *Session Registry*'s *Resubmit as Pending* (added
      * 2026-11-12). Gated by `run_pipelines` in its arm of `DoDataTableAction`,
@@ -332,8 +341,10 @@ export const ServerActionSchema = z
  * `insert_rows` looks its target up in `sqlInsertStmts` — 58 entries, covering
  * users, roles, workspaces and the domain tables. A flow needs eleven of them.
  * The `delete/` prefixed entries are deletes; they are here because the flows
- * genuinely delete clients, orgs, pipeline configs and source configs, and each
- * is gated by `client_config` server-side.
+ * genuinely delete pipeline configs and source configs, and each is gated by
+ * `client_config` server-side. Clients and orgs are no longer deleted here:
+ * `delete/client` and `delete/org` were removed on 2026-12-04, when the purges
+ * (`purge_client`, `purge_org`) replaced them.
  *
  * **Three arrived with the pipeline configuration flow and each is an *update* target the list had no
  * counterpart for.** `pipelineConfigUF` is the first migrated flow whose save arm
@@ -351,7 +362,6 @@ export const InsertTargetSchema = z
   .enum([
     "client_registry",
     "client_org_registry",
-    "delete/org",
     "pipeline_config",
     "update/pipeline_config",
     "delete/pipeline_config",

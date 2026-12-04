@@ -97,6 +97,9 @@ var inlineGatedActions = map[string]string{
 	// it is TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt's.
 	"preview_client_purge": "CapabilityClientConfig",
 	"purge_client":         "CapabilityClientConfig",
+	// Purge Organization, the same two for one org of the client (2026-12-04).
+	"preview_org_purge": "CapabilityClientConfig",
+	"purge_org":         "CapabilityClientConfig",
 	// The scheduled purge's dry run, run in this process (2026-11-30, Session
 	// Registry's Preview Purge). It writes nothing, but it reads every session
 	// due for deletion and holds the dry run's row locks while it runs, so it
@@ -127,7 +130,7 @@ var ungatedActions = map[string]string{
 // It is pinned here because a document wanted to cite it and cited 21, from
 // counting a grep output by eye. A number a test can hold should not be a number
 // prose asserts.
-const dataTableActionCount = 33
+const dataTableActionCount = 35
 
 // apiserverEffectMarkers are the tells that an inline arm has reached the
 // database or S3. Deliberately short and deliberately a lower bound; see the
@@ -678,14 +681,17 @@ func TestDeleteSessionsStartsTheRunnerOnlyAfterItQueued(t *testing.T) {
 }
 
 // TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt pins the two Purge Client
-// arms (2026-12-04): each asks for client_config and then delete_session before
-// it calls its method, and purge_client starts the runner after PurgeClient and
-// only when it succeeded, as delete_sessions does.
+// arms and the two Purge Organization arms (2026-12-04): each asks for
+// client_config and then delete_session before it calls its method, and each
+// purge starts the runner after its method and only when it succeeded, as
+// delete_sessions does.
 func TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt(t *testing.T) {
 	arms, _ := dispatchArms(t)
 	for action, method := range map[string]string{
 		"preview_client_purge": `"PreviewClientPurge"`,
 		"purge_client":         `"PurgeClient"`,
+		"preview_org_purge":    `"PreviewOrgPurge"`,
+		"purge_org":            `"PurgeOrg"`,
 	} {
 		body, ok := arms[action]
 		if !ok {
@@ -699,16 +705,16 @@ func TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt(t *testing.T) {
 				"want all three, in that order", action, config, session, method, call)
 		}
 		runner := strings.Index(body, `"runUserDeletions"`)
-		if action == "preview_client_purge" {
+		if strings.HasPrefix(action, "preview_") {
 			if runner >= 0 {
-				t.Error("the preview_client_purge arm starts the runner; a preview queues nothing")
+				t.Errorf("the %s arm starts the runner; a preview queues nothing", action)
 			}
 			continue
 		}
 		if runner < 0 || runner < call {
-			t.Errorf("the purge_client arm starts the runner at %d and calls PurgeClient at %d", runner, call)
+			t.Errorf("the %s arm starts the runner at %d and calls %s at %d", action, runner, method, call)
 		} else if cond := strings.Index(body[call:], `Name: "nil"`); cond < 0 || call+cond > runner {
-			t.Error("the purge_client arm starts the runner without checking PurgeClient's error")
+			t.Errorf("the %s arm starts the runner without checking %s's error", action, method)
 		}
 	}
 }

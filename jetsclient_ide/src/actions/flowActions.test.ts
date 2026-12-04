@@ -444,7 +444,8 @@ describe("the flows' action documents", () => {
     // **`deleteClientAction` became `purgeClientAction` on 2026-12-04**: the
     // *Delete Client* button deleted the `client_registry` row and nothing
     // else, and *Purge Client* deletes the client's configuration and queues
-    // its sessions for deletion (`clientPurge.ts`).
+    // its sessions for deletion (`clientPurge.ts`). **`deleteOrgAction` became
+    // `purgeOrgAction` the same day**, for the same reason, one org at a time.
     //
     // **`crAddClientUF` became `crAddClientOk` on 2026-10-01**:
     // the `create_client` state it was
@@ -454,9 +455,9 @@ describe("the flows' action documents", () => {
       "crAddClientOk",
       "crAddVendorOk",
       "crSelectClientUF",
-      "deleteOrgAction",
       "dialogCancel",
       "purgeClientAction",
+      "purgeOrgAction",
     ]);
   });
 
@@ -658,12 +659,14 @@ describe("the flows' action documents", () => {
     // a transcription of a Dart arm, so neither is a candidate for becoming grammar.
     // **Eight since 2026-12-04**: *Purge Client*'s `previewClientPurge`, whose
     // confirmation is the body of a server preview, which a `post` drops.
+    // **Nine the same day**: *Purge Organization*'s `previewOrgPurge`.
     expect([...new Set(escapes)].sort()).toEqual([
       "copySchemaEvent",
       "downloadMapping",
       "fetchStageToClipboard",
       "loadRawRows",
       "previewClientPurge",
+      "previewOrgPurge",
       "readXlsxSheetOption",
       "saveSourceConfigForFileType",
       "updateHomeFilters",
@@ -857,6 +860,9 @@ describe("every form-state key is a declared constant's value", () => {
     "expected",
     "client_purge_expected",
     "client_purge_preview",
+    /** Purge Organization's two, the same day and for the same reason. */
+    "org_purge_expected",
+    "org_purge_preview",
   ]);
 
   it("reads the constants file it depends on", () => {

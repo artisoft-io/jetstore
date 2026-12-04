@@ -177,6 +177,8 @@ describe("the production registry", () => {
       // Seventeen as of 2026-12-04: Purge Client's preview, the
       // server's plan of the purge, a body a post step would drop.
       "previewClientPurge",
+      // Eighteen, the same day: Purge Organization's.
+      "previewOrgPurge",
       // Sixteen as of 2026-11-30: Preview Purge opens the screen's
       // dialog, which reads the report a post step would drop.
       "previewPurge",

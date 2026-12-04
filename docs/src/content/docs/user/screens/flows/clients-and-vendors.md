@@ -54,10 +54,10 @@ It first lists what it will delete, and nothing is deleted before you confirm:
   [Session Registry](/docs/user/screens/home/) tab: they show as pending until the deletion has run;
 - **the client's configuration**, deleted at once: the client and its vendors, its source
   configurations and their mappings, its process inputs, its pipeline configurations, its rule
-  configurations, and the file keys staged for it.
+  configurations, and the file keys staged for it;
+- **the client's staging tables**, the tables its files were loaded into, which are dropped.
 
-It keeps the files on S3, and the staging tables, whose rows of the client's sessions are deleted
-with the sessions. It also does not change the workspace: the confirmation names the client's
+It keeps the files on S3. It also does not change the workspace: the confirmation names the client's
 initialisation script, `process_config/<client>_workspace_init_db.sql`. **Delete that file from the
 workspace's repository**, if it is there, or the next reset of the clients' configuration loads the
 client again.
@@ -66,7 +66,8 @@ client again.
 
 - a run of the client is pending or submitted; wait for it to end;
 - a session of another client read one of the client's sessions;
-- another client's pipeline configuration reads one of the client's process inputs.
+- another client's pipeline configuration reads one of the client's process inputs;
+- another client's process input reads one of the client's staging tables.
 
 If a file is loaded or a run starts between the list and your confirmation, it refuses as well; select
 *Purge Client* again to review the new list.
@@ -85,7 +86,7 @@ If a file is loaded or a run starts between the list and your confirmation, it r
 |---|---|
 | **+ Add** | Opens the dialog that adds a vendor to the client. |
 | **Show/Hide Select Row** | Shows or hides the column of tick boxes. |
-| **Delete Organization** | Deletes the selected vendor, after a confirmation. |
+| **Purge Organization** | Deletes the selected vendor from the database, its data with it, after listing what it deletes and asking you to confirm. See [Purging a vendor](#purging-a-vendor). |
 | **Previous** | Back to the client list. |
 
 ![The dialog that adds a vendor: the client CI, read-only, the Vendor/Org Name and the Details.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/add-vendor-dialog.png)
@@ -95,3 +96,25 @@ If a file is loaded or a run starts between the list and your confirmation, it r
 | **Client Name** | The client, read-only. |
 | **Vendor/Org Name** | Required. A short name, up to 20 characters. |
 | **Details** | Optional notes, up to 80 characters. |
+
+### Purging a vendor
+
+*Purge Organization* does for one vendor what *Purge Client* does for a client. It replaced *Delete
+Organization* on 2026-12-04, which deleted the vendor's name from the list and left its configuration
+and data in the database.
+
+It lists, and deletes once you confirm:
+
+- **every session of the vendor**: each file loaded for it, each run of a pipeline reading one of its
+  process inputs, and every session that read one of them, deleted as *Purge Client* deletes them;
+- **the vendor's configuration**: the vendor, its source configurations and their mappings, the
+  process inputs reading its files, every pipeline configuration reading one of those process inputs
+  (one of another vendor's that merges this vendor's input included), and the file keys staged for
+  it;
+- **the vendor's staging tables**, which are dropped.
+
+It keeps the files on S3 and the client's rule configurations, which belong to the client's
+processes rather than to a vendor. The confirmation names the client's initialisation script: **remove
+the vendor's rows from it**, if it is there, or the next reset loads them again. It refuses for the
+reasons *Purge Client* does, applied to the vendor. A vendor with an empty name is a vendor like any
+other.

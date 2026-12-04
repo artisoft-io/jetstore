@@ -241,7 +241,6 @@
       "enum": [
         "client_registry",
         "client_org_registry",
-        "delete/org",
         "pipeline_config",
         "update/pipeline_config",
         "delete/pipeline_config",
@@ -458,6 +457,8 @@
         "delete_sessions",
         "preview_client_purge",
         "purge_client",
+        "preview_org_purge",
+        "purge_org",
         "resubmit_sessions_as_pending"
       ],
       "type": "string"

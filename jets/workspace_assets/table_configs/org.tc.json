@@ -60,11 +60,11 @@
       "style": "secondary"
     },
     {
-      "key": "deleteOrg",
-      "label": "Delete Organization",
+      "key": "purgeOrg",
+      "label": "Purge Organization",
       "action": "doAction",
       "style": "danger",
-      "actionName": "deleteOrgAction",
+      "actionName": "purgeOrgAction",
       "capability": "client_config",
       "isVisibleWhenCheckboxVisible": true,
       "isEnabledWhenHavingSelectedRows": true

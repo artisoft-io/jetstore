@@ -1,8 +1,16 @@
 /**
- * The Clients & Vendors screen's *Purge Client*: the escape that lists what
- * purging the selected client deletes. Added 2026-12-04, when *Purge Client*
- * replaced *Delete Client*, which deleted the `client_registry` row alone and
- * left the client's orgs, configuration and data behind.
+ * The Clients & Vendors screen's *Purge Client* and *Purge Organization*: the
+ * escapes that list what purging the selected client, or the selected org of
+ * it, deletes. Added 2026-12-04, when *Purge Client* replaced *Delete Client*,
+ * which deleted the `client_registry` row alone and left the client's orgs,
+ * configuration and data behind; *Purge Organization* replaced *Delete
+ * Organization*, which did the same to the `client_org_registry` row, the same
+ * day. Both purges drop the staging tables of the source configurations they
+ * delete.
+ *
+ * *Purge Organization* is `purgeOrgAction`, the same three steps over
+ * `previewOrgPurge`, `preview_org_purge` and `purge_org`, with `org` beside
+ * `client` in every request and its own two keys. An org named `""` is an org.
  *
  * *Purge Client* is the action `purgeClientAction` in
  * `clientRegistryUF.ua.json`: this escape, then `confirm`, then `post
@@ -35,11 +43,13 @@
  *
  *  - the preview takes one `data` row, `{client}`, and answers `{rows:
  *    [plan]}`, one row: `{client, sessions: [Dependent...], tables: [{table,
- *    rows}...], staging_tables: [...], blockers: [...], script}`; 404 when the
+ *    rows}...], staging_tables: [dropped...], blockers: [...], script}`; 404 when the
  *    client has nothing to purge, 403 without `client_config` or
  *    `delete_session`;
  *  - `purge_client` takes one `data` row, `{client, expected: [ids]}`, and
- *    answers `{queued, sessions, deleted, script}`, or 409.
+ *    answers `{queued, sessions, deleted, dropped, script}`, or 409;
+ *  - `preview_org_purge` and `purge_org` are the same with `org` beside
+ *    `client`, and the plan carries `org`.
  */
 
 import type { FormState } from "../datatable/formState";
@@ -48,10 +58,15 @@ import { previewLine, previewRowOf, type PreviewRow } from "./sessionDeletion";
 
 /** The form-state key the client table binds the selected client to. */
 export const CLIENT_KEY = "client";
+/** The form-state key the org table binds the selected org to. */
+export const ORG_KEY = "org";
 /** The session ids the preview listed, which `purge_client` sends back as `expected`. */
 export const EXPECTED_KEY = "client_purge_expected";
 /** The preview as text, which `confirm` shows. */
 export const PREVIEW_KEY = "client_purge_preview";
+/** `EXPECTED_KEY` and `PREVIEW_KEY` of *Purge Organization*. */
+export const ORG_EXPECTED_KEY = "org_purge_expected";
+export const ORG_PREVIEW_KEY = "org_purge_preview";
 /** How many sessions the confirmation lists by name; the rest are counted. */
 export const LISTED_SESSIONS = 25;
 
@@ -61,9 +76,11 @@ export interface PlanTable {
   rows: number;
 }
 
-/** What purging a client does, as the preview answers it. */
+/** What purging a client or an org does, as the preview answers it. */
 export interface PurgePlan {
   client: string;
+  /** The org purged; null for a client's purge. */
+  org: string | null;
   sessions: PreviewRow[];
   tables: PlanTable[];
   stagingTables: string[];
@@ -71,16 +88,21 @@ export interface PurgePlan {
   script: string;
 }
 
-/** The selected client, or "" when none is. */
-function selectedClient(formState: FormState, group: number): string {
-  const value = formState.getValue(group, CLIENT_KEY);
+/** The selected value of key, or null when none is. `""` is a value: an org may be named so. */
+function selected(formState: FormState, group: number, key: string): string | null {
+  const value = formState.getValue(group, key);
   const first = Array.isArray(value) ? value[0] : value;
-  return typeof first === "string" ? first : "";
+  return typeof first === "string" ? first : null;
 }
 
-/** The preview request: one data row naming the client. */
-export function purgeRequest(client: string): EndpointRequest {
-  return { endpoint: "/dataTable", body: { action: "preview_client_purge", data: [{ client }] } };
+/**
+ * The preview request: one data row naming the client, and the org for an
+ * org's purge.
+ */
+export function purgeRequest(client: string, org: string | null = null): EndpointRequest {
+  return org === null
+    ? { endpoint: "/dataTable", body: { action: "preview_client_purge", data: [{ client }] } }
+    : { endpoint: "/dataTable", body: { action: "preview_org_purge", data: [{ client, org }] } };
 }
 
 function strings(value: unknown): string[] {
@@ -106,6 +128,7 @@ export function planOf(raw: unknown): PurgePlan | null {
   });
   return {
     client,
+    org: typeof row["org"] === "string" ? row["org"] : null,
     sessions,
     tables,
     stagingTables: strings(row["staging_tables"]),
@@ -132,20 +155,25 @@ export function planText(plan: PurgePlan): string {
   lines.push("");
   lines.push(tables.length === 0 ? "No configuration row." : "Configuration rows deleted:");
   lines.push(...tables.map((t) => `${t.table}: ${t.rows}`));
+  if (plan.stagingTables.length > 0) {
+    lines.push("");
+    lines.push(`Staging tables dropped: ${plan.stagingTables.join(", ")}`);
+  }
   lines.push("");
-  lines.push(
-    plan.stagingTables.length === 0
-      ? "Kept: the files on S3."
-      : `Kept: the files on S3, and the staging tables ${plan.stagingTables.join(", ")}, whose rows of these sessions are deleted.`,
-  );
+  lines.push(plan.org === null ? "Kept: the files on S3." : "Kept: the files on S3, and the client's rule configurations.");
   if (plan.script !== "") {
-    lines.push(`Delete ${plan.script} from the workspace, if it is there, or a reset will load the client again.`);
+    lines.push(
+      plan.org === null
+        ? `Delete ${plan.script} from the workspace, if it is there, or a reset will load the client again.`
+        : `Remove the org's rows from ${plan.script} in the workspace, if it is there, or a reset will load them again.`,
+    );
   }
   return lines.join("\n");
 }
 
 /**
- * Lists what purging the selected client deletes. The action escape.
+ * Lists what purging the selected client deletes. The action escape of *Purge
+ * Client*.
  *
  * Writes `client_purge_expected` and `client_purge_preview`, or stops the action
  * with a message: no client selected, a preview the server refused, a plan the
@@ -156,14 +184,42 @@ export async function previewClientPurge(context: EscapeContext, host: EscapeHos
   const { formState, group } = context;
   formState.setValue(group, EXPECTED_KEY, null);
   formState.setValue(group, PREVIEW_KEY, null);
-  const client = selectedClient(formState, group);
+  const client = selected(formState, group, CLIENT_KEY) ?? "";
   if (client === "") return "Select the client to purge first";
+  return preview(context, host, client, null, client, EXPECTED_KEY, PREVIEW_KEY);
+}
 
+/**
+ * Lists what purging the selected org of the selected client deletes. The
+ * action escape of *Purge Organization*, as `previewClientPurge` is of *Purge
+ * Client*, over `org_purge_expected` and `org_purge_preview`.
+ */
+export async function previewOrgPurge(context: EscapeContext, host: EscapeHost): Promise<string | null> {
+  const { formState, group } = context;
+  formState.setValue(group, ORG_EXPECTED_KEY, null);
+  formState.setValue(group, ORG_PREVIEW_KEY, null);
+  const client = selected(formState, group, CLIENT_KEY) ?? "";
+  const org = selected(formState, group, ORG_KEY);
+  if (client === "" || org === null) return "Select the organization to purge first";
+  const name = org === "" ? `the unnamed org of ${client}` : `org ${org} of ${client}`;
+  return preview(context, host, client, org, name, ORG_EXPECTED_KEY, ORG_PREVIEW_KEY);
+}
+
+async function preview(
+  context: EscapeContext,
+  host: EscapeHost,
+  client: string,
+  org: string | null,
+  name: string,
+  expectedKey: string,
+  previewKey: string,
+): Promise<string | null> {
+  const { formState, group } = context;
   host.setBusy(true);
   let raw: unknown[] | null;
   const refused = { message: "" };
   try {
-    raw = await host.read(purgeRequest(client), (message) => {
+    raw = await host.read(purgeRequest(client, org), (message) => {
       refused.message = message;
     });
   } finally {
@@ -171,16 +227,16 @@ export async function previewClientPurge(context: EscapeContext, host: EscapeHos
   }
   if (raw === null) {
     return refused.message !== ""
-      ? `Could not list what purging ${client} deletes: ${refused.message}`
-      : `Could not list what purging ${client} deletes: the server refused the preview. You need client_config and delete_session.`;
+      ? `Could not list what purging ${name} deletes: ${refused.message}`
+      : `Could not list what purging ${name} deletes: the server refused the preview. You need client_config and delete_session.`;
   }
   const plan = raw.length === 1 ? planOf(raw[0]) : null;
-  if (plan === null) return `Could not read what purging ${client} deletes`;
+  if (plan === null) return `Could not read what purging ${name} deletes`;
   if (plan.blockers.length > 0) {
-    return [`${client} cannot be purged now:`, ...plan.blockers].join("\n");
+    return [`${name} cannot be purged now:`, ...plan.blockers].join("\n");
   }
 
-  formState.setValue(group, EXPECTED_KEY, plan.sessions.map((s) => s.sessionId));
-  formState.setValue(group, PREVIEW_KEY, planText(plan));
+  formState.setValue(group, expectedKey, plan.sessions.map((s) => s.sessionId));
+  formState.setValue(group, previewKey, planText(plan));
   return null;
 }
