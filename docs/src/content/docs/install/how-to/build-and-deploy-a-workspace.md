@@ -41,9 +41,9 @@ when there is one, to `/workspaces/<WORKSPACE>/`, opens its permissions (`chmod 
 native Lambda needs to copy the tree out at run time), installs the JetStore-owned assets into its
 `data_model/` and `pipes_config/` (`install_workspace_assets`), and compiles it
 (`compile_workspace -w=<WORKSPACE> -v=<JETS_VERSION>`). When the workspace names an asset package in
-its `workspace_control.json`, the same step installs it from the directory `ASSET_PACKAGES_DIR` names,
-relative to the workspace, which the build extracts the package's release into and the step deletes
-once installed ([Asset packages](/docs/developer/workspace/assets/asset-packages/)). The build fails:
+its `workspace_control.json`, the same step installs it from the directory `ASSET_PACKAGES_DIR` names:
+a hidden directory at the workspace root, such as `.asset_packages`, which the build extracts the
+package's release into and the step checks, then deletes once installed ([Asset packages](/docs/developer/workspace/assets/asset-packages/)). The build fails:
 
 - when the workspace has changed a JetStore-owned asset locally (`jets/workspace_assets/install.go`),
   or a file of an asset package it takes;

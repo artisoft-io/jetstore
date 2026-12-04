@@ -286,40 +286,100 @@ func LoadPackage(root string) (*Package, error) {
 
 // LoadPackages reads every package in dir: dir itself when it holds a
 // PackageDescriptorName, and otherwise each immediate subdirectory that holds
-// one. Two copies of one name and version refuse, naming both directories.
+// one. Two copies of one name and version refuse, naming both directories, and
+// so does a symbolic link in dir, naming it. Install reads only the packages a
+// workspace names (selectPackages); this reads them all.
 func LoadPackages(dir string) ([]*Package, error) {
-	if _, err := os.Stat(filepath.Join(dir, PackageDescriptorName)); err == nil {
-		pkg, err := LoadPackage(dir)
+	provided, err := scanPackages(dir)
+	if err != nil {
+		return nil, err
+	}
+	var pkgs []*Package
+	roots := map[PackageRef]string{}
+	for _, pp := range provided {
+		if pp.err != nil {
+			return nil, pp.err
+		}
+		if other, ok := roots[pp.ref]; ok {
+			return nil, fmt.Errorf("asset package %s is provided twice, at %s and at %s", pp.ref, other, pp.root)
+		}
+		roots[pp.ref] = pp.root
+		pkg, err := LoadPackage(pp.root)
 		if err != nil {
 			return nil, err
 		}
-		return []*Package{pkg}, nil
+		pkgs = append(pkgs, pkg)
+	}
+	return pkgs, nil
+}
+
+// providedPackage is a package in the packages directory as its descriptor
+// names it, before any of its files is read. err is why its descriptor could
+// not be read, and ref is then empty.
+type providedPackage struct {
+	ref  PackageRef
+	root string
+	err  error
+}
+
+// scanPackages reads the descriptors of the packages in dir, as LoadPackages
+// finds them, and nothing else. A symbolic link among dir's entries refuses
+// the directory, naming it: a package is a directory of files, and a link
+// would install whatever it points at.
+func scanPackages(dir string) ([]providedPackage, error) {
+	if _, err := os.Stat(filepath.Join(dir, PackageDescriptorName)); err == nil {
+		ref, err := readPackageDescriptor(dir)
+		return []providedPackage{{ref: ref, root: dir, err: err}}, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("asset packages directory: %w", err)
 	}
-	var pkgs []*Package
-	roots := map[PackageRef]string{}
+	var (
+		provided []providedPackage
+		links    []string
+	)
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		root := filepath.Join(dir, e.Name())
+		if e.Type()&fs.ModeSymlink != 0 {
+			links = append(links, root)
+			continue
+		}
+		if !e.IsDir() {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(root, PackageDescriptorName)); err != nil {
 			continue
 		}
-		pkg, err := LoadPackage(root)
-		if err != nil {
-			return nil, err
-		}
-		if other, ok := roots[pkg.PackageRef]; ok {
-			return nil, fmt.Errorf("asset package %s is provided twice, at %s and at %s", pkg.PackageRef, other, root)
-		}
-		roots[pkg.PackageRef] = root
-		pkgs = append(pkgs, pkg)
+		ref, err := readPackageDescriptor(root)
+		provided = append(provided, providedPackage{ref: ref, root: root, err: err})
 	}
-	return pkgs, nil
+	if len(links) > 0 {
+		return nil, fmt.Errorf("asset packages directory %s holds symbolic link(s), and a package is a directory of files:\n  %s",
+			dir, strings.Join(links, "\n  "))
+	}
+	return provided, nil
+}
+
+// readPackageDescriptor reads and checks the descriptor of the package whose
+// root is root.
+func readPackageDescriptor(root string) (PackageRef, error) {
+	descPath := filepath.Join(root, PackageDescriptorName)
+	data, err := os.ReadFile(descPath)
+	if err != nil {
+		return PackageRef{}, fmt.Errorf("asset package at %s: %w", root, err)
+	}
+	var ref PackageRef
+	if err := json.Unmarshal(data, &ref); err != nil {
+		return PackageRef{}, fmt.Errorf("while reading %s: %w", descPath, err)
+	}
+	if err := ref.validate(descPath); err != nil {
+		return PackageRef{}, err
+	}
+	return ref, nil
 }
 
 // MissingPackageError is a workspace naming a package and version the build
@@ -331,6 +391,9 @@ type MissingPackageError struct {
 	Missing     []PackageRef
 	// Provided is what PackagesDir does hold.
 	Provided []PackageRef
+	// Unreadable are the packages in PackagesDir whose descriptor could not
+	// be read, as "<root>: <why>": one of them may be the one named.
+	Unreadable []string
 }
 
 func (e *MissingPackageError) Error() string {
@@ -345,7 +408,7 @@ func (e *MissingPackageError) Error() string {
 			"each package the workspace names, at the version it names.", PackagesDirEnv)
 		return b.String()
 	}
-	if len(e.Provided) == 0 {
+	if len(e.Provided) == 0 && len(e.Unreadable) == 0 {
 		fmt.Fprintf(&b, "%s provides no asset package.", e.PackagesDir)
 		return b.String()
 	}
@@ -353,40 +416,64 @@ func (e *MissingPackageError) Error() string {
 	for _, r := range e.Provided {
 		fmt.Fprintf(&b, "  %s\n", r)
 	}
+	if len(e.Unreadable) > 0 {
+		b.WriteString("and holds package(s) whose descriptor could not be read:\n")
+		for _, u := range e.Unreadable {
+			fmt.Fprintf(&b, "  %s\n", u)
+		}
+	}
 	b.WriteString("The build must provide each package the workspace names, at the version it names.")
 	return b.String()
 }
 
-// selectPackages finds, in packagesDir, the package for each of refs.
+// selectPackages finds, in packagesDir, the package for each of refs, and
+// reads those packages only: a package the workspace does not take is not its
+// install's to refuse. Two copies of a named one refuse, naming both.
 func selectPackages(workspaceDir, packagesDir string, refs []PackageRef) ([]*Package, error) {
 	if packagesDir == "" {
 		return nil, &MissingPackageError{WorkspaceDir: workspaceDir, Missing: refs}
 	}
-	all, err := LoadPackages(packagesDir)
+	scanned, err := scanPackages(packagesDir)
 	if err != nil {
 		return nil, err
 	}
-	byRef := make(map[PackageRef]*Package, len(all))
-	var provided []PackageRef
-	for _, p := range all {
-		byRef[p.PackageRef] = p
-		provided = append(provided, p.PackageRef)
+	roots := map[PackageRef][]string{}
+	var (
+		provided   []PackageRef
+		unreadable []string
+	)
+	for _, pp := range scanned {
+		if pp.err != nil {
+			unreadable = append(unreadable, pp.err.Error())
+			continue
+		}
+		if len(roots[pp.ref]) == 0 {
+			provided = append(provided, pp.ref)
+		}
+		roots[pp.ref] = append(roots[pp.ref], pp.root)
 	}
 	var (
 		pkgs    []*Package
 		missing []PackageRef
 	)
 	for _, r := range refs {
-		if p, ok := byRef[r]; ok {
-			pkgs = append(pkgs, p)
-		} else {
+		switch rs := roots[r]; len(rs) {
+		case 0:
 			missing = append(missing, r)
+		case 1:
+			pkg, err := LoadPackage(rs[0])
+			if err != nil {
+				return nil, err
+			}
+			pkgs = append(pkgs, pkg)
+		default:
+			return nil, fmt.Errorf("asset package %s is provided twice, at %s and at %s", r, rs[0], rs[1])
 		}
 	}
 	if len(missing) > 0 {
 		sort.Slice(provided, func(i, j int) bool { return provided[i].String() < provided[j].String() })
 		return nil, &MissingPackageError{WorkspaceDir: workspaceDir, PackagesDir: packagesDir,
-			Missing: missing, Provided: provided}
+			Missing: missing, Provided: provided, Unreadable: unreadable}
 	}
 	return pkgs, nil
 }
@@ -661,7 +748,10 @@ func (e *ClaimError) Error() string {
 	}
 	b.WriteString("\nA workspace path belongs to one package, so the install cannot tell whose version\n" +
 		"to keep. The package that shipped the path second must rename its file; until it does,\n" +
-		"a workspace cannot take both.")
+		"a workspace cannot take both. -force does not change this.\n" +
+		"\nA package installed earlier and no longer named keeps its paths through its manifest.\n" +
+		"If the workspace has dropped or renamed it, delete that manifest and the files it\n" +
+		"records, in one commit, and install again.")
 	return b.String()
 }
 
@@ -689,18 +779,32 @@ func jetstoreClaims() (map[string]bool, error) {
 }
 
 // checkClaims finds every path of the workspace claimed by more than one of
-// JetStore and pkgs. A package's claim is what it ships now and what its last
-// install in this workspace recorded.
+// JetStore, pkgs, and the packages installed earlier. A package's claim is
+// what it ships now and what its last install in this workspace recorded.
+//
+// **A package installed earlier and no longer named still owns its paths**,
+// through its manifest, which InstalledAsset and the IDE read whether the
+// workspace names the package or not. So a workspace that drops or renames a
+// package and takes another shipping one of its paths is refused here, naming
+// both, rather than refused as an edit of the new package's file, or, under
+// -force, left with two manifests recording the path. -force does not bypass
+// this. A claim between two such earlier packages alone is not this install's
+// to report.
 func checkClaims(workspaceDir string, pkgs []*Package) ([]Claim, error) {
 	js, err := jetstoreClaims()
 	if err != nil {
 		return nil, err
 	}
 	owners := map[string][]string{}
+	// current is a path claimed by JetStore or by a package being installed.
+	current := map[string]bool{}
 	for p := range js {
 		owners[p] = []string{jetstoreOwner}
+		current[p] = true
 	}
+	named := map[string]bool{}
 	for _, pkg := range pkgs {
+		named[pkg.Name] = true
 		prev, err := readPackageManifest(workspaceDir, pkg.Name)
 		if err != nil {
 			return nil, err
@@ -715,11 +819,27 @@ func checkClaims(workspaceDir string, pkgs []*Package) ([]Claim, error) {
 		}
 		for rel := range claimed {
 			owners[rel] = append(owners[rel], owner)
+			current[rel] = true
+		}
+	}
+	installed, err := installedPackageManifests(os.DirFS(workspaceDir))
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range sortedNames(installed) {
+		if named[name] {
+			continue
+		}
+		m := installed[name]
+		owner := fmt.Sprintf("%s version %s, installed earlier and no longer named (%s)",
+			name, m.Version, PackageManifestPath(name))
+		for rel := range m.Assets {
+			owners[rel] = append(owners[rel], owner)
 		}
 	}
 	var claims []Claim
 	for p, o := range owners {
-		if len(o) > 1 {
+		if len(o) > 1 && current[p] {
 			claims = append(claims, Claim{Path: p, Owners: o})
 		}
 	}

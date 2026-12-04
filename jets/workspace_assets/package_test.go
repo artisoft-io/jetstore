@@ -540,3 +540,137 @@ func TestJetStoreAndPackageConflictsAreReportedTogether(t *testing.T) {
 		t.Error("a refused install wrote the package's manifest")
 	}
 }
+
+// A workspace that switches from one package to another shipping one of its
+// paths is refused naming both, because the earlier package's manifest still
+// owns the path; -force does not bypass it, and nothing is written. That is
+// the same for a rename, where every path is shared. Deleting the earlier
+// package's manifest and the files it records releases them.
+func TestSwitchingOrRenamingAPackageRefusesNamingBoth(t *testing.T) {
+	for _, rename := range []bool{false, true} {
+		ws := newWorkspace(t)
+		dir := t.TempDir()
+		old := examplePackageFiles("1.0.0")
+		writePackage(t, filepath.Join(dir, "old_pkg"), "old_pkg", "1.0.0", old)
+		newFiles := map[string]string{"lookups/public_codes.csv": "code\n", "lookups/new.csv": "code\n"}
+		if rename {
+			newFiles = old
+		}
+		writePackage(t, filepath.Join(dir, "new_pkg"), "new_pkg", "1.0.0", newFiles)
+		nameInControl(t, ws, PackageRef{Name: "old_pkg", Version: "1.0.0"})
+		if _, err := Install(ws, Options{PackagesDir: dir}); err != nil {
+			t.Fatal(err)
+		}
+		nameInControl(t, ws, PackageRef{Name: "new_pkg", Version: "1.0.0"})
+		for _, force := range []bool{false, true} {
+			_, err := Install(ws, Options{PackagesDir: dir, Force: force})
+			var claim *ClaimError
+			if !errors.As(err, &claim) {
+				t.Fatalf("rename %v, force %v: got %v, want a ClaimError", rename, force, err)
+			}
+			if !rename && len(claim.Claims) != 1 || rename && len(claim.Claims) != len(old) {
+				t.Errorf("rename %v, force %v: %d claims", rename, force, len(claim.Claims))
+			}
+			want := "lookups/public_codes.csv: claimed by new_pkg version 1.0.0 and by old_pkg version 1.0.0, " +
+				"installed earlier and no longer named (asset_packages/old_pkg.manifest.json)"
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("rename %v, force %v: message lacks %q:\n%s", rename, force, want, err)
+			}
+			if _, err := os.Stat(filepath.Join(ws, filepath.FromSlash(PackageManifestPath("new_pkg")))); err == nil {
+				t.Errorf("rename %v, force %v: the new package's manifest was written", rename, force)
+			}
+		}
+
+		// Releasing the earlier package's paths lets the new one install.
+		m := readPkgManifest(t, ws, "old_pkg")
+		for rel := range m.Assets {
+			if err := os.Remove(filepath.Join(ws, filepath.FromSlash(rel))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Remove(filepath.Join(ws, filepath.FromSlash(PackageManifestPath("old_pkg")))); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Install(ws, Options{PackagesDir: dir}); err != nil {
+			t.Errorf("rename %v: after releasing the earlier package: %v", rename, err)
+		}
+	}
+}
+
+// Two earlier packages recording one path, which only a hand-edited manifest
+// or an install before the claim check could leave, are read in name order:
+// the answer does not depend on map order.
+func TestTheIDEReadsPackageManifestsInNameOrder(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, PackageManifestDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"b_pkg", "a_pkg", "c_pkg"} {
+		data, _ := json.Marshal(packageManifest{Package: name, Version: "1",
+			Assets: map[string]string{"lookups/shared.csv": "hash-" + name}})
+		if err := os.WriteFile(filepath.Join(ws, filepath.FromSlash(PackageManifestPath(name))), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		hash, pkg, owned, err := InstalledAsset(ws, "lookups/shared.csv")
+		if err != nil || !owned || pkg != "a_pkg" || hash != "hash-a_pkg" {
+			t.Fatalf("InstalledAsset = %q, %q, %v, %v; want a_pkg's", hash, pkg, owned, err)
+		}
+		files, err := InstalledFiles(os.DirFS(ws))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f := files["lookups/shared.csv"]; f.Package != "a_pkg" {
+			t.Fatalf("InstalledFiles gives %q", f.Package)
+		}
+	}
+}
+
+// The install reads only the packages the workspace names: a malformed
+// package beside them does not fail it. A symbolic link in the packages
+// directory refuses it, naming the link, and two copies of a named package
+// refuse, naming both.
+func TestOnlyTheNamedPackagesAreRead(t *testing.T) {
+	dir := packagesDir(t, "1.0.0")
+	bad := examplePackageFiles("0.1.0")
+	bad["jet_rules/untokened.jr"] = "rule r {}\n"
+	writePackage(t, filepath.Join(dir, "other"), "other_pkg", "0.1.0", bad)
+	if err := os.MkdirAll(filepath.Join(dir, "broken"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "broken", PackageDescriptorName), []byte("{"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ws := newWorkspace(t)
+	nameInControl(t, ws, examplePkg)
+	if _, err := Install(ws, Options{PackagesDir: dir}); err != nil {
+		t.Fatalf("a malformed package the workspace does not take failed its install: %v", err)
+	}
+	if _, err := LoadPackages(dir); err == nil {
+		t.Error("LoadPackages, which reads every package, accepted the malformed one")
+	}
+
+	nameInControl(t, ws, PackageRef{Name: "example_pkg", Version: "9.0.0"})
+	_, err := Install(ws, Options{PackagesDir: dir})
+	if err == nil || !strings.Contains(err.Error(), "could not be read") ||
+		!strings.Contains(err.Error(), filepath.Join(dir, "broken")) {
+		t.Errorf("a missing package does not name the unreadable descriptor: %v", err)
+	}
+
+	nameInControl(t, ws, examplePkg)
+	writePackage(t, filepath.Join(dir, "copy"), "example_pkg", "1.0.0", examplePackageFiles("1.0.0"))
+	if _, err := Install(ws, Options{PackagesDir: dir}); err == nil || !strings.Contains(err.Error(), "provided twice") {
+		t.Errorf("two copies of the named package: %v", err)
+	}
+
+	linked := packagesDir(t, "1.0.0")
+	target := packagesDir(t, "2.0.0")
+	link := filepath.Join(linked, "linked")
+	if err := os.Symlink(filepath.Join(target, "example_pkg-2.0.0"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(ws, Options{PackagesDir: linked}); err == nil || !strings.Contains(err.Error(), link) {
+		t.Errorf("a linked package directory: %v", err)
+	}
+}

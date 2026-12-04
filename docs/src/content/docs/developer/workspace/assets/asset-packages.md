@@ -83,17 +83,23 @@ installed, and neither is a hidden file or directory. A symbolic link refuses th
   carry nothing: the package's manifest is the whole evidence.
 - **`lookups/` is for public lookup files.** A lookup the client supplies under its own licence is not
   in the package.
-- **`process_config/` is loaded by `update_db -initWorkspaceDb`**, which runs every file in the
-  directory but `base__workspace_init_db.sql`. Name a package's file there so that it collides with
-  none of a client's, for example `example_pkg_workspace_init_db.sql`; it is then also loadable on
-  its own with `update_db -clients example_pkg`.
+- **`process_config/` is loaded by `update_db -initWorkspaceDb`**, which walks the directory,
+  subdirectories included, and runs every file it finds as SQL, except `base__workspace_init_db.sql`.
+  So a package's `process_config/` holds **only `.sql` files, at its top level**: a README or a JSON
+  file there would be run as SQL. Name each file so that it collides with none of a client's, for
+  example `example_pkg_workspace_init_db.sql`; it is then also loadable on its own with
+  `update_db -clients example_pkg`.
 - **`reports/config.json` is the workspace's.** A package ships report SQL under names of its own.
 
 ## One path, one owner
 
-Two packages claiming one path refuse the install, naming the path and both packages. JetStore is
-one of the packages: it claims every path it ships, every path it has retired, and its manifests. A
-package claims every path it ships and every path its last install in the workspace recorded.
+Two packages claiming one path refuse the install, naming the path and both packages, and `-force`
+does not change that. JetStore is one of the packages: it claims every path it ships, every path it
+has retired, and its manifests. A package claims every path it ships and every path its last install
+in the workspace recorded. **A package installed earlier and no longer named still claims what its
+manifest records**, so a workspace that drops or renames a package and takes another shipping one of
+the same paths is refused, naming both, until the earlier package's manifest and the files it
+records are deleted, in one commit.
 
 ## How the build provides the packages
 
@@ -101,7 +107,9 @@ JetStore reads a directory; how a release reaches it is the deployment's build. 
 model is a tagged release archive of the package, pinned by the version the client's workspace
 names, fetched by the build with a credential issued to that client.
 
-The directory holds one package, or one package per subdirectory:
+The directory holds one package, or one package per subdirectory. The install reads only the
+packages the workspace names, so another package in the directory, even a malformed one, does not
+fail it; two copies of a named package do, and so does a symbolic link in the directory.
 
 ```
 .asset_packages/
@@ -117,8 +125,8 @@ The command takes it as `-packages`, or from `JETS_ASSET_PACKAGES_DIR`:
 install_workspace_assets -d /path/to/workspace -packages /path/to/.asset_packages
 ```
 
-In the image build, extract the archive into a directory of the workspace's build context and pass
-its path, relative to the workspace, to `Dockerfile.compile_ws`:
+In the image build, extract the archive into a hidden directory at the root of the workspace's build
+context and pass its name to `Dockerfile.compile_ws`:
 
 ```bash
 docker build --build-arg WORKSPACE=a_client_ws --build-arg JETS_VERSION=... \
@@ -126,8 +134,17 @@ docker build --build-arg WORKSPACE=a_client_ws --build-arg JETS_VERSION=... \
 ```
 
 The install step reads it, and deletes it once installed, so neither the compile nor the workspace
-archive sees it. It must be a subdirectory of the workspace. Keep it out of the workspace's
-repository (`.gitignore`), and out of any `.dockerignore`.
+archive sees it. Because it deletes it, the step first checks it, and fails the build naming the
+argument otherwise: it must be one hidden name at the workspace root (`.asset_packages`, not `.git`),
+so it can never name one of the workspace's own directories, and it must be a directory, not a link,
+holding `jets_asset_package.json` at its root or in a direct subdirectory. Keep it out of the
+workspace's repository (`.gitignore`), and out of any `.dockerignore`.
+
+**A limitation: the image's history keeps the package.** The directory arrives with the workspace's
+`COPY .`, so that layer of the `compile_ws` image holds the package's files even though the next step
+deletes them. They are the files installed into the workspace, so this exposes nothing the image does
+not already carry, but the release archive as fetched (its descriptor, and anything at its root that
+is not installed) is in that layer too.
 
 ## Removing a package from a workspace
 

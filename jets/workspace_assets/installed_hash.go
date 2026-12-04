@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -30,11 +31,24 @@ import (
 // (wsfile.CheckOverrideBases). It reads the manifest only; an unreadable
 // manifest is treated as absent, as Install treats it.
 func InstalledHash(workspaceDir, fileName string) (hash string, owned bool, err error) {
+	hash, _, owned, err = InstalledAsset(workspaceDir, fileName)
+	return hash, owned, err
+}
+
+// InstalledAsset is InstalledHash, and says whose asset the file is: pkg is
+// the asset package whose manifest records it, "" for JetStore's own. A
+// message about the file names its owner by it (wsfile.LogOverrideBases).
+//
+// **Packages are read in name order**, so that when two manifests record one
+// path the answer does not depend on map order. The install refuses that
+// state (ClaimError, any installed manifest being an owner), so it arises
+// only from manifests edited by hand or written before that check.
+func InstalledAsset(workspaceDir, fileName string) (hash, pkg string, owned bool, err error) {
 	cleaned := path.Clean(strings.ReplaceAll(fileName, "\\", "/"))
 	dir, name := path.Split(cleaned)
 	dir = strings.TrimSuffix(dir, "/")
 	if name == "" || name == ManifestName {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	for _, g := range AssetGroups {
 		if g.Dir != dir {
@@ -42,10 +56,10 @@ func InstalledHash(workspaceDir, fileName string) (hash string, owned bool, err 
 		}
 		m, err := readManifest(filepath.Join(workspaceDir, g.Dir))
 		if err != nil {
-			return "", false, err
+			return "", "", false, err
 		}
 		if hash = m.Assets[name]; hash != "" {
-			return hash, true, nil
+			return hash, "", true, nil
 		}
 		// A file beside JetStore's in its group directory may be an asset
 		// package's (2026-12-03).
@@ -57,14 +71,24 @@ func InstalledHash(workspaceDir, fileName string) (hash string, owned bool, err 
 	// under it is reported as a JetStore release is.
 	pkgs, err := installedPackageManifests(os.DirFS(workspaceDir))
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
-	for _, m := range pkgs {
-		if hash = m.Assets[cleaned]; hash != "" {
-			return hash, true, nil
+	for _, name := range sortedNames(pkgs) {
+		if hash = pkgs[name].Assets[cleaned]; hash != "" {
+			return hash, name, true, nil
 		}
 	}
-	return "", false, nil
+	return "", "", false, nil
+}
+
+// sortedNames are the package names of manifests, sorted.
+func sortedNames(manifests map[string]packageManifest) []string {
+	names := make([]string, 0, len(manifests))
+	for name := range manifests {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // InstalledFile is a workspace file the next install writes: an asset the
@@ -121,7 +145,10 @@ func InstalledFiles(workspace fs.FS) (map[string]InstalledFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, m := range pkgs {
+	// In name order, the first package recording a path keeping it, as
+	// InstalledAsset reads it.
+	for _, name := range sortedNames(pkgs) {
+		m := pkgs[name]
 		files[PackageManifestPath(name)] = InstalledFile{
 			Group: AssetGroup{Dir: PackageManifestDir}, Manifest: true, Package: name, Version: m.Version}
 		for rel := range m.Assets {
