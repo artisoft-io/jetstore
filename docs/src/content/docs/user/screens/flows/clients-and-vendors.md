@@ -9,8 +9,8 @@ client its **vendors**, also called organisations, which send the client's files
 apart is explained in [Clients, organisations and object types](/docs/user/concepts/clients-and-object-types/).
 
 **Reach it** from the *JetStore Workspace* menu at the left of the top bar, *Clients & Vendors*.
-Reading needs `jetstore_read`; adding and deleting need `client_config`, and *Purge Client* needs
-`delete_session` as well.
+Reading needs `jetstore_read`; adding and purging need `client_config`, and a purge that deletes
+sessions needs `delete_session` as well.
 
 ## Step 1: select a client
 
