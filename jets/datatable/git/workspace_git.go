@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -391,6 +392,12 @@ func (wg *WorkspaceGit) UpdateLocalWorkspace(userName, userEmail, gitUser, gitTo
 	if err := validateGitRef(wg.FeatureBranch); err != nil {
 		return "", err
 	}
+	// A feature branch named as the workspace branch would check the workspace
+	// branch out, and the next Commit & Push would be refused on it
+	// (refuseWorkspaceBranch): refuse it here, where it is set.
+	if isWorkspaceBranch(wg.FeatureBranch, wg.WorkspaceBranch, wg.ActiveWorkspaceBranch) {
+		return "", fmt.Errorf("invalid feature branch '%s': it is the workspace branch, set a branch of its own", wg.FeatureBranch)
+	}
 	gitRepo := strings.TrimPrefix(wg.WorkspaceUri, "https://")
 	remoteURL := authRemoteURL(gitUser, gitToken, gitRepo)
 	workspacePath := filepath.Join(wg.WorkspacesHome, wg.WorkspaceName)
@@ -462,6 +469,49 @@ func (wg *WorkspaceGit) UpdateLocalWorkspace(userName, userEmail, gitUser, gitTo
 	return buf.String(), nil
 }
 
+// refuseWorkspaceBranch refuses a commit or a push made while the local
+// workspace is on the workspace branch (WorkspaceBranch, or the deployment's
+// WORKSPACE_BRANCH) rather than on a feature branch, or on no branch at all.
+//
+// A commit and a push act on whatever branch is checked out, and the local
+// workspace sits on the workspace branch until a feature branch is set (Update
+// Workspace). So Commit & Push with no feature branch committed onto the
+// branch the deployment builds from and pushed it there, past the pull request
+// that should have reviewed it. Refused before anything is staged, the changes
+// stay in the local tree and, for a commit, as the database's overrides.
+func (wg *WorkspaceGit) refuseWorkspaceBranch(buf *strings.Builder, workspacePath, operation string) error {
+	out, err := runGit(workspacePath, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return fmt.Errorf("while getting the local branch name: %v", err)
+	}
+	branch := strings.TrimSpace(out)
+	var refusal string
+	switch {
+	case branch == "HEAD":
+		refusal = fmt.Sprintf("%s refused: the local workspace is on no branch (detached HEAD)", operation)
+	case isWorkspaceBranch(branch, wg.WorkspaceBranch, wg.ActiveWorkspaceBranch):
+		refusal = fmt.Sprintf("%s refused: the local workspace is on the workspace branch '%s', not on a feature branch",
+			operation, branch)
+	default:
+		return nil
+	}
+	buf.WriteString(refusal)
+	buf.WriteString(".\nSet a feature branch on the workspace (Update Workspace) and try again; ")
+	buf.WriteString("the changes stay in the local workspace.\n")
+	return errors.New(refusal)
+}
+
+// isWorkspaceBranch reports whether branch is one of the workspace branches
+// given, an empty one naming none.
+func isWorkspaceBranch(branch string, workspaceBranches ...string) bool {
+	for _, wb := range workspaceBranches {
+		if wb != "" && branch == wb {
+			return true
+		}
+	}
+	return false
+}
+
 // CommitLocalWorkspace stages the workspace's changes, commits and pushes them.
 //
 // **keepOut are workspace-relative paths left out of the commit**, since
@@ -493,6 +543,11 @@ func (wg *WorkspaceGit) CommitLocalWorkspace(gitProfile *user.GitProfile, wsComm
 	}
 	workspacePath := filepath.Join(wg.WorkspacesHome, wg.WorkspaceName)
 	var buf strings.Builder
+
+	// Never on the workspace branch: the commit would land on it and be pushed there
+	if err := wg.refuseWorkspaceBranch(&buf, workspacePath, "Commit & Push"); err != nil {
+		return buf.String(), err
+	}
 
 	// Set user info
 	if _, err := wg.runGitBuf(&buf, workspacePath, "config", "user.email", gitProfile.Email); err != nil {
@@ -563,6 +618,11 @@ func (wg *WorkspaceGit) PushOnlyWorkspace(gitUser, gitToken string) (string, err
 	}
 	workspacePath := filepath.Join(wg.WorkspacesHome, wg.WorkspaceName)
 	var buf strings.Builder
+
+	// Never from the workspace branch, as for Commit & Push
+	if err := wg.refuseWorkspaceBranch(&buf, workspacePath, "Push Only"); err != nil {
+		return buf.String(), err
+	}
 
 	gitRepo := strings.TrimPrefix(wg.WorkspaceUri, "https://")
 	if _, err := wg.runGitBuf(&buf, workspacePath, "push", authRemoteURL(gitUser, gitToken, gitRepo)); err != nil {

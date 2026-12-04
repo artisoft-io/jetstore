@@ -28,7 +28,7 @@ files from.
 | `ui_service` | `Dockerfile.ui_service` | Amazon Linux 2023, binaries from `cpipes_builder` | the `jetstore` repository | `JETS_VERSION`, `JETS_GIT_SHA` |
 | `cpipes` | `Dockerfile.cpipes` | the same | the `jetstore` repository | `JETS_VERSION`, `JETS_GIT_SHA`; `CPIPES_BUILDER_IMAGE` (below) |
 | `cpipes_native_lambda` | `Dockerfile.cpipes_native_lambda` | the Lambda base image, `bootstrap` from `cpipes_builder` | the `jetstore` repository | `JETS_VERSION`, `JETS_GIT_SHA`; `CPIPES_BUILDER_IMAGE` |
-| `compile_ws` | `Dockerfile.compile_ws` | `cpipes_builder` | **the workspace's tree** | `WORKSPACE`, `JETS_VERSION` |
+| `compile_ws` | `Dockerfile.compile_ws` | `cpipes_builder` | **the workspace's tree** | `WORKSPACE`, `JETS_VERSION`; `ASSET_PACKAGES_DIR` when the workspace names an asset package |
 | `ui_service_ws` | `Dockerfile.ui_service_ws` | `ui_service` | any | `WORKSPACE`; optionally `JETS_WORKSPACE_VERSION`, `WORKSPACE_GIT_SHA`, `AWS_ACCOUNT`, `AWS_REGION` |
 | `cpipes_ws` | `Dockerfile.cpipes_ws` | `cpipes` | any | `WORKSPACE` |
 | `cpipes_native_lambda_ws` | `Dockerfile.cpipes_native_lambda_ws` | `cpipes_native_lambda` | any | `WORKSPACE` |
@@ -40,9 +40,14 @@ so build them on the machine that built their parents, in the order below.
 when there is one, to `/workspaces/<WORKSPACE>/`, opens its permissions (`chmod -R a+rX`, which the
 native Lambda needs to copy the tree out at run time), installs the JetStore-owned assets into its
 `data_model/` and `pipes_config/` (`install_workspace_assets`), and compiles it
-(`compile_workspace -w=<WORKSPACE> -v=<JETS_VERSION>`). The build fails:
+(`compile_workspace -w=<WORKSPACE> -v=<JETS_VERSION>`). When the workspace names an asset package in
+its `workspace_control.json`, the same step installs it from the directory `ASSET_PACKAGES_DIR` names:
+a hidden directory at the workspace root, such as `.asset_packages`, which the build extracts the
+package's release into and the step checks, then deletes once installed ([Asset packages](/docs/developer/workspace/assets/asset-packages/)). The build fails:
 
-- when the workspace has changed a JetStore-owned asset locally (`jets/workspace_assets/install.go`);
+- when the workspace has changed a JetStore-owned asset locally (`jets/workspace_assets/install.go`),
+  or a file of an asset package it takes;
+- when the workspace names an asset package, or a version of one, that the build does not provide;
 - when a document under `user_flows/` or `table_configs/` is invalid; the findings are in the build
   log, above the error (`jets/workspace/asset_validation.go`);
 - when `JETS_VERSION` is empty: `compile_workspace` panics on an empty `-v`.

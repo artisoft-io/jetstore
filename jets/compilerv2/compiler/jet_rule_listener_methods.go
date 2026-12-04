@@ -395,6 +395,12 @@ func (s *JetRuleListener) ExitLookupTableStmt(ctx *parser.LookupTableStmtContext
 		Columns:        s.currentLookupTableColumns,
 		SourceFileName: s.currentRuleFileName,
 	}
+	// $client_supplied: the client's workspace supplies the file, pinned by
+	// this entry of lookups/manifest.yaml. The packager checks the file and the
+	// entry (jets/workspace/lookup_overlay_manifest.go); here it is only read.
+	if cs := ctx.ClientSupplied(); cs != nil && cs.GetManifestId() != nil {
+		lookupTbl.ClientSupplied = UnquoteString(cs.GetManifestId().GetText())
+	}
 	s.jetRuleModel.LookupTables = append(s.jetRuleModel.LookupTables, lookupTbl)
 	s.currentLookupTableColumns = nil
 }

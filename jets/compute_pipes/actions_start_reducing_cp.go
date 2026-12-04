@@ -134,6 +134,13 @@ startStepId:
 		return result, err
 	}
 
+	// Refuse a map_record step whose mapping table names a target column its output
+	// channel does not have, naming them all (map_record_targets_check.go).
+	err = validateMapRecordTargets(ctx, dbpool, &cpipesStartup.CpConfig, pipeConfig, cpipesStartup.EnvSettings, stepId)
+	if err != nil {
+		return result, err
+	}
+
 	// Refuse a step whose document names a bucket that substitution did not reach,
 	// here rather than at the write: the write succeeds into a bucket literally
 	// named ${SOMETHING} and nothing reports it. After ValidatePipeSpecConfig,

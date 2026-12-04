@@ -268,6 +268,14 @@ no such column.)
 
 The possible values for `object_type` is defined in the workspace, see `process_input` table below.
 
+**`automated` is deprecated (2026-12-03).** Nothing has read it since the loader became a compute
+pipes pipeline (2026-01-21): **`pipeline_config.automated`** decides which pipelines start when a
+file arrives (`getPipelineConfig`, `jets/datatable/pipeline_start_with_input_registry.go`). The
+*Source Configuration* flow no longer reads or writes it, and an export of a client's configuration
+leaves it out (`notExported`, `jets/datatable/wsfile/save_client_config.go`). **The column is
+kept, not dropped**: every client's configuration script names it, so dropping it would stop those
+scripts loading. A script that names it still loads, and its value is stored and ignored.
+
 Depends on `object_type_definition` (workspace) and `client_registry` tables
 
 ## Table `input_loader_status`
@@ -316,6 +324,29 @@ to it by `input_session_id`, `main_input_registry_key` or `merged_input_registry
   keeps those answers after the input's session is deleted.
 - **Write the table.** A column added to `input_registry` in `jets_schema.json` is added to the
   view's column list too; `TestInputRegistryLiveColumns` (`jets/update_db`) fails until it is.
+
+**A file's registration has one row per domain key, written once.** `RegisterFileKeys`
+(`jets/datatable/register_file_key_action.go`) writes a row for each of the file's
+`source_config.domain_keys` as its `object_type` (`jets:hashing_override` is not one) when the file
+arrives, and nothing revisits them. A file that arrived before its source configuration's domain keys
+were set, or changed, keeps the keys it arrived under, so a pipeline whose `main_object_type` is one
+of the configuration's keys does not list it (`main_input_registry_key.tc.json` filters on
+`object_type = main_object_type`). Since release 4.1.27:
+
+- **The view `jetsapi.input_registry_domain_key_check`** (`jets_init_db.sql`) lists the live `file`
+  registrations, one row per (client, org, table, session), whose domain keys a repair would change:
+  those lacking one of the configuration's keys, and those holding a key the configuration no longer
+  names on a row no run read. A configuration naming no domain key lists nothing.
+- **`datatable.RepairInputRegistryDomainKeys`** (`jets/datatable/input_registry_domain_keys.go`)
+  repairs them in one transaction, those of one table or all: it adds a row for each missing key, a
+  copy of the registration's row, and deletes the rows of keys no longer configured, unless
+  `pipeline_execution_history` names the row as a run's main or merged input, in which case the row
+  is kept and named in the result. It starts no pipeline.
+- **The flows reach it** as the `insert_rows` target `repair/input_registry_domain_keys`
+  (capability `client_config`), one row whose `table_name` limits the repair, or is empty for all.
+  *Source Configuration* counts the saved table's rows of the view after a save
+  (`domainKeyCheckCountForTable`) and *Load Client Configurations* counts every row after a load
+  (`domainKeyCheckCount`); either goes to its `check_domain_keys` page when the count is not 0.
 
 ## Table `process_input`
 
@@ -434,6 +465,14 @@ loads as it always has. It loads correctly only into a database whose serial key
 those numbers: on a new installation `jets_init_db.sql` takes keys 1 and 2 for JetStore's own process
 inputs, and an input of the script with one of those keys is skipped by `ON CONFLICT DO NOTHING`
 without an error. The next export of the client writes the new form.
+
+**Since release 4.1.27 the export can write every client at once.** The dialog's *All clients* sends
+the client `*` (`wsfile.AllClients`), and `SaveAllClientConfigs` exports each row of `client_registry`
+except JetStore's own clients, `Any` and `JetsA` (`wsfile.PlatformClients`). `jets_init_db.sql`
+writes those two, with their process inputs, and a test keeps the two lists in step. A client whose
+export is refused does not stop the others. The answer is then a 422 naming each client not
+exported, with its reason, and the rest are written. A refused export of one client is a 422 too:
+until 4.1.27 it was a 200 carrying the error, which the IDE read as success.
 
 `jets_init_db.sql` inserts JetStore's own processes (`Jets_Loader`, `Embed_Input_Parts`) on
 `process_name` and its own process inputs (clients `Any` and `JetsA`) on their alternate key, so each

@@ -41,14 +41,15 @@ can set**, and these lists were enumerated from the documents before the arms we
 none is missed. The documents cannot carry the reasoning — every object is closed — so it is here.
 
 **`scGoToAddSourceConfig`** clears the selection of three tables and removes ~~seventeen~~ ~~eighteen~~
-~~nineteen~~ twenty keys (`is_cumulative`, Release 4.0.4, 2026-10-15; `feed_profile_json`, 2026-11-21;
-`exclude_file_names_json`, 2026-11-27):
+~~nineteen~~ ~~twenty~~ ~~twenty-two~~ twenty-one keys (`is_cumulative`, Release 4.0.4, 2026-10-15; `feed_profile_json`, 2026-11-21;
+`exclude_file_names_json`, 2026-11-27; the domain key check's two, 2026-12-03; less `automated`, deprecated the same day
+and no longer published by the table):
 
 | Key | Set on the edit path by |
 |---|---|
 | `scSourceConfigKey` (and its selection) | the table's own widget key |
 | `key` | the table's `formStateBinding`, then `scSelectSourceConfigUF` — **the key that decides insert or update** |
-| `client`, `org`, `object_type`, `automated`, `table_name` | the binding, then `scSelectSourceConfigUF` (which also writes `automated` as `'0'`) |
+| `client`, `org`, `object_type`, `table_name` | the binding, then `scSelectSourceConfigUF` |
 | `domain_keys_json`, `code_values_mapping_json`, `schema_provider_json` | the binding and the select action; their own pages after |
 | `input_columns_json`, `input_columns_positions_csv` | the binding and the select action; the headers and fixed-width pages |
 | `input_format` (and its selection) | the binding, the select action's inference, then the file-type table |
@@ -59,6 +60,7 @@ none is missed. The documents cannot carry the reasoning — every object is clo
 | `is_cumulative` | the binding, then `scSelectSourceConfigUF`; the single-or-multi-part page's dropdown |
 | `feed_profile_json` | the binding, then `scSelectSourceConfigUF`; the feed profile page |
 | `exclude_file_names_json` | the binding, then `scSelectSourceConfigUF`; the single-or-multi-part page's *Files not to register (json)* field |
+| `dk_check_table_name`, `dk_check_count` | `addSourceConfig.ok`, after a save: the saved table's name and the count of its file registrations whose domain keys are not the configuration's, which send `confirm_state` to `check_domain_keys` |
 
 **`pcGoToAddPipelineConfig`** clears the selection of nine tables and removes thirty-two keys. The
 first seventeen are what the selection and `pcSelectPipelineConfigUF` write; the other fifteen are

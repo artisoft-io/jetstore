@@ -55,6 +55,8 @@ afterEach(() => {
   workspaceTableDocument = pipelineExecStatusTable;
   previewResponse = { status: 200, body: { rows: previewRows } };
   deleteResponse = { status: 200, body: { queued: 2, waiting: ["2002"] } };
+  purgePreviewResponse = { status: 200, body: purgePreviewBody };
+  purgePreviewGate = null;
 });
 
 /**
@@ -146,6 +148,30 @@ let deleteResponse: { status: number; body: unknown } = {
   status: 200,
   body: { queued: 2, waiting: ["2002"] },
 };
+
+/**
+ * What `preview_purge` answers: the settings, the two cutoffs and the dry
+ * run's lines, in the shape `jets/apiserver`'s `previewPurge` writes.
+ */
+const purgePreviewBody = {
+  lines: [
+    "Purging all sessions prior to 2026-10-31 07:00:00 +0000 UTC, RETENTION_DAYS 30 (dry run, a preview from the UI: nothing is deleted)",
+    "Candidates: 3 sessions past retention, 1 orphan sessions",
+    "Session purge: DRY RUN, nothing written: 2 sessions deleted (retention 1, orphan 1), 1 refused (a run pending or submitted), 0 failed",
+    "   DRY RUN, nothing written: 4 rows from DomainA",
+  ],
+  retention_days: 30,
+  table_data_days: 20,
+  table_data_capped: false,
+  audit_retention_days: 0,
+  started_at: "2026-11-30T07:00:00Z",
+  purge_from: "2026-10-31T07:00:00Z",
+  table_data_from: "2026-11-10T07:00:00Z",
+  elapsed_ms: 1234,
+};
+let purgePreviewResponse: { status: number; body: unknown } = { status: 200, body: purgePreviewBody };
+/** When set, `preview_purge` is answered only once it resolves: the spinner's case. */
+let purgePreviewGate: Promise<void> | null = null;
 
 interface Posted {
   body: Record<string, unknown>;
@@ -267,6 +293,9 @@ function stubServer() {
         });
       case "delete_sessions":
         return new Response(JSON.stringify(deleteResponse.body), { status: deleteResponse.status });
+      case "preview_purge":
+        if (purgePreviewGate !== null) await purgePreviewGate;
+        return new Response(JSON.stringify(purgePreviewResponse.body), { status: purgePreviewResponse.status });
       case "put_schema_event_to_s3":
         return new Response(JSON.stringify(putSchemaEventResponse.body), {
           status: putSchemaEventResponse.status,
@@ -1652,5 +1681,89 @@ describe("Session Registry's Delete", () => {
     );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(deletePosts(posts)).toHaveLength(0);
+  });
+});
+
+describe("Session Registry's Preview Purge", () => {
+  const SESSION_MARKER = "2026-11-01 10:00";
+  const previewPurgePosts = (posts: Posted[]) => posts.filter((p) => p.body["action"] === "preview_purge");
+
+  async function openRegistry(capabilities = ["run_pipelines", "jetstore_read", "delete_session"]) {
+    loginCapabilities = capabilities;
+    const mounted = await mount();
+    await openTab("Session Registry", SESSION_MARKER);
+    return mounted;
+  }
+
+  it("is enabled for a holder of delete_session, with nothing selected", async () => {
+    await openRegistry();
+    expect((button("Preview Purge") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("is disabled for a user without delete_session, and posts nothing", async () => {
+    const { posts } = await openRegistry(["run_pipelines", "jetstore_read"]);
+    const previewButton = button("Preview Purge") as HTMLButtonElement;
+    expect(previewButton.disabled).toBe(true);
+    fireEvent.click(previewButton);
+    expect(previewPurgePosts(posts)).toHaveLength(0);
+  });
+
+  it("posts preview_purge once, and shows the settings and the report's lines, saying nothing was deleted", async () => {
+    const { posts } = await openRegistry();
+    fireEvent.click(button("Preview Purge"));
+    const dialog = await screen.findByRole("dialog", { name: "Purge Preview" });
+    const report = await within(dialog).findByLabelText("Purge preview report");
+    expect(previewPurgePosts(posts)).toHaveLength(1);
+    expect(previewPurgePosts(posts)[0]!.body).toMatchObject({ action: "preview_purge" });
+    expect(report.textContent).toBe(purgePreviewBody.lines.join("\n"));
+    expect(within(dialog).getByText("A preview: nothing was deleted.")).toBeTruthy();
+    const settings = within(dialog).getByRole("list", { name: "Purge settings" }).textContent ?? "";
+    expect(settings).toContain("registered before 2026-10-31 07:00 UTC (RETENTION_DAYS 30 days)");
+    expect(settings).toContain("before 2026-11-10 07:00 UTC (DOMAIN_TABLES_RETENTION_DAYS 20 days)");
+    expect(settings).toContain("Agent audit trail: kept (AGENT_AUDIT_RETENTION_DAYS is not set)");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Purge Preview" })).toBeNull());
+    expect(previewPurgePosts(posts)).toHaveLength(1);
+  });
+
+  it("shows a spinner while the server runs the preview", async () => {
+    let release: () => void = () => {};
+    purgePreviewGate = new Promise<void>((resolve) => (release = resolve));
+    await openRegistry();
+    fireEvent.click(button("Preview Purge"));
+    const dialog = await screen.findByRole("dialog", { name: "Purge Preview" });
+    expect(within(dialog).getByRole("status").textContent).toMatch(/Running the purge's dry run/);
+    expect(within(dialog).queryByLabelText("Purge preview report")).toBeNull();
+    release();
+    await within(dialog).findByLabelText("Purge preview report");
+    expect(within(dialog).queryByRole("status")).toBeNull();
+  });
+
+  it("shows the 422 naming the variable that is not set, in the dialog", async () => {
+    purgePreviewResponse = {
+      status: 422,
+      body: {
+        error:
+          "the purge preview cannot run: RETENTION_DAYS is not set: the purge is off at this installation, and there is nothing to preview",
+      },
+    };
+    await openRegistry();
+    fireEvent.click(button("Preview Purge"));
+    const dialog = await screen.findByRole("dialog", { name: "Purge Preview" });
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      "The preview cannot run: RETENTION_DAYS is not set: the purge is off at this installation, and there is nothing to preview",
+    );
+    expect(within(dialog).queryByLabelText("Purge preview report")).toBeNull();
+  });
+
+  it("shows the 409 of a preview already running, in the dialog", async () => {
+    purgePreviewResponse = {
+      status: 409,
+      body: { error: "a purge preview is already running on this server: wait for it to end, then press Preview Purge again" },
+    };
+    await openRegistry();
+    fireEvent.click(button("Preview Purge"));
+    const dialog = await screen.findByRole("dialog", { name: "Purge Preview" });
+    expect((await within(dialog).findByRole("alert")).textContent).toMatch(/already running on this server/);
   });
 });

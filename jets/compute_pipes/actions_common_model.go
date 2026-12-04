@@ -132,6 +132,18 @@ type FileKeyInfo struct {
 	fullDownload bool
 }
 
+// endsBeforeFileEnd reports whether the byte range of a text file ends before
+// the file's last byte, so that its last record is partial and read whole by
+// the next range: the csv and fixed-width readers drop it. A range's end is
+// inclusive (bytes start to end, as the S3 range request reads them), so the
+// file's last range ends at size-1 (assignShardInfo). Until 2026-12-03 a range
+// ending before size was taken to end before the file's end, so the last range
+// of every split file dropped the file's last record; until 2026-07-07 the last
+// range ended at size, and did not.
+func (k *FileKeyInfo) endsBeforeFileEnd() bool {
+	return k.end > 0 && k.end < k.size-1
+}
+
 // Full arguments to cp_node for sharding and reducing
 type ComputePipesArgs struct {
 	ComputePipesNodeArgs

@@ -7,11 +7,11 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/csv"
-	"github.com/golang/snappy"
 )
 
 func (cpCtx *ComputePipesContext) ReadCsvFile(
@@ -45,6 +45,11 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	delimiter := inputChannelConfig.Delimiter
 	var eolByte byte
 	compression := inputChannelConfig.Compression
+	// sourcePositionIdx is the index of SourcePositionColumn among the columns
+	// added to the main input's records, or -1: the sharding step gives each
+	// record of the main input its source position when input_row names it.
+	sourcePositionIdx := -1
+	var positions *sourcePositions
 	log.Printf("ReadCsvFile: got delimiter '%v' or '%s', encoding '%s', noQuote '%v', multiColumns? %v\n", delimiter, string(delimiter), encoding, noQuote, multiColumns)
 
 	switch cpCtx.CpConfig.CommonRuntimeArgs.CpipesMode {
@@ -72,15 +77,35 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		expectedNbrColumnsInFile = len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -
 			len(cpCtx.AddionalInputHeaders) - len(cpCtx.PartFileKeyComponents)
 		dropExcedentHeaders = inputChannelConfig.DropExcedentHeaders
+		sourcePositionIdx = slices.Index(cpCtx.AddionalInputHeaders, SourcePositionColumn)
 	case "reducing":
 		// Bad Rows are identified during the sharding phase only
 		badRowChannel = nil
 	}
 	// log.Printf("*** ReadCsvFile: read file from %d to %d of file size %d\n", filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end, filePath.InFileKeyInfo.size)
 
+	// decode wraps the bytes read from source position base with the encoding's
+	// decoder, keeping where each record is in them when the records are given
+	// their source position.
+	decode := func(r io.Reader, base int64) (io.Reader, error) {
+		if sourcePositionIdx < 0 {
+			return WrapReaderWithDecoder(r, encoding)
+		}
+		eol := byte('\n')
+		if eolByte > 0 {
+			eol = eolByte
+		}
+		utfReader, p, err := newSourcePositionReader(r, encoding, eol, base)
+		positions = p
+		return utfReader, err
+	}
+
 	switch compression {
 
 	case "none", "":
+		// The source position of the first byte read: the range's start, then
+		// where the read is positioned in the range.
+		base := int64(filePath.InFileKeyInfo.start)
 		// CHECK FOR OFFSET POSITIONING
 		if filePath.InFileKeyInfo.start > 0 && shardOffset > 0 {
 			beOffset := 0
@@ -111,30 +136,38 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 			if err != nil {
 				return 0, 0, fmt.Errorf("error while seeking to start of shard in ReadCsvFile: %v", err)
 			}
+			base += int64(l + beOffset)
 		}
 
-		utfReader, err := WrapReaderWithDecoder(fileReader, encoding)
+		utfReader, err := decode(fileReader, base)
 		if err != nil {
 			return 0, 0, fmt.Errorf("while2 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)
 		}
 		csvReader = csv.NewReader(utfReader)
 
-	case "snappy":
-		// A compressed file is read whole: the sharding start does not cut one
-		// into byte ranges (splitsFilesOf), and a range of a compressed stream is
-		// not a stream, so a range is refused rather than read as a fragment.
-		if filePath.InFileKeyInfo.end > 0 {
-			return 0, 0, fmt.Errorf("error: file '%s' is compressed (%s) and this shard is its bytes %d to %d: "+
-				"a compressed file cannot be read from a byte range, only whole (ReadCsvFile)",
-				filePath.InFileKeyInfo.key, compression, filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end)
+	default:
+		// A compressed file (snappy, gzip, zip) is read whole: the sharding start
+		// does not cut one into byte ranges (splitsFilesOf), and a range of a
+		// compressed stream is not a stream, so a range is refused rather than
+		// read as a fragment.
+		if !isInputCompression(compression) {
+			return 0, 0, fmt.Errorf("error: unknown compression in ReadCsvFile: %s (expecting one of %s)",
+				compression, strings.Join(inputCompressions, ", "))
 		}
-		utfReader, err := WrapReaderWithDecoder(snappy.NewReader(fileReader), encoding)
+		if err := refuseByteRangeOfCompressedFile(filePath, compression, "ReadCsvFile"); err != nil {
+			return 0, 0, err
+		}
+		decompressed, closeDecompressor, err := newDecompressingReader(fileReader, compression, filePath.InFileKeyInfo.key)
+		if err != nil {
+			return 0, 0, err
+		}
+		defer closeDecompressor()
+		// A compressed file is read whole: a position is in its decompressed content
+		utfReader, err := decode(decompressed, 0)
 		if err != nil {
 			return 0, 0, fmt.Errorf("while3 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)
 		}
 		csvReader = csv.NewReader(utfReader)
-	default:
-		return 0, 0, fmt.Errorf("error: unknown compression in ReadCsvFile: %s", compression)
 	}
 	csvReader.Comma = delimiter
 	csvReader.NoQuotes = noQuote
@@ -202,7 +235,15 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	var pendingRow []string
 	var pendingRaw, spareRaw []byte // the pending record's raw bytes, with a bad-rows channel
 	var pendingErr error
-	if filePath.InFileKeyInfo.end > 0 && filePath.InFileKeyInfo.end < filePath.InFileKeyInfo.size {
+	var pendingPosition int64
+	// positionOf is the source position of the record read last
+	positionOf := func() (int64, error) {
+		if positions == nil {
+			return 0, nil
+		}
+		return positions.of(csvReader.RecordOffset())
+	}
+	if filePath.InFileKeyInfo.endsBeforeFileEnd() {
 		dropLastRow = true
 		// Read first record
 		pendingRow, pendingErr = csvReader.Read()
@@ -221,6 +262,9 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		if badRowChannel != nil {
 			pendingRaw = slices.Clone(csvReader.LastRawRecord())
 		}
+		if pendingPosition, err = positionOf(); err != nil {
+			return 0, 0, err
+		}
 	}
 	for {
 		// The record read now: the one just read, or reading a range, the pending
@@ -228,6 +272,7 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		var fields []string
 		var raw []byte
 		var rowErr error
+		var position int64
 		if dropLastRow {
 			nextRow, err := csvReader.Read()
 			switch {
@@ -240,8 +285,11 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				return inputRowCount, badRowCount,
 					fmt.Errorf("unexpected error while reading input records (ReadCsvFile): %v", err)
 			}
-			fields, raw, rowErr = pendingRow, pendingRaw, pendingErr
+			fields, raw, rowErr, position = pendingRow, pendingRaw, pendingErr, pendingPosition
 			pendingRow, pendingErr = nextRow, err
+			if pendingPosition, err = positionOf(); err != nil {
+				return inputRowCount, badRowCount, err
+			}
 			if badRowChannel != nil {
 				// The two raw buffers alternate, the one read now is reused by the next read
 				pendingRaw, spareRaw = append(spareRaw[:0], csvReader.LastRawRecord()...), pendingRaw
@@ -255,6 +303,9 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 			}
 			if badRowChannel != nil {
 				raw = csvReader.LastRawRecord()
+			}
+			if position, err = positionOf(); err != nil {
+				return inputRowCount, badRowCount, err
 			}
 		}
 		if multiColumns && len(fields) < 2 {
@@ -344,6 +395,9 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		if mainInput && len(cpCtx.AddionalInputHeaders) > 0 {
 			for range cpCtx.AddionalInputHeaders {
 				record = append(record, nil)
+			}
+			if sourcePositionIdx >= 0 {
+				record[len(record)-len(cpCtx.AddionalInputHeaders)+sourcePositionIdx] = strconv.FormatInt(position, 10)
 			}
 		}
 

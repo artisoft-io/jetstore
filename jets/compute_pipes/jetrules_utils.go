@@ -28,9 +28,20 @@ var workspaceControlMx sync.Mutex
 
 // ruleEngineCache is a map mainRuleName -> *ReteMetaStoreFactory
 // var ruleEngineCache *sync.Map = new(sync.Map) // not used
-// inputMappingCache is a map tableName -> []InputMappingExpr. A sync.Map is safe
+// inputMappingCache is a map tableName -> inputMappingEntry. A sync.Map is safe
 // for concurrent use, and ClearJetrulesCaches empties it in place.
 var inputMappingCache sync.Map
+
+// inputMappingEntry is a mapping table's rows as read for one pipeline execution.
+// A mapping is database data, edited in the UI without a new workspace version,
+// so a cache cleared only on a workspace sync (ClearJetrulesCaches) kept the rows
+// a warm process had read before the edit for every later run. An entry now
+// serves only the execution that read it: the nodes of a run, building one
+// map_record per partition, read the table once, and the next run reads it again.
+type inputMappingEntry struct {
+	peKey int
+	items []InputMappingExpr
+}
 
 var dataPropertyInfoMap map[string]*rete.PropertyNode
 var dataPropertyInfoMx sync.Mutex
@@ -661,42 +672,55 @@ type InputMappingExpr struct {
 	ErrorMessage          sql.NullString
 }
 
-// read mapping definitions from process_mapping
-func GetInputMapping(dbpool *pgxpool.Pool, tableName string) ([]InputMappingExpr, error) {
-	item, _ := inputMappingCache.Load(tableName)
-	if item == nil {
-		rows, err := dbpool.Query(context.Background(),
-			`SELECT input_column, data_property, function_name, argument, default_value, error_message
-		FROM jetsapi.process_mapping WHERE table_name=$1`, tableName)
-		if err != nil {
-			return nil, err
+// GetInputMapping reads the mapping definitions of tableName from process_mapping
+// for the pipeline execution peKey, cached for that execution only
+// (inputMappingEntry): an entry read for another execution is read again.
+func GetInputMapping(dbpool *pgxpool.Pool, peKey int, tableName string) ([]InputMappingExpr, error) {
+	if v, ok := inputMappingCache.Load(tableName); ok {
+		if e := v.(inputMappingEntry); e.peKey == peKey {
+			return e.items, nil
 		}
-		defer rows.Close()
-		// Loop through rows, using Scan to assign column data to struct fields.
-		result := make([]InputMappingExpr, 0)
-		for rows.Next() {
-			var pm InputMappingExpr
-			if err := rows.Scan(&pm.InputColumn, &pm.DataProperty, &pm.CleansingFunctionName,
-				&pm.Argument, &pm.DefaultValue, &pm.ErrorMessage); err != nil {
-				return nil, err
-			}
-			// validate that we don't have both a default and an error message
-			if pm.ErrorMessage.Valid && pm.DefaultValue.Valid {
-				if len(pm.DefaultValue.String) > 0 && len(pm.ErrorMessage.String) > 0 {
-					log.Printf(
-						"WARNING: Cannot have both a default value and an error message in table %s jetsapi.process_mapping\n",
-						tableName)
-				}
-			}
-			result = append(result, pm)
-		}
-		if err = rows.Err(); err != nil {
-			return nil, err
-		}
-		item = result
-		inputMappingCache.Store(tableName, item)
 	}
-	return item.([]InputMappingExpr), nil
+	items, err := loadInputMapping(dbpool, tableName)
+	if err != nil {
+		return nil, err
+	}
+	inputMappingCache.Store(tableName, inputMappingEntry{peKey: peKey, items: items})
+	return items, nil
+}
+
+// loadInputMapping reads a mapping table's rows from jetsapi.process_mapping, a
+// variable so that a test can stand in for the database.
+var loadInputMapping = func(dbpool *pgxpool.Pool, tableName string) ([]InputMappingExpr, error) {
+	rows, err := dbpool.Query(context.Background(),
+		`SELECT input_column, data_property, function_name, argument, default_value, error_message
+		FROM jetsapi.process_mapping WHERE table_name=$1`, tableName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// Loop through rows, using Scan to assign column data to struct fields.
+	result := make([]InputMappingExpr, 0)
+	for rows.Next() {
+		var pm InputMappingExpr
+		if err := rows.Scan(&pm.InputColumn, &pm.DataProperty, &pm.CleansingFunctionName,
+			&pm.Argument, &pm.DefaultValue, &pm.ErrorMessage); err != nil {
+			return nil, err
+		}
+		// validate that we don't have both a default and an error message
+		if pm.ErrorMessage.Valid && pm.DefaultValue.Valid {
+			if len(pm.DefaultValue.String) > 0 && len(pm.ErrorMessage.String) > 0 {
+				log.Printf(
+					"WARNING: Cannot have both a default value and an error message in table %s jetsapi.process_mapping\n",
+					tableName)
+			}
+		}
+		result = append(result, pm)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // read code value mapping json from source_config and convert it to map[string]string

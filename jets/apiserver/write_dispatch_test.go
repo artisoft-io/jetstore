@@ -91,6 +91,11 @@ var inlineGatedActions = map[string]string{
 	// capability and the runner's trigger are in one place.
 	"preview_session_deletion": "CapabilityDeleteSession",
 	"delete_sessions":          "CapabilityDeleteSession",
+	// The scheduled purge's dry run, run in this process (2026-11-30, Session
+	// Registry's Preview Purge). It writes nothing, but it reads every session
+	// due for deletion and holds the dry run's row locks while it runs, so it
+	// asks for the capability Delete asks for.
+	"preview_purge": "CapabilityDeleteSession",
 }
 
 // ungatedActions are the arms that ask for nothing, with the reason. **A reason
@@ -116,7 +121,7 @@ var ungatedActions = map[string]string{
 // It is pinned here because a document wanted to cite it and cited 21, from
 // counting a grep output by eye. A number a test can hold should not be a number
 // prose asserts.
-const dataTableActionCount = 30
+const dataTableActionCount = 31
 
 // apiserverEffectMarkers are the tells that an inline arm has reached the
 // database or S3. Deliberately short and deliberately a lower bound; see the
@@ -142,6 +147,7 @@ var apiserverEffectMarkers = []string{
 	".PreviewSessionDeletion(",
 	".DeleteSessions(",
 	".runUserDeletions(",
+	".previewPurge(",
 }
 
 // sourceOf prints node as Go source. The files are parsed without comments, so
@@ -363,6 +369,7 @@ func TestArmOrderSeesAnEffectAheadOfTheGate(t *testing.T) {
 		".PreviewSessionDeletion(": `results, code, err = ctx.PreviewSessionDeletion(&a)`,
 		".DeleteSessions(":         `results, code, err = ctx.DeleteSessions(&a, user)`,
 		".runUserDeletions(":       `server.runUserDeletions()`,
+		".previewPurge(":           `results, code, err = server.previewPurge(r.Context(), user)`,
 	}
 	for _, marker := range apiserverEffectMarkers {
 		effect, ok := effects[marker]

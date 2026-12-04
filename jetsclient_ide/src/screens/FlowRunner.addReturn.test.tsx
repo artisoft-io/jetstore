@@ -32,6 +32,7 @@ import orgTable from "../../../jets/workspace_assets/table_configs/org.tc.json";
 import scSourceConfigKey from "../../../jets/workspace_assets/table_configs/scSourceConfigKey.tc.json";
 import inputFormatTable from "../../../jets/workspace_assets/table_configs/input_format.tc.json";
 import scSingleOrMultiPart from "../../../jets/workspace_assets/table_configs/scSingleOrMultiPartFileOption.tc.json";
+import irDomainKeyCheckTable from "../../../jets/workspace_assets/table_configs/irDomainKeyCheckTable.tc.json";
 import clientRegistryFlow from "../../../jets/workspace_assets/user_flows/clientRegistryUF.uf.json";
 import clientRegistryActions from "../../../jets/workspace_assets/user_flows/clientRegistryUF.ua.json";
 import clientRegistryForms from "../../../jets/workspace_assets/user_flows/clientRegistryUF.form.json";
@@ -65,6 +66,7 @@ const files: Record<string, string> = {
   "table_configs/scSourceConfigKey.tc.json": serialise(scSourceConfigKey),
   "table_configs/input_format.tc.json": serialise(inputFormatTable),
   "table_configs/scSingleOrMultiPartFileOption.tc.json": serialise(scSingleOrMultiPart),
+  "table_configs/irDomainKeyCheckTable.tc.json": serialise(irDomainKeyCheckTable),
   "user_flows/startPipelineUF.uf.json": serialise(startPipelineFlow),
   "user_flows/startPipelineUF.ua.json": serialise(startPipelineActions),
   "user_flows/startPipelineUF.form.json": serialise(startPipelineForms),
@@ -76,10 +78,11 @@ const files: Record<string, string> = {
 /**
  * `source_config`'s columns, in `scSourceConfigKey.tc.json`'s order.
  * Sixteen since Release 4.0.4 (2026-10-15), with `is_cumulative`; eighteen since
- * 2026-11-27, with `feed_profile_json` and `exclude_file_names_json`.
+ * 2026-11-27, with `feed_profile_json` and `exclude_file_names_json`. Seventeen
+ * since 2026-12-03: `automated` is deprecated and the table no longer reads it.
  */
 const SOURCE_CONFIG_COLUMNS = [
-  "key", "client", "org", "object_type", "automated", "table_name", "domain_keys_json",
+  "key", "client", "org", "object_type", "table_name", "domain_keys_json",
   "code_values_mapping_json", "input_columns_json", "input_columns_positions_csv",
   "input_format", "is_part_files", "input_format_data_json", "schema_provider_json", "is_cumulative",
   "feed_profile_json", "exclude_file_names_json", "last_update",
@@ -105,17 +108,17 @@ interface Posted {
 const RECORD_42_PROFILE = '{"declared_at": "2026-11-21", "declared_by": "analyst@example.com"}';
 const RECORD_42_EXCLUDED = '["_trailer"]';
 
-function stubServer(fillers = 0) {
+function stubServer(fillers = 0, domainKeyCheck = 0) {
   const posts: Posted[] = [];
   const clients: JetsRow[] = [["GLOBEX", "the first client", "2026-09-30"]];
   const sources: JetsRow[] = [
     ...Array.from({ length: fillers }, (_, i): JetsRow => [
-      String(100 + i), "GLOBEX", `ORG${i}`, "claim", "0", `GLOBEX_ORG${i}_claim`,
+      String(100 + i), "GLOBEX", `ORG${i}`, "claim", `GLOBEX_ORG${i}_claim`,
       null, null, null, null, "csv", "0", "", null, "0", null, null, "2026-09-30",
     ]),
     // Record 42 is cumulative, has a feed profile and excludes a file name, so
     // an edit that drops any of them is visible.
-    ["42", "GLOBEX", "EAST", "claim", "0", "GLOBEX_EAST_claim", null, null, null, null, "csv", "0", "", null, "1",
+    ["42", "GLOBEX", "EAST", "claim", "GLOBEX_EAST_claim", null, null, null, null, "csv", "0", "", null, "1",
       RECORD_42_PROFILE, RECORD_42_EXCLUDED, "2026-09-30"],
   ];
   let nextKey = 43;
@@ -157,6 +160,10 @@ function stubServer(fillers = 0) {
           const page = limit > 0 ? sources.slice(offset, offset + limit) : sources;
           return ok({ rows: page, totalRowCount: sources.length });
         }
+        if (table === "input_registry_domain_key_check" && domainKeyCheck > 0) {
+          const rows = [["7", "GLOBEX", "EAST", "claim", "in/early_file.csv", "Other", "claim", "s1", "2026-12-01"]];
+          return ok({ rows, totalRowCount: rows.length });
+        }
         return ok({ rows: [], totalRowCount: 0 });
 
       case "raw_query_map": {
@@ -166,6 +173,9 @@ function stubServer(fillers = 0) {
           if (name === "clients") result_map[name] = clients.map((r) => [r[0]]);
           else if (name === "orgs") result_map[name] = [["EAST"], ["WEST"]];
           else if (name === "objectTypes") result_map[name] = [["claim", "rdf:Claim"]];
+          // The domain key check after a save (2026-12-03): nothing to repair,
+          // so the save returns to the table.
+          else if (name === "domainKeyCheckCountForTable") result_map[name] = [[String(domainKeyCheck)]];
           else result_map[name] = [];
         }
         return ok({ result_map });
@@ -188,6 +198,7 @@ function stubServer(fillers = 0) {
           else sources[at] = record;
           return ok({});
         }
+        if (table === "repair/input_registry_domain_keys") return ok({ message: "Repaired 1 file registration(s)." });
         return new Response(JSON.stringify({ error: `unexpected insert into ${table}` }), { status: 422 });
       }
 
@@ -227,10 +238,15 @@ function MenuLink({ to }: { to: string }) {
 
 async function mount(
   flowKey: string,
-  { fillers = 0, search = "", menu }: { fillers?: number; search?: string; menu?: string } = {},
+  {
+    fillers = 0,
+    search = "",
+    menu,
+    domainKeyCheck = 0,
+  }: { fillers?: number; search?: string; menu?: string; domainKeyCheck?: number } = {},
 ) {
   visited.length = 0;
-  const server = stubServer(fillers);
+  const server = stubServer(fillers, domainKeyCheck);
   const api = new ApiClient("", server.fetchImpl);
   await api.login("user@example.com", "pw");
   render(
@@ -370,6 +386,47 @@ describe("Source Configuration opens on its table, adds and edits, and returns t
     expect(inserts(posts)).toEqual(["source_config"]);
   });
 
+  it("goes from a save to the domain key check, and Repair repairs the saved table's files", async () => {
+    // 2026-12-03. A file that arrived before its source configuration's domain
+    // keys were set keeps the keys it arrived under; after a save that leaves
+    // any such file, the flow lists them and offers to repair them.
+    const { posts } = await mount("sourceConfigUF", { domainKeyCheck: 1 });
+    await screen.findByText("GLOBEX_EAST_claim");
+    tickRow("GLOBEX_EAST_claim");
+    fireEvent.click(button("Edit"));
+    await walkToSave();
+
+    expect(await screen.findByText("in/early_file.csv")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Files Registered under Other Domain Keys" })).toBeTruthy();
+    expect(screen.getByText("Files to Repair")).toBeTruthy();
+    const checkRead = posts.find(
+      (p) => p.body["action"] === "read" &&
+        (p.body["fromClauses"] as { table: string }[])[0]!.table === "input_registry_domain_key_check",
+    )!;
+    expect(JSON.stringify(checkRead.body["whereClauses"])).toContain("GLOBEX_EAST_claim");
+
+    fireEvent.click(button("Repair"));
+    await screen.findByText("GLOBEX_EAST_claim");
+    expect(button("Edit")).toBeTruthy();
+    expect(inserts(posts)).toEqual(["update/source_config", "repair/input_registry_domain_keys"]);
+    const repair = posts.find((p) =>
+      (p.body["fromClauses"] as { table: string }[] | undefined)?.[0]?.table === "repair/input_registry_domain_keys")!;
+    expect(repair.body["data"]).toEqual([{ table_name: "GLOBEX_EAST_claim" }]);
+  });
+
+  it("skips the domain key check back to the table, repairing nothing", async () => {
+    const { posts } = await mount("sourceConfigUF", { domainKeyCheck: 1 });
+    await screen.findByText("GLOBEX_EAST_claim");
+    tickRow("GLOBEX_EAST_claim");
+    fireEvent.click(button("Edit"));
+    await walkToSave();
+    await screen.findByText("in/early_file.csv");
+    fireEvent.click(button("Skip"));
+    await screen.findByText("GLOBEX_EAST_claim");
+    expect(button("Edit")).toBeTruthy();
+    expect(inserts(posts)).toEqual(["update/source_config"]);
+  });
+
   it("returns to the table after an Edit, and + Add after it inserts rather than updating", async () => {
     // **The edit path must not leak into an add.** The edit path leaves `key` and fourteen other keys
     // in the flow's one form state; *+ Add* must clear them, or the save below
@@ -392,7 +449,7 @@ describe("Source Configuration opens on its table, adds and edits, and returns t
     expect(await screen.findByText("GLOBEX_WEST_claim")).toBeTruthy();
     expect(inserts(posts)).toEqual(["update/source_config", "source_config"]);
     // Both records are there: the edit did not get overwritten by the add.
-    expect(sources.map((r) => [r[0], r[5]])).toEqual([
+    expect(sources.map((r) => [r[0], r[SOURCE_CONFIG_COLUMNS.indexOf("table_name")]])).toEqual([
       ["42", "GLOBEX_EAST_claim"],
       ["43", "GLOBEX_WEST_claim"],
     ]);
@@ -622,7 +679,7 @@ describe("Source Configuration opens on its table, adds and edits, and returns t
     expect(inserts(posts)).toEqual(["update/source_config"]);
     const update = posts.find((p) => p.body["action"] === "insert_rows")!;
     expect((update.body["data"] as Record<string, unknown>[])[0]!["key"]).toBe("42");
-    expect(sources.find((r) => r[0] === "42")![6]).toBeNull();
+    expect(sources.find((r) => r[0] === "42")![SOURCE_CONFIG_COLUMNS.indexOf("domain_keys_json")]).toBeNull();
   });
 
   it("leaves the flow from the table with Close, which needs no selection", async () => {

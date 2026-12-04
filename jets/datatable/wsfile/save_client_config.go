@@ -35,6 +35,61 @@ func SaveClientConfig(dbpool *pgxpool.Pool, workspaceName, clientName, userEmail
 	return nil
 }
 
+// AllClients is the client the export dialog sends to export every client.
+const AllClients = "*"
+
+// PlatformClients are the clients jets_init_db.sql writes itself, with their
+// process inputs. No workspace carries their configuration, so an export of
+// all clients leaves them out: a workspace script for one of them would write
+// JetStore's own rows a second time.
+var PlatformClients = []string{"Any", "JetsA"}
+
+// ExportableClients is every registered client but JetStore's own, by name:
+// the clients an export of all clients writes.
+func ExportableClients(dbpool *pgxpool.Pool) ([]string, error) {
+	rows, err := dbpool.Query(context.Background(),
+		`SELECT client FROM jetsapi.client_registry WHERE client <> ALL($1) ORDER BY client`, PlatformClients)
+	if err != nil {
+		return nil, fmt.Errorf("while listing the clients to export: %v", err)
+	}
+	clients, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("while listing the clients to export: %v", err)
+	}
+	return clients, nil
+}
+
+// SaveAllClientConfigs writes every exportable client's configuration, as
+// SaveClientConfig does for one, and returns the clients it wrote. A client
+// whose export is refused (a dangling reference, say) does not stop the
+// others: the error names each one refused, with its reason.
+func SaveAllClientConfigs(dbpool *pgxpool.Pool, workspaceName, userEmail string) ([]string, error) {
+	return saveEachClient(dbpool, func(client string) error {
+		return SaveClientConfig(dbpool, workspaceName, client, userEmail)
+	})
+}
+
+func saveEachClient(dbpool *pgxpool.Pool, save func(client string) error) ([]string, error) {
+	clients, err := ExportableClients(dbpool)
+	if err != nil {
+		return nil, err
+	}
+	saved := make([]string, 0, len(clients))
+	var refused []string
+	for _, client := range clients {
+		if err := save(client); err != nil {
+			refused = append(refused, fmt.Sprintf("%s: %v", client, err))
+			continue
+		}
+		saved = append(saved, client)
+	}
+	if len(refused) > 0 {
+		return saved, fmt.Errorf("exported %d of %d clients; not exported: %s",
+			len(saved), len(clients), strings.Join(refused, "; "))
+	}
+	return saved, nil
+}
+
 // ExportClientConfig returns the script that loads a client's configuration
 // into a database: the script update_db runs for the client.
 //
@@ -593,7 +648,7 @@ func getColumns(jetsSchema *map[string]schema.TableDefinition, skipKeyColumn boo
 	}
 	for i := range tableDef.Columns {
 		name := tableDef.Columns[i].ColumnName
-		if name == "last_update" || (skipKeyColumn && name == "key") {
+		if !isExported(tableName, &tableDef.Columns[i], skipKeyColumn) {
 			continue
 		}
 		columnNames = append(columnNames, name)
@@ -606,6 +661,35 @@ func getColumns(jetsSchema *map[string]schema.TableDefinition, skipKeyColumn boo
 	return selectList, columnNames, nil
 }
 
+// notExported names the columns an export leaves out of the scripts it writes,
+// by table, each with its reason.
+//
+// source_config.automated: deprecated 2026-12-03 (jets_schema.json). Nothing
+// reads it; pipeline_config.automated decides which pipelines start. The column
+// is kept, not dropped, because every client's existing scripts name it; the
+// scripts exported from now on simply do not.
+//
+// This is a list rather than every column marked deprecated, deliberately:
+// process_config_key is deprecated too, and the export rewrites it as a
+// reference (processRef) rather than leaving it out.
+var notExported = map[string]map[string]bool{
+	"source_config": {"automated": true},
+}
+
+// isExported reports whether an export writes the column: not last_update,
+// not the key when the table's scripts reference rows by alternate key, not a
+// column marked deleted (it is not in the database), and not one notExported
+// names. getColumns and makeColumnValues must agree, row value for column.
+func isExported(tableName string, col *schema.ColumnDefinition, skipKeyColumn bool) bool {
+	switch {
+	case col.ColumnName == "last_update", skipKeyColumn && col.ColumnName == "key", col.Deleted:
+		return false
+	case notExported[tableName][col.ColumnName]:
+		return false
+	}
+	return true
+}
+
 // Prepare the container that will hold a row of values
 // The returned []any is a list of pointers to the proper sql type based on the schema
 func makeColumnValues(jetsSchema *map[string]schema.TableDefinition, skipKeyColumn bool, tableName string) ([]any, error) {
@@ -615,7 +699,7 @@ func makeColumnValues(jetsSchema *map[string]schema.TableDefinition, skipKeyColu
 		return nil, fmt.Errorf("table definition not found for table %s", tableName)
 	}
 	for i := range tableDef.Columns {
-		if tableDef.Columns[i].ColumnName != "last_update" && (!skipKeyColumn || tableDef.Columns[i].ColumnName != "key") {
+		if isExported(tableName, &tableDef.Columns[i], skipKeyColumn) {
 			switch tableDef.Columns[i].DataType {
 			case "int", "bool":
 				if tableDef.Columns[i].IsArray {

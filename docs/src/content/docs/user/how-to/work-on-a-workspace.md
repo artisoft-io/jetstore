@@ -75,6 +75,11 @@ changes; the next images of the installation carry them. Committing uses your gi
 in the top bar, then the *Git Profile* screen), so set it first. **Push Only** pushes commits already
 made.
 
+The commit goes to the workspace's **feature branch**, never to the workspace branch the installation
+is built from: with no feature branch set, *Commit & Push* and *Push Only* are refused and the changes
+stay in the workspace (since release 4.1.27). Set one with **Add/Update** on **Workspaces**, then merge
+it into the workspace branch by pull request.
+
 ## Pull changes made elsewhere
 
 1. On **Workspaces**, tick the workspace and press **Pull Workspace**.

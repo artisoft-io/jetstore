@@ -88,6 +88,43 @@ func newRetainWindow(spec *RetainWindowSpec, outputCh *OutputChannel, env map[st
 	}, nil
 }
 
+// checkRetainWindowColumnFilled refuses a window on a column the step never
+// fills. It applies to a step that builds a new record, where a column holds
+// only what the step's mapping rows and column transformations put in it. The
+// column is filled by a mapping row that names an input column, a cleansing
+// function or a default, or by a column transformation of the step. A column
+// filled by neither is null on every record, so the window would drop every
+// record as having no date and the run would complete with nothing kept; the
+// step is refused instead, when the pipeline is built.
+func checkRetainWindowColumnFilled(column, mappingTable string, mapping []InputMappingExpr, columns []TransformationColumnSpec) error {
+	for i := range columns {
+		if columns[i].Name == column {
+			return nil
+		}
+	}
+	mapped := false
+	for i := range mapping {
+		m := &mapping[i]
+		if m.DataProperty != column {
+			continue
+		}
+		mapped = true
+		if strings.TrimSpace(m.InputColumn.String) != "" ||
+			strings.TrimSpace(m.CleansingFunctionName.String) != "" ||
+			strings.TrimSpace(m.DefaultValue.String) != "" {
+			return nil
+		}
+	}
+	switch {
+	case mappingTable == "":
+		return fmt.Errorf("error: map_record_config retain_window column '%s' is filled by no column transformation of the step, so every record would be dropped as having no date", column)
+	case mapped:
+		return fmt.Errorf("error: map_record_config retain_window column '%s' is mapped in mapping table '%s' with no input column, cleansing function or default, and by no column transformation of the step, so every record would be dropped as having no date", column, mappingTable)
+	default:
+		return fmt.Errorf("error: map_record_config retain_window column '%s' has no row in mapping table '%s' and no column transformation in the step, so every record would be dropped as having no date", column, mappingTable)
+	}
+}
+
 // retainWindowDays reads a day count: a JSON number, or a string whose env
 // vars are substituted, e.g. "${RETAIN_WINDOW_DAYS}".
 func retainWindowDays(name string, value any, env map[string]any) (int, error) {

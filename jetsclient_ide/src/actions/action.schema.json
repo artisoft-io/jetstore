@@ -863,6 +863,7 @@
         "delete/process_mapping",
         "pull_workspace",
         "load_workspace_config",
+        "repair/input_registry_domain_keys",
         "update/users",
         "delete/users",
         "rule_configv2",

@@ -73,6 +73,11 @@
  * through the asset install, and a dialog leaves the user on the tab whose
  * filters they are setting. Its *Delete* runs `deleteSessions`, whose
  * confirmation lists every session the deletion reaches (`actions/sessionDeletion.ts`).
+ *
+ * **Its *Preview Purge* (2026-11-30) opens `PurgePreviewDialog`**, which asks
+ * the server for the scheduled purge's dry run and shows the report; the
+ * button's action is an escape that only opens it, through the host's
+ * `showPurgePreview` (`actions/purgePreview.ts`).
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -115,6 +120,7 @@ import { cellFiltersOf } from "../actions/cellFilters";
 import { runCustomButton, withCustomButtons } from "../actions/pipelineStatusButtons";
 import { browserWriteClipboard, fetchStageFileThrough } from "../actions/stageClipboard";
 import { TextDialog } from "../components/TextDialog";
+import { PurgePreviewDialog } from "../components/PurgePreviewDialog";
 import { validateAllGroups, type FieldError } from "../userflow/validateForm";
 import { inAppPath, unservedScreenMessage, withReturnTo } from "./routes";
 import { ExecutionPopup, executionPopupFor, type ExecutionPopupRequest } from "./ExecutionPopup";
@@ -376,6 +382,8 @@ export function Home({ api }: { api: ApiClient }) {
    * clipboard buttons hand it to the host's `showText`; `TextDialog` shows it.
    */
   const [shownText, setShownText] = useState<{ title: string; text: string } | null>(null);
+  /** Whether Session Registry's *Preview Purge* dialog is open; it runs the preview. */
+  const [purgePreviewOpen, setPurgePreviewOpen] = useState(false);
   /**
    * The run's execution details, process errors or stats on screen, or null.
    * A pop-up since 2026-11-28 rather than a navigation, so the selected run,
@@ -594,6 +602,7 @@ export function Home({ api }: { api: ApiClient }) {
       fetchStageFile: fetchStageFileThrough(api),
       writeClipboard: browserWriteClipboard,
       showText: (title, text) => setShownText({ title, text }),
+      showPurgePreview: () => setPurgePreviewOpen(true),
       download: (fileName, content) => {
         const url = URL.createObjectURL(new Blob([content], { type: "text/csv" }));
         const anchor = document.createElement("a");
@@ -923,6 +932,8 @@ export function Home({ api }: { api: ApiClient }) {
       {shownText !== null && (
         <TextDialog title={shownText.title} text={shownText.text} onClose={() => setShownText(null)} />
       )}
+
+      {purgePreviewOpen && <PurgePreviewDialog api={api} onClose={() => setPurgePreviewOpen(false)} />}
 
       {executionPopup !== null && (
         <ExecutionPopup api={api} request={executionPopup} onClose={() => setExecutionPopup(null)} />

@@ -67,18 +67,33 @@ var sqlInsertStmts = map[string]*SqlInsertDefinition{
 	// back as compact JSON, or as "" when the list is empty. A caller that does
 	// not send it inserts NULL and keeps the stored list on update; "" inserts
 	// NULL and clears a stored one, hence the NULLIF.
+	//
+	// automated is not written (deprecated 2026-12-03, jets_schema.json): nothing
+	// reads it, and writing the literal 0 here reset the value a client's
+	// configuration loaded whenever a source configuration was saved. An insert
+	// takes the column's default and an update keeps it.
 	"source_config": {
 		Stmt: `INSERT INTO jetsapi.source_config 
-			(object_type, client, org, automated, table_name, domain_keys_json, code_values_mapping_json, input_columns_json, input_columns_positions_csv, input_format, is_part_files, input_format_data_json, domain_keys, schema_provider_json, user_email, is_cumulative, feed_profile_json, exclude_file_names_json) 
-			VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15, 0), NULLIF($16::jsonb, 'null'::jsonb), NULLIF($17::text, ''))
+			(object_type, client, org, table_name, domain_keys_json, code_values_mapping_json, input_columns_json, input_columns_positions_csv, input_format, is_part_files, input_format_data_json, domain_keys, schema_provider_json, user_email, is_cumulative, feed_profile_json, exclude_file_names_json) 
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15, 0), NULLIF($16::jsonb, 'null'::jsonb), NULLIF($17::text, ''))
 			RETURNING key`,
 		ColumnKeys: []string{"object_type", "client", "org", "table_name", "domain_keys_json", "code_values_mapping_json", "input_columns_json", "input_columns_positions_csv", "input_format", "is_part_files", "input_format_data_json", "domain_keys", "schema_provider_json", "user_email", "is_cumulative", "feed_profile_json", "exclude_file_names_json"},
 		Capability: "client_config",
 	},
+	// repair/input_registry_domain_keys runs no statement of its own: InsertRows
+	// hands it to RepairInputRegistryDomainKeys (input_registry_domain_keys.go),
+	// which adds and deletes input_registry rows so a file's domain keys are its
+	// source configuration's. The capability is the one that writes a source
+	// configuration, whose save the repair follows.
+	RepairDomainKeysTable: {
+		Stmt:       "",
+		ColumnKeys: []string{"table_name"},
+		Capability: "client_config",
+	},
 	"update/source_config": {
 		Stmt: `UPDATE jetsapi.source_config SET
-			(object_type, client, org, automated, table_name, domain_keys_json, code_values_mapping_json, input_columns_json, input_columns_positions_csv, input_format, is_part_files, input_format_data_json, domain_keys, schema_provider_json, user_email, is_cumulative, feed_profile_json, exclude_file_names_json, last_update) 
-			= ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15, is_cumulative), NULLIF(COALESCE($16::jsonb, feed_profile_json), 'null'::jsonb), NULLIF(COALESCE($17::text, exclude_file_names_json), ''), DEFAULT) WHERE key = $18`,
+			(object_type, client, org, table_name, domain_keys_json, code_values_mapping_json, input_columns_json, input_columns_positions_csv, input_format, is_part_files, input_format_data_json, domain_keys, schema_provider_json, user_email, is_cumulative, feed_profile_json, exclude_file_names_json, last_update) 
+			= ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15, is_cumulative), NULLIF(COALESCE($16::jsonb, feed_profile_json), 'null'::jsonb), NULLIF(COALESCE($17::text, exclude_file_names_json), ''), DEFAULT) WHERE key = $18`,
 		ColumnKeys: []string{"object_type", "client", "org", "table_name", "domain_keys_json", "code_values_mapping_json", "input_columns_json", "input_columns_positions_csv", "input_format", "is_part_files", "input_format_data_json", "domain_keys", "schema_provider_json", "user_email", "is_cumulative", "feed_profile_json", "exclude_file_names_json", "key"},
 		Capability: "client_config",
 	},

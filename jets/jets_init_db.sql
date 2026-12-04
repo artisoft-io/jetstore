@@ -206,6 +206,9 @@ WHERE input_rdf_type = entity_rdf_type
 -- statusColumns in jets/sessionpurge, whose test fails until the three agree.
 -- The view is dropped first: CREATE OR REPLACE VIEW may only add columns at the
 -- end, and a new status column goes before archived_at.
+-- input_registry_domain_key_check (below) reads this view, so it is dropped
+-- first, or this drop fails when the script is applied again.
+DROP VIEW IF EXISTS jetsapi.input_registry_domain_key_check;
 DROP VIEW IF EXISTS jetsapi.pipeline_execution_history;
 CREATE OR REPLACE VIEW jetsapi.pipeline_execution_history AS
 SELECT
@@ -249,6 +252,77 @@ SELECT
   schema_provider_json, request_id, session_id, user_email, last_update
 FROM jetsapi.input_registry
 WHERE deleted_at IS NULL
+;
+
+-- input_registry_domain_key_check: the live file registrations whose domain
+-- keys are not their source configuration's, where a repair has something to
+-- do. A file is registered once per domain key its source_config names when the
+-- file arrives (RegisterFileKeys, jets/datatable/register_file_key_action.go),
+-- and nothing revisits the rows afterwards. So a file that arrives before its
+-- source configuration's domain keys are set, or changed, keeps the keys it
+-- arrived under, and a pipeline whose main input is keyed by the new domain key
+-- does not list it. One row per registration (client, org, table_name,
+-- session_id) that lacks a configured domain key, or has a row of a key no
+-- longer configured that no pipeline run read (pipeline_execution_history names
+-- it neither as main nor as merged input). A row a run read is kept by the
+-- repair as the record of the run's input, so a registration whose only
+-- difference is such a row is not listed: nothing would change it.
+--   key                     the registration's lowest input_registry key, to
+--                           name the row on a screen
+--   registered_domain_keys  the domain keys of its live rows, sorted,
+--                           comma-separated
+--   configured_domain_keys  its source_config's domain_keys, the same way,
+--                           without the instruction jets:hashing_override, which
+--                           registration leaves out
+-- A source_config with no domain key is left out: registration registers no
+-- file for it. The candidates are found on the key sets first, so the per-row
+-- check of the runs is made for the few registrations that differ. The Source
+-- Configuration and Load Client Config flows list the view, and
+-- RepairInputRegistryDomainKeys (jets/datatable/input_registry_domain_keys.go)
+-- brings the rows into line.
+-- It is dropped above pipeline_execution_history, which it reads.
+CREATE OR REPLACE VIEW jetsapi.input_registry_domain_key_check AS
+WITH registration AS (
+  SELECT ir.client, ir.org, ir.table_name, ir.session_id,
+    min(ir.key) AS key,
+    min(ir.file_key) AS file_key,
+    min(ir.source_period_key) AS source_period_key,
+    max(ir.last_update) AS last_update,
+    array_agg(DISTINCT ir.object_type ORDER BY ir.object_type) AS domain_keys
+  FROM jetsapi.input_registry ir
+  WHERE ir.deleted_at IS NULL AND ir.source_type = 'file'
+  GROUP BY ir.client, ir.org, ir.table_name, ir.session_id
+),
+configured AS (
+  SELECT sc.key AS source_config_key, sc.client, sc.org, sc.object_type, sc.table_name,
+    ARRAY(SELECT DISTINCT k FROM unnest(sc.domain_keys) AS k
+          WHERE k <> 'jets:hashing_override' ORDER BY k) AS domain_keys
+  FROM jetsapi.source_config sc
+),
+candidate AS (
+  SELECT r.key, r.client, r.org, c.object_type, r.table_name, r.session_id, r.file_key,
+    r.source_period_key, r.last_update, r.domain_keys AS registered, c.domain_keys AS configured,
+    c.source_config_key
+  FROM registration r
+  JOIN configured c ON c.table_name = r.table_name AND c.client = r.client AND c.org = r.org
+  WHERE cardinality(c.domain_keys) > 0 AND r.domain_keys <> c.domain_keys
+)
+SELECT
+  cd.key, cd.client, cd.org, cd.object_type, cd.table_name, cd.session_id, cd.file_key,
+  cd.source_period_key, cd.last_update,
+  array_to_string(cd.registered, ',') AS registered_domain_keys,
+  array_to_string(cd.configured, ',') AS configured_domain_keys,
+  cd.source_config_key
+FROM candidate cd
+WHERE NOT (cd.configured <@ cd.registered)
+  OR EXISTS (
+    SELECT 1 FROM jetsapi.input_registry ir
+    WHERE ir.client = cd.client AND ir.org = cd.org AND ir.table_name = cd.table_name
+      AND ir.session_id = cd.session_id AND ir.deleted_at IS NULL
+      AND ir.object_type <> ALL(cd.configured)
+      AND NOT EXISTS (
+        SELECT 1 FROM jetsapi.pipeline_execution_history pe
+        WHERE pe.main_input_registry_key = ir.key OR ir.key = ANY(pe.merged_input_registry_keys)))
 ;
 
 -- session_registry_view: the Home screen's Session Registry tab. One row per
@@ -355,11 +429,10 @@ ON CONFLICT DO NOTHING
 
 -- Table source_config
 DELETE FROM jetsapi."source_config" WHERE "client" IN ('Any', 'JetsA');
-INSERT INTO jetsapi."source_config" (object_type,client,org,automated,table_name,domain_keys_json,domain_keys,code_values_mapping_json,input_columns_json,input_columns_positions_csv,input_format,compression,input_format_data_json,is_part_files,schema_provider_json,compute_pipes_json,user_email) VALUES
+INSERT INTO jetsapi."source_config" (object_type,client,org,table_name,domain_keys_json,domain_keys,code_values_mapping_json,input_columns_json,input_columns_positions_csv,input_format,compression,input_format_data_json,is_part_files,schema_provider_json,compute_pipes_json,user_email) VALUES
   ('Any',
    'Any',
    '',
-   0,
    'Any_Any',
    NULL,
    '{Any}',
@@ -376,7 +449,6 @@ INSERT INTO jetsapi."source_config" (object_type,client,org,automated,table_name
   ('jetsa:EmbeddedData',
    'JetsA',
    DEFAULT,
-   1,
    'JetsA_jetsa:EmbeddedData',
    NULL,
    '{jetsa:EmbeddedData}',

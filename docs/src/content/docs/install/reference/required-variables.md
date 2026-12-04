@@ -90,7 +90,11 @@ Other conditional components behave the same way by design, and their absence is
 `JETS_SKIP_REPORTS_SM` and `JETS_VPC_ENDPOINTS_EXCLUDE`, remove components on purpose; see
 [Leaving out what an installation does not use](/docs/install/planning/multiple-stacks/#leaving-out-what-an-installation-does-not-use).
 
-**The purge's retention variables are read by the Lambda, not by the deploy.** Unset,
+**The purge's retention variables are read by the Lambda and the apiserver, not by the deploy.**
+Since release 4.1.27 the stack gives `RETENTION_DAYS`, `DOMAIN_TABLES_RETENTION_DAYS` and
+`AGENT_AUDIT_RETENTION_DAYS` to the UI service too, for the *Session Registry* tab's *Preview
+Purge*, which runs the purge's dry run in the apiserver; a value wrong for the Lambda is wrong for
+the preview, which says so. Unset,
 `RETENTION_DAYS` turns the purge off. `RETENTION_DAYS`, `AGENT_AUDIT_RETENTION_DAYS` and
 `DOMAIN_TABLES_RETENTION_DAYS`, the table data's shorter clock, are passed through as set: a value
 that is not a whole number of days, 1 or more, deploys cleanly and then refuses every purge run,

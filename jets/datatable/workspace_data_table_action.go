@@ -1230,8 +1230,25 @@ func (ctx *DataTableContext) SaveWorkspaceClientConfig(dataTableAction *DataTabl
 		return
 	}
 
-	// Save client config to local workspace
-	err = wsfile.SaveClientConfig(ctx.Dbpool, workspaceName, clientName.(string), signedIn.Email)
+	// Save client config to local workspace, for one client or for all of them.
+	// A refused export is a 422, not a 200 carrying an error: the IDE reads the
+	// status, and a 200 closed the dialog as though the export had been written.
+	client, _ := clientName.(string)
+	if client == wsfile.AllClients {
+		var saved []string
+		saved, err = wsfile.SaveAllClientConfigs(ctx.Dbpool, workspaceName, signedIn.Email)
+		if err != nil {
+			httpStatus = http.StatusUnprocessableEntity
+			return
+		}
+		results = &map[string]any{"exported": saved}
+		return
+	}
+	err = wsfile.SaveClientConfig(ctx.Dbpool, workspaceName, client, signedIn.Email)
+	if err != nil {
+		httpStatus = http.StatusUnprocessableEntity
+		return
+	}
 	results = &map[string]any{}
 	return
 }

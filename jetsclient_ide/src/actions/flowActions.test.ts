@@ -239,7 +239,13 @@ describe("the flows' action documents", () => {
     // **59 since 2026-11-05**: `homeFiltersUF`
     // gained `checkPendingTasks`, the Pipeline Status table's *Check Pending*
     // button, carried because the flow draws that table.
-    expect(names).toHaveLength(59);
+    //
+    // **61 since 2026-12-03 (Release 4.1.27)**: `sourceConfigUF` and
+    // `loadConfigUF` each gained a *Repair* arm, `scRepairDomainKeysUF` and
+    // `wpRepairDomainKeysUF`, on the page that lists the file registrations whose
+    // domain keys are not their source configuration's. Neither has a Dart
+    // predecessor.
+    expect(names).toHaveLength(61);
     expect(new Set(names).size).toBeLessThan(names.length); // dialogCancel repeats across flows
   });
 
@@ -259,6 +265,10 @@ describe("the flows' action documents", () => {
     // **Two more since 2026-10-01**:
     // `scGoToAddSourceConfig` is the table's *+ Add*, and `scCancelToList` is every
     // wizard page's *Cancel*, which returns to the table rather than leaving.
+    //
+    // **And one since 2026-12-03**: `scRepairDomainKeysUF`, the *Repair* of the
+    // page a save goes to when a registration's domain keys are not the saved
+    // configuration's.
     expect(Object.keys((sourceConfig as ActionDocument).actions).sort()).toEqual([
       "addSourceConfig.ok",
       "deleteSourceConfig",
@@ -267,6 +277,7 @@ describe("the flows' action documents", () => {
       "scCancelToList",
       "scEditXlsxOptionsUF",
       "scGoToAddSourceConfig",
+      "scRepairDomainKeysUF",
       "scSelectSourceConfigUF",
     ]);
   });
@@ -318,9 +329,10 @@ describe("the flows' action documents", () => {
     // client and org deletes do. Posted as arrays they panicked the server's
     // domain-keys hook (a 502 at a client). **Sixteen since 2026-11-21**, with
     // the feed profile's column, and **seventeen since 2026-11-27**, with the
-    // excluded file names'.
+    // excluded file names'. **Sixteen again since 2026-12-03**: `automated` is
+    // deprecated and the table no longer publishes it.
     expect(steps.map((s) => s.do)).toEqual([
-      "confirm", ...Array<string>(17).fill("set"), "post", "clearSelection", "remove",
+      "confirm", ...Array<string>(16).fill("set"), "post", "clearSelection", "remove",
     ]);
   });
 
@@ -584,6 +596,7 @@ describe("the flows' action documents", () => {
       "wpLoadAllClientConfigUF",
       "wpLoadConfigConfirmUF",
       "wpLoadConfigOkUF",
+      "wpRepairDomainKeysUF",
     ]);
     expect(Object.keys((workspacePull as ActionDocument).actions).sort()).toEqual([
       "wpLoadConfigConfirmUF",
@@ -681,7 +694,11 @@ describe("the flows' action documents", () => {
         a.steps.filter((s) => s.when !== undefined),
       ),
     );
-    expect(guarded).toHaveLength(19);
+    //
+    // **23 since 2026-12-03**: both of `loadConfigUF`'s load arms end in a pair
+    // of guards on `dk_check_count`, going to the domain key check when it is not
+    // `"0"` and closing when it is.
+    expect(guarded).toHaveLength(23);
     // And `csvFromKey`. **Two sites in the Dart and three here**, because
     // `loadConfigInternal` is a helper two arms call and the documents have no
     // helper — `wpLoadConfigOkUF` and `wpLoadAllClientConfigUF` each spell it.
@@ -815,6 +832,14 @@ describe("every form-state key is a declared constant's value", () => {
      * field, and removed by both *+ Add* and the delete arm.
      */
     "exclude_file_names_json",
+    /**
+     * **The domain key check's two keys (2026-12-03)**: the table name a save
+     * checks, which filters `irDomainKeyCheckTable`, and the count the check
+     * query returns, which decides whether the flow shows the check page. No
+     * Dart constant can declare them — the check did not exist while the Dart did.
+     */
+    "dk_check_table_name",
+    "dk_check_count",
   ]);
 
   it("reads the constants file it depends on", () => {

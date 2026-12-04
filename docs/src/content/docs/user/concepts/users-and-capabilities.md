@@ -51,7 +51,7 @@ An account can hold several roles, and has every capability any of them grants.
 | `agent_supervision` | supervising JetStore's AI agents | the *Proposals*, *Incidents* and *Detection* screens: reviewing, approving or rejecting the changes an agent proposes, and reading what it did |
 | `agent_phi_access` | seeing the fields of an agent's records marked as protected health information | on the agent supervision screens, those fields are shown; without it they are withheld, and the screen says so |
 | `runbook_execute` | starting and controlling the active workspace's runbooks | the *Runbooks* screen. Each step of a runbook also needs its own capability: a query needs `jetstore_read`, a pipeline start `run_pipelines` |
-| `delete_session` | deleting sessions completely | *Delete* on Home's *Session Registry* tab |
+| `delete_session` | deleting sessions completely | *Delete* and *Preview Purge* on Home's *Session Registry* tab |
 | `user_admin` | managing accounts | the *User Administration* screen |
 
 ## How the screens show it

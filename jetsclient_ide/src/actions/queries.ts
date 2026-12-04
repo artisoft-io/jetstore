@@ -43,7 +43,40 @@ export const processInputRdfTypes: NamedQuery = {
   columns: ["key", "input_rdf_types"],
 };
 
+/**
+ * How many files of one source configuration are registered under domain keys
+ * other than its own, where a repair has something to do.
+ *
+ * `sourceConfigUF` runs it after a save, on the saved configuration's table, and
+ * shows its check page when the count is not `0`. The view,
+ * `jetsapi.input_registry_domain_key_check` (`jets/jets_init_db.sql`), says
+ * which registrations it lists; `count(*)` always returns one row, so the step
+ * never stops on "no rows". The count arrives as text, as every value of
+ * `raw_query_map` does, and the flow compares it to `"0"`.
+ */
+export const domainKeyCheckCountForTable: NamedQuery = {
+  sql:
+    "SELECT count(*) FROM jetsapi.input_registry_domain_key_check " +
+    "WHERE table_name = '{dk_check_table_name}'",
+  params: ["dk_check_table_name"],
+  columns: ["count"],
+};
+
+/**
+ * The same count over every source configuration, which `loadConfigUF` runs
+ * after loading client configurations. Every client's, not only the clients
+ * loaded: a load does not change another client's source configurations, so
+ * the extra rows were there before the load, and a query parameter is a single
+ * value, not the list of clients chosen.
+ */
+export const domainKeyCheckCount: NamedQuery = {
+  sql: "SELECT count(*) FROM jetsapi.input_registry_domain_key_check",
+  columns: ["count"],
+};
+
 /** Every query this build registers, by the name a `query` step may use. */
 export const productionQueries: Readonly<Record<string, NamedQuery>> = {
   processInputRdfTypes,
+  domainKeyCheckCountForTable,
+  domainKeyCheckCount,
 };

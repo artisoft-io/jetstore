@@ -174,6 +174,9 @@ describe("the production registry", () => {
       "loadRawRows",
       "loadReteSession",
       "openWorkspace",
+      // Sixteen as of 2026-11-30: Preview Purge opens the screen's
+      // dialog, which reads the report a post step would drop.
+      "previewPurge",
       "previewSessionDeletion",
       "readXlsxSheetOption",
       // **Ten with this one**, and it is the first that the

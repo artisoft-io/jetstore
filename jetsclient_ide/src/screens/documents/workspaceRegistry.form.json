@@ -166,7 +166,7 @@
         ],
         [
           { "field": "dropdown", "key": "client", "label": "Client",
-            "items": [{ "value": "", "label": "Select a Client" }],
+            "items": [{ "value": "", "label": "Select a Client" }, { "value": "*", "label": "All clients" }],
             "itemsFrom": "clients",
             "rules": [{ "rule": "required", "message": "Client must be selected." }] }
         ]

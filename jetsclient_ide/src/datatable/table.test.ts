@@ -400,6 +400,11 @@ const FEATURE_KEYS = [
   // **Six since 2026-11-12**: the Session Registry filters' process list,
   // a table of the tab's Set Filters dialog over `jetsapi.process_config`.
   "srProcessTable",
+  // **Eight since 2026-12-03**: the domain key check's two tables over
+  // `jetsapi.input_registry_domain_key_check`, the Source Configuration flow's
+  // (filtered to the saved table) and the Load Client Config flow's (every one).
+  "irDomainKeyCheckTable",
+  "irDomainKeyCheckAllTable",
 ] as const;
 
 const flowDocuments = toDocuments(tables);
@@ -456,6 +461,7 @@ describe("the emitted JSON Schema", () => {
   // merged and historical sources, and its three tables were retired.
   // **63 since 2026-11-08**: Home's two new tabs (`FEATURE_KEYS`). **64 since
   // 2026-11-12**: the Session Registry filters' process list (`FEATURE_KEYS`).
+  // **66 since 2026-12-03**: the domain key check's two tables (`FEATURE_KEYS`).
   //
   // **Nothing writes these documents from the corpus any more** (2026-11-14).
   // This case emitted the translated ones under `UPDATE_SCHEMA=1`, and deleted
@@ -466,7 +472,7 @@ describe("the emitted JSON Schema", () => {
   // The committed document is the source; the comparison below says which ones
   // are still the Dart's, and a table edited by hand goes on
   // `HAND_MAINTAINED_KEYS`.
-  it("has the 64 configurations committed beside it, for the Go check", () => {
+  it("has the 66 configurations committed beside it, for the Go check", () => {
     // `jets/userflow/table_schema_test.go` reads this directory and the emitted
     // schema and asserts the same documents pass the Go validator that enforces
     // them at save time — two languages against one artifact rather than two
@@ -513,7 +519,7 @@ describe("the emitted JSON Schema", () => {
 });
 
 describe("the 28 configurations still translated from the flow fixture", () => {
-  it("all translate, and with the authored ones make 64", () => {
+  it("all translate, and with the authored ones make 66", () => {
     // 37 flow tables, then the non-flow ones as each screen arrived — Pipeline
     // Status one, the workspace registry one, the Query Tool one, the execution
     // details two, the file loader screens three, the process errors and Rete
@@ -570,8 +576,9 @@ describe("the 28 configurations still translated from the flow fixture", () => {
     // **5 and 63 since 2026-11-08**: *Session Registry* and *Archived
     // Pipelines*, Home's third and fourth tabs.
     // **6 and 64 since 2026-11-12**: the Session Registry filters' process list.
-    expect(Object.keys(featureDocuments).length).toBe(6);
-    expect(Object.keys(documents).length).toBe(64);
+    // **8 and 66 since 2026-12-03**: the domain key check's two tables.
+    expect(Object.keys(featureDocuments).length).toBe(8);
+    expect(Object.keys(documents).length).toBe(66);
   });
 
   it("all validate against the schema", () => {

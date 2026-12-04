@@ -184,6 +184,27 @@
       "goToStates": [
         "select_source_config"
       ],
+      "choices": [
+        {
+          "when": {
+            "op": "not",
+            "condition": {
+              "op": "equals",
+              "key": "dk_check_count",
+              "value": "0"
+            }
+          },
+          "nextState": "check_domain_keys"
+        }
+      ],
+      "defaultNextState": "select_source_config"
+    },
+    "check_domain_keys": {
+      "description": "Offer to repair the saved configuration's files registered under other domain keys",
+      "formConfig": "scCheckDomainKeysUF",
+      "goToStates": [
+        "select_source_config"
+      ],
       "defaultNextState": "select_source_config"
     }
   }

@@ -412,6 +412,17 @@
         { "action": "scCancelToList", "label": "Cancel", "style": "primary" },
         { "action": "ufNext", "label": "Save", "style": "secondary" }
       ]
+    },
+    "scCheckDomainKeysUF": {
+      "title": "Files Registered under Other Domain Keys",
+      "rows": [
+        [{ "field": "label", "text": "The configuration is saved. These files arrived before its domain keys were what they are now, so they are registered under other domain keys, and a pipeline keyed by the configuration's domain keys does not list them. Repair gives each file the configuration's domain keys and removes its rows of the keys no longer configured; a row a pipeline run read is kept. No pipeline is started." }],
+        [{ "field": "dataTable", "key": "irDomainKeyCheckTable", "table": "irDomainKeyCheckTable" }]
+      ],
+      "actions": [
+        { "action": "ufNext", "label": "Skip", "style": "primary" },
+        { "action": "scRepairDomainKeysUF", "label": "Repair", "style": "secondary", "capability": "client_config" }
+      ]
     }
   }
 }

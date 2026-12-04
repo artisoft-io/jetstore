@@ -340,8 +340,21 @@ describe("conditions", () => {
  * and the coverage document promoted verbatim would have posted neither.
  */
 describe("load_config, end to end", () => {
-  const setup = () => {
-    const h = harness(loadConfigFlowDoc, loadConfigActionsDoc, loadConfigFormsDoc);
+  /**
+   * `count` is what `domainKeyCheckCount` answers after the load: the number of
+   * file registrations whose domain keys are not their source configuration's
+   * (2026-12-03). `"0"` closes the flow, as the load always did; anything else
+   * goes to `check_domain_keys`.
+   */
+  const setup = (count = "0") => {
+    const queried: string[] = [];
+    const h = {
+      ...harness(loadConfigFlowDoc, loadConfigActionsDoc, loadConfigFormsDoc, emptyRegistry, async (name) => {
+        queried.push(name);
+        return { count };
+      }),
+      queried,
+    };
     // The route's parameter, which `FlowRunner` seeds from the query string.
     h.formState.setValue(0, "workspace_name", "jets_ws");
     h.formState.setValue(0, "workspace_uri", "git@github.com:artisoft-io/jets_ws.git");
@@ -384,7 +397,7 @@ describe("load_config, end to end", () => {
     const h = setup();
     h.formState.setValue(0, "wpClientList", ["ACME", "ORG2"]);
     await h.press("ufNext");
-    expect(await h.press("ufCompleted")).toBeNull();
+    expect(await h.press("wpLoadConfigOkUF")).toBeNull();
     expect(h.posts).toHaveLength(1);
     const body = h.posts[0]!.body as Record<string, unknown>;
     expect(body["action"]).toBe("workspace_insert_rows");
@@ -394,6 +407,39 @@ describe("load_config, end to end", () => {
     expect(row["updateDbClients"]).toBe("ACME,ORG2");
     expect(row["user_email"]).toBe("user@example.com");
     expect(row["workspace_name"]).toBe("jets_ws");
+    // Nothing to repair: the flow closes, as it did before the check.
+    expect(h.queried).toEqual(["domainKeyCheckCount"]);
+    expect(h.events).toContain("close");
+    expect(h.at()).toBe("confirm");
+  });
+
+  it("goes to the domain key check after the load when a registration needs a repair", async () => {
+    const h = setup("2");
+    h.formState.setValue(0, "wpClientList", ["ACME"]);
+    await h.press("ufNext");
+    expect(await h.press("wpLoadConfigOkUF")).toBeNull();
+    expect(h.events).not.toContain("close");
+    expect(h.at()).toBe("check_domain_keys");
+    expect(h.flow.states["check_domain_keys"]!.isEnd).toBe(true);
+    expect(h.formFor("check_domain_keys").actions.map((a) => a.action)).toEqual([
+      "ufCancel",
+      "wpRepairDomainKeysUF",
+    ]);
+    // Repair posts no table name, so every source configuration's files are
+    // repaired, and closes.
+    expect(await h.press("wpRepairDomainKeysUF")).toBeNull();
+    const repair = h.posts[1]!.body;
+    expect(repair["action"]).toBe("insert_rows");
+    expect(repair["fromClauses"]).toEqual([{ table: "repair/input_registry_domain_keys" }]);
+    expect(repair["data"]).toEqual([{ table_name: "" }]);
+    expect(h.events).toContain("close");
+  });
+
+  it("goes to the domain key check from the inline button too", async () => {
+    const h = setup("1");
+    expect(await h.press("wpLoadAllClientConfigUF")).toBeNull();
+    expect(h.at()).toBe("check_domain_keys");
+    expect(h.events).not.toContain("close");
   });
 
   it("sends updateDbClients as null when the inline button loads them all", async () => {
@@ -412,12 +458,14 @@ describe("load_config, end to end", () => {
   });
 
   it("does not offer an advancing button on its end state", () => {
+    // *Confirm* ran `ufCompleted` until 2026-12-03, and runs the load itself
+    // since, because the load may go on to `check_domain_keys`.
     const h = setup();
     expect(h.flow.states["confirm"]!.isEnd).toBe(true);
     expect(h.formFor("confirm").actions.map((a) => a.action)).toEqual([
       "ufPrevious",
       "ufCancel",
-      "ufCompleted",
+      "wpLoadConfigOkUF",
     ]);
   });
 });
@@ -1755,8 +1803,14 @@ describe("configure_files, end to end", () => {
     actions: { readXlsxSheetOption, saveSourceConfigForFileType },
     validators: { sourceConfigFormValidator },
   };
-  const setup = () =>
-    harness(sourceConfigFlowDoc, sourceConfigActionsDoc, sourceConfigFormsDoc, registry);
+  /**
+   * `count` is what `domainKeyCheckCountForTable` answers after a save: the
+   * number of the saved table's file registrations whose domain keys are not the
+   * configuration's (2026-12-03). `"0"` returns to the table, as a save always
+   * did; anything else goes to `check_domain_keys`.
+   */
+  const setup = (count = "0") =>
+    harness(sourceConfigFlowDoc, sourceConfigActionsDoc, sourceConfigFormsDoc, registry, async () => ({ count }));
 
   /** One row of `scSourceConfigKey`, as its `formStateBinding` publishes it. */
   const selectExisting = (
@@ -1769,7 +1823,6 @@ describe("configure_files, end to end", () => {
       client: "ACME",
       org: "EAST",
       object_type: "claim",
-      automated: "1",
       table_name: "acme_east_claim",
       domain_keys_json: null,
       code_values_mapping_json: null,
@@ -1854,6 +1907,49 @@ describe("configure_files, end to end", () => {
     expect(edit.formState.getValue(0, "scSourceConfigKey") ?? null).toBeNull();
   });
 
+  it("goes from the save to the domain key check when the saved table's files need a repair", async () => {
+    const h = setup("3");
+    selectExisting(h);
+    await h.press("ufNext");
+    h.formState.setValue(0, "input_format", ["csv"]);
+    await h.press("ufNext");
+    h.formState.setValue(0, "scSingleOrMultiPartFileOption", ["scSingleFileOption"]);
+    for (let i = 0; i < 5; i += 1) await h.press("ufNext");
+    expect(h.at()).toBe("confirm_state");
+    expect(await h.press("ufNext")).toBeNull();
+    expect(h.at()).toBe("check_domain_keys");
+    // The table name is kept for the check page, whose table and Repair read it,
+    // although clearing the selection cleared `table_name`.
+    expect(h.formState.getValue(0, "dk_check_table_name")).toBe("acme_east_claim");
+    expect(h.formFor("check_domain_keys").actions.map((a) => a.action)).toEqual([
+      "ufNext",
+      "scRepairDomainKeysUF",
+    ]);
+    expect(await h.press("scRepairDomainKeysUF")).toBeNull();
+    const repair = h.posts[1]!.body;
+    expect(repair["action"]).toBe("insert_rows");
+    expect(repair["fromClauses"]).toEqual([{ table: "repair/input_registry_domain_keys" }]);
+    expect(repair["data"]).toEqual([{ table_name: "acme_east_claim" }]);
+    expect(h.at()).toBe("select_source_config");
+  });
+
+  it("skips the domain key check back to the table, repairing nothing", async () => {
+    const h = setup("1");
+    await h.press("scGoToAddSourceConfig");
+    h.formState.setValue(0, "client", "ACME");
+    h.formState.setValue(0, "org", "EAST");
+    h.formState.setValue(0, "object_type", "claim");
+    await h.press("ufNext");
+    h.formState.setValue(0, "input_format", ["csv"]);
+    await h.press("ufNext");
+    h.formState.setValue(0, "scSingleOrMultiPartFileOption", ["scSingleFileOption"]);
+    for (let i = 0; i < 6; i += 1) await h.press("ufNext");
+    expect(h.at()).toBe("check_domain_keys");
+    expect(await h.press("ufNext")).toBeNull();
+    expect(h.at()).toBe("select_source_config");
+    expect(h.posts).toHaveLength(1);
+  });
+
   it("cancels from any page of the wizard back to the table, not out of the flow", async () => {
     const h = setup();
     selectExisting(h);
@@ -1870,7 +1966,9 @@ describe("configure_files, end to end", () => {
     expect(h.at()).toBe("select_source_config");
     for (const [key, state] of Object.entries(h.flow.states)) {
       const actions = h.forms.forms[state.formConfig]!.actions.map((a) => a.action);
-      if (key === "select_source_config") expect(actions).not.toContain("scCancelToList");
+      // `check_domain_keys` comes after the save, so there is nothing to cancel:
+      // its *Skip* returns to the table (2026-12-03).
+      if (key === "select_source_config" || key === "check_domain_keys") expect(actions).not.toContain("scCancelToList");
       else expect([key, actions.includes("scCancelToList")]).toEqual([key, true]);
       expect([key, actions.includes("ufCompleted")]).toEqual([key, false]);
     }
@@ -2006,8 +2104,9 @@ describe("configure_files, end to end", () => {
     ] as const) {
       expect([key, h.formState.getValue(0, key)]).toEqual([key, value]);
     }
-    // Not the table's `automated`: the arm overwrites it with a literal `'0'`.
-    expect(h.formState.getValue(0, "automated")).toBe("0");
+    // `automated` is neither published nor set since 2026-12-03: the column is
+    // deprecated, and the save no longer writes it.
+    expect(h.formState.getValue(0, "automated") ?? null).toBeNull();
     expect(h.formState.getValue(0, "scSingleOrMultiPartFileOption")).toBe("scMultiPartFileOption");
   });
 

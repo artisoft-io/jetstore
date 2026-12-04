@@ -183,6 +183,18 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 				inputChannelConfig.EolByte = fileInfo.EolByte
 			}
 		}
+		// The format and the encoding are resolved: a pipeline asking for each
+		// record's source position is refused here on an input that cannot give it
+		spFormat, spEncoding := format, inputChannelConfig.Encoding
+		if spFormat == "" {
+			spFormat = mainInputSchemaProvider.Format
+		}
+		if spEncoding == "" {
+			spEncoding = mainInputSchemaProvider.Encoding
+		}
+		if err = checkSourcePositionInput(&cpipesStartup.CpConfig, spFormat, spEncoding); err != nil {
+			return result, mainInputSchemaProvider, err
+		}
 		if mainInputSchemaProvider.OutputEncodingSameAsInput {
 			mainInputSchemaProvider.OutputEncoding = mainInputSchemaProvider.Encoding
 		}
@@ -315,6 +327,15 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 
 	// Validate the pipeConfig, including PipeSpec.TransformationSpec.OutputChannel configuration
 	err = firstError(cpipesStartup.ValidatePipeSpecConfig(&cpipesStartup.CpConfig, pipeConfig), validateClaimSetSummaryNodes(pipeConfig, shardResult.nbrShardingNodes, cpipesStartup.CpConfig.GetStepName(stepId)), resolveClaimSetSummaries(ctx, dbpool, args.PipelineExecKey, pipeConfig))
+	if err != nil {
+		return result, mainInputSchemaProvider, err
+	}
+
+	// Refuse a map_record step whose mapping table names a target column its output
+	// channel does not have, naming them all, rather than failing on the nodes one
+	// column per run. After ValidatePipeSpecConfig, which resolves the output
+	// channels' spec names (map_record_targets_check.go).
+	err = validateMapRecordTargets(ctx, dbpool, &cpipesStartup.CpConfig, pipeConfig, cpipesStartup.EnvSettings, stepId)
 	if err != nil {
 		return result, mainInputSchemaProvider, err
 	}

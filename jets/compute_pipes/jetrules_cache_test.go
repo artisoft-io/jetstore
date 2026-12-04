@@ -254,7 +254,7 @@ func TestTheInputMappingCacheIsSafeToClearWhileRead(t *testing.T) {
 			for j := range 200 {
 				key := fmt.Sprintf("table_%d", (i+j)%4)
 				if _, ok := inputMappingCache.Load(key); !ok {
-					inputMappingCache.Store(key, []InputMappingExpr{{DataProperty: key}})
+					inputMappingCache.Store(key, inputMappingEntry{items: []InputMappingExpr{{DataProperty: key}}})
 				}
 			}
 		}(i)

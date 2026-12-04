@@ -20,8 +20,11 @@ it, which column identifies whom, and how its columns become the data model's pr
   sources use. JetStore also reads headerless CSV, XLSX with or without a header row, fixed-width
   files and Parquet. A headerless or fixed-width file needs its columns described, in the source
   configuration or by a schema provider.
-- **The compression**, if any: `none` or `snappy`, for a CSV, headerless CSV or fixed-width file.
-  An XLSX file is read uncompressed, and a Parquet file carries its own.
+- **The compression**, if any: `none`, `snappy`, `gzip` or `zip`, for a CSV, headerless CSV or
+  fixed-width file. A `zip` file must hold exactly one file, which is read as the input; an archive
+  holding more is refused, naming it and the count. A compressed file is read whole by one node, so
+  it is not split across nodes however large it is. An XLSX file is read uncompressed, and a Parquet
+  file carries its own.
 - **One file or many parts.** A source can send each delivery as a single file, or as a folder of
   part files. A folder is complete when its sentinel arrives: an empty file that says the parts are
   all there. JetStore then treats the folder as one delivery.

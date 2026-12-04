@@ -153,6 +153,14 @@
       "isEnabledWhenHavingSelectedRows": true
     },
     {
+      "key": "previewPurge",
+      "label": "Preview Purge",
+      "action": "doAction",
+      "style": "secondary",
+      "actionName": "previewPurge",
+      "capability": "delete_session"
+    },
+    {
       "key": "refreshTable",
       "label": "Refresh",
       "action": "refreshTable",

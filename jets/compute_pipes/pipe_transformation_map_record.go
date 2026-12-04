@@ -209,12 +209,16 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 	config := spec.MapRecordConfig
 	// Prepare the column evaluators
 	columnEvaluators := make([]TransformationColumnEvaluator, 0, len(spec.Columns))
+	// The mapping rows and their table, kept to check the retain window's column
+	var inputMappingItems []InputMappingExpr
+	var fileMappingTableName string
 	// Check if we use the mapping spec from jetstore ui
 	if config != nil && len(config.FileMappingTableName) > 0 {
 		// Apply environment variable substitution
-		fileMappingTableName := utils.ReplaceEnvVars(config.FileMappingTableName, ctx.env)
+		fileMappingTableName = utils.ReplaceEnvVars(config.FileMappingTableName, ctx.env)
 		// Load the mapping spec from jetsapi.process_mapping
-		inputMappingItems, err := GetInputMapping(ctx.dbpool, fileMappingTableName)
+		var err error
+		inputMappingItems, err = GetInputMapping(ctx.dbpool, ctx.peKey, fileMappingTableName)
 		if err != nil {
 			return nil, fmt.Errorf("while getting mapping details from jetstore db: %v", err)
 		}
@@ -341,6 +345,11 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 	if config != nil && config.RetainWindow != nil {
 		if window, err = newRetainWindow(config.RetainWindow, outputCh, ctx.env); err != nil {
 			return nil, err
+		}
+		if spec.NewRecord {
+			if err = checkRetainWindowColumnFilled(window.column, fileMappingTableName, inputMappingItems, spec.Columns); err != nil {
+				return nil, err
+			}
 		}
 	}
 	currentSourcePeriod, sourcePeriodType := GetCurrentSourcePeriod(ctx.env)

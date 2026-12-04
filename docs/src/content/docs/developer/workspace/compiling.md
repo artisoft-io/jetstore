@@ -80,6 +80,11 @@ Three things the code cannot tell you:
   truncated one, one built before the fingerprint existed — rebuilds, so a fresh
   container always builds.
 
+**A workspace that declares [client-supplied lookups](/docs/developer/workspace/client-supplied-lookups/)
+has them checked first**, against the files its client supplies and `lookups/manifest.yaml`, and every
+absent or mismatched one is refused in one message naming it. The manifest entries recorded in
+`lookup.db` are part of the fingerprint. A workspace that declares none is not affected.
+
 
 ## The compile sits between two halves of a schema migration, and the order is load-bearing
 
