@@ -259,8 +259,9 @@ func compileWorkspaceV2(dbpool *pgxpool.Pool, workspaceControl *rete.WorkspaceCo
 	}
 	buf.WriteString(lookupDbResult.String())
 
-	// Archive reports
-	inputPath := []string{fmt.Sprintf("%s/%s/reports/", workspaceHome, workspaceName)}
+	// Archive reports: an empty archive when the workspace has no reports/
+	// (reportsArchivePaths).
+	inputPath := reportsArchivePaths(workspaceHome, workspaceName)
 	outputPath := fmt.Sprintf("%s/%s/reports.tgz", workspaceHome, workspaceName)
 	err = tarextract.CreateTarGz(fmt.Sprintf("%s/%s", workspaceHome, workspaceName), inputPath, outputPath)
 	buf.WriteString("\nArchiving the reports\n")
@@ -269,7 +270,11 @@ func compileWorkspaceV2(dbpool *pgxpool.Pool, workspaceControl *rete.WorkspaceCo
 		log.Println(err)
 		return buf.String(), err
 	}
-	buf.WriteString("Workspace reports archived in reports.tgz\n")
+	if len(inputPath) == 0 {
+		buf.WriteString("The workspace has no reports/ directory, so reports.tgz is empty\n")
+	} else {
+		buf.WriteString("Workspace reports archived in reports.tgz\n")
+	}
 
 	// Save the workspace-wide classes and tables in the workspace build directory
 	// Create a map to save them in a lookup-like structure.

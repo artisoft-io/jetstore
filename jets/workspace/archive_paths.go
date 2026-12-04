@@ -46,3 +46,22 @@ func workspaceArchivePaths(workspaceHome, workspaceName string) []string {
 	}
 	return paths
 }
+
+// reportsArchivePaths is what reports.tgz archives: the workspace's reports/
+// directory, or nothing when the workspace has none.
+//
+// **An absent reports/ means no reports** (2026-12-03). It was always listed,
+// and CreateTarGz walks every listed path, so a workspace without the directory
+// failed its compile with `lstat …/reports: no such file or directory`, after
+// every rule file had compiled. A workspace built from an asset package may
+// have no reports of its own. The archive is then written empty, so that every
+// reader of reports.tgz (UploadWorkspaceAssets, the report runner's sync) finds
+// the file it expects; the report runner already treats an absent
+// reports/config.json as the defaults.
+func reportsArchivePaths(workspaceHome, workspaceName string) []string {
+	dir := fmt.Sprintf("%s/%s/reports", workspaceHome, workspaceName)
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return []string{dir + "/"}
+	}
+	return nil
+}
