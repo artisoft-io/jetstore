@@ -183,6 +183,13 @@ type Reader struct {
 	// offset is the input stream byte offset of the current reader position.
 	offset int64
 
+	// lineStart is the input stream byte offset of the line readLine read last.
+	lineStart int64
+
+	// recordOffset is the input stream byte offset of the first byte of the
+	// record Read returned last (see RecordOffset).
+	recordOffset int64
+
 	// rawBuffer is a line buffer only used by the readLine method.
 	rawBuffer []byte
 
@@ -256,6 +263,16 @@ func (r *Reader) InputOffset() int64 {
 	return r.offset
 }
 
+// RecordOffset returns the input stream byte offset of the first byte of the
+// record most recently returned by [Reader.Read]: the start of its first line,
+// past the empty lines and comment lines Read skipped before it. A record of
+// several lines (a quoted field holding the end-of-line byte) starts on its
+// first. Unlike InputOffset, which is where the next read starts and may be
+// followed by lines Read skips, it is where this record is in the input.
+func (r *Reader) RecordOffset() int64 {
+	return r.recordOffset
+}
+
 // pos holds the position of a field in the current line.
 type position struct {
 	line, col int
@@ -302,6 +319,7 @@ func (r *Reader) readLine() ([]byte, error) {
 		}
 	}
 	r.numLine++
+	r.lineStart = r.offset
 	r.offset += int64(readSize)
 	// Normalize \r\n to \n on all input lines.
 	if n := len(line); n >= 2 && line[n-2] == '\r' && line[n-1] == '\n' {
@@ -354,6 +372,7 @@ func (r *Reader) readRecord(dst []string) ([]string, error) {
 	if errRead == io.EOF {
 		return nil, errRead
 	}
+	r.recordOffset = r.lineStart
 
 	// Parse each field in the record.
 	var err error

@@ -22,6 +22,8 @@ named on these pages without a directory is in that package.
   and the read-only login a `sql_lookup`'s query runs as.
 - [The rule optimizer's statistics](/docs/developer/compute-pipes/optimizer-statistics/): how a jetrules step counts what the rule
   optimizer orders by, and how the counts reach the workspace.
+- [A record's position in its source file](/docs/developer/compute-pipes/source-position/): the `jets:source_position`
+  input column, the byte offset of each record of the main input in its file, for lineage.
 - [How-to guides](/docs/developer/compute-pipes/how-to/): adding an inference backend, running a pipeline locally, and collecting
   optimizer statistics.
 - [Engineering notes](/docs/developer/compute-pipes/notes/): how the engine behaves across process boundaries, and the facts that
