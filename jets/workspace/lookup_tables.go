@@ -61,15 +61,19 @@ import (
 func PackageLookupTablesToSqlite(lookupTables []*rete.LookupTableNode) error {
 	wsDir := fmt.Sprintf("%s/%s", workspaceHome, wprefix)
 	tables := uniqueLookupTables(lookupTables)
+	clientLookups, _, err := checkClientSuppliedLookups(tables, wsDir)
+	if err != nil {
+		return err
+	}
 	sqliteVersion, err := sqliteLibraryVersion()
 	if err != nil {
 		return fmt.Errorf("while reading the sqlite library version: %w", err)
 	}
-	fingerprint, err := lookupDbFingerprint(tables, wsDir, sqliteVersion)
+	fingerprint, err := lookupDbFingerprintWith(tables, wsDir, sqliteVersion, clientLookups)
 	if err != nil {
 		fingerprint = ""
 	}
-	return packageLookupTables(tables, wsDir, filepath.Join(wsDir, "lookup.db"), fingerprint, sqliteVersion)
+	return packageLookupTables(tables, wsDir, filepath.Join(wsDir, "lookup.db"), fingerprint, sqliteVersion, clientLookups)
 }
 
 // packageLookupTables builds lookup.db from tables, which must already be
@@ -81,14 +85,18 @@ func PackageLookupTablesToSqlite(lookupTables []*rete.LookupTableNode) error {
 // meant a rebuild over an old file did not produce the bytes of a fresh one —
 // which is what a skipped rebuild has to equal. The rename also means a failed
 // build leaves the previous lookup.db in place rather than half of a new one.
-func packageLookupTables(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, sqliteVersion string) error {
+//
+// clientLookups are the checked client-supplied lookups
+// (checkClientSuppliedLookups), recorded in clientLookupsTable; nil for a
+// workspace with none, which then gets no such table.
+func packageLookupTables(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, sqliteVersion string, clientLookups []ClientLookupRecord) error {
 	buildPath := dbPath + ".building"
 	for _, p := range []string{buildPath, buildPath + "-journal", buildPath + "-wal", buildPath + "-shm"} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("while removing %s: %v", p, err)
 		}
 	}
-	if err := buildLookupDb(tables, wsDir, buildPath, fingerprint, sqliteVersion); err != nil {
+	if err := buildLookupDb(tables, wsDir, buildPath, fingerprint, sqliteVersion, clientLookups); err != nil {
 		os.Remove(buildPath)
 		return err
 	}
@@ -105,7 +113,7 @@ func packageLookupTables(tables []*rete.LookupTableNode, wsDir, dbPath, fingerpr
 	return nil
 }
 
-func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, sqliteVersion string) error {
+func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, sqliteVersion string, clientLookups []ClientLookupRecord) error {
 	lookupDb, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return fmt.Errorf("while opening lookup.db: %v", err)
@@ -258,6 +266,13 @@ func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, s
 			log.Printf("Inserted %d records into lookup table %s from csv file %s", len(records)-1, lookupTbl.Name, filePath)
 		default:
 			return fmt.Errorf("no data file specified or file type not supported for lookup table %s", lookupTbl.Name)
+		}
+	}
+	// Which manifest entry pinned each client-supplied lookup, so a run can say
+	// which version of a table answered (lookup_overlay_manifest.go).
+	if len(clientLookups) > 0 {
+		if err = writeClientLookupRecords(lookupDb, clientLookups); err != nil {
+			return fmt.Errorf("while recording the client-supplied lookups: %v", err)
 		}
 	}
 	// Last, so a file cut short is unlikely to carry it.

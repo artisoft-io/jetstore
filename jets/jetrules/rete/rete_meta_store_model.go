@@ -83,6 +83,13 @@ type LookupTableNode struct {
 	Resources      []string             `json:"resources,omitempty"`
 	SourceFileName string               `json:"source_file_name,omitempty"`
 	Type           string               `json:"type,omitempty"`
+
+	// ClientSupplied marks a lookup whose file the client's workspace supplies
+	// rather than the workspace declaring it ($client_supplied in the .jr
+	// declaration). It is the id of the file's entry in lookups/manifest.yaml,
+	// the lookup overlay manifest, and empty for an ordinary lookup.
+	// See jets/workspace/lookup_overlay_manifest.go.
+	ClientSupplied string `json:"client_supplied,omitempty"`
 }
 
 type LookupTableColumn struct {
