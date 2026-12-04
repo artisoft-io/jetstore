@@ -207,7 +207,7 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	var pendingRow []string
 	var pendingRaw, spareRaw []byte // the pending record's raw bytes, with a bad-rows channel
 	var pendingErr error
-	if filePath.InFileKeyInfo.end > 0 && filePath.InFileKeyInfo.end < filePath.InFileKeyInfo.size {
+	if filePath.InFileKeyInfo.endsBeforeFileEnd() {
 		dropLastRow = true
 		// Read first record
 		pendingRow, pendingErr = csvReader.Read()
