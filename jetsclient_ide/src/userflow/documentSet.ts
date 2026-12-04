@@ -229,7 +229,7 @@ function checkItemSources(forms: FormDocument): SetFinding[] {
  * *flow's* action document too (`datatable/actionDispatch.ts`, `requestFor`
  * returns `runAction` for both), and nothing checked it. `clientRegistryUF` is
  * the first migrated flow whose tables carry actions — `client.tc.json` names
- * `deleteClientAction`, `org.tc.json` names `deleteOrgAction` and opens
+ * `deleteClientAction` (`purgeClientAction` since 2026-12-04), `org.tc.json` names `deleteOrgAction` (`purgeOrgAction` since 2026-12-04) and opens
  * `ufVendor` — so the gap had no way to show before now. `loadFilesUF`, the one
  * earlier set with table actions, happens to define both of its.
  *

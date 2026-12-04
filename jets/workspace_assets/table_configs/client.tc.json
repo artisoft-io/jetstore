@@ -41,11 +41,11 @@
       "capability": "client_config"
     },
     {
-      "key": "deleteClient",
-      "label": "Delete Client",
+      "key": "purgeClient",
+      "label": "Purge Client",
       "action": "doAction",
       "style": "danger",
-      "actionName": "deleteClientAction",
+      "actionName": "purgeClientAction",
       "capability": "client_config",
       "isVisibleWhenCheckboxVisible": true,
       "isEnabledWhenHavingSelectedRows": true

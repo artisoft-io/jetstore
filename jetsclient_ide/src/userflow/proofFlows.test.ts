@@ -38,6 +38,8 @@ import {
   sourceConfigFormValidator,
 } from "../actions/sourceConfig";
 import { runAction, type ActionHost } from "../actions/interpret";
+import { previewClientPurge, previewOrgPurge, previewSourceConfigPurge } from "../actions/clientPurge";
+import type { JetsRow } from "../datatable/types";
 import { ActionDocumentSchema, type ActionDocument } from "../actions/schema";
 import clientRegistryActionsDoc from "../../../jets/workspace_assets/user_flows/clientRegistryUF.ua.json";
 import fileMappingActionsDoc from "../../../jets/workspace_assets/user_flows/fileMappingUF.ua.json";
@@ -579,12 +581,28 @@ describe("pull_workspace, end to end", () => {
  * `setValue(…, null)` **deletes the key** (`datatable/formState.ts`, `setValue`),
  * and `wholeState` is a snapshot taken when the `post` step runs. The coverage
  * document transcribed the Dart's line order, which puts `clearSelection` before
- * the post — and `delete/client` takes `client` as its only bound parameter
- * (`jets/datatable/sql_stmts.go`, `"delete/client"`), so the delete would have
- * run with a NULL, matched nothing, and returned 200.
+ * the post — and `delete/client` took `client` as its only bound parameter, so
+ * the delete would have run with a NULL, matched nothing, and returned 200.
+ *
+ * **The same order holds for *Purge Client*, which replaced that delete on
+ * 2026-12-04** (`purge_client`, `jets/datatable/client_purge.go`): it reads
+ * `client` off its one row, so a cleared selection would be a 400 rather than a
+ * silent no-op, but the selection is still cleared only after the post.
  */
 describe("client_registry, end to end", () => {
-  const setup = () => harness(clientRegistryFlowDoc, clientRegistryActionsDoc, clientRegistryFormsDoc);
+  /** The preview's one row: the plan of purging ACME, one session. */
+  const plan = {
+    client: "ACME",
+    sessions: [{ session_id: "s1", client: "ACME", reads_session: "", object_type: "claim", active: false }],
+    tables: [{ table: "client_registry", rows: 1 }],
+    staging_tables: [],
+    blockers: [],
+    script: "process_config/acme_workspace_init_db.sql",
+  };
+  const purgeRegistry: EscapeRegistry = { ...emptyRegistry, actions: { previewClientPurge, previewOrgPurge } };
+  const setup = () =>
+    harness(clientRegistryFlowDoc, clientRegistryActionsDoc, clientRegistryFormsDoc, purgeRegistry, undefined,
+      async () => [plan as unknown as JetsRow]);
 
   /**
    * **Since 2026-10-01**: the flow opens on
@@ -670,27 +688,32 @@ describe("client_registry, end to end", () => {
     expect(h.events).not.toContain("exit");
   });
 
-  it("deletes the client it posted, not the one it has just cleared", async () => {
+  it("purges the client it posted, with the sessions the preview listed, not the one it has just cleared", async () => {
     const h = setup();
     h.formState.setValue(0, "client", ["ACME"]);
-    expect(await h.press("deleteClientAction")).toBeNull();
+    expect(await h.press("purgeClientAction")).toBeNull();
+    expect(h.posts[0]!.body["action"]).toBe("purge_client");
     const row = (h.posts[0]!.body["data"] as Record<string, unknown>[])[0]!;
-    expect(row["client"]).toBe("ACME");
-    // Cleared afterwards, which is the whole ordering question.
+    expect(row).toEqual({ client: "ACME", expected: ["s1"] });
+    // Cleared afterwards, which is the whole ordering question, and the
+    // preview's keys with it.
     expect(h.formState.getValue(0, "client")).toBeUndefined();
+    expect(h.formState.getValue(0, "client_purge_expected")).toBeUndefined();
+    expect(h.formState.getValue(0, "client_purge_preview")).toBeUndefined();
   });
 
-  it("deletes an organization with both of its bound columns present", async () => {
+  it("purges an organization with its client, its org and the sessions the preview listed", async () => {
     const h = setup();
     h.formState.setValue(0, "client", "ACME");
     h.formState.setValue(0, "org", ["ACME_EAST"]);
-    expect(await h.press("deleteOrgAction")).toBeNull();
+    expect(await h.press("purgeOrgAction")).toBeNull();
     const body = h.posts[0]!.body as Record<string, unknown>;
-    expect(body["fromClauses"]).toEqual([{ table: "delete/org" }]);
+    expect(body["action"]).toBe("purge_org");
     const row = (body["data"] as Record<string, unknown>[])[0]!;
-    expect(row["client"]).toBe("ACME");
-    expect(row["org"]).toBe("ACME_EAST");
+    expect(row).toEqual({ client: "ACME", org: "ACME_EAST", expected: ["s1"] });
     expect(h.formState.getValue(0, "org")).toBeUndefined();
+    expect(h.formState.getValue(0, "org_purge_expected")).toBeUndefined();
+    expect(h.formState.getValue(0, "org_purge_preview")).toBeUndefined();
     // The client survives: the user stays on this client's organizations.
     expect(h.formState.getValue(0, "client")).toBe("ACME");
   });
@@ -704,7 +727,7 @@ describe("client_registry, end to end", () => {
     const posts: unknown[] = [];
     const actions = ActionDocumentSchema.parse(clientRegistryActionsDoc) as ActionDocument;
     const { message: outcome } = await runAction({
-      action: actions.actions["deleteClientAction"]!,
+      action: actions.actions["purgeClientAction"]!,
       host: {
         validate: () => true,
         confirm: async () => false,
@@ -713,7 +736,7 @@ describe("client_registry, end to end", () => {
           return { statusCode: 200 };
         },
         query: async () => null,
-        read: async () => [],
+        read: async () => [plan as unknown as JetsRow],
         download: () => undefined,
         notify: () => undefined,
         setBusy: () => undefined,
@@ -724,7 +747,7 @@ describe("client_registry, end to end", () => {
       },
       formState,
       field,
-      registry: emptyRegistry,
+      registry: purgeRegistry,
       flowKey: "test",
     });
     expect(outcome).toBeNull();
@@ -1800,7 +1823,7 @@ describe("file_mapping, end to end", () => {
 describe("configure_files, end to end", () => {
   const registry: EscapeRegistry = {
     ...emptyRegistry,
-    actions: { readXlsxSheetOption, saveSourceConfigForFileType },
+    actions: { readXlsxSheetOption, saveSourceConfigForFileType, previewSourceConfigPurge },
     validators: { sourceConfigFormValidator },
   };
   /**
@@ -1809,8 +1832,20 @@ describe("configure_files, end to end", () => {
    * configuration's (2026-12-03). `"0"` returns to the table, as a save always
    * did; anything else goes to `check_domain_keys`.
    */
+  /** What `previewSourceConfigPurge` reads: the plan of purging the selected row, one session. */
+  const scPlan = {
+    client: "ACME",
+    org: "EAST",
+    object_type: "claim",
+    sessions: [{ session_id: "s1", client: "ACME", reads_session: "", object_type: "claim", active: false }],
+    tables: [{ table: "source_config", rows: 1 }],
+    staging_tables: ["acme_east_claim"],
+    blockers: [],
+    script: "process_config/acme_workspace_init_db.sql",
+  };
   const setup = (count = "0") =>
-    harness(sourceConfigFlowDoc, sourceConfigActionsDoc, sourceConfigFormsDoc, registry, async () => ({ count }));
+    harness(sourceConfigFlowDoc, sourceConfigActionsDoc, sourceConfigFormsDoc, registry, async () => ({ count }),
+      async () => [scPlan as unknown as JetsRow]);
 
   /** One row of `scSourceConfigKey`, as its `formStateBinding` publishes it. */
   const selectExisting = (
@@ -2298,17 +2333,19 @@ describe("configure_files, end to end", () => {
     // encodes the body and *then* empties the map, so the payload is the whole
     // record and the state is empty afterwards — thirteen keys, not the six the
     // coverage document listed.
+    //
+    // **The delete is the source configuration's *Purge* since 2026-12-04**: it
+    // posts the row's key, unwrapped, and the sessions its preview listed, and
+    // the server reads the rest of the row itself.
     const h = setup();
     selectExisting(h, { domain_keys_json: '{"member":["id"]}', schema_provider_json: "{}" });
 
     expect(await h.press("deleteSourceConfig")).toBeNull();
     const row = (h.posts[0]!.body["data"] as Record<string, unknown>[])[0]!;
-    expect(h.posts[0]!.body["fromClauses"]).toEqual([{ table: "delete/source_config" }]);
-    expect(row["key"]).toBe("42");
-    // Unwrapped, as every value of the selected row is (2026-10-16). Posted as
-    // the selection's one-element array, it reached the server's domain-keys
-    // hook as []any and panicked it: a 502 at a client.
-    expect(row["domain_keys_json"]).toBe('{"member":["id"]}');
+    expect(h.posts[0]!.body["action"]).toBe("purge_source_config");
+    expect(row).toEqual({ key: "42", expected: ["s1"] });
+    expect(h.formState.getValue(0, "sc_purge_expected")).toBeUndefined();
+    expect(h.formState.getValue(0, "sc_purge_preview")).toBeUndefined();
     for (const key of [
       "scSourceConfigKey",
       "key",

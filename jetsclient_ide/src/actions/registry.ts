@@ -80,6 +80,7 @@ import {
 } from "./homeFilters";
 import { noSessionDeletionRequested, previewSessionDeletion } from "./sessionDeletion";
 import { previewPurge } from "./purgePreview";
+import { previewClientPurge, previewOrgPurge, previewSourceConfigPurge } from "./clientPurge";
 import { cpipesTemplateApply } from "../cpipes/templateApply";
 // The inference server screen's two, and the first escape bodies that live outside
 // this directory. The screen's domain module is beside its screen, on the same
@@ -355,6 +356,13 @@ export const productionRegistry: EscapeRegistry = {
     // **Sixteen as of 2026-11-30**: *Preview Purge*, whose report is a
     // response body, which a `post` step drops. See `purgePreview.ts`.
     previewPurge,
+    // **Seventeen as of 2026-12-04**: *Purge Client*, whose confirmation is
+    // the server's plan of the purge, a response body. See `clientPurge.ts`.
+    previewClientPurge,
+    // **Eighteen, the same day**: *Purge Organization*, the same for one org.
+    previewOrgPurge,
+    // **Nineteen, the same day**: the source configuration screen's *Purge*.
+    previewSourceConfigPurge,
   },
   initializers: { seedFromHomeFilters },
   // **Two, and the second is the first outside a flow.** The repeating form was

@@ -91,6 +91,19 @@ var inlineGatedActions = map[string]string{
 	// capability and the runner's trigger are in one place.
 	"preview_session_deletion": "CapabilityDeleteSession",
 	"delete_sessions":          "CapabilityDeleteSession",
+	// The Clients screen's Purge Client (2026-12-04): its preview, and the purge,
+	// which queues the client's sessions, deletes its configuration and starts
+	// the executor. The gate is client_config; that delete_session is read after
+	// it, for a purge that deletes sessions, is
+	// TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt's.
+	"preview_client_purge": "CapabilityClientConfig",
+	"purge_client":         "CapabilityClientConfig",
+	// Purge Organization, the same two for one org of the client (2026-12-04).
+	"preview_org_purge": "CapabilityClientConfig",
+	"purge_org":         "CapabilityClientConfig",
+	// And for one source configuration, the source configuration screen's Purge.
+	"preview_source_config_purge": "CapabilityClientConfig",
+	"purge_source_config":         "CapabilityClientConfig",
 	// The scheduled purge's dry run, run in this process (2026-11-30, Session
 	// Registry's Preview Purge). It writes nothing, but it reads every session
 	// due for deletion and holds the dry run's row locks while it runs, so it
@@ -121,7 +134,7 @@ var ungatedActions = map[string]string{
 // It is pinned here because a document wanted to cite it and cited 21, from
 // counting a grep output by eye. A number a test can hold should not be a number
 // prose asserts.
-const dataTableActionCount = 31
+const dataTableActionCount = 37
 
 // apiserverEffectMarkers are the tells that an inline arm has reached the
 // database or S3. Deliberately short and deliberately a lower bound; see the
@@ -668,5 +681,47 @@ func TestDeleteSessionsStartsTheRunnerOnlyAfterItQueued(t *testing.T) {
 	// comes between the queue and the runner.
 	if cond := strings.Index(body[queue:], `Name: "nil"`); cond < 0 || queue+cond > runner {
 		t.Error("the delete_sessions arm starts the runner without checking DeleteSessions' error")
+	}
+}
+
+// TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt pins the two Purge Client
+// arms, the two Purge Organization arms and the source configuration's two
+// (2026-12-04): each asks for client_config and then reads whether the user
+// holds delete_session before it calls its method, which needs it only when the
+// purge deletes sessions, and each purge starts the runner after its method and only when it succeeded, as
+// delete_sessions does.
+func TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt(t *testing.T) {
+	arms, _ := dispatchArms(t)
+	for action, method := range map[string]string{
+		"preview_client_purge":        `"PreviewClientPurge"`,
+		"purge_client":                `"PurgeClient"`,
+		"preview_org_purge":           `"PreviewOrgPurge"`,
+		"purge_org":                   `"PurgeOrg"`,
+		"preview_source_config_purge": `"PreviewSourceConfigPurge"`,
+		"purge_source_config":         `"PurgeSourceConfig"`,
+	} {
+		body, ok := arms[action]
+		if !ok {
+			t.Fatalf("no %s arm in DoDataTableAction; this test is stale", action)
+		}
+		config := strings.Index(body, "CapabilityClientConfig")
+		session := strings.Index(body, "CapabilityDeleteSession")
+		call := strings.Index(body, method)
+		if config < 0 || session < 0 || call < 0 || !(config < session && session < call) {
+			t.Errorf("the %s arm asks for client_config at %d and delete_session at %d and calls %s at %d; "+
+				"want all three, in that order", action, config, session, method, call)
+		}
+		runner := strings.Index(body, `"runUserDeletions"`)
+		if strings.HasPrefix(action, "preview_") {
+			if runner >= 0 {
+				t.Errorf("the %s arm starts the runner; a preview queues nothing", action)
+			}
+			continue
+		}
+		if runner < 0 || runner < call {
+			t.Errorf("the %s arm starts the runner at %d and calls %s at %d", action, runner, method, call)
+		} else if cond := strings.Index(body[call:], `Name: "nil"`); cond < 0 || call+cond > runner {
+			t.Errorf("the %s arm starts the runner without checking %s's error", action, method)
+		}
 	}
 }

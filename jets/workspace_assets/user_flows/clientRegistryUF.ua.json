@@ -24,28 +24,47 @@
         { "do": "set", "key": "client", "value": { "fromKey": "client" } }
       ]
     },
-    "deleteClientAction": {
-      "description": "Delete the selected client",
+    "purgeClientAction": {
+      "description": "List what purging the selected client deletes, confirm, then queue its sessions for deletion and delete its configuration",
       "steps": [
-        { "do": "confirm", "message": "Are you sure you want to delete the selected client?" },
-        { "do": "set", "key": "client", "value": { "fromKey": "client" } },
-        { "do": "post", "endpoint": "/dataTable", "action": "insert_rows", "table": "delete/client",
-          "data": { "rows": "wholeState" } },
+        { "do": "escape", "name": "previewClientPurge" },
+        { "do": "confirm",
+          "message": "Purge the selected client? Its sessions are deleted from the database, and its registration, orgs, source configurations, staging tables, process inputs, pipelines and rule configurations with them. This cannot be undone.",
+          "detailFromKey": "client_purge_preview" },
+        { "do": "post", "endpoint": "/dataTable", "action": "purge_client", "spinner": true,
+          "onConflict": "The client's sessions changed since they were listed, or something now blocks the purge. Select Purge Client again to review it.",
+          "data": {
+            "rows": "fields",
+            "fields": {
+              "client": { "fromKey": "client" },
+              "expected": { "fromKeyList": "client_purge_expected" }
+            }
+          } },
         { "do": "clearSelection", "key": "client" },
-        { "do": "remove", "keys": ["client", "details", "ufVendorDetails", "ufClientDetails", "org"] },
-        { "do": "notify", "level": "info", "message": "Client deleted" }
+        { "do": "remove", "keys": ["client", "details", "ufVendorDetails", "ufClientDetails", "org", "client_purge_expected", "client_purge_preview"] },
+        { "do": "notify", "level": "info", "message": "Client purged: its configuration is deleted, and its sessions show as pending until they are deleted" }
       ]
     },
-    "deleteOrgAction": {
-      "description": "Delete the selected organization",
+    "purgeOrgAction": {
+      "description": "List what purging the selected organization deletes, confirm, then queue its sessions for deletion and delete its configuration",
       "steps": [
-        { "do": "confirm", "message": "Are you sure you want to delete the selected organization?" },
-        { "do": "set", "key": "client", "value": { "fromKey": "client" } },
-        { "do": "set", "key": "org", "value": { "fromKey": "org" } },
-        { "do": "post", "endpoint": "/dataTable", "action": "insert_rows", "table": "delete/org",
-          "data": { "rows": "wholeState" } },
+        { "do": "escape", "name": "previewOrgPurge" },
+        { "do": "confirm",
+          "message": "Purge the selected organization? Its sessions are deleted from the database, and its registration, source configurations, staging tables, process inputs and the pipelines reading them with them. This cannot be undone.",
+          "detailFromKey": "org_purge_preview" },
+        { "do": "post", "endpoint": "/dataTable", "action": "purge_org", "spinner": true,
+          "onConflict": "The organization's sessions changed since they were listed, or something now blocks the purge. Select Purge Organization again to review it.",
+          "data": {
+            "rows": "fields",
+            "fields": {
+              "client": { "fromKey": "client" },
+              "org": { "fromKey": "org" },
+              "expected": { "fromKeyList": "org_purge_expected" }
+            }
+          } },
         { "do": "clearSelection", "key": "org" },
-        { "do": "remove", "keys": ["details", "ufVendorDetails", "org"] }
+        { "do": "remove", "keys": ["details", "ufVendorDetails", "org", "org_purge_expected", "org_purge_preview"] },
+        { "do": "notify", "level": "info", "message": "Organization purged: its configuration is deleted, and its sessions show as pending until they are deleted" }
       ]
     },
     "crAddVendorOk": {

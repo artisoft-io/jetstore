@@ -571,8 +571,10 @@ export function FlowRunner({ api }: { api: ApiClient }) {
         if (found.length > 0) haltedByUser.current = true;
         return found.length === 0;
       },
-      confirm: async (message: string) => {
-        const agreed = await prompts.confirm(message);
+      // The detail is a confirmation's computed text: *Purge Client*'s plan
+      // (2026-12-04), the first flow to carry one, as Home's *Delete* does.
+      confirm: async (message: string, detail?: string) => {
+        const agreed = await prompts.confirm(message, detail);
         if (!agreed) haltedByUser.current = true;
         return agreed;
       },
@@ -603,11 +605,15 @@ export function FlowRunner({ api }: { api: ApiClient }) {
        * sign-out — the caller decides what to say, because the Dart's two
        * failure branches say different things.
        */
-      read: async (request) => {
+      read: async (request, onRefused) => {
         try {
           const body = await api.endpoint<{ rows?: unknown }>(request.endpoint, request.body);
           return Array.isArray(body.rows) ? (body.rows as JetsRow[]) : [];
-        } catch {
+        } catch (error) {
+          // The server's text, for an escape that can show it (Purge Client's
+          // preview names the capability it lacks, or the client with nothing
+          // to purge), as Home's host does.
+          onRefused?.(error instanceof Error ? error.message : String(error));
           return null;
         }
       },

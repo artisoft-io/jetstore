@@ -152,7 +152,7 @@ describe("each check fires at the file an author would edit", () => {
   it("a table action naming an action the flow lacks lands on the table file", () => {
     const files = shippingTree("clientRegistryUF");
     edit(files, "user_flows/clientRegistryUF.ua.json", (d) => {
-      delete d.actions.deleteClientAction;
+      delete d.actions.purgeClientAction;
     });
     expect(run(files)).toEqual([
       expect.objectContaining({
@@ -370,13 +370,13 @@ describe("the command", () => {
     const dir = copyOfAssets();
     const path = join(dir, "user_flows", "clientRegistryUF.ua.json");
     const doc = JSON.parse(readFileSync(path, "utf8"));
-    delete doc.actions.deleteClientAction;
+    delete doc.actions.purgeClientAction;
     writeFileSync(path, JSON.stringify(doc));
     const c = capture();
     expect(main([dir], {}, c.o, c.e)).toBe(1);
     expect(c.out).toContain(
-      'ERROR table_configs/client.tc.json#/actions/1/actionName: table "client" action "deleteClient" runs ' +
-        '"deleteClientAction", which the action document does not define (in flow "clientRegistryUF")',
+      'ERROR table_configs/client.tc.json#/actions/1/actionName: table "client" action "purgeClient" runs ' +
+        '"purgeClientAction", which the action document does not define (in flow "clientRegistryUF")',
     );
   });
 

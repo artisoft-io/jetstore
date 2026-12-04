@@ -299,6 +299,39 @@ export const ServerActionSchema = z
     "preview_session_deletion",
     "delete_sessions",
     /**
+     * Preview and run the purge of a client: *Clients & Vendors*' *Purge
+     * Client* (2026-12-04), which replaced *Delete Client*. Both are gated by
+     * `client_config` and `delete_session` in their arms of
+     * `DoDataTableAction`, take no `table`, and read `client` off the rows of
+     * `data`.
+     *
+     * `preview_client_purge` writes nothing and answers `{rows: [plan]}`: the sessions
+     * the purge queues, the configuration rows it deletes by table, what blocks
+     * it, and the client's init script. `purge_client` also reads `expected`,
+     * the session ids the preview listed (possibly none), answers 409 when they
+     * changed or something blocks it, and otherwise queues the sessions, deletes
+     * the configuration and answers `{queued, sessions, deleted, script}`.
+     */
+    "preview_client_purge",
+    "purge_client",
+    /**
+     * The same for one org of a client: *Purge Organization* (2026-12-04),
+     * which replaced *Delete Organization*. They read `client` and `org` (which
+     * may be `""`, an org's name) off the rows of `data`, and answer as the
+     * client's two do. Both purges also drop the staging tables of the source
+     * configurations they delete, and answer them as `dropped`.
+     */
+    "preview_org_purge",
+    "purge_org",
+    /**
+     * The same for one source configuration: the source configuration
+     * screen's *Purge* (2026-12-04), which replaced its *Delete*. They read
+     * `key`, the selected row's `source_config.key`, off the rows of `data`;
+     * the plan carries `org` and `object_type`.
+     */
+    "preview_source_config_purge",
+    "purge_source_config",
+    /**
      * Copy the selected sessions' runs into new sessions with status `pending`,
      * and start nothing: *Session Registry*'s *Resubmit as Pending* (added
      * 2026-11-12). Gated by `run_pipelines` in its arm of `DoDataTableAction`,
@@ -316,8 +349,11 @@ export const ServerActionSchema = z
  * `insert_rows` looks its target up in `sqlInsertStmts` — 58 entries, covering
  * users, roles, workspaces and the domain tables. A flow needs eleven of them.
  * The `delete/` prefixed entries are deletes; they are here because the flows
- * genuinely delete clients, orgs, pipeline configs and source configs, and each
- * is gated by `client_config` server-side.
+ * genuinely delete pipeline configs, and each is gated by `client_config`
+ * server-side. Clients, orgs and source configs are no longer deleted here:
+ * `delete/client`, `delete/org` and `delete/source_config` were removed on
+ * 2026-12-04, when the purges (`purge_client`, `purge_org`,
+ * `purge_source_config`) replaced them.
  *
  * **Three arrived with the pipeline configuration flow and each is an *update* target the list had no
  * counterpart for.** `pipelineConfigUF` is the first migrated flow whose save arm
@@ -335,14 +371,11 @@ export const InsertTargetSchema = z
   .enum([
     "client_registry",
     "client_org_registry",
-    "delete/client",
-    "delete/org",
     "pipeline_config",
     "update/pipeline_config",
     "delete/pipeline_config",
     "process_input",
     "update2/process_input",
-    "delete/source_config",
     "source_config",
     "update/source_config",
     "pipeline_execution_status",

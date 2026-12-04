@@ -241,14 +241,11 @@
       "enum": [
         "client_registry",
         "client_org_registry",
-        "delete/client",
-        "delete/org",
         "pipeline_config",
         "update/pipeline_config",
         "delete/pipeline_config",
         "process_input",
         "update2/process_input",
-        "delete/source_config",
         "source_config",
         "update/source_config",
         "pipeline_execution_status",
@@ -457,6 +454,12 @@
         "delete_all_workspace_changes",
         "preview_session_deletion",
         "delete_sessions",
+        "preview_client_purge",
+        "purge_client",
+        "preview_org_purge",
+        "purge_org",
+        "preview_source_config_purge",
+        "purge_source_config",
         "resubmit_sessions_as_pending"
       ],
       "type": "string"

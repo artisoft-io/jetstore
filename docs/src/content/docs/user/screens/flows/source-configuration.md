@@ -32,12 +32,38 @@ needs `run_pipelines`.
 |---|---|
 | **+ Add** | Starts a new source configuration, on the add page. |
 | **Drop Staging Table** | Drops the staging table of the selected source configuration. It drops only a table named as a source configuration's staging table. |
-| **Delete** | Deletes the selected source configuration, after a confirmation. |
+| **Purge** | Deletes the selected source configuration from the database, its data with it, after listing what it deletes and asking you to confirm. See [Purging a source configuration](#purging-a-source-configuration). |
 | **Close** | Leaves the flow. |
 | **Edit** | Edits the selected source configuration, from the file format page. |
 
 Every page after this one has **Previous**, **Cancel**, which abandons the add or the edit and returns
 to this list, and **Next**.
+
+### Purging a source configuration
+
+*Purge* removes one source configuration and what depends on it. It replaced *Delete* on 2026-12-04,
+which deleted the configuration and left its staging table, mappings, process inputs, pipelines and
+loaded files behind.
+
+It lists, and deletes once you confirm:
+
+- **every session of the configuration**: each file loaded into its staging table, each run of a
+  pipeline reading its process inputs, and every session that read one of them. They show as pending
+  until the deletion has run, as with *Delete* on Home's [Session Registry](/docs/user/screens/home/)
+  tab;
+- **its configuration**: the source configuration, its mappings, the process inputs reading its
+  staging table, every pipeline configuration reading one of those process inputs (main, merged or
+  injected), and the file keys staged for it;
+- **its staging table**, which is dropped.
+
+The vendor and the client's other source configurations are kept, and so are the files on S3. The
+confirmation names the client's initialisation script: **remove the configuration's rows from it**,
+if it is there, or the next reset loads them again.
+
+It refuses, naming the reason, while a run is pending or submitted, while another client's session,
+pipeline or process input reads its data, or when its sessions changed since the list. Deleting
+sessions needs `delete_session` as well as `client_config`; a configuration with no session needs
+`client_config` alone.
 
 ## Adding: client, vendor and object type
 

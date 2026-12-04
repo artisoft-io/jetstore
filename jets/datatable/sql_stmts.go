@@ -25,18 +25,11 @@ var sqlInsertStmts = map[string]*SqlInsertDefinition{
 		ColumnKeys: []string{"client", "org", "details"},
 		Capability: "client_config",
 	},
-	// Client & Org Admin: delete org
-	"delete/client": {
-		Stmt:       `DELETE FROM jetsapi.client_registry WHERE client = $1`,
-		ColumnKeys: []string{"client"},
-		Capability: "client_config",
-	},
-	// Client & Org Admin: delete org
-	"delete/org": {
-		Stmt:       `DELETE FROM jetsapi.client_org_registry WHERE client = $1 AND org=$2`,
-		ColumnKeys: []string{"client", "org"},
-		Capability: "client_config",
-	},
+	// Client & Org Admin: "delete/client" deleted the client_registry row alone
+	// and left the client's orgs, configuration and data; removed 2026-12-04,
+	// when Purge Client replaced Delete Client (purge_client, client_purge.go).
+	// "delete/org" likewise deleted the client_org_registry row alone; removed the
+	// same day, when Purge Organization replaced Delete Organization (purge_org).
 
 	// object type registry
 	"object_type_registry": {
@@ -97,11 +90,10 @@ var sqlInsertStmts = map[string]*SqlInsertDefinition{
 		ColumnKeys: []string{"object_type", "client", "org", "table_name", "domain_keys_json", "code_values_mapping_json", "input_columns_json", "input_columns_positions_csv", "input_format", "is_part_files", "input_format_data_json", "domain_keys", "schema_provider_json", "user_email", "is_cumulative", "feed_profile_json", "exclude_file_names_json", "key"},
 		Capability: "client_config",
 	},
-	"delete/source_config": {
-		Stmt:       `DELETE FROM jetsapi.source_config WHERE key = $1`,
-		ColumnKeys: []string{"key"},
-		Capability: "client_config",
-	},
+	// "delete/source_config" deleted the source_config row alone and left its
+	// staging table, mappings, process inputs, pipelines and sessions; removed
+	// 2026-12-04, when the source configuration's purge replaced it
+	// (purge_source_config, client_purge.go).
 	// input loader status
 	"input_loader_status": {
 		Stmt: `INSERT INTO jetsapi.input_loader_status 

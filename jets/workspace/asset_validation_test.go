@@ -244,7 +244,7 @@ func TestRealValidatorOverTheShippingAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	broken := strings.Replace(string(data), `"deleteClientAction"`, `"deleteClientActionRenamed"`, 1)
+	broken := strings.Replace(string(data), `"purgeClientAction"`, `"purgeClientActionRenamed"`, 1)
 	if broken == string(data) {
 		t.Fatal("the mutation did not apply; the fixture has moved")
 	}

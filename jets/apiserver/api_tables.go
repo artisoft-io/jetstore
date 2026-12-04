@@ -239,6 +239,95 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			server.runUserDeletions()
 		}
 
+	case "preview_client_purge":
+		// The Clients screen's Purge Client (2026-12-04), which replaced Delete
+		// Client: what purging the data row's client would delete, answered as
+		// {"rows": [plan]}; it writes nothing (datatable.PreviewClientPurge). It asks
+		// for what purge_client asks for, because it is that purge's confirmation.
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		// delete_session only when the purge deletes sessions: the method refuses
+		// those, and its preview lists the refusal, without it (2026-12-04).
+		_, noSessions := ctx.RequireCapability(datatable.CapabilityDeleteSession, token)
+		results, code, err = ctx.PreviewClientPurge(&dataTableAction, noSessions == nil)
+
+	case "purge_client":
+		// Queues every session of the client for deletion, when they are the ones
+		// the caller previewed, and deletes the client's configuration in the same
+		// transaction (datatable.PurgeClient); then starts this process's
+		// executor, as delete_sessions does. It asks for client_config, which the
+		// configuration's own statements require, and delete_session, which Delete
+		// requires of the sessions.
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		// delete_session only when the purge deletes sessions: the method refuses
+		// those, and its preview lists the refusal, without it (2026-12-04).
+		_, noSessions := ctx.RequireCapability(datatable.CapabilityDeleteSession, token)
+		results, code, err = ctx.PurgeClient(&dataTableAction, user, noSessions == nil)
+		if err == nil {
+			server.runUserDeletions()
+		}
+
+	case "preview_org_purge":
+		// The Clients & Vendors screen's Purge Organization (2026-12-04), which
+		// replaced Delete Organization: preview_client_purge for one org of the
+		// client, the data row carrying client and org (datatable.PreviewOrgPurge).
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		// delete_session only when the purge deletes sessions: the method refuses
+		// those, and its preview lists the refusal, without it (2026-12-04).
+		_, noSessions := ctx.RequireCapability(datatable.CapabilityDeleteSession, token)
+		results, code, err = ctx.PreviewOrgPurge(&dataTableAction, noSessions == nil)
+
+	case "purge_org":
+		// purge_client for one org of the client (datatable.PurgeOrg), gated and
+		// followed by the executor as purge_client is.
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		// delete_session only when the purge deletes sessions: the method refuses
+		// those, and its preview lists the refusal, without it (2026-12-04).
+		_, noSessions := ctx.RequireCapability(datatable.CapabilityDeleteSession, token)
+		results, code, err = ctx.PurgeOrg(&dataTableAction, user, noSessions == nil)
+		if err == nil {
+			server.runUserDeletions()
+		}
+
+	case "preview_source_config_purge":
+		// The source configuration screen's Purge (2026-12-04), which replaced its
+		// Delete: preview_client_purge for one source configuration, the data row
+		// carrying its key (datatable.PreviewSourceConfigPurge).
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		// delete_session only when the purge deletes sessions: the method refuses
+		// those, and its preview lists the refusal, without it (2026-12-04).
+		_, noSessions := ctx.RequireCapability(datatable.CapabilityDeleteSession, token)
+		results, code, err = ctx.PreviewSourceConfigPurge(&dataTableAction, noSessions == nil)
+
+	case "purge_source_config":
+		// purge_client for one source configuration (datatable.PurgeSourceConfig),
+		// gated and followed by the executor as purge_client is.
+		if code, err = ctx.RequireCapability(datatable.CapabilityClientConfig, token); err != nil {
+			ERROR(w, code, err)
+			return
+		}
+		// delete_session only when the purge deletes sessions: the method refuses
+		// those, and its preview lists the refusal, without it (2026-12-04).
+		_, noSessions := ctx.RequireCapability(datatable.CapabilityDeleteSession, token)
+		results, code, err = ctx.PurgeSourceConfig(&dataTableAction, user, noSessions == nil)
+		if err == nil {
+			server.runUserDeletions()
+		}
+
 	case "preview_purge":
 		// Session Registry's Preview Purge (2026-11-30): the scheduled purge's dry
 		// run, run in this process, answered with the lines it would log
