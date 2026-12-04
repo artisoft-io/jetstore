@@ -166,6 +166,7 @@ lookupTableStmt: LookupTable lookupName=declIdentifier '{'
     COMMENT*
     csvLocation
     COMMENT*
+    (clientSupplied COMMENT*)?
     Key ASSIGN tblKeys=stringList ',' 
     COMMENT*
     Columns ASSIGN '[' COMMENT* columnDefSeq COMMENT* ']' ','?
@@ -176,6 +177,11 @@ csvLocation
   : TableName ASSIGN tblStorageName=declIdentifier ',' 
   | CSVFileName ASSIGN csvFileName=STRING ','
   ;
+
+// A lookup whose file the client's workspace supplies rather than this one:
+// manifestId is the id of its entry in lookups/manifest.yaml, the lookup
+// overlay manifest the compile checks the file against.
+clientSupplied: ClientSupplied ASSIGN manifestId=STRING ',' ;
 
 stringList: '[' seqCtx=stringSeq? ']';
 stringSeq: slist+=STRING (',' slist+=STRING)* ;
@@ -322,6 +328,7 @@ CreateUUIDResource: 'create_uuid_resource()';
 LookupTable: 'lookup_table';
 TableName: '$table_name';
 CSVFileName: '$csv_file';
+ClientSupplied: '$client_supplied';
 Key: '$key';
 Columns: '$columns';
 

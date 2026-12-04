@@ -158,7 +158,7 @@ func forceRebuildLookupDb(lookupTables []*rete.LookupTableNode, wsDir string) er
 	if err != nil {
 		return err
 	}
-	return packageLookupTables(tables, wsDir, filepath.Join(wsDir, "lookup.db"), fp, v)
+	return packageLookupTables(tables, wsDir, filepath.Join(wsDir, "lookup.db"), fp, v, nil)
 }
 
 func TestEnsureLookupDbRebuildsWhenAnInputChanges(t *testing.T) {
@@ -282,7 +282,7 @@ func TestEnsureLookupDbRebuildsAnUnusableFile(t *testing.T) {
 		}, "existing lookup.db not reusable: database disk image is malformed"},
 		{"built before the fingerprint existed", func(t *testing.T, wsDir, dbPath string) {
 			tables := uniqueLookupTables(newLookupTables())
-			if err := packageLookupTables(tables, wsDir, dbPath, "", "v"); err != nil {
+			if err := packageLookupTables(tables, wsDir, dbPath, "", "v", nil); err != nil {
 				t.Fatal(err)
 			}
 		}, "existing lookup.db not reusable: no input fingerprint"},

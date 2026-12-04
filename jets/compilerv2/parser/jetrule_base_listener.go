@@ -255,6 +255,12 @@ func (s *BaseJetRuleListener) EnterCsvLocation(ctx *CsvLocationContext) {}
 // ExitCsvLocation is called when production csvLocation is exited.
 func (s *BaseJetRuleListener) ExitCsvLocation(ctx *CsvLocationContext) {}
 
+// EnterClientSupplied is called when production clientSupplied is entered.
+func (s *BaseJetRuleListener) EnterClientSupplied(ctx *ClientSuppliedContext) {}
+
+// ExitClientSupplied is called when production clientSupplied is exited.
+func (s *BaseJetRuleListener) ExitClientSupplied(ctx *ClientSuppliedContext) {}
+
 // EnterStringList is called when production stringList is entered.
 func (s *BaseJetRuleListener) EnterStringList(ctx *StringListContext) {}
 
