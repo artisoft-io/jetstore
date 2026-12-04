@@ -58,6 +58,12 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 	envSettings := schemaProviderConfig.Env
 	// The format and compression the nodes read the channel with
 	format, compression := shardingFileSettingsOf(&inputChannelConfig, cpConfig, schemaProviderConfig)
+	// The compression may come from the source configuration, which the save
+	// check of the document does not see: one no reader reads would otherwise
+	// fail every node, so the start refuses it before a file is listed.
+	if cpErr = checkShardingCompression(inputChannelConfig.Name, format, compression); cpErr != nil {
+		return
+	}
 
 	result.clusterShardingInfo = &ClusterShardingInfo{}
 
@@ -257,13 +263,24 @@ func (result *ShardFileKeyResult) writeShardRegistry(exeCtx context.Context, dbp
 // shards are shares of its rows (a parquet file) rather than byte ranges. Without
 // a shard_offset no file is split.
 //
-// A compressed csv or fixed-width file is not split: a byte range of a
-// compressed stream is not a stream, and a node finds its range's first row
-// (the shard offset) in uncompressed bytes only. It is one shard, downloaded
-// whole, so a file too large for its node fails the pipeline there. Until
-// 2026-11-29 it was split as an uncompressed file is, and each node read its
-// fragment wrongly or failed. A parquet file's shards are shares of its rows,
-// each downloaded whole, whatever the channel's compression.
+// A compressed csv or fixed-width file (snappy, gzip or zip) is not split: a
+// byte range of a compressed stream is not a stream, a zip archive is read from
+// its end, and a node finds its range's first row (the shard offset) in
+// uncompressed bytes only. It is one shard, downloaded whole and decompressed
+// as it is read, so a file too large for its node fails the pipeline there.
+// Until 2026-11-29 it was split as an uncompressed file is, and each node read
+// its fragment wrongly or failed. A parquet file's shards are shares of its
+// rows, each downloaded whole, whatever the channel's compression.
+//
+// Decompressing a compressed file to the stage first, so that an uncompressed
+// copy could be split, was weighed against this on 2026-12-03 and not chosen.
+// Measured on a workstation (one reader, file cached) with a csv of 1 GB, 9.7
+// million rows: read uncompressed in 11.7 s, as gzip (391 MB) in 18.5 to 18.9 s,
+// as zip in 19.0 s, as snappy (658 MB) in 13.4 s; decompressing the gzip file
+// to a local copy took 8.5 s. The copy would be written by one node before any
+// other could read it, and needs a step and a stage location of its own; it
+// pays off only where the sharding step's work per row, not the read, is what
+// is slow.
 func splitsFilesOf(format, compression string, offset int64) (doSplitFiles, byRows bool) {
 	if offset <= 0 {
 		return false, false

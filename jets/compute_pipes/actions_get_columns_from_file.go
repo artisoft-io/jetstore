@@ -77,6 +77,19 @@ do_retry:
 		return nil, fmt.Errorf("failed to download s3 file %s: %v", fileKey, err)
 	}
 	log.Printf("Reading headers from file %s, size %.3f Kb", fileHd.Name(), float64(fileSize)/1024)
+	if isTextFormat(fileFormat) && isCompressed(compression) {
+		// The file is opened once as the nodes open it, so a compression it does
+		// not read in, or a zip archive not holding exactly one file, is refused
+		// here, naming the file key, before any node starts.
+		_, closeDecompressor, err := newDecompressingReader(fileHd, compression, fileKey)
+		if err != nil {
+			return nil, err
+		}
+		closeDecompressor()
+		if _, err = fileHd.Seek(0, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("error while returning to beginning of file: %v", err)
+		}
+	}
 
 	switch {
 	case strings.HasSuffix(fileFormat, "csv"):
@@ -159,7 +172,12 @@ do_retry:
 func GetRawHeadersCsv(fileHd *os.File, fileName, fileFormat, compression string, sepFlag jcsv.Chartype,
 	encoding string, eolByte byte, multiColumns, noQuotes, failOnEmptyHeader bool) ([]string, error) {
 	var err error
-	utfReader, err := WrapReaderWithDecoder(WrapReaderWithDecompressor(fileHd, compression), encoding)
+	decompressed, closeDecompressor, err := newDecompressingReader(fileHd, compression, fileName)
+	if err != nil {
+		return nil, err
+	}
+	defer closeDecompressor()
+	utfReader, err := WrapReaderWithDecoder(decompressed, encoding)
 	if err != nil {
 		return nil, err
 	}

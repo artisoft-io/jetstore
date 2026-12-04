@@ -7,8 +7,6 @@ import (
 	"log"
 	"strings"
 	"time"
-
-	"github.com/golang/snappy"
 )
 
 func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
@@ -81,21 +79,26 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 		nbrColumns = fixedWidthRecordLength(fwEncodingInfo)
 	}
 	// Setup a fixed-width reader, of the compressions the csv reader reads. Until
-	// 2026-11-29 the compression was ignored and a snappy file was read raw.
+	// 2026-11-29 the compression was ignored and a snappy file was read raw;
+	// gzip and zip are read since 2026-12-03.
 	var utfReader io.Reader = fileReader
-	switch compression := inputChannelConfig.Compression; compression {
-	case "none", "":
-	case "snappy":
+	compression := inputChannelConfig.Compression
+	if !isInputCompression(compression) {
+		return 0, 0, fmt.Errorf("error: unknown compression in ReadFixedWidthFile: %s (expecting one of %s)",
+			compression, strings.Join(inputCompressions, ", "))
+	}
+	if isCompressed(compression) {
 		// A compressed file is read whole, as the csv reader reads one
 		// (splitsFilesOf does not cut it into byte ranges).
-		if filePath.InFileKeyInfo.end > 0 {
-			return 0, 0, fmt.Errorf("error: file '%s' is compressed (%s) and this shard is its bytes %d to %d: "+
-				"a compressed file cannot be read from a byte range, only whole (ReadFixedWidthFile)",
-				filePath.InFileKeyInfo.key, compression, filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end)
+		if err := refuseByteRangeOfCompressedFile(filePath, compression, "ReadFixedWidthFile"); err != nil {
+			return 0, 0, err
 		}
-		utfReader = snappy.NewReader(fileReader)
-	default:
-		return 0, 0, fmt.Errorf("error: unknown compression in ReadFixedWidthFile: %s", compression)
+		decompressed, closeDecompressor, err := newDecompressingReader(fileReader, compression, filePath.InFileKeyInfo.key)
+		if err != nil {
+			return 0, 0, err
+		}
+		defer closeDecompressor()
+		utfReader = decompressed
 	}
 
 	// CHECK FOR OFFSET POSITIONING (an uncompressed file only: a compressed one is read whole)
