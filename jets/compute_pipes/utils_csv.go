@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/artisoft-io/jetstore/jets/utils/jcsv"
-	"github.com/golang/snappy"
 	"github.com/saintfish/chardet"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/unicode"
@@ -22,10 +21,7 @@ import (
 func DetectCsvDelimitor(fileHd ReaderAtSeeker, compression string) (jcsv.Chartype, error) {
 	// auto detect the separator based on the first 2048 bytes of the file
 	buf := make([]byte, 2048)
-	n, err := WrapReaderWithDecompressor(fileHd, compression).Read(buf)
-	if n > 0 && err == io.EOF {
-		err = nil
-	}
+	n, err := readDecompressedPrefix(fileHd, compression, buf)
 	if err != nil {
 		return 0, fmt.Errorf("error while ready first few bytes of file: %v", err)
 	}
@@ -44,10 +40,7 @@ func DetectCsvDelimitor(fileHd ReaderAtSeeker, compression string) (jcsv.Chartyp
 func DetectCrAsEol(fileHd ReaderAtSeeker, compression string) (bool, error) {
 	// detect if the eol byte is '\r' based on the first 50K bytes of the file
 	buf := make([]byte, 50000)
-	n, err := WrapReaderWithDecompressor(fileHd, compression).Read(buf)
-	if n > 0 && err == io.EOF {
-		err = nil
-	}
+	n, err := readDecompressedPrefix(fileHd, compression, buf)
 	if err != nil {
 		return false, fmt.Errorf("error while ready first few bytes of file: %v", err)
 	}
@@ -75,17 +68,12 @@ func DetectCrAsEol(fileHd ReaderAtSeeker, compression string) (bool, error) {
 
 // DetectFileEncoding detects the encoding of the file fileHd, of compression,
 // from its first 25000 bytes once decompressed, as the readers read it
-// (WrapReaderWithDecompressor), and returns to the beginning of the file. Until
+// (newDecompressingReader), and returns to the beginning of the file. Until
 // 2026-11-29 it read the bytes as stored, so the encoding of a compressed file
 // was detected on its compressed bytes.
 func DetectFileEncoding(fileHd ReaderAtSeeker, compression string, delimit rune) (encoding string, err error) {
 	buf := make([]byte, 25000)
-	// A decompressor returns a block at a time: read until the buffer is full
-	// or the file ends.
-	n, err2 := io.ReadFull(WrapReaderWithDecompressor(fileHd, compression), buf)
-	if err2 == io.ErrUnexpectedEOF {
-		err2 = nil
-	}
+	n, err2 := readDecompressedPrefix(fileHd, compression, buf)
 	if err2 != nil {
 		err = fmt.Errorf("error while reading first few bytes of file: %v", err2)
 		return
@@ -269,13 +257,23 @@ func utf16ByNulBytes(data []byte) string {
 	return ""
 }
 
-func WrapReaderWithDecompressor(r io.Reader, compression string) io.Reader {
-	switch compression {
-	case "snappy":
-		return snappy.NewReader(r)
-	default:
-		return r
+// readDecompressedPrefix reads the first len(buf) bytes of fileHd once
+// decompressed (newDecompressingReader), or all of them when the file is
+// shorter, and returns how many it read. A decompressor returns a block at a
+// time, so it reads until the buffer is full or the file ends: until 2026-12-03
+// the delimiter and end-of-line detections read once, and were handed whatever
+// the first block held.
+func readDecompressedPrefix(fileHd ReaderAtSeeker, compression string, buf []byte) (int, error) {
+	r, closeDecompressor, err := newDecompressingReader(fileHd, compression, "the input's first file")
+	if err != nil {
+		return 0, err
 	}
+	defer closeDecompressor()
+	n, err := io.ReadFull(r, buf)
+	if err == io.ErrUnexpectedEOF || (err == io.EOF && n > 0) {
+		err = nil
+	}
+	return n, err
 }
 
 func WrapReaderWithDecoder(r io.Reader, encoding string) (utfReader io.Reader, err error) {

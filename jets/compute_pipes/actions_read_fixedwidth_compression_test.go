@@ -66,9 +66,10 @@ func TestTheFixedWidthReaderReadsASnappyFile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "in/part0001") || len(rows) != 0 {
 		t.Errorf("a byte range of a snappy file: %d rows, %v; want the refusal naming the file", len(rows), err)
 	}
-	// A compression no reader reads is refused.
-	if _, err := read("gzip", []byte(raw), FileKeyInfo{key: "in/part0001", size: len(raw)}); err == nil ||
-		!strings.Contains(err.Error(), "gzip") {
-		t.Errorf("compression gzip: %v, want the refusal naming it", err)
+	// A compression no reader reads is refused. It was gzip until 2026-12-03,
+	// when gzip and zip joined none and snappy (input_compression_test.go).
+	if _, err := read("lz4", []byte(raw), FileKeyInfo{key: "in/part0001", size: len(raw)}); err == nil ||
+		!strings.Contains(err.Error(), "lz4") {
+		t.Errorf("compression lz4: %v, want the refusal naming it", err)
 	}
 }

@@ -125,9 +125,15 @@ ones below.
   compressed file is not one a node can read, so the file is one shard, downloaded and read whole by
   one node, and a file too large for that node fails the pipeline there. Whether a file is compressed
   is the input channel's `compression` as its nodes read it (`splitsFilesOf`,
-  `jets/compute_pipes/actions_shard_file_keys.go`). A fixed-width file is read compressed as a csv
-  file is, `none` or `snappy`; until release 4.1.26 the fixed-width reader ignored the compression and
-  read a `snappy` file's compressed bytes as rows. Keep the input of a sharding step uncompressed
+  `jets/compute_pipes/actions_shard_file_keys.go`): `snappy`, `gzip`, or `zip` (an archive holding
+  exactly one file). A fixed-width file is read compressed as a csv file is; until release 4.1.26 the
+  fixed-width reader ignored the compression and read a `snappy` file's compressed bytes as rows. As a
+  measure of what one node reading a compressed file costs: on a workstation, a csv of 1 GB and 9.7
+  million rows was read in about 12 s uncompressed and about 19 s as gzip or zip (391 MB), and the
+  decompression alone took about 7 s of that (2026-12-03); a Lambda node is slower, so size
+  `kill_switch_min` and the node for the largest compressed file. A compression no reader reads stops
+  the pipeline at its start, and its save in the IDE, naming the channel (`validateCompressions`,
+  `jets/compute_pipes/input_compression.go`). Keep the input of a sharding step uncompressed
   (`"compression": "none"` on a `stage` channel) for its files to be split, and size
   `default_shard_size_mb` and the node so that the largest compressed file fits. A node handed a byte
   range of a compressed file refuses it, naming the file (`ReadCsvFile`, `ReadFixedWidthFile`). Until release 4.1.26 a

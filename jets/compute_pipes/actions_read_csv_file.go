@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/csv"
-	"github.com/golang/snappy"
 )
 
 func (cpCtx *ComputePipesContext) ReadCsvFile(
@@ -119,22 +118,28 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		csvReader = csv.NewReader(utfReader)
 
-	case "snappy":
-		// A compressed file is read whole: the sharding start does not cut one
-		// into byte ranges (splitsFilesOf), and a range of a compressed stream is
-		// not a stream, so a range is refused rather than read as a fragment.
-		if filePath.InFileKeyInfo.end > 0 {
-			return 0, 0, fmt.Errorf("error: file '%s' is compressed (%s) and this shard is its bytes %d to %d: "+
-				"a compressed file cannot be read from a byte range, only whole (ReadCsvFile)",
-				filePath.InFileKeyInfo.key, compression, filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end)
+	default:
+		// A compressed file (snappy, gzip, zip) is read whole: the sharding start
+		// does not cut one into byte ranges (splitsFilesOf), and a range of a
+		// compressed stream is not a stream, so a range is refused rather than
+		// read as a fragment.
+		if !isInputCompression(compression) {
+			return 0, 0, fmt.Errorf("error: unknown compression in ReadCsvFile: %s (expecting one of %s)",
+				compression, strings.Join(inputCompressions, ", "))
 		}
-		utfReader, err := WrapReaderWithDecoder(snappy.NewReader(fileReader), encoding)
+		if err := refuseByteRangeOfCompressedFile(filePath, compression, "ReadCsvFile"); err != nil {
+			return 0, 0, err
+		}
+		decompressed, closeDecompressor, err := newDecompressingReader(fileReader, compression, filePath.InFileKeyInfo.key)
+		if err != nil {
+			return 0, 0, err
+		}
+		defer closeDecompressor()
+		utfReader, err := WrapReaderWithDecoder(decompressed, encoding)
 		if err != nil {
 			return 0, 0, fmt.Errorf("while3 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)
 		}
 		csvReader = csv.NewReader(utfReader)
-	default:
-		return 0, 0, fmt.Errorf("error: unknown compression in ReadCsvFile: %s", compression)
 	}
 	csvReader.Comma = delimiter
 	csvReader.NoQuotes = noQuote
