@@ -444,6 +444,15 @@ func TestAMalformedPackageIsRefused(t *testing.T) {
 		t.Errorf("a package shipping a link: %v", err)
 	}
 
+	attesting := t.TempDir()
+	files = examplePackageFiles("1.0.0")
+	files["lookups/manifest.yaml"] = "tables: []\n"
+	writePackage(t, attesting, "example_pkg", "1.0.0", files)
+	if _, err := LoadPackage(attesting); err == nil ||
+		!strings.Contains(err.Error(), "lookups/manifest.yaml: the workspace's own file") {
+		t.Errorf("a package shipping the workspace's lookup manifest: %v", err)
+	}
+
 	ws := newWorkspace(t)
 	nameInControl(t, ws, examplePkg, examplePkg)
 	if _, err := WorkspacePackages(ws); err == nil || !strings.Contains(err.Error(), "more than once") {

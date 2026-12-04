@@ -100,6 +100,7 @@ installed, and neither is a hidden file or directory. A symbolic link refuses th
   hand, run `update_db -initBaseWorkspaceDb -clients <client>`: the base init brings the packages'
   rows, and `-clients` the client's own.
 - **`reports/config.json` is the workspace's.** A package ships report SQL under names of its own.
+- **`lookups/manifest.yaml` is the workspace's, and a package that ships one is refused.** It is the workspace's record of the lookup files it supplies under its own licence, which the compile checks each supplied file against; a package declares such a lookup and never supplies the file or its entry.
 
 ## One path, one owner
 

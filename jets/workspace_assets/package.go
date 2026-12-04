@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -115,6 +116,15 @@ var PackageDirs = []string{
 	"table_configs",
 	"process_config",
 	"reports",
+}
+
+// WorkspaceOnlyPaths are paths under PackageDirs that only the workspace may
+// hold, so a package that ships one is refused rather than installed.
+// lookups/manifest.yaml is the workspace's record of the lookup files it
+// supplies under its own licence (the compile checks each supplied file
+// against it): a package owning it would decide what the workspace attests.
+var WorkspaceOnlyPaths = []string{
+	"lookups/manifest.yaml",
 }
 
 // PackageTokenedSuffixes are the file kinds that carry PackageOwnershipToken,
@@ -261,6 +271,9 @@ func LoadPackage(root string) (*Package, error) {
 				return nil
 			case !d.Type().IsRegular():
 				problems = append(problems, rel+": not a regular file")
+				return nil
+			case slices.Contains(WorkspaceOnlyPaths, rel):
+				problems = append(problems, rel+": the workspace's own file; a package never ships it")
 				return nil
 			}
 			if isTokenedPackageFile(rel) {
