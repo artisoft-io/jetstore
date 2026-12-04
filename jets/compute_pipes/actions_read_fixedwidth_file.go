@@ -144,7 +144,7 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	var recordTypeOffset int
 	// CHECK FOR OFFSET POSITIONING -- check if we drop the last record
 	dropLastRow := false
-	if filePath.InFileKeyInfo.end > 0 && filePath.InFileKeyInfo.end < filePath.InFileKeyInfo.size {
+	if filePath.InFileKeyInfo.endsBeforeFileEnd() {
 		dropLastRow = true
 		// Read first record
 		ok := fwScanner.Scan()
