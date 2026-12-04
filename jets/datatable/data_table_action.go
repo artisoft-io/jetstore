@@ -1735,12 +1735,12 @@ const (
 	// below, and the inline resubmit_pipeline arm in jets/apiserver.
 	CapabilityRunPipelines = "run_pipelines"
 	// CapabilityDeleteSession gates preview_session_deletion and delete_sessions,
-	// and, with CapabilityClientConfig, preview_client_purge, purge_client,
-	// preview_org_purge and purge_org.
+	// and, with CapabilityClientConfig, the client, org and source
+	// configuration purges and their previews.
 	CapabilityDeleteSession = "delete_session"
 	// CapabilityClientConfig is what the client and source configuration
-	// statements of sql_stmts.go require, named here for the client and org
-	// purges, which delete that configuration without resolving one.
+	// statements of sql_stmts.go require, named here for the client, org and
+	// source configuration purges, which delete that configuration without resolving one.
 	CapabilityClientConfig = "client_config"
 )
 

@@ -303,7 +303,7 @@ describe("the flows' action documents", () => {
     expect(steps.every((s) => s.when !== undefined)).toBe(true);
   });
 
-  it("clears all sixteen keys the delete arm removes, not the six transcribed", () => {
+  it("clears all sixteen keys the delete arm removes, not the six transcribed, and the purge's two", () => {
     // A known transcription mechanism, on the largest list in the corpus. The Dart calls
     // `state.remove` thirteen times after encoding the request
     // (`configure_files/form_action_delegates.dart`, `deleteSourceConfig`); the
@@ -316,10 +316,12 @@ describe("the flows' action documents", () => {
     // record content on the same terms, and the insert reads it too. **Fifteen
     // since 2026-11-21**: `feed_profile_json`, the feed profile, is the same again.
     // **Sixteen since 2026-11-27**: `exclude_file_names_json`, the file names
-    // register keys stages and does not register.
+    // register keys stages and does not register. **Eighteen since 2026-12-04**,
+    // when the arm became the source configuration's *Purge*: its preview's
+    // `sc_purge_expected` and `sc_purge_preview`.
     const steps = (sourceConfig as ActionDocument).actions["deleteSourceConfig"]!.steps;
     const removal = steps.find((s) => s.do === "remove")!;
-    expect(removal.do === "remove" && removal.keys).toHaveLength(16);
+    expect(removal.do === "remove" && removal.keys).toHaveLength(18);
     // The post is before the removal, as `deleteClientAction`'s is: the Dart
     // encodes the body *first* and then empties the map, and `wholeState` reads
     // the state at the moment the step runs.
@@ -330,9 +332,11 @@ describe("the flows' action documents", () => {
     // domain-keys hook (a 502 at a client). **Sixteen since 2026-11-21**, with
     // the feed profile's column, and **seventeen since 2026-11-27**, with the
     // excluded file names'. **Sixteen again since 2026-12-03**: `automated` is
-    // deprecated and the table no longer publishes it.
+    // deprecated and the table no longer publishes it. **None since 2026-12-04**:
+    // the purge posts the row's `key` alone, by `fields`, and the server reads
+    // the rest, so no `wholeState` needs the values unwrapped.
     expect(steps.map((s) => s.do)).toEqual([
-      "confirm", ...Array<string>(16).fill("set"), "post", "clearSelection", "remove",
+      "escape", "confirm", "post", "clearSelection", "remove", "notify",
     ]);
   });
 
@@ -659,7 +663,8 @@ describe("the flows' action documents", () => {
     // a transcription of a Dart arm, so neither is a candidate for becoming grammar.
     // **Eight since 2026-12-04**: *Purge Client*'s `previewClientPurge`, whose
     // confirmation is the body of a server preview, which a `post` drops.
-    // **Nine the same day**: *Purge Organization*'s `previewOrgPurge`.
+    // **Nine the same day**: *Purge Organization*'s `previewOrgPurge`, and
+    // **ten**: the source configuration's `previewSourceConfigPurge`.
     expect([...new Set(escapes)].sort()).toEqual([
       "copySchemaEvent",
       "downloadMapping",
@@ -667,6 +672,7 @@ describe("the flows' action documents", () => {
       "loadRawRows",
       "previewClientPurge",
       "previewOrgPurge",
+      "previewSourceConfigPurge",
       "readXlsxSheetOption",
       "saveSourceConfigForFileType",
       "updateHomeFilters",
@@ -863,6 +869,9 @@ describe("every form-state key is a declared constant's value", () => {
     /** Purge Organization's two, the same day and for the same reason. */
     "org_purge_expected",
     "org_purge_preview",
+    /** The source configuration's Purge's two, the same day. */
+    "sc_purge_expected",
+    "sc_purge_preview",
   ]);
 
   it("reads the constants file it depends on", () => {

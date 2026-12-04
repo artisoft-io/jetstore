@@ -783,7 +783,7 @@ describe("sourceConfigUF against the shipping registry", () => {
         .filter((r) => r.kind === "actions")
         .map((r) => r.name)
         .sort(),
-    ).toEqual(["readXlsxSheetOption", "saveSourceConfigForFileType"]);
+    ).toEqual(["previewSourceConfigPurge", "readXlsxSheetOption", "saveSourceConfigForFileType"]);
   });
 
   it("refuses the set when the table's Delete names an action nothing defines", async () => {

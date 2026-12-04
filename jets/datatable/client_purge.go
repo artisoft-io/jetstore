@@ -1,12 +1,15 @@
 package datatable
 
-// The Clients & Vendors screen's two purges: Purge Client, which removes a client
+// The purges of a client, an org and a source configuration: Purge Client, which removes a client
 // from the database, its data and its configuration, and Purge Organization,
 // which does the same for one org of a client. Purge Client was added
 // 2026-12-04, replacing Delete Client, which deleted the client_registry row
 // alone and left everything else, the client's orgs included. The same day it
 // gained the staging tables, and the org's purge replaced Delete Organization,
-// which likewise deleted the client_org_registry row alone.
+// which likewise deleted the client_org_registry row alone. A third scope, one
+// source configuration, replaced the source configuration screen's Delete the
+// same day, which deleted the source_config row and left its staging table,
+// mappings, process inputs, pipelines and sessions.
 //
 // The data goes the way every session's does, through jets/sessionpurge: the
 // purge queues each session, and the apiserver's executor deletes it after
@@ -22,7 +25,9 @@ package datatable
 // mappings, process inputs, pipelines, rule configurations), and the file keys
 // staged for it. An org's is its registration, its source configurations and
 // their mappings, the process inputs reading their staging tables, every
-// pipeline reading one of those inputs, and its staged file keys. The rule
+// pipeline reading one of those inputs, and its staged file keys. A source
+// configuration's is the same, narrowed to its object type, without the org's
+// registration. The rule
 // configurations are the client's, by process, and stay with it.
 //
 // What a purge does not touch: the files on S3, the domain tables (their rows
@@ -37,6 +42,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/inputregistry"
@@ -48,39 +54,82 @@ import (
 // recomputes are not the ones the caller confirmed.
 var ErrClientPurgeChanged = errors.New("the sessions to delete changed; review the purge again")
 
-// purgeScope is what a purge removes: a client, or one org of it. Its args are
-// the statements' parameters, the client as $1 and, for an org, the org as $2.
+// purgeScope is what a purge removes: a client, one org of it, or one source
+// configuration of an org (its client, org and object type, which
+// source_config_unique_cstraint makes one row). Its args are the statements'
+// parameters: the client as $1, the org as $2 and the object type as $3, as the
+// scope has them. A narrow scope is an org's or a source configuration's.
 type purgeScope struct {
-	client, org string
-	isOrg       bool
+	client, org, objectType string
+	narrow, isSource        bool
+	// sourceKey is a source configuration's source_config.key, as its purge's
+	// request names it; resolveSource reads the rest of the scope from it.
+	sourceKey int64
 }
 
 func (s purgeScope) args() []any {
-	if s.isOrg {
+	switch {
+	case s.isSource:
+		return []any{s.client, s.org, s.objectType}
+	case s.narrow:
 		return []any{s.client, s.org}
 	}
 	return []any{s.client}
 }
 
 func (s purgeScope) String() string {
-	if s.isOrg {
+	switch {
+	case s.isSource:
+		return fmt.Sprintf("source configuration %s of org %q of client %s", s.objectType, s.org, s.client)
+	case s.narrow:
 		return fmt.Sprintf("org %q of client %s", s.org, s.client)
 	}
 	return "client " + s.client
 }
 
-// The org's statements' building blocks, on $1 the client and $2 the org: its
-// staging tables, the process inputs reading them (or carrying the org, should
-// its source configuration be gone already), and the pipelines reading one of
-// those inputs, of any client.
-const (
-	orgTablesSQL = `SELECT table_name FROM jetsapi.source_config WHERE client = $1 AND org = $2`
-	orgInputsSQL = `SELECT key FROM jetsapi.process_input WHERE client = $1 AND source_type = 'file'
-		AND (org = $2 OR table_name IN (` + orgTablesSQL + `))`
-	orgPipelinesSQL = `SELECT pc.key FROM jetsapi.pipeline_config pc WHERE pc.main_process_input_key IN (` + orgInputsSQL + `)
-		OR pc.merged_process_input_keys && ARRAY(` + orgInputsSQL + `)
-		OR pc.injected_process_input_keys && ARRAY(` + orgInputsSQL + `)`
-)
+func (s purgeScope) kind() string {
+	switch {
+	case s.isSource:
+		return "source configuration"
+	case s.narrow:
+		return "org"
+	}
+	return "client"
+}
+
+// A narrow scope's statements' building blocks, on its args. match selects the
+// scope's rows of a table with client, org and object_type columns (the
+// object type only for a source configuration); tablesSQL its staging tables;
+// inputsSQL the file process inputs reading them (or matching the scope,
+// should the source configuration be gone already); pipelinesSQL the
+// pipelines reading one of those inputs, of any client; fileWhere, on
+// input_registry, the registrations of its files.
+func (s purgeScope) match() string {
+	if s.isSource {
+		return `client = $1 AND org = $2 AND object_type = $3`
+	}
+	return `client = $1 AND org = $2`
+}
+
+func (s purgeScope) tablesSQL() string {
+	return `SELECT table_name FROM jetsapi.source_config WHERE ` + s.match()
+}
+
+func (s purgeScope) inputsSQL() string {
+	return `SELECT key FROM jetsapi.process_input WHERE client = $1 AND source_type = 'file'
+		AND ((` + s.match() + `) OR table_name IN (` + s.tablesSQL() + `))`
+}
+
+func (s purgeScope) pipelinesSQL() string {
+	in := s.inputsSQL()
+	return `SELECT pc.key FROM jetsapi.pipeline_config pc WHERE pc.main_process_input_key IN (` + in + `)
+		OR pc.merged_process_input_keys && ARRAY(` + in + `)
+		OR pc.injected_process_input_keys && ARRAY(` + in + `)`
+}
+
+func (s purgeScope) fileWhere() string {
+	return `client = $1 AND source_type = 'file' AND ((` + s.match() + `) OR table_name IN (` + s.tablesSQL() + `))`
+}
 
 // clientConfigTable is one table of a purge's configuration, with the
 // condition selecting its rows, on the scope's args, which counts them for the
@@ -105,22 +154,24 @@ var clientConfigTables = []clientConfigTable{
 	{"client_registry", `client = $1`},
 }
 
-// orgConfigTables are an org's, in this order: each condition reads only tables
-// deleted after it.
-var orgConfigTables = []clientConfigTable{
-	{"process_mapping", `table_name IN (` + orgTablesSQL + `)`},
-	{"pipeline_config", `key IN (` + orgPipelinesSQL + `)`},
-	{"process_input", `key IN (` + orgInputsSQL + `)`},
-	{"source_config", `client = $1 AND org = $2`},
-	{"file_key_staging", `client = $1 AND org = $2`},
-	{"client_org_registry", `client = $1 AND org = $2`},
-}
-
+// configTables are the scope's configuration tables, in the order they are
+// deleted: for a narrow scope, each condition reads only tables deleted after
+// it. A source configuration's are its org's without the org's registration.
 func (s purgeScope) configTables() []clientConfigTable {
-	if s.isOrg {
-		return orgConfigTables
+	if !s.narrow {
+		return clientConfigTables
 	}
-	return clientConfigTables
+	tables := []clientConfigTable{
+		{"process_mapping", `table_name IN (` + s.tablesSQL() + `)`},
+		{"pipeline_config", `key IN (` + s.pipelinesSQL() + `)`},
+		{"process_input", `key IN (` + s.inputsSQL() + `)`},
+		{"source_config", s.match()},
+		{"file_key_staging", s.match()},
+	}
+	if !s.isSource {
+		tables = append(tables, clientConfigTable{"client_org_registry", s.match()})
+	}
+	return tables
 }
 
 // ClientPurgeTable is one table of the preview: the rows the purge deletes from it.
@@ -136,6 +187,9 @@ type ClientPurgePlan struct {
 	// Org is the org purged; absent for a client's purge. It may be "", an org
 	// of that name.
 	Org *string `json:"org,omitempty"`
+	// ObjectType is the object type of the source configuration purged;
+	// absent for a client's or an org's purge.
+	ObjectType *string `json:"object_type,omitempty"`
 	// Sessions are the sessions queued for deletion: the scope's registered
 	// sessions with every session reading them (sessionpurge.Closure), then the
 	// sessions its runs or registrations carry that were never registered.
@@ -205,25 +259,63 @@ func orgScopeOf(rows []map[string]any) (purgeScope, error) {
 	if !found {
 		return purgeScope{}, errors.New("no org in the request's data")
 	}
-	return purgeScope{client: client, org: org, isOrg: true}, nil
+	return purgeScope{client: client, org: org, narrow: true}, nil
 }
 
-func (s purgeScope) kind() string {
-	if s.isOrg {
-		return "org"
+// sourceScopeOf reads a source configuration purge's one key, the
+// source_config.key of the selected row, as a number or a string of one.
+func sourceScopeOf(rows []map[string]any) (purgeScope, error) {
+	var key int64
+	found := false
+	for i, row := range rows {
+		v, ok := row["key"]
+		if !ok || v == nil {
+			continue
+		}
+		k, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(v)), 10, 64)
+		if err != nil {
+			return purgeScope{}, fmt.Errorf("data row %d: key: %v is not a source configuration's key", i, v)
+		}
+		if found && k != key {
+			return purgeScope{}, errors.New("a purge takes one source configuration")
+		}
+		key, found = k, true
 	}
-	return "client"
+	if !found {
+		return purgeScope{}, errors.New("no key in the request's data")
+	}
+	return purgeScope{sourceKey: key, narrow: true, isSource: true}, nil
+}
+
+// resolveSource reads a source configuration's client, org and object type
+// from its key, on q; errNoSource when there is no such row. Other scopes are
+// returned as they are.
+func resolveSource(ctx context.Context, q sessionpurge.Querier, scope purgeScope) (purgeScope, error) {
+	if !scope.isSource {
+		return scope, nil
+	}
+	err := q.QueryRow(ctx, `SELECT client, org, object_type FROM jetsapi.source_config WHERE key = $1`,
+		scope.sourceKey).Scan(&scope.client, &scope.org, &scope.objectType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return scope, errNoSource
+	}
+	return scope, err
+}
+
+var errNoSource = errors.New("no such source configuration")
+
+// errNeedsDeleteSession is a purge's refusal, and its preview's blocker, when
+// it would delete sessions and the caller lacks delete_session. The purges ask
+// for client_config alone otherwise, which is what the deletes they replaced
+// asked for, so a configuration with no session is purged as it was deleted.
+func errNeedsDeleteSession(n int) error {
+	return fmt.Errorf("the purge deletes %d session(s), which needs the delete_session capability", n)
 }
 
 func clientScopeOf(rows []map[string]any) (purgeScope, error) {
 	client, err := clientOf(rows)
 	return purgeScope{client: client}, err
 }
-
-// orgFileWhere selects, on input_registry and $1 the client, $2 the org, the
-// registrations of the org's files: those carrying the org, or loaded into one
-// of its staging tables.
-const orgFileWhere = `client = $1 AND source_type = 'file' AND (org = $2 OR table_name IN (` + orgTablesSQL + `))`
 
 // clientSessions reads the scope's sessions: the ids of its registered ones,
 // and those never registered but carried by a run or a live registration, each
@@ -240,15 +332,15 @@ func clientSessions(ctx context.Context, q sessionpurge.Querier, scope purgeScop
 	unregisteredSQL := `SELECT session_id AS s, client, process_name, main_object_type AS object_type
 			  FROM jetsapi.pipeline_execution_status WHERE client = $1
 			UNION ALL SELECT session_id, client, NULL, object_type FROM ` + live + ` l WHERE client = $1`
-	if scope.isOrg {
+	if scope.narrow {
 		registeredSQL = `SELECT r.session_id FROM jetsapi.session_registry r
-			WHERE r.session_id IN (SELECT session_id FROM ` + live + ` WHERE ` + orgFileWhere + `)
+			WHERE r.session_id IN (SELECT session_id FROM ` + live + ` WHERE ` + scope.fileWhere() + `)
 			   OR r.session_id IN (SELECT session_id FROM jetsapi.pipeline_execution_status
-				WHERE pipeline_config_key IN (` + orgPipelinesSQL + `))
+				WHERE pipeline_config_key IN (` + scope.pipelinesSQL() + `))
 			ORDER BY r.session_id`
 		unregisteredSQL = `SELECT session_id AS s, client, process_name, main_object_type AS object_type
-			  FROM jetsapi.pipeline_execution_status WHERE pipeline_config_key IN (` + orgPipelinesSQL + `)
-			UNION ALL SELECT session_id, client, NULL, object_type FROM ` + live + ` l WHERE ` + orgFileWhere
+			  FROM jetsapi.pipeline_execution_status WHERE pipeline_config_key IN (` + scope.pipelinesSQL() + `)
+			UNION ALL SELECT session_id, client, NULL, object_type FROM ` + live + ` l WHERE ` + scope.fileWhere()
 	}
 	rows, err := q.Query(ctx, registeredSQL, scope.args()...)
 	if err != nil {
@@ -308,9 +400,13 @@ func planClientPurge(ctx context.Context, q sessionpurge.Querier, scope purgeSco
 	client := scope.client
 	plan := &ClientPurgePlan{Client: client, Sessions: []sessionpurge.Dependent{}, Blockers: []string{},
 		StagingTables: []string{}, Script: fmt.Sprintf("process_config/%s_workspace_init_db.sql", strings.ToLower(client))}
-	if scope.isOrg {
+	if scope.narrow {
 		org := scope.org
 		plan.Org = &org
+	}
+	if scope.isSource {
+		objectType := scope.objectType
+		plan.ObjectType = &objectType
 	}
 	registered, unregistered, err := clientSessions(ctx, q, scope)
 	if err != nil {
@@ -351,10 +447,11 @@ func planClientPurge(ctx context.Context, q sessionpurge.Querier, scope purgeSco
 	activeSQL := `SELECT DISTINCT session_id FROM jetsapi.pipeline_execution_status
 		WHERE client = $1 AND status IN ('pending', 'submitted') ORDER BY session_id`
 	activeArgs := scope.args()
-	if scope.isOrg {
+	if scope.narrow {
 		activeSQL = `SELECT DISTINCT session_id FROM jetsapi.pipeline_execution_status
-			WHERE status IN ('pending', 'submitted') AND (pipeline_config_key IN (` + orgPipelinesSQL + `)
-			   OR session_id = ANY($3) OR input_session_id = ANY($3)) ORDER BY session_id`
+			WHERE status IN ('pending', 'submitted') AND (pipeline_config_key IN (` + scope.pipelinesSQL() + `)
+			   OR session_id = ANY($` + fmt.Sprint(len(activeArgs)+1) + `) OR input_session_id = ANY($` +
+			fmt.Sprint(len(activeArgs)+1) + `)) ORDER BY session_id`
 		activeArgs = append(activeArgs, plan.sessionIDs())
 	}
 	active, err := strings1(ctx, q, "the active runs of "+scope.String(), activeSQL, activeArgs...)
@@ -372,9 +469,9 @@ func planClientPurge(ctx context.Context, q sessionpurge.Querier, scope purgeSco
 		  ON pi.key = pc.main_process_input_key OR pi.key = ANY(pc.merged_process_input_keys)
 		  OR pi.key = ANY(pc.injected_process_input_keys)
 		WHERE pi.client = $1 AND pc.client <> $1 ORDER BY 1`
-	if scope.isOrg {
+	if scope.narrow {
 		othersSQL = `SELECT DISTINCT pc.client || ' pipeline ' || pc.key || ' (' || pc.process_name || ')'
-			FROM jetsapi.pipeline_config pc WHERE pc.key IN (` + orgPipelinesSQL + `) AND pc.client <> $1 ORDER BY 1`
+			FROM jetsapi.pipeline_config pc WHERE pc.key IN (` + scope.pipelinesSQL() + `) AND pc.client <> $1 ORDER BY 1`
 	}
 	others, err := strings1(ctx, q, "other clients' pipelines", othersSQL, scope.args()...)
 	if err != nil {
@@ -394,9 +491,12 @@ func planClientPurge(ctx context.Context, q sessionpurge.Querier, scope purgeSco
 	// loader creates them, in public.
 	sourceWhere := `sc.client = $1`
 	inputsSQL := `SELECT key FROM jetsapi.process_input WHERE client = $1`
-	if scope.isOrg {
+	if scope.narrow {
 		sourceWhere = `sc.client = $1 AND sc.org = $2`
-		inputsSQL = orgInputsSQL
+		if scope.isSource {
+			sourceWhere += ` AND sc.object_type = $3`
+		}
+		inputsSQL = scope.inputsSQL()
 	}
 	if plan.StagingTables, err = strings1(ctx, q, "the staging tables of "+scope.String(),
 		`SELECT DISTINCT sc.table_name FROM jetsapi.source_config sc
@@ -443,19 +543,27 @@ func (p *ClientPurgePlan) sessionIDs() []string {
 // the request's data, answered as {"rows": [plan]}, one row, because a UI
 // escape's read keeps the rows of an answer and nothing else. It writes
 // nothing, and answers 404 when the client has nothing to purge. The caller has
-// checked CapabilityClientConfig and CapabilityDeleteSession.
-func (ctx *DataTableContext) PreviewClientPurge(action *DataTableAction) (*map[string]any, int, error) {
-	return ctx.previewPurge(action, clientScopeOf)
+// checked CapabilityClientConfig, and says by maySessions whether the user
+// holds CapabilityDeleteSession; without it, sessions to delete are a blocker.
+func (ctx *DataTableContext) PreviewClientPurge(action *DataTableAction, maySessions bool) (*map[string]any, int, error) {
+	return ctx.previewPurge(action, clientScopeOf, maySessions)
 }
 
 // PreviewOrgPurge is preview_org_purge: PreviewClientPurge for one org of a
 // client, the data row carrying client and org.
-func (ctx *DataTableContext) PreviewOrgPurge(action *DataTableAction) (*map[string]any, int, error) {
-	return ctx.previewPurge(action, orgScopeOf)
+func (ctx *DataTableContext) PreviewOrgPurge(action *DataTableAction, maySessions bool) (*map[string]any, int, error) {
+	return ctx.previewPurge(action, orgScopeOf, maySessions)
+}
+
+// PreviewSourceConfigPurge is preview_source_config_purge: PreviewClientPurge
+// for one source configuration, the data row carrying its key; 404 when there
+// is no such source configuration.
+func (ctx *DataTableContext) PreviewSourceConfigPurge(action *DataTableAction, maySessions bool) (*map[string]any, int, error) {
+	return ctx.previewPurge(action, sourceScopeOf, maySessions)
 }
 
 func (ctx *DataTableContext) previewPurge(action *DataTableAction,
-	scopeOf func([]map[string]any) (purgeScope, error)) (*map[string]any, int, error) {
+	scopeOf func([]map[string]any) (purgeScope, error), maySessions bool) (*map[string]any, int, error) {
 	scope, err := scopeOf(action.Data)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
@@ -467,6 +575,13 @@ func (ctx *DataTableContext) previewPurge(action *DataTableAction,
 		return nil, http.StatusInternalServerError, errors.New("error while reading what the purge would delete")
 	}
 	defer tx.Rollback(context.Background())
+	if scope, err = resolveSource(bg, tx, scope); err != nil {
+		if errors.Is(err, errNoSource) {
+			return nil, http.StatusNotFound, fmt.Errorf("source configuration %d: %w", scope.sourceKey, err)
+		}
+		log.Printf("preview of a purge: %v", err)
+		return nil, http.StatusInternalServerError, errors.New("error while reading what the purge would delete")
+	}
 	plan, err := planClientPurge(bg, tx, scope)
 	if err != nil {
 		log.Printf("preview of the purge of %s: %v", scope, err)
@@ -474,6 +589,9 @@ func (ctx *DataTableContext) previewPurge(action *DataTableAction,
 	}
 	if plan.empty() {
 		return nil, http.StatusNotFound, fmt.Errorf("%s has nothing to purge", scope)
+	}
+	if !maySessions && len(plan.Sessions) > 0 {
+		plan.Blockers = append(plan.Blockers, errNeedsDeleteSession(len(plan.Sessions)).Error())
 	}
 	return &map[string]any{"rows": []any{plan}}, http.StatusOK, nil
 }
@@ -486,23 +604,30 @@ func (ctx *DataTableContext) previewPurge(action *DataTableAction,
 // "sessions": m, "deleted": [{table, rows}], "dropped": [tables], "script":
 // path}, 409 with ErrClientPurgeChanged when the sessions differ from
 // expected, and 409 naming the blockers when one appeared since the preview.
-// The caller has checked CapabilityClientConfig and CapabilityDeleteSession,
-// and starts the executor after answering.
+// The caller has checked CapabilityClientConfig, and says by maySessions
+// whether the user holds CapabilityDeleteSession; without it, a purge that
+// deletes sessions is refused with 403. It starts the executor after answering.
 //
 // Request: a data row carrying client, and expected, the session ids the preview
 // listed, as a list or a comma-separated string, possibly empty.
-func (ctx *DataTableContext) PurgeClient(action *DataTableAction, requestedBy string) (*map[string]any, int, error) {
-	return ctx.purge(action, requestedBy, clientScopeOf)
+func (ctx *DataTableContext) PurgeClient(action *DataTableAction, requestedBy string, maySessions bool) (*map[string]any, int, error) {
+	return ctx.purge(action, requestedBy, clientScopeOf, maySessions)
 }
 
 // PurgeOrg is purge_org: PurgeClient for one org of a client, the data row
 // carrying client, org and expected.
-func (ctx *DataTableContext) PurgeOrg(action *DataTableAction, requestedBy string) (*map[string]any, int, error) {
-	return ctx.purge(action, requestedBy, orgScopeOf)
+func (ctx *DataTableContext) PurgeOrg(action *DataTableAction, requestedBy string, maySessions bool) (*map[string]any, int, error) {
+	return ctx.purge(action, requestedBy, orgScopeOf, maySessions)
+}
+
+// PurgeSourceConfig is purge_source_config: PurgeClient for one source
+// configuration, the data row carrying its key and expected.
+func (ctx *DataTableContext) PurgeSourceConfig(action *DataTableAction, requestedBy string, maySessions bool) (*map[string]any, int, error) {
+	return ctx.purge(action, requestedBy, sourceScopeOf, maySessions)
 }
 
 func (ctx *DataTableContext) purge(action *DataTableAction, requestedBy string,
-	scopeOf func([]map[string]any) (purgeScope, error)) (*map[string]any, int, error) {
+	scopeOf func([]map[string]any) (purgeScope, error), maySessions bool) (*map[string]any, int, error) {
 	if requestedBy == "" {
 		return nil, http.StatusUnauthorized, errors.New("error: no user in the request's token")
 	}
@@ -521,6 +646,13 @@ func (ctx *DataTableContext) purge(action *DataTableAction, requestedBy string,
 		return nil, http.StatusInternalServerError, fmt.Errorf("error while purging %s", scope)
 	}
 	defer tx.Rollback(context.Background())
+	if scope, err = resolveSource(bg, tx, scope); err != nil {
+		if errors.Is(err, errNoSource) {
+			return nil, http.StatusNotFound, fmt.Errorf("source configuration %d: %w", scope.sourceKey, err)
+		}
+		log.Printf("purge: %v", err)
+		return nil, http.StatusInternalServerError, errors.New("error while reading what the purge deletes")
+	}
 	for _, id := range expected {
 		if err = sessionpurge.LockSession(bg, tx, id); err != nil {
 			log.Printf("purge of %s: %v", scope, err)
@@ -534,6 +666,9 @@ func (ctx *DataTableContext) purge(action *DataTableAction, requestedBy string,
 	}
 	if !slices.Equal(plan.sessionIDs(), expected) {
 		return nil, http.StatusConflict, ErrClientPurgeChanged
+	}
+	if !maySessions && len(plan.Sessions) > 0 {
+		return nil, http.StatusForbidden, errNeedsDeleteSession(len(plan.Sessions))
 	}
 	if len(plan.Blockers) > 0 {
 		return nil, http.StatusConflict, fmt.Errorf("%s cannot be purged now: %s", scope,

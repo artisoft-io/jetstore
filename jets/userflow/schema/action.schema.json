@@ -246,7 +246,6 @@
         "delete/pipeline_config",
         "process_input",
         "update2/process_input",
-        "delete/source_config",
         "source_config",
         "update/source_config",
         "pipeline_execution_status",
@@ -459,6 +458,8 @@
         "purge_client",
         "preview_org_purge",
         "purge_org",
+        "preview_source_config_purge",
+        "purge_source_config",
         "resubmit_sessions_as_pending"
       ],
       "type": "string"

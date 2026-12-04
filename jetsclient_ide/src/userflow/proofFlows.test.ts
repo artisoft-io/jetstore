@@ -38,7 +38,7 @@ import {
   sourceConfigFormValidator,
 } from "../actions/sourceConfig";
 import { runAction, type ActionHost } from "../actions/interpret";
-import { previewClientPurge, previewOrgPurge } from "../actions/clientPurge";
+import { previewClientPurge, previewOrgPurge, previewSourceConfigPurge } from "../actions/clientPurge";
 import type { JetsRow } from "../datatable/types";
 import { ActionDocumentSchema, type ActionDocument } from "../actions/schema";
 import clientRegistryActionsDoc from "../../../jets/workspace_assets/user_flows/clientRegistryUF.ua.json";
@@ -1823,7 +1823,7 @@ describe("file_mapping, end to end", () => {
 describe("configure_files, end to end", () => {
   const registry: EscapeRegistry = {
     ...emptyRegistry,
-    actions: { readXlsxSheetOption, saveSourceConfigForFileType },
+    actions: { readXlsxSheetOption, saveSourceConfigForFileType, previewSourceConfigPurge },
     validators: { sourceConfigFormValidator },
   };
   /**
@@ -1832,8 +1832,20 @@ describe("configure_files, end to end", () => {
    * configuration's (2026-12-03). `"0"` returns to the table, as a save always
    * did; anything else goes to `check_domain_keys`.
    */
+  /** What `previewSourceConfigPurge` reads: the plan of purging the selected row, one session. */
+  const scPlan = {
+    client: "ACME",
+    org: "EAST",
+    object_type: "claim",
+    sessions: [{ session_id: "s1", client: "ACME", reads_session: "", object_type: "claim", active: false }],
+    tables: [{ table: "source_config", rows: 1 }],
+    staging_tables: ["acme_east_claim"],
+    blockers: [],
+    script: "process_config/acme_workspace_init_db.sql",
+  };
   const setup = (count = "0") =>
-    harness(sourceConfigFlowDoc, sourceConfigActionsDoc, sourceConfigFormsDoc, registry, async () => ({ count }));
+    harness(sourceConfigFlowDoc, sourceConfigActionsDoc, sourceConfigFormsDoc, registry, async () => ({ count }),
+      async () => [scPlan as unknown as JetsRow]);
 
   /** One row of `scSourceConfigKey`, as its `formStateBinding` publishes it. */
   const selectExisting = (
@@ -2321,17 +2333,19 @@ describe("configure_files, end to end", () => {
     // encodes the body and *then* empties the map, so the payload is the whole
     // record and the state is empty afterwards — thirteen keys, not the six the
     // coverage document listed.
+    //
+    // **The delete is the source configuration's *Purge* since 2026-12-04**: it
+    // posts the row's key, unwrapped, and the sessions its preview listed, and
+    // the server reads the rest of the row itself.
     const h = setup();
     selectExisting(h, { domain_keys_json: '{"member":["id"]}', schema_provider_json: "{}" });
 
     expect(await h.press("deleteSourceConfig")).toBeNull();
     const row = (h.posts[0]!.body["data"] as Record<string, unknown>[])[0]!;
-    expect(h.posts[0]!.body["fromClauses"]).toEqual([{ table: "delete/source_config" }]);
-    expect(row["key"]).toBe("42");
-    // Unwrapped, as every value of the selected row is (2026-10-16). Posted as
-    // the selection's one-element array, it reached the server's domain-keys
-    // hook as []any and panicked it: a 502 at a client.
-    expect(row["domain_keys_json"]).toBe('{"member":["id"]}');
+    expect(h.posts[0]!.body["action"]).toBe("purge_source_config");
+    expect(row).toEqual({ key: "42", expected: ["s1"] });
+    expect(h.formState.getValue(0, "sc_purge_expected")).toBeUndefined();
+    expect(h.formState.getValue(0, "sc_purge_preview")).toBeUndefined();
     for (const key of [
       "scSourceConfigKey",
       "key",

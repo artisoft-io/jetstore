@@ -7,7 +7,11 @@ import {
   planOf,
   planText,
   previewOrgPurge,
+  previewSourceConfigPurge,
   purgeRequest,
+  SC_EXPECTED_KEY,
+  SC_PREVIEW_KEY,
+  sourcePurgeRequest,
 } from "./clientPurge";
 import type { EndpointRequest, EscapeHost } from "./escapes";
 
@@ -87,5 +91,39 @@ describe("Purge Organization's preview (2026-12-04)", () => {
     expect(text).toContain("Staging tables dropped: acme_claim");
     expect(text).toContain("Kept: the files on S3.");
     expect(text).toContain("Delete process_config/acme_workspace_init_db.sql from the workspace");
+  });
+});
+
+describe("the source configuration's Purge (2026-12-04)", () => {
+  it("asks by the selected row's key, and names the file configuration's rows of the script", async () => {
+    const formState = new FormState();
+    formState.setValue(0, "key", ["42"]);
+    formState.setValue(0, "table_name", ["acme_claim"]);
+    const { host, reads } = hostAnswering([{ ...orgPlan, org: "EAST", object_type: "claim" }]);
+    expect(await previewSourceConfigPurge({ formState, group: 0, flowKey: "sourceConfigUF" }, host)).toBeNull();
+    expect(reads[0]).toEqual(sourcePurgeRequest("42"));
+    expect(reads[0]!.body).toEqual({ action: "preview_source_config_purge", data: [{ key: "42" }] });
+    expect(formState.getValue(0, SC_EXPECTED_KEY)).toEqual(["s1"]);
+    const text = formState.getValue(0, SC_PREVIEW_KEY) as string;
+    expect(text).toContain("Staging tables dropped: acme_claim");
+    expect(text).toContain("Remove the file configuration's rows from process_config/acme_workspace_init_db.sql");
+  });
+
+  it("stops with a message naming the table when the purge is blocked", async () => {
+    const formState = new FormState();
+    formState.setValue(0, "key", ["42"]);
+    formState.setValue(0, "table_name", ["acme_claim"]);
+    const { host } = hostAnswering([{ ...orgPlan, blockers: ["session s9 has a pending or submitted run"] }]);
+    expect(await previewSourceConfigPurge({ formState, group: 0, flowKey: "sourceConfigUF" }, host)).toBe(
+      "file configuration acme_claim cannot be purged now:\nsession s9 has a pending or submitted run",
+    );
+  });
+
+  it("stops with a message when nothing is selected", async () => {
+    const { host, reads } = hostAnswering([orgPlan]);
+    expect(await previewSourceConfigPurge({ formState: new FormState(), group: 0, flowKey: "sourceConfigUF" }, host)).toBe(
+      "Select the file configuration to purge first",
+    );
+    expect(reads).toEqual([]);
   });
 });
