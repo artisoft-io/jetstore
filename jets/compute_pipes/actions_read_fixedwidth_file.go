@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,6 +36,9 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	var inputColumns []string
 	var extColumns []string
 	var enforceRowMinLength, enforceRowMaxLength bool
+	// sourcePositionIdx is the index of SourcePositionColumn among the columns
+	// added to the main input's records, or -1, as the csv reader has it.
+	sourcePositionIdx := -1
 	switch cpCtx.CpConfig.CommonRuntimeArgs.CpipesMode {
 	case "sharding":
 		if !mainInput {
@@ -57,6 +62,7 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 		// Check if we enforce the row length
 		enforceRowMinLength = inputChannelConfig.EnforceRowMinLength
 		enforceRowMaxLength = inputChannelConfig.EnforceRowMaxLength
+		sourcePositionIdx = slices.Index(cpCtx.AddionalInputHeaders, SourcePositionColumn)
 		if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
 			if enforceRowMinLength {
 				log.Println("Enforcing row min length for fixed_width file")
@@ -101,6 +107,10 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 		utfReader = decompressed
 	}
 
+	// The source position of the first byte read: the range's start (0 for a
+	// compressed file, read whole, whose positions are in its decompressed
+	// content), then where the read is positioned in the range.
+	base := int64(filePath.InFileKeyInfo.start)
 	// CHECK FOR OFFSET POSITIONING (an uncompressed file only: a compressed one is read whole)
 	// log.Println("*** InFileKeyInfo",filePath.InFileKeyInfo,"shard offset",shardOffset)
 	if filePath.InFileKeyInfo.start > 0 && shardOffset > 0 {
@@ -131,12 +141,35 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 		if err != nil {
 			return 0, 0, fmt.Errorf("error while seeking to start of shard in ReadFixedWidthFile: %v", err)
 		}
+		base += int64(l + beOffset + 1)
 	}
-	utfReader, err = WrapReaderWithDecoder(utfReader, encoding)
-	if err != nil {
-		return 0, 0, fmt.Errorf("while4 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)
+	// With the records' source positions, each line's start is kept as it is
+	// scanned (lineStarts) and mapped to the file's bytes (positions).
+	var positions *sourcePositions
+	var lineStarts *lineStartSplitter
+	if sourcePositionIdx >= 0 {
+		utfReader, positions, err = newSourcePositionReader(utfReader, encoding, '\n', base)
+		if err != nil {
+			return 0, 0, err
+		}
+	} else {
+		utfReader, err = WrapReaderWithDecoder(utfReader, encoding)
+		if err != nil {
+			return 0, 0, fmt.Errorf("while4 WrapReaderWithDecoder for encoding '%s': %v", encoding, err)
+		}
 	}
 	fwScanner = bufio.NewScanner(utfReader)
+	if positions != nil {
+		lineStarts = &lineStartSplitter{}
+		fwScanner.Split(lineStarts.split)
+	}
+	// positionOf is the source position of the line scanned last
+	positionOf := func() (int64, error) {
+		if positions == nil {
+			return 0, nil
+		}
+		return positions.of(lineStarts.start)
+	}
 
 	var inputRowCount, badRowCount int64
 	var record []any
@@ -144,6 +177,7 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	// read last, held until the next read shows it is not the range's partial
 	// last record.
 	var line, pending string
+	var position, pendingPosition int64
 	var recordTypeOffset int
 	// CHECK FOR OFFSET POSITIONING -- check if we drop the last record
 	dropLastRow := false
@@ -164,6 +198,9 @@ func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 			}
 		}
 		pending = fwScanner.Text()
+		if pendingPosition, err = positionOf(); err != nil {
+			return 0, 0, err
+		}
 	}
 loop_record:
 	for {
@@ -177,8 +214,15 @@ loop_record:
 			// lines 0, 1, 4, 7 at sampling_rate 3 where a whole read keeps 0, 3, 6, 9.
 			if dropLastRow {
 				line, pending = pending, fwScanner.Text()
+				position = pendingPosition
+				if pendingPosition, err = positionOf(); err != nil {
+					return inputRowCount, badRowCount, err
+				}
 			} else {
 				line = fwScanner.Text()
+				if position, err = positionOf(); err != nil {
+					return inputRowCount, badRowCount, err
+				}
 			}
 			samplingCount += 1
 			if inputRowCount > 0 && samplingRate > 0 && samplingCount < samplingRate {
@@ -304,6 +348,10 @@ loop_record:
 			for i := range extColumns {
 				record[offset+i] = extColumns[i]
 			}
+		}
+		// And the record's source position, among the columns added after them
+		if sourcePositionIdx >= 0 {
+			record[nbrColumns-len(cpCtx.AddionalInputHeaders)+sourcePositionIdx] = strconv.FormatInt(position, 10)
 		}
 
 		// Kill Switch - prevent lambda timeout

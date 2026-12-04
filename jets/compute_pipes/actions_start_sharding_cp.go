@@ -183,6 +183,18 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 				inputChannelConfig.EolByte = fileInfo.EolByte
 			}
 		}
+		// The format and the encoding are resolved: a pipeline asking for each
+		// record's source position is refused here on an input that cannot give it
+		spFormat, spEncoding := format, inputChannelConfig.Encoding
+		if spFormat == "" {
+			spFormat = mainInputSchemaProvider.Format
+		}
+		if spEncoding == "" {
+			spEncoding = mainInputSchemaProvider.Encoding
+		}
+		if err = checkSourcePositionInput(&cpipesStartup.CpConfig, spFormat, spEncoding); err != nil {
+			return result, mainInputSchemaProvider, err
+		}
 		if mainInputSchemaProvider.OutputEncodingSameAsInput {
 			mainInputSchemaProvider.OutputEncoding = mainInputSchemaProvider.Encoding
 		}
