@@ -489,6 +489,15 @@ type packageManifest struct {
 	Package string            `json:"package"`
 	Version string            `json:"version"`
 	Assets  map[string]string `json:"assets"`
+	// Retired are the paths an install of this package has retired: recorded
+	// by an earlier install and not shipped by a later one (2026-12-03). They
+	// are what JetStore's RetiredAssets are for its own assets: the paths an
+	// override from the workspace IDE must not write back at a start
+	// (Retirements). A path leaves the list when a version ships it again,
+	// and is not treated as retired while any manifest records it as an asset
+	// (another package, or JetStore, has taken it). Omitted when empty, so that a
+	// package that has retired nothing writes the manifest it always wrote.
+	Retired []string `json:"retired,omitempty"`
 }
 
 // decodePackageManifest reads a package manifest's bytes as decodeManifest
@@ -514,7 +523,24 @@ func decodePackageManifest(data []byte, err error) (packageManifest, error) {
 		}
 	}
 	m.Assets = assets
+	m.Retired = cleanRetired(m.Retired, assets)
 	return m, nil
+}
+
+// cleanRetired is retired with every path that is not a package path, or that
+// assets records, removed, de-duplicated and sorted.
+func cleanRetired(retired []string, assets map[string]string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, rel := range retired {
+		if !isPackagePath(rel) || assets[rel] != "" || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		out = append(out, rel)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // isPackagePath reports whether rel is a clean, slash-separated path of a file
@@ -641,6 +667,11 @@ func planPackage(workspaceDir string, pkg *Package, opts Options) (*packagePlan,
 		}
 	}
 	sort.Strings(retired)
+	// The new manifest keeps what earlier installs retired, and adds what this
+	// one retires, whether or not the workspace still holds a copy: an IDE
+	// override of the path must not bring it back either way.
+	plan.manifest.Retired = cleanRetired(append(append([]string{}, prev.Retired...), retired...),
+		plan.manifest.Assets)
 	for _, rel := range retired {
 		target := filepath.Join(workspaceDir, filepath.FromSlash(rel))
 		got, err := os.ReadFile(target)

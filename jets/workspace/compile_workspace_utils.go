@@ -145,14 +145,23 @@ func SyncWorkspaceFiles(dbpool *pgxpool.Pool, workspaceName, contentType string,
 	if err != nil {
 		return false, err
 	}
+	// The retired paths: JetStore's, and since 2026-12-03 those the installed
+	// asset packages' manifests record. A manifest that cannot be read leaves
+	// JetStore's alone, as before packages, rather than failing the start.
+	retirements, err := workspace_assets.ReadRetirements(os.DirFS(filepath.Join(workspaceHome, workspaceName)))
+	if err != nil {
+		log.Printf("while reading the asset packages' retired files, only JetStore's are skipped: %v", err)
+		retirements = nil
+	}
 	for _, fo := range fileObjects {
-		// An override of a document JetStore has retired is not applied: the
-		// install deleted the document (workspace_assets.RetiredAssets), and
+		// An override of a document JetStore or an asset package has retired is
+		// not applied: the install deleted the document
+		// (workspace_assets.RetiredAssets, or the package's manifest), and
 		// writing the override would bring it back, a retired flow loadable by
 		// URL again. The row is kept, so that it can still be seen and deleted
 		// from the IDE, and nothing is lost if the retirement is ever undone.
-		if workspace_assets.IsRetired(fo.FileName) {
-			log.Printf("Skipping the override of %s: JetStore has retired that file", fo.FileName)
+		if owner, retired := retirements.RetiredBy(fo.FileName); retired {
+			log.Printf("Skipping the override of %s: %s has retired that file", fo.FileName, owner)
 			continue
 		}
 		// When in skipSqliteFiles == true, do not override lookup.db and workspace.db

@@ -18,7 +18,9 @@ workspaces take, each at the version it chooses. The install is `install_workspa
   install recorded, and the new version replaces it), or edited (the install fails, naming every
   such file, and the build stops).
 - **Retirement.** A file the last install recorded and the new version no longer ships is deleted
-  when unedited, and refused by name when edited.
+  when unedited, and refused by name when edited. The package's manifest records every path it has
+  retired (`retired`), until a later version ships the path again, so that an override of the file
+  saved in the IDE is not written back at a start, as for JetStore's retired files.
 - **All or nothing.** A conflict anywhere, in JetStore's assets or in a package, refuses the whole
   install and writes nothing.
 - **`-force`** adopts the package's version over a conflicting file, as it does for JetStore's.
