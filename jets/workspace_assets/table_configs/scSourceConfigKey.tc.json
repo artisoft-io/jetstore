@@ -196,7 +196,7 @@
     },
     {
       "key": "deleteSourceConfig",
-      "label": "Delete",
+      "label": "Purge",
       "action": "doAction",
       "style": "danger",
       "actionName": "deleteSourceConfig",

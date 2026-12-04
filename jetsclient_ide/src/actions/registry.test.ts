@@ -183,6 +183,8 @@ describe("the production registry", () => {
       // dialog, which reads the report a post step would drop.
       "previewPurge",
       "previewSessionDeletion",
+      // Nineteen, 2026-12-04: the source configuration's Purge.
+      "previewSourceConfigPurge",
       "readXlsxSheetOption",
       // **Ten with this one**, and it is the first that the
       // *value* grammar cannot say rather than the *step* grammar: it reads a

@@ -93,13 +93,17 @@ var inlineGatedActions = map[string]string{
 	"delete_sessions":          "CapabilityDeleteSession",
 	// The Clients screen's Purge Client (2026-12-04): its preview, and the purge,
 	// which queues the client's sessions, deletes its configuration and starts
-	// the executor. The first gate is client_config; that delete_session follows
-	// it is TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt's.
+	// the executor. The gate is client_config; that delete_session is read after
+	// it, for a purge that deletes sessions, is
+	// TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt's.
 	"preview_client_purge": "CapabilityClientConfig",
 	"purge_client":         "CapabilityClientConfig",
 	// Purge Organization, the same two for one org of the client (2026-12-04).
 	"preview_org_purge": "CapabilityClientConfig",
 	"purge_org":         "CapabilityClientConfig",
+	// And for one source configuration, the source configuration screen's Purge.
+	"preview_source_config_purge": "CapabilityClientConfig",
+	"purge_source_config":         "CapabilityClientConfig",
 	// The scheduled purge's dry run, run in this process (2026-11-30, Session
 	// Registry's Preview Purge). It writes nothing, but it reads every session
 	// due for deletion and holds the dry run's row locks while it runs, so it
@@ -130,7 +134,7 @@ var ungatedActions = map[string]string{
 // It is pinned here because a document wanted to cite it and cited 21, from
 // counting a grep output by eye. A number a test can hold should not be a number
 // prose asserts.
-const dataTableActionCount = 35
+const dataTableActionCount = 37
 
 // apiserverEffectMarkers are the tells that an inline arm has reached the
 // database or S3. Deliberately short and deliberately a lower bound; see the
@@ -681,17 +685,20 @@ func TestDeleteSessionsStartsTheRunnerOnlyAfterItQueued(t *testing.T) {
 }
 
 // TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt pins the two Purge Client
-// arms and the two Purge Organization arms (2026-12-04): each asks for
-// client_config and then delete_session before it calls its method, and each
-// purge starts the runner after its method and only when it succeeded, as
+// arms, the two Purge Organization arms and the source configuration's two
+// (2026-12-04): each asks for client_config and then reads whether the user
+// holds delete_session before it calls its method, which needs it only when the
+// purge deletes sessions, and each purge starts the runner after its method and only when it succeeded, as
 // delete_sessions does.
 func TestPurgeClientGatesTwiceAndStartsTheRunnerAfterIt(t *testing.T) {
 	arms, _ := dispatchArms(t)
 	for action, method := range map[string]string{
-		"preview_client_purge": `"PreviewClientPurge"`,
-		"purge_client":         `"PurgeClient"`,
-		"preview_org_purge":    `"PreviewOrgPurge"`,
-		"purge_org":            `"PurgeOrg"`,
+		"preview_client_purge":        `"PreviewClientPurge"`,
+		"purge_client":                `"PurgeClient"`,
+		"preview_org_purge":           `"PreviewOrgPurge"`,
+		"purge_org":                   `"PurgeOrg"`,
+		"preview_source_config_purge": `"PreviewSourceConfigPurge"`,
+		"purge_source_config":         `"PurgeSourceConfig"`,
 	} {
 		body, ok := arms[action]
 		if !ok {

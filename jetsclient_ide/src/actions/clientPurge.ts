@@ -11,6 +11,9 @@
  * *Purge Organization* is `purgeOrgAction`, the same three steps over
  * `previewOrgPurge`, `preview_org_purge` and `purge_org`, with `org` beside
  * `client` in every request and its own two keys. An org named `""` is an org.
+ * The source configuration screen's *Purge* (`deleteSourceConfig` in
+ * `sourceConfigUF.ua.json`, which kept its name) is the same again over
+ * `previewSourceConfigPurge`, naming the selected row by its key.
  *
  * *Purge Client* is the action `purgeClientAction` in
  * `clientRegistryUF.ua.json`: this escape, then `confirm`, then `post
@@ -44,12 +47,15 @@
  *  - the preview takes one `data` row, `{client}`, and answers `{rows:
  *    [plan]}`, one row: `{client, sessions: [Dependent...], tables: [{table,
  *    rows}...], staging_tables: [dropped...], blockers: [...], script}`; 404 when the
- *    client has nothing to purge, 403 without `client_config` or
- *    `delete_session`;
+ *    client has nothing to purge, 403 without `client_config`; without
+ *    `delete_session`, sessions to delete are one of the blockers;
  *  - `purge_client` takes one `data` row, `{client, expected: [ids]}`, and
  *    answers `{queued, sessions, deleted, dropped, script}`, or 409;
  *  - `preview_org_purge` and `purge_org` are the same with `org` beside
- *    `client`, and the plan carries `org`.
+ *    `client`, and the plan carries `org`;
+ *  - `preview_source_config_purge` and `purge_source_config` take `key`, the
+ *    source configuration's, in place of `client`, and the plan carries `org`
+ *    and `object_type`.
  */
 
 import type { FormState } from "../datatable/formState";
@@ -67,6 +73,11 @@ export const PREVIEW_KEY = "client_purge_preview";
 /** `EXPECTED_KEY` and `PREVIEW_KEY` of *Purge Organization*. */
 export const ORG_EXPECTED_KEY = "org_purge_expected";
 export const ORG_PREVIEW_KEY = "org_purge_preview";
+/** The form-state key the source configuration table binds the selected row's `source_config.key` to. */
+export const SOURCE_KEY = "key";
+/** `EXPECTED_KEY` and `PREVIEW_KEY` of the source configuration's *Purge*. */
+export const SC_EXPECTED_KEY = "sc_purge_expected";
+export const SC_PREVIEW_KEY = "sc_purge_preview";
 /** How many sessions the confirmation lists by name; the rest are counted. */
 export const LISTED_SESSIONS = 25;
 
@@ -81,6 +92,8 @@ export interface PurgePlan {
   client: string;
   /** The org purged; null for a client's purge. */
   org: string | null;
+  /** The object type of the source configuration purged; null otherwise. */
+  objectType: string | null;
   sessions: PreviewRow[];
   tables: PlanTable[];
   stagingTables: string[];
@@ -103,6 +116,11 @@ export function purgeRequest(client: string, org: string | null = null): Endpoin
   return org === null
     ? { endpoint: "/dataTable", body: { action: "preview_client_purge", data: [{ client }] } }
     : { endpoint: "/dataTable", body: { action: "preview_org_purge", data: [{ client, org }] } };
+}
+
+/** The source configuration's preview request: one data row naming its key. */
+export function sourcePurgeRequest(key: string): EndpointRequest {
+  return { endpoint: "/dataTable", body: { action: "preview_source_config_purge", data: [{ key }] } };
 }
 
 function strings(value: unknown): string[] {
@@ -129,6 +147,7 @@ export function planOf(raw: unknown): PurgePlan | null {
   return {
     client,
     org: typeof row["org"] === "string" ? row["org"] : null,
+    objectType: typeof row["object_type"] === "string" ? row["object_type"] : null,
     sessions,
     tables,
     stagingTables: strings(row["staging_tables"]),
@@ -162,10 +181,11 @@ export function planText(plan: PurgePlan): string {
   lines.push("");
   lines.push(plan.org === null ? "Kept: the files on S3." : "Kept: the files on S3, and the client's rule configurations.");
   if (plan.script !== "") {
+    const whose = plan.objectType !== null ? "file configuration's" : "org's";
     lines.push(
       plan.org === null
         ? `Delete ${plan.script} from the workspace, if it is there, or a reset will load the client again.`
-        : `Remove the org's rows from ${plan.script} in the workspace, if it is there, or a reset will load them again.`,
+        : `Remove the ${whose} rows from ${plan.script} in the workspace, if it is there, or a reset will load them again.`,
     );
   }
   return lines.join("\n");
@@ -186,7 +206,7 @@ export async function previewClientPurge(context: EscapeContext, host: EscapeHos
   formState.setValue(group, PREVIEW_KEY, null);
   const client = selected(formState, group, CLIENT_KEY) ?? "";
   if (client === "") return "Select the client to purge first";
-  return preview(context, host, client, null, client, EXPECTED_KEY, PREVIEW_KEY);
+  return preview(context, host, purgeRequest(client), client, EXPECTED_KEY, PREVIEW_KEY);
 }
 
 /**
@@ -202,14 +222,32 @@ export async function previewOrgPurge(context: EscapeContext, host: EscapeHost):
   const org = selected(formState, group, ORG_KEY);
   if (client === "" || org === null) return "Select the organization to purge first";
   const name = org === "" ? `the unnamed org of ${client}` : `org ${org} of ${client}`;
-  return preview(context, host, client, org, name, ORG_EXPECTED_KEY, ORG_PREVIEW_KEY);
+  return preview(context, host, purgeRequest(client, org), name, ORG_EXPECTED_KEY, ORG_PREVIEW_KEY);
+}
+
+/**
+ * Lists what purging the selected source configuration deletes. The action
+ * escape of the source configuration screen's *Purge* (2026-12-04), which
+ * replaced its *Delete*, over `sc_purge_expected` and `sc_purge_preview`. The
+ * selection is read by its `source_config.key`; the server reads the rest.
+ */
+export async function previewSourceConfigPurge(context: EscapeContext, host: EscapeHost): Promise<string | null> {
+  const { formState, group } = context;
+  formState.setValue(group, SC_EXPECTED_KEY, null);
+  formState.setValue(group, SC_PREVIEW_KEY, null);
+  const value = formState.getValue(group, SOURCE_KEY);
+  const first = Array.isArray(value) ? value[0] : value;
+  const key = typeof first === "number" ? String(first) : typeof first === "string" ? first : "";
+  if (key === "") return "Select the file configuration to purge first";
+  const tableName = selected(formState, group, "table_name");
+  const name = tableName !== null && tableName !== "" ? `file configuration ${tableName}` : "the file configuration";
+  return preview(context, host, sourcePurgeRequest(key), name, SC_EXPECTED_KEY, SC_PREVIEW_KEY);
 }
 
 async function preview(
   context: EscapeContext,
   host: EscapeHost,
-  client: string,
-  org: string | null,
+  request: EndpointRequest,
   name: string,
   expectedKey: string,
   previewKey: string,
@@ -219,7 +257,7 @@ async function preview(
   let raw: unknown[] | null;
   const refused = { message: "" };
   try {
-    raw = await host.read(purgeRequest(client, org), (message) => {
+    raw = await host.read(request, (message) => {
       refused.message = message;
     });
   } finally {
@@ -228,7 +266,7 @@ async function preview(
   if (raw === null) {
     return refused.message !== ""
       ? `Could not list what purging ${name} deletes: ${refused.message}`
-      : `Could not list what purging ${name} deletes: the server refused the preview. You need client_config and delete_session.`;
+      : `Could not list what purging ${name} deletes: the server refused the preview. You need client_config.`;
   }
   const plan = raw.length === 1 ? planOf(raw[0]) : null;
   if (plan === null) return `Could not read what purging ${name} deletes`;

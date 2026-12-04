@@ -72,6 +72,9 @@ client again.
 If a file is loaded or a run starts between the list and your confirmation, it refuses as well; select
 *Purge Client* again to review the new list.
 
+Deleting sessions needs the `delete_session` capability as well as `client_config`. A client with no
+session needs `client_config` alone, as *Delete Client* did; the same holds for *Purge Organization*.
+
 ## Step 2: the client's vendors
 
 ![The vendors of CI: one organisation, D1, the base vendor for Clinical Intel files, with the + Add, Show/Hide Select Row and Delete Organization buttons.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/vendors.png)

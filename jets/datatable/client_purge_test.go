@@ -10,6 +10,7 @@ package datatable
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -76,7 +77,7 @@ func newClientPurgeFixture(t *testing.T) (*pgxpool.Pool, *DataTableContext) {
 
 func previewOf(t *testing.T, ctx *DataTableContext, client string) *ClientPurgePlan {
 	t.Helper()
-	res, code, err := ctx.PreviewClientPurge(&DataTableAction{Data: []map[string]any{{"client": client}}})
+	res, code, err := ctx.PreviewClientPurge(&DataTableAction{Data: []map[string]any{{"client": client}}}, true)
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("preview_client_purge %s answered %d, %v", client, code, err)
 	}
@@ -89,7 +90,7 @@ func previewOf(t *testing.T, ctx *DataTableContext, client string) *ClientPurgeP
 
 func purge(ctx *DataTableContext, client string, expected []any) (*map[string]any, int, error) {
 	return ctx.PurgeClient(&DataTableAction{Data: []map[string]any{{"client": client, "expected": expected}}},
-		"admin@example.com")
+		"admin@example.com", true)
 }
 
 func count(t *testing.T, pool *pgxpool.Pool, stmt string, args ...any) int {
@@ -209,7 +210,7 @@ func TestPurgeClientRefusesAChangedSetOfSessions(t *testing.T) {
 
 func TestPurgeClientNeedsExpected(t *testing.T) {
 	_, ctx := newClientPurgeFixture(t)
-	_, code, err := ctx.PurgeClient(&DataTableAction{Data: []map[string]any{{"client": "c1"}}}, "admin@example.com")
+	_, code, err := ctx.PurgeClient(&DataTableAction{Data: []map[string]any{{"client": "c1"}}}, "admin@example.com", true)
 	if code != http.StatusBadRequest || err == nil {
 		t.Errorf("purge_client with no expected answered %d, %v; want 400", code, err)
 	}
@@ -282,11 +283,11 @@ func TestPurgeClientWithNoSession(t *testing.T) {
 
 func TestPreviewClientPurgeOfAnUnknownClient(t *testing.T) {
 	_, ctx := newClientPurgeFixture(t)
-	_, code, err := ctx.PreviewClientPurge(&DataTableAction{Data: []map[string]any{{"client": "nobody"}}})
+	_, code, err := ctx.PreviewClientPurge(&DataTableAction{Data: []map[string]any{{"client": "nobody"}}}, true)
 	if code != http.StatusNotFound || err == nil {
 		t.Errorf("preview of a client with nothing answered %d, %v; want 404", code, err)
 	}
-	_, code, _ = ctx.PreviewClientPurge(&DataTableAction{Data: []map[string]any{{"client": "c1"}, {"client": "c2"}}})
+	_, code, _ = ctx.PreviewClientPurge(&DataTableAction{Data: []map[string]any{{"client": "c1"}, {"client": "c2"}}}, true)
 	if code != http.StatusBadRequest {
 		t.Errorf("preview of two clients answered %d, want 400", code)
 	}
@@ -294,7 +295,7 @@ func TestPreviewClientPurgeOfAnUnknownClient(t *testing.T) {
 
 func previewOrgOf(t *testing.T, ctx *DataTableContext, client, org string) *ClientPurgePlan {
 	t.Helper()
-	res, code, err := ctx.PreviewOrgPurge(&DataTableAction{Data: []map[string]any{{"client": client, "org": org}}})
+	res, code, err := ctx.PreviewOrgPurge(&DataTableAction{Data: []map[string]any{{"client": client, "org": org}}}, true)
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("preview_org_purge %s %q answered %d, %v", client, org, code, err)
 	}
@@ -344,7 +345,7 @@ func TestPurgeOrgDeletesTheOrgAndWhatReadsIt(t *testing.T) {
 		t.Errorf("staging tables %v, blockers %v; want c1_claim and none", plan.StagingTables, plan.Blockers)
 	}
 	res, code, err := ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{
-		{"client": "c1", "org": "o1", "expected": []any{"f1", "r1", "u1"}}}}, "admin@example.com")
+		{"client": "c1", "org": "o1", "expected": []any{"f1", "r1", "u1"}}}}, "admin@example.com", true)
 	if err != nil || code != http.StatusOK || (*res)["queued"] != 3 {
 		t.Fatalf("purge_org answered %v, %d, %v", res, code, err)
 	}
@@ -370,7 +371,7 @@ func TestPurgeOrgOfTheEmptyOrg(t *testing.T) {
 		t.Errorf("sessions %v, staging tables %v; want none and c1_member", plan.Sessions, plan.StagingTables)
 	}
 	_, code, err := ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{
-		{"client": "c1", "org": "", "expected": []any{}}}}, "admin@example.com")
+		{"client": "c1", "org": "", "expected": []any{}}}}, "admin@example.com", true)
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("purge_org answered %d, %v", code, err)
 	}
@@ -391,12 +392,12 @@ func TestPurgeOrgOfTheEmptyOrg(t *testing.T) {
 
 func TestPurgeOrgNeedsTheOrg(t *testing.T) {
 	_, ctx := newClientPurgeFixture(t)
-	_, code, err := ctx.PreviewOrgPurge(&DataTableAction{Data: []map[string]any{{"client": "c1"}}})
+	_, code, err := ctx.PreviewOrgPurge(&DataTableAction{Data: []map[string]any{{"client": "c1"}}}, true)
 	if code != http.StatusBadRequest || err == nil {
 		t.Errorf("preview_org_purge with no org answered %d, %v; want 400", code, err)
 	}
 	_, code, _ = ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{{"client": "c1", "org": nil, "expected": []any{}}}},
-		"admin@example.com")
+		"admin@example.com", true)
 	if code != http.StatusBadRequest {
 		t.Errorf("purge_org with a null org answered %d, want 400", code)
 	}
@@ -414,8 +415,134 @@ func TestOrgPurgeBlockedByAnotherClientsPipeline(t *testing.T) {
 		t.Errorf("blockers %v, want c2's pipeline", plan.Blockers)
 	}
 	_, code, _ := ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{
-		{"client": "c1", "org": "o1", "expected": plan.sessionIDs()}}}, "admin@example.com")
+		{"client": "c1", "org": "o1", "expected": plan.sessionIDs()}}}, "admin@example.com", true)
 	if code != http.StatusConflict || !stagingExists(t, pool, "c1_claim") {
 		t.Errorf("purge_org answered %d; want 409 and c1_claim kept", code)
+	}
+}
+
+func sourceKeyOf(t *testing.T, pool *pgxpool.Pool, table string) int {
+	t.Helper()
+	return count(t, pool, `SELECT key FROM jetsapi.source_config WHERE table_name = $1`, table)
+}
+
+// Purging c1_claim's source configuration (o1's Claim) deletes its file
+// session and the runs of the pipelines reading its process input, its
+// mapping, its process input, both pipelines reading it, its staged file key
+// and its row, and drops its staging table; the org keeps its registration and
+// c1_member's configuration is untouched.
+func TestPurgeSourceConfigDeletesItAndWhatReadsIt(t *testing.T) {
+	pool, ctx := newClientPurgeFixture(t)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_config (key, process_name, client, process_config_key,
+		main_process_input_key, merged_process_input_keys, main_object_type, main_source_type, user_email)
+		VALUES (3, 'proc', 'c1', 1, 12, '{11}', 'Member', 'file', 'system')`)
+	key := sourceKeyOf(t, pool, "c1_claim")
+	res, code, err := ctx.PreviewSourceConfigPurge(&DataTableAction{Data: []map[string]any{{"key": fmt.Sprint(key)}}}, true)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("preview_source_config_purge answered %d, %v", code, err)
+	}
+	plan := (*res)["rows"].([]any)[0].(*ClientPurgePlan)
+	if plan.ObjectType == nil || *plan.ObjectType != "Claim" || plan.Org == nil || *plan.Org != "o1" {
+		t.Errorf("org %v, object type %v; want o1 and Claim", plan.Org, plan.ObjectType)
+	}
+	if ids := plan.sessionIDs(); !reflect.DeepEqual(ids, []string{"f1", "r1", "u1"}) {
+		t.Errorf("sessions %v, want f1, r1, u1", ids)
+	}
+	want := map[string]int64{"process_mapping": 1, "pipeline_config": 2, "process_input": 1, "source_config": 1,
+		"file_key_staging": 1}
+	if got := planTables(plan); !reflect.DeepEqual(got, want) {
+		t.Errorf("tables %v, want %v", got, want)
+	}
+	if !reflect.DeepEqual(plan.StagingTables, []string{"c1_claim"}) || len(plan.Blockers) != 0 {
+		t.Errorf("staging tables %v, blockers %v; want c1_claim and none", plan.StagingTables, plan.Blockers)
+	}
+	res, code, err = ctx.PurgeSourceConfig(&DataTableAction{Data: []map[string]any{
+		{"key": float64(key), "expected": []any{"f1", "r1", "u1"}}}}, "admin@example.com", true)
+	if err != nil || code != http.StatusOK || (*res)["queued"] != 3 {
+		t.Fatalf("purge_source_config answered %v, %d, %v", res, code, err)
+	}
+	if stagingExists(t, pool, "c1_claim") || !stagingExists(t, pool, "c1_member") {
+		t.Error("want c1_claim dropped and c1_member kept")
+	}
+	for stmt, want := range map[string]int{
+		`SELECT count(*) FROM jetsapi.client_org_registry WHERE client = 'c1' AND org = 'o1'`: 1,
+		`SELECT count(*) FROM jetsapi.source_config WHERE client = 'c1'`:                      1,
+		`SELECT count(*) FROM jetsapi.pipeline_config WHERE client = 'c1'`:                    1,
+		`SELECT count(*) FROM jetsapi.process_input WHERE client = 'c1'`:                      1,
+		`SELECT count(*) FROM jetsapi.process_mapping WHERE table_name = 'c1_member'`:         1,
+	} {
+		if n := count(t, pool, stmt); n != want {
+			t.Errorf("%s: %d, want %d", stmt, n, want)
+		}
+	}
+}
+
+// Only the source configuration's object type: another object type of the same
+// org, with its own table, input and pipeline, is kept.
+func TestPurgeSourceConfigKeepsTheOrgsOtherObjectTypes(t *testing.T) {
+	pool, ctx := newClientPurgeFixture(t)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.source_config (object_type, client, org, table_name, user_email)
+		VALUES ('Lab', 'c1', 'o1', 'c1_lab', 'system')`)
+	purgetest.Exec(t, pool, `CREATE TABLE public.c1_lab (session_id text)`)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.process_input (key, client, org, object_type, table_name, source_type,
+		entity_rdf_type, user_email) VALUES (13, 'c1', 'o1', 'Lab', 'c1_lab', 'file', 'rdf:Lab', 'system')`)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_config (key, process_name, client, process_config_key,
+		main_process_input_key, main_object_type, main_source_type, user_email)
+		VALUES (4, 'proc', 'c1', 1, 13, 'Lab', 'file', 'system')`)
+	key := sourceKeyOf(t, pool, "c1_lab")
+	_, code, err := ctx.PurgeSourceConfig(&DataTableAction{Data: []map[string]any{
+		{"key": fmt.Sprint(key), "expected": []any{}}}}, "admin@example.com", true)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("purge_source_config answered %d, %v", code, err)
+	}
+	if stagingExists(t, pool, "c1_lab") || !stagingExists(t, pool, "c1_claim") {
+		t.Error("want c1_lab dropped and c1_claim kept")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM jetsapi.pipeline_config WHERE key IN (1, 2)`); n != 2 {
+		t.Errorf("%d of pipelines 1 and 2 left, want both", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM jetsapi.process_input WHERE key = 11`); n != 1 {
+		t.Error("o1's Claim process input was deleted")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM jetsapi.session_deletion`); n != 0 {
+		t.Errorf("%d sessions queued, want none: f1 is Claim's", n)
+	}
+}
+
+func TestPurgeSourceConfigOfAnUnknownKey(t *testing.T) {
+	_, ctx := newClientPurgeFixture(t)
+	_, code, err := ctx.PreviewSourceConfigPurge(&DataTableAction{Data: []map[string]any{{"key": "999"}}}, true)
+	if code != http.StatusNotFound || err == nil {
+		t.Errorf("preview of an unknown key answered %d, %v; want 404", code, err)
+	}
+	_, code, _ = ctx.PreviewSourceConfigPurge(&DataTableAction{Data: []map[string]any{{"key": "x"}}}, true)
+	if code != http.StatusBadRequest {
+		t.Errorf("preview of a key that is not a number answered %d, want 400", code)
+	}
+}
+
+// Without delete_session a purge that deletes sessions is listed as blocked
+// and refused with 403, and one that deletes none runs on client_config alone,
+// as the deletes the purges replaced did.
+func TestPurgeWithoutDeleteSession(t *testing.T) {
+	pool, ctx := newClientPurgeFixture(t)
+	res, code, err := ctx.PreviewOrgPurge(&DataTableAction{Data: []map[string]any{{"client": "c1", "org": "o1"}}}, false)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("preview answered %d, %v", code, err)
+	}
+	plan := (*res)["rows"].([]any)[0].(*ClientPurgePlan)
+	if !strings.Contains(strings.Join(plan.Blockers, "\n"), "delete_session") {
+		t.Errorf("blockers %v, want one naming delete_session", plan.Blockers)
+	}
+	_, code, _ = ctx.PurgeOrg(&DataTableAction{Data: []map[string]any{
+		{"client": "c1", "org": "o1", "expected": []any{"f1", "r1", "u1"}}}}, "admin@example.com", false)
+	if code != http.StatusForbidden || !stagingExists(t, pool, "c1_claim") {
+		t.Errorf("purge_org without delete_session answered %d; want 403 and nothing dropped", code)
+	}
+	key := sourceKeyOf(t, pool, "c1_member")
+	_, code, err = ctx.PurgeSourceConfig(&DataTableAction{Data: []map[string]any{
+		{"key": fmt.Sprint(key), "expected": []any{}}}}, "admin@example.com", false)
+	if err != nil || code != http.StatusOK || stagingExists(t, pool, "c1_member") {
+		t.Errorf("purge_source_config of a configuration with no session answered %d, %v; want 200 and its table dropped", code, err)
 	}
 }
