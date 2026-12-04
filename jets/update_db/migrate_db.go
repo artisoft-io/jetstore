@@ -8,10 +8,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/sqlscript"
 	"github.com/artisoft-io/jetstore/jets/utils"
+	workspace_assets "github.com/artisoft-io/jetstore/jets/workspace_assets"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -74,22 +76,107 @@ func loadConfig(dbpool *pgxpool.Pool, baseDir, fileName string) error {
 	return execScript(context.Background(), dbpool, sqlFile, string(script))
 }
 
+// baseInitScript is the workspace's own base init script, in process_config/.
+const baseInitScript = "base__workspace_init_db.sql"
+
 // InitializeBaseJetsapiDb runs JetStore's jets_init_db.sql on dbpool, the
-// apiserver's own user, and then the workspace's base__workspace_init_db.sql on
-// wsPool, the IDE login (doJob says why).
-func InitializeBaseJetsapiDb(dbpool, wsPool *pgxpool.Pool, jetsDbInitPath *string) error {
+// apiserver's own user, and then, on wsPool, the IDE login (doJob says why),
+// the workspace's base__workspace_init_db.sql and the registry scripts of
+// every asset package installed in the workspace (packageInitScripts).
+//
+// It returns the package scripts it ran, as paths relative to process_config/,
+// so that the client scripts run in the same invocation skip them
+// (InitializeJetsapiDb, InitializeJetsapiDb4Clients).
+//
+// **The package scripts are part of the base init since 2026-12-03.** A
+// package installs the registry rows its object types need as a .sql in
+// process_config/, named as a client's script is, and until then only
+// -initWorkspaceDb (every client) or -clients <name> ran it. The base init is
+// what the compile and a new release run, so a domain table was built from
+// whatever registry had last been loaded by hand, and a package upgrade's
+// registry changes did not apply until somebody loaded every client. A
+// workspace with no package runs exactly what it ran before.
+func InitializeBaseJetsapiDb(dbpool, wsPool *pgxpool.Pool, jetsDbInitPath *string) (map[string]bool, error) {
 	// initialize jetsapi database -- base initialization only
 	// jetsDbInitPath using base__workspace_init_db.sql
 	if len(jetsDbInitScriptPath) > 0 {
 		err := loadConfig(dbpool, filepath.Dir(jetsDbInitScriptPath), filepath.Base(jetsDbInitScriptPath))
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return loadConfig(wsPool, *jetsDbInitPath, "base__workspace_init_db.sql")
+	if err := loadConfig(wsPool, *jetsDbInitPath, baseInitScript); err != nil {
+		return nil, err
+	}
+	scripts, err := packageInitScripts(filepath.Dir(*jetsDbInitPath))
+	if err != nil {
+		return nil, err
+	}
+	loaded := make(map[string]bool, len(scripts))
+	for _, s := range scripts {
+		if err := loadConfig(wsPool, *jetsDbInitPath, s.path); err != nil {
+			return nil, fmt.Errorf("asset package %s: %w", s.pkg, err)
+		}
+		loaded[s.path] = true
+	}
+	return loaded, nil
 }
 
-func InitializeJetsapiDb4Clients(dbpool *pgxpool.Pool, jetsDbInitPath *string, clients *string) error {
+// packageScript is one asset package's script in process_config/.
+type packageScript struct {
+	pkg string
+	// path is relative to process_config/, slash-separated.
+	path string
+}
+
+// packageInitScripts returns the .sql files in process_config/ that the asset
+// packages installed in the workspace at workspaceDir record in their
+// manifests (workspace_assets.InstalledFiles), ordered by package name and
+// then by path, so that a run is the same on every machine.
+//
+// **The manifests are the evidence**, as for every other use of them: a
+// package the workspace has stopped naming still owns what its last install
+// recorded, and -initWorkspaceDb would run its script too. A recorded file
+// that is not on disk (deleted from the workspace, or by an IDE deletion
+// applied at the start) is skipped and logged, as is base__workspace_init_db.sql,
+// which the base init has just run. A workspace with no package manifest has
+// none.
+func packageInitScripts(workspaceDir string) ([]packageScript, error) {
+	files, err := workspace_assets.InstalledFiles(os.DirFS(workspaceDir))
+	if err != nil {
+		return nil, fmt.Errorf("while reading the asset packages installed in %s: %w", workspaceDir, err)
+	}
+	var scripts []packageScript
+	for rel, f := range files {
+		if f.Package == "" || f.Manifest || !strings.HasSuffix(rel, ".sql") {
+			continue
+		}
+		name, ok := strings.CutPrefix(rel, "process_config/")
+		if !ok || name == baseInitScript {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(workspaceDir, filepath.FromSlash(rel))); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				log.Printf("asset package %s records %s, which is not in the workspace: not loaded", f.Package, rel)
+				continue
+			}
+			return nil, err
+		}
+		scripts = append(scripts, packageScript{pkg: f.Package, path: name})
+	}
+	sort.Slice(scripts, func(i, j int) bool {
+		if scripts[i].pkg != scripts[j].pkg {
+			return scripts[i].pkg < scripts[j].pkg
+		}
+		return scripts[i].path < scripts[j].path
+	})
+	return scripts, nil
+}
+
+// InitializeJetsapiDb4Clients runs <client>_workspace_init_db.sql for each of
+// the comma-separated clients, but a script the base init has run in the same
+// invocation (skip), which is an asset package's.
+func InitializeJetsapiDb4Clients(dbpool *pgxpool.Pool, jetsDbInitPath *string, clients *string, skip map[string]bool) error {
 	// initialize jetsapi database for the clients
 	if clients == nil {
 		return fmt.Errorf("InitializeJetsapiDb4Clients: Invalid argument, clients cannot be nil")
@@ -97,6 +184,10 @@ func InitializeJetsapiDb4Clients(dbpool *pgxpool.Pool, jetsDbInitPath *string, c
 	clientList := strings.Split(*clients, ",")
 	for i := range clientList {
 		fileName := fmt.Sprintf("%s_workspace_init_db.sql", strings.ToLower(clientList[i]))
+		if skip[fileName] {
+			log.Printf("%s was loaded by the base init, as an asset package's script", fileName)
+			continue
+		}
 		err := loadConfig(dbpool, *jetsDbInitPath, fileName)
 		if err != nil {
 			return err
@@ -114,14 +205,21 @@ func InitializeJetsapiDb4Clients(dbpool *pgxpool.Pool, jetsDbInitPath *string, c
 // CONFLICT DO NOTHING throughout — so the repair is to fix the script and run
 // again, and one transaction spanning every client would hold locks on the
 // whole of jetsapi for the length of a deployment.
-func InitializeJetsapiDb(dbpool *pgxpool.Pool, jetsDbInitPath *string) error {
+//
+// A script the base init has run in the same invocation (skip), an asset
+// package's, is not run a second time.
+func InitializeJetsapiDb(dbpool *pgxpool.Pool, jetsDbInitPath *string, skip map[string]bool) error {
 	fileSystem := os.DirFS(*jetsDbInitPath)
 	err := fs.WalkDir(fileSystem, ".", func(path string, info fs.DirEntry, err error) error {
 		if err != nil {
 			log.Printf("ERROR while walking workspace init db directory %q: %v", path, err)
 			return err
 		}
-		if info.IsDir() || path == "base__workspace_init_db.sql" {
+		if info.IsDir() || path == baseInitScript {
+			return nil
+		}
+		if skip[path] {
+			log.Printf("%s was loaded by the base init, as an asset package's script", path)
 			return nil
 		}
 		return loadConfig(dbpool, *jetsDbInitPath, path)

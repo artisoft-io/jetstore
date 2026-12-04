@@ -100,6 +100,55 @@ func TestSyncDoesNotRestoreARetiredDocument(t *testing.T) {
 	}
 }
 
+// An override of a file an asset package has retired is not written back
+// either (2026-12-03): the package's manifest records the retirement, and the
+// sync reads it. An override of a file the package still ships is applied,
+// and JetStore's retired paths are skipped as before. Needs JETS_TEST_DSN.
+func TestSyncDoesNotRestoreAPackageRetiredFile(t *testing.T) {
+	pool := workspaceChangesPool(t)
+	home := t.TempDir()
+	t.Setenv("WORKSPACES_HOME", home)
+	savedHome, savedDev := workspaceHome, devMode
+	workspaceHome, devMode = home, false
+	t.Cleanup(func() { workspaceHome, devMode = savedHome, savedDev })
+
+	const ws = "sync_pkg_ws"
+	const (
+		pkgRetired = "user_flows/example/dropped.uf.json"
+		pkgShipped = "user_flows/example/kept.uf.json"
+	)
+	manifest := `{"package": "example_pkg", "version": "2.0.0",
+		"assets": {"` + pkgShipped + `": "0123abcd"},
+		"retired": ["` + pkgRetired + `"]}`
+	mp := filepath.Join(home, ws, filepath.FromSlash(workspace_assets.PackageManifestPath("example_pkg")))
+	if err := os.MkdirAll(filepath.Dir(mp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mp, []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jsRetired := workspace_assets.RetiredAssets[0]
+	jsRetiredFile := jsRetired.Dir + "/" + jsRetired.Name
+	for _, name := range []string{pkgRetired, pkgShipped, jsRetiredFile} {
+		fo := dbutils.FileDbObject{WorkspaceName: ws, FileName: name,
+			ContentType: strings.SplitN(name, "/", 2)[0], UserEmail: "ke@example.com"}
+		if _, err := fo.WriteObject(pool, []byte(`{"edited": true}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := SyncWorkspaceFiles(pool, ws, "", true, true); err != nil {
+		t.Fatalf("SyncWorkspaceFiles: %v", err)
+	}
+	for _, name := range []string{pkgRetired, jsRetiredFile} {
+		if _, err := os.Stat(filepath.Join(home, ws, filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Errorf("the retired file %s was written back (stat: %v)", name, err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(home, ws, filepath.FromSlash(pkgShipped))); err != nil || string(b) != `{"edited": true}` {
+		t.Errorf("the override of the package's current file was not applied: %q %v", b, err)
+	}
+}
+
 func TestIsRetiredNamesOnlyRetiredPaths(t *testing.T) {
 	r := workspace_assets.RetiredAssets[0]
 	for name, want := range map[string]bool{
