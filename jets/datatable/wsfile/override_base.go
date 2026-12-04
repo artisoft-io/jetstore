@@ -68,6 +68,17 @@ type OverrideAsset struct {
 	// when none was recorded. InstalledHash is the installed asset's hash now.
 	BaseHash      string
 	InstalledHash string
+	// Package is the asset package the file is installed by, "" when it is
+	// one of JetStore's own assets (workspace_assets.InstalledAsset).
+	Package string
+}
+
+// owner names whose asset a is, for a message.
+func (a OverrideAsset) owner() string {
+	if a.Package != "" {
+		return "the asset package " + a.Package
+	}
+	return "JetStore"
 }
 
 // overrideBaseTableExists says whether update_db has created
@@ -200,7 +211,7 @@ func CheckOverrideBases(dbpool *pgxpool.Pool, workspaceName string) ([]OverrideA
 		if IsDeletion(c.status) {
 			continue
 		}
-		installed, isOwned, err := workspace_assets.InstalledHash(dir, c.fileName)
+		installed, pkg, isOwned, err := workspace_assets.InstalledAsset(dir, c.fileName)
 		if err != nil {
 			return nil, fmt.Errorf("while reading the installed version of %s: %w", c.fileName, err)
 		}
@@ -208,7 +219,7 @@ func CheckOverrideBases(dbpool *pgxpool.Pool, workspaceName string) ([]OverrideA
 		if isOwned {
 			status = overrideStatus(c.base, installed)
 			owned = append(owned, OverrideAsset{FileName: c.fileName, Status: status,
-				BaseHash: c.base, InstalledHash: installed})
+				BaseHash: c.base, InstalledHash: installed, Package: pkg})
 		} else if !isAssetOverrideStatus(c.status) {
 			continue
 		}
@@ -231,23 +242,25 @@ func CheckOverrideBases(dbpool *pgxpool.Pool, workspaceName string) ([]OverrideA
 }
 
 // LogOverrideBases writes CheckOverrideBases' result to the log: a line for
-// each override that hides a JetStore change, and one naming the overrides
-// whose base is unknown.
+// each override that hides a change by the asset's owner, and one naming the
+// overrides whose base is unknown. The owner is JetStore or, since
+// 2026-12-03, the asset package that installed the file, and each line names
+// it.
 func LogOverrideBases(assets []OverrideAsset) {
 	var unknown []string
 	for _, a := range assets {
 		switch a.Status {
 		case AssetOverrideStale:
-			log.Printf("*** WARNING: the override of %s hides a JetStore update: JetStore has changed this asset "+
+			log.Printf("*** WARNING: the override of %s hides an update by %s: %s has changed this asset "+
 				"since the override was saved (installed then %.12s, now %.12s). Compare them, then revert the "+
 				"override in the Workspace IDE, and make the change again if it is still needed",
-				a.FileName, a.BaseHash, a.InstalledHash)
+				a.FileName, a.owner(), a.owner(), a.BaseHash, a.InstalledHash)
 		case AssetOverrideUnknown:
-			unknown = append(unknown, a.FileName)
+			unknown = append(unknown, a.FileName+" ("+a.owner()+")")
 		}
 	}
 	if len(unknown) > 0 {
-		log.Printf("Overrides of JetStore assets saved before their base was recorded, which may hide a JetStore update: %s",
+		log.Printf("Overrides of installed assets saved before their base was recorded, which may hide an update by their owner: %s",
 			strings.Join(unknown, ", "))
 	}
 }

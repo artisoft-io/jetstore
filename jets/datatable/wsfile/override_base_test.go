@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -246,5 +247,67 @@ func TestACommitKeepsTheOverridesOfOwnedAssets(t *testing.T) {
 	rows.Close()
 	if strings.Join(left, ",") != ownedFile+",workspace.db" {
 		t.Errorf("rows left %v, want the owned asset's override and the compiled asset", left)
+	}
+}
+
+// An override of an asset package's file is an override of an owned file:
+// Commit Workspace leaves it out, nested path and all, as it leaves out one of
+// JetStore's. The package's manifest is the evidence.
+func TestACommitKeepsTheOverridesOfAnAssetPackagesFiles(t *testing.T) {
+	pool := changesDB(t)
+	home := t.TempDir()
+	t.Setenv("WORKSPACES_HOME", home)
+	const ws = "test_ws"
+	const pkgFile = "jet_rules/pricing/main.jr"
+	dir := filepath.Join(home, ws, workspace_assets.PackageManifestDir)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := json.Marshal(map[string]any{"package": "example_pkg", "version": "1.0.0",
+		"assets": map[string]string{pkgFile: sha("v1")}})
+	if err := os.WriteFile(filepath.Join(home, ws, filepath.FromSlash(workspace_assets.PackageManifestPath("example_pkg"))),
+		m, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{pkgFile, "jet_rules/pricing/mine.jr"} {
+		fo := dbutils.FileDbObject{WorkspaceName: ws, FileName: name, ContentType: "x", UserEmail: "system"}
+		if _, err := fo.WriteObject(pool, []byte("edited")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owned, err := OwnedAssetOverrides(pool, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 1 || owned[0] != pkgFile {
+		t.Fatalf("OwnedAssetOverrides = %v, want [%s]", owned, pkgFile)
+	}
+}
+
+// The start-up log names whose asset an override hides an update to: JetStore
+// or the asset package that installed it. Needs no database.
+func TestLogOverrideBasesNamesTheOwner(t *testing.T) {
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	LogOverrideBases([]OverrideAsset{
+		{FileName: ownedFile, Status: AssetOverrideStale, BaseHash: sha("v1"), InstalledHash: sha("v2")},
+		{FileName: "jet_rules/pricing/main.jr", Status: AssetOverrideStale, BaseHash: sha("v1"),
+			InstalledHash: sha("v2"), Package: "example_pkg"},
+		{FileName: "lookups/codes.csv", Status: AssetOverrideUnknown, Package: "example_pkg"},
+	})
+	got := buf.String()
+	for _, want := range []string{
+		"the override of " + ownedFile + " hides an update by JetStore: JetStore has changed",
+		"the override of jet_rules/pricing/main.jr hides an update by the asset package example_pkg: " +
+			"the asset package example_pkg has changed",
+		"lookups/codes.csv (the asset package example_pkg)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "jet_rules/pricing/main.jr hides an update by JetStore") {
+		t.Errorf("a package's file is reported as JetStore's:\n%s", got)
 	}
 }

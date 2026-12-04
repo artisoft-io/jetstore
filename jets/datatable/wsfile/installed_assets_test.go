@@ -159,3 +159,56 @@ func TestOnlyWhatAManifestRecordsIsMarked(t *testing.T) {
 		}
 	}
 }
+
+// The files an asset package installs are marked as JetStore's are, with the
+// package's note naming it and its version, nested or beside JetStore's own;
+// the workspace's own files beside them are not.
+func TestTheFilesAnAssetPackageInstallsAreMarked(t *testing.T) {
+	root := t.TempDir()
+	pkg := filepath.Join(t.TempDir(), "example_pkg")
+	token := "# " + workspace_assets.PackageOwnershipToken + "\n"
+	for name, content := range map[string]string{
+		workspace_assets.PackageDescriptorName: `{"name": "example_pkg", "version": "1.2.0"}`,
+		"jet_rules/pricing/main.jr":            token,
+		"data_model/example_pkg_model.jr":      token,
+		"pipes_config/example_pkg.pc.json":     "{}",
+	} {
+		if err := os.MkdirAll(filepath.Join(pkg, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkg, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "workspace_control.json"),
+		[]byte(`{"asset_packages": [{"name": "example_pkg", "version": "1.2.0"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace_assets.Install(root, workspace_assets.Options{PackagesDir: filepath.Dir(pkg)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "jet_rules", "pricing", "mine.jr"), []byte("# mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marks, _ := treeMarks(t, root)
+	note := PackageInstalledNote("example_pkg", "1.2.0")
+	if !strings.Contains(note, "example_pkg, version 1.2.0") {
+		t.Errorf("note %q does not name the package and version", note)
+	}
+	for key, want := range map[string]nodeMark{
+		"jet_rules%2Fpricing%2Fmain.jr":      {installed: true, note: note},
+		"data_model%2Fexample_pkg_model.jr":  {installed: true, note: note},
+		"pipes_config%2Fexample_pkg.pc.json": {installed: true, note: note},
+		"data_model%2Fjets_model.jr":         {installed: true, note: InstalledNote},
+		"jet_rules%2Fpricing%2Fmine.jr":      {},
+	} {
+		got, listed := marks[key]
+		if !listed {
+			t.Errorf("%s is not in the tree", key)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s: %+v, want %+v", key, got, want)
+		}
+	}
+}

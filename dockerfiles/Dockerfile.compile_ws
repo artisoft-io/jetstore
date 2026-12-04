@@ -79,9 +79,57 @@ RUN chmod -R a+rX $WORKSPACES_REPO/$WORKSPACE
 # into the JetStore source tree. It fails the build rather than overwrite a
 # JetStore-owned file the workspace has changed locally — see
 # jets/workspace_assets/install.go.
+#
+# **And the asset packages the workspace names, when the build provides them**
+# (2026-12-03, jets/workspace_assets/package.go). A workspace naming a package
+# in workspace_control.json's "asset_packages" takes it at the version it
+# names; the deployment's build fetches that release and extracts it into a
+# directory at the root of the build context, one package per subdirectory,
+# each with its jets_asset_package.json, and passes that directory's name as
+# ASSET_PACKAGES_DIR:
+#
+#   docker build --build-arg ASSET_PACKAGES_DIR=.asset_packages ...
+#
+# **The directory is deleted once installed, so the step checks it first, and
+# fails the build naming the argument rather than delete anything else**:
+#
+#   - it must be one hidden name at the workspace root (`.asset_packages`),
+#     not `.git`. A workspace's own directories (jet_rules/, reports/,
+#     lookups/, ...) are not hidden, so none of them can be named; a name such
+#     as `reports` would otherwise be installed from and then deleted, and the
+#     compile would still succeed;
+#   - it must be a directory, not a link, holding a jets_asset_package.json at
+#     its root or in a direct subdirectory.
+#
+# The COPY above brought it in with the workspace, so the COPY layer keeps it
+# in the image's history; deleting it keeps it out of the compile and of the
+# archive the compile builds. A workspace naming no package needs no argument
+# and reads no directory, and a workspace naming one the build does not
+# provide fails here, naming it.
+ARG ASSET_PACKAGES_DIR
 RUN \
   echo "Installing JetStore-owned assets into $WORKSPACES_REPO/$WORKSPACE" \
-  && WORKSPACES_HOME=${WORKSPACES_REPO} /app/install_workspace_assets -w=${WORKSPACE}
+  && if [ -n "${ASSET_PACKAGES_DIR}" ]; then \
+       PKGS="$WORKSPACES_REPO/$WORKSPACE/${ASSET_PACKAGES_DIR}" \
+       && case "${ASSET_PACKAGES_DIR}" in \
+            .git|*/*) BAD=1 ;; \
+            .[!.]*) BAD= ;; \
+            *) BAD=1 ;; \
+          esac \
+       && if [ -n "$BAD" ]; then \
+            echo "ASSET_PACKAGES_DIR must be one hidden directory name at the workspace root, such as .asset_packages, and not .git; got '${ASSET_PACKAGES_DIR}'" \
+            && exit 1; \
+          fi \
+       && if [ -L "$PKGS" ] || [ ! -d "$PKGS" ] \
+            || ! { [ -f "$PKGS/jets_asset_package.json" ] || ls "$PKGS"/*/jets_asset_package.json >/dev/null 2>&1; }; then \
+            echo "ASSET_PACKAGES_DIR='${ASSET_PACKAGES_DIR}' is not a directory holding jets_asset_package.json at its root or in a direct subdirectory" \
+            && exit 1; \
+          fi \
+       && export JETS_ASSET_PACKAGES_DIR="$PKGS" \
+       && echo "Asset packages provided in $JETS_ASSET_PACKAGES_DIR"; \
+     fi \
+  && WORKSPACES_HOME=${WORKSPACES_REPO} /app/install_workspace_assets -w=${WORKSPACE} \
+  && if [ -n "${ASSET_PACKAGES_DIR}" ]; then rm -rf "$JETS_ASSET_PACKAGES_DIR"; fi
 
 # **The compile validates the workspace's user_flows/ and table_configs/ first,
 # and an invalid document fails this build** (2026-10-01;

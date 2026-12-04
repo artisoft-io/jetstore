@@ -87,6 +87,16 @@
 // a retired path is never removed from RetiredAssets: a workspace not installed
 // since the retirement still holds the file, and the list is the only thing that
 // still knows the path was JetStore's.
+//
+// # A second asset package
+//
+// Since 2026-12-03 the same install also installs an asset package that is not
+// JetStore's: read from a directory the build provides rather than from the
+// embed, installed only into a workspace whose workspace_control.json names it
+// and its version, guarded and retired the same way, with a manifest of its own.
+// A path claimed by two packages, JetStore being one, refuses the install. See
+// package.go. JetStore's own assets are installed as described above whether a
+// workspace names a package or not.
 package workspace_assets
 
 import (
@@ -333,6 +343,11 @@ type Result struct {
 	Dir    string
 	Name   string
 	Action Action
+	// Package is the asset package the file belongs to, "" for JetStore's own
+	// assets. A package file's Dir is the directory part of its
+	// workspace-relative path, which may be nested (`jet_rules/pricing`), and
+	// Name its base name.
+	Package string
 }
 
 // Conflict is one file the install refuses to overwrite.
@@ -430,7 +445,13 @@ type Options struct {
 	// is not for the build: a build that needs it is a build that is about to
 	// lose someone's work. It does not touch an IDE override, which is in
 	// jetsapi.workspace_changes and not in the directory it installs into.
+	// It applies to an asset package's files as it does to JetStore's.
 	Force bool
+	// PackagesDir is the directory the build provides the asset packages in
+	// (see package.go). It is read only when the workspace names a package in
+	// workspace_control.json, and a workspace that names one with no
+	// PackagesDir given fails, naming the package.
+	PackagesDir string
 }
 
 // Install writes every asset into its directory under workspaceDir, refusing to
@@ -438,34 +459,119 @@ type Options struct {
 // On conflict nothing is written at all — the guard is checked over every group
 // before the first byte lands, so a failed install does not leave a workspace
 // half-updated in one directory or updated in one and not the other.
+//
+// **Since 2026-12-03 it installs the asset packages the workspace names too**
+// (package.go), under the same guard and in the same all-or-nothing step: a
+// conflict in a package refuses JetStore's assets as well, and the reverse. A
+// workspace naming no package is installed exactly as before, and a refusal of
+// JetStore's assets alone is still a *ConflictError; when more than one kind
+// of refusal is found, they are joined (errors.Join) and each is found with
+// errors.As.
 func Install(workspaceDir string, opts Options) ([]Result, error) {
 	if info, err := os.Stat(workspaceDir); err != nil {
 		return nil, fmt.Errorf("workspace %s: %w", workspaceDir, err)
 	} else if !info.IsDir() {
 		return nil, fmt.Errorf("workspace %s is not a directory", workspaceDir)
 	}
+	// The packages the workspace names, and the build's copy of each, before
+	// anything else: a workspace naming a package the build does not provide
+	// is a build configured wrongly, and nothing is worth comparing until it
+	// is not. A workspace naming none reads no packages directory at all.
+	refs, err := WorkspacePackages(workspaceDir)
+	if err != nil {
+		return nil, err
+	}
+	var pkgs []*Package
+	if len(refs) > 0 {
+		if pkgs, err = selectPackages(workspaceDir, opts.PackagesDir, refs); err != nil {
+			return nil, err
+		}
+	}
 
+	plan, results, conflicts, err := planJetStore(workspaceDir, opts)
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	if len(conflicts) > 0 {
+		errs = append(errs, &ConflictError{WorkspaceDir: workspaceDir, Conflicts: conflicts})
+	}
+	var pkgPlans []*packagePlan
+	if len(pkgs) > 0 {
+		claims, err := checkClaims(workspaceDir, pkgs)
+		if err != nil {
+			return nil, err
+		}
+		if len(claims) > 0 {
+			errs = append(errs, &ClaimError{Claims: claims})
+		}
+		for _, pkg := range pkgs {
+			pp, pkgResults, pkgConflicts, err := planPackage(workspaceDir, pkg, opts)
+			if err != nil {
+				return nil, err
+			}
+			results = append(results, pkgResults...)
+			if len(pkgConflicts) > 0 {
+				errs = append(errs, &PackageConflictError{
+					WorkspaceDir: workspaceDir, Package: pkg.PackageRef, Conflicts: pkgConflicts})
+			}
+			pkgPlans = append(pkgPlans, pp)
+		}
+	}
+	switch len(errs) {
+	case 0:
+	case 1:
+		// One kind of refusal is returned as itself, so that a workspace naming
+		// no package fails exactly as it did before packages existed.
+		return results, errs[0]
+	default:
+		return results, errors.Join(errs...)
+	}
+	if opts.DryRun {
+		return results, nil
+	}
+	if err := plan.apply(workspaceDir); err != nil {
+		return nil, err
+	}
+	for _, pp := range pkgPlans {
+		if err := pp.apply(workspaceDir); err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+// jetstorePlan is what an install of JetStore's own assets would write and
+// delete, per group, once every group (and every package) has been found clean.
+type jetstorePlan struct {
+	pending   map[string]map[string][]byte
+	manifests map[string]manifest
+	// removals are retired assets whose copy is what the last install left.
+	removals map[string][]string
+}
+
+// planJetStore compares every JetStore asset with the workspace's copy and
+// decides what the install does to it. It writes nothing.
+func planJetStore(workspaceDir string, opts Options) (*jetstorePlan, []Result, []Conflict, error) {
 	var (
 		results   []Result
 		conflicts []Conflict
-		// pending is what would be written, per group, once every group has
-		// been found clean.
-		pending   = map[string]map[string][]byte{}
-		manifests = map[string]manifest{}
-		// removals is what would be deleted, per group: retired assets whose
-		// copy is what the last install left.
-		removals = map[string][]string{}
+		plan      = &jetstorePlan{
+			pending:   map[string]map[string][]byte{},
+			manifests: map[string]manifest{},
+			removals:  map[string][]string{},
+		}
 	)
 
 	for _, g := range AssetGroups {
 		names, err := Names(g.Dir)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		targetDir := filepath.Join(workspaceDir, g.Dir)
 		prev, err := readManifest(targetDir)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		groupPending := map[string][]byte{}
 		next := manifest{Comment: manifestComment, Assets: map[string]string{}}
@@ -477,7 +583,7 @@ func Install(workspaceDir string, opts Options) ([]Result, error) {
 		for _, name := range names {
 			want, err := Asset(g.Dir, name)
 			if err != nil {
-				return nil, err
+				return nil, nil, nil, err
 			}
 			wantSum := sum(want)
 			next.Assets[name] = wantSum
@@ -487,19 +593,19 @@ func Install(workspaceDir string, opts Options) ([]Result, error) {
 			switch {
 			case os.IsNotExist(err):
 				groupPending[name] = want
-				results = append(results, Result{g.Dir, name, Installed})
+				results = append(results, Result{Dir: g.Dir, Name: name, Action: Installed})
 				continue
 			case err != nil:
-				return nil, err
+				return nil, nil, nil, err
 			}
 
 			gotSum := sum(got)
 			switch {
 			case gotSum == wantSum:
-				results = append(results, Result{g.Dir, name, Unchanged})
+				results = append(results, Result{Dir: g.Dir, Name: name, Action: Unchanged})
 			case opts.Force || prev.Assets[name] == gotSum:
 				groupPending[name] = want
-				results = append(results, Result{g.Dir, name, Updated})
+				results = append(results, Result{Dir: g.Dir, Name: name, Action: Updated})
 			default:
 				conflicts = append(conflicts, Conflict{
 					Dir: g.Dir, Name: name, Path: path,
@@ -517,7 +623,7 @@ func Install(workspaceDir string, opts Options) ([]Result, error) {
 				continue
 			}
 			if shipped[r.Name] {
-				return nil, fmt.Errorf("%s is both shipped and listed in RetiredAssets",
+				return nil, nil, nil, fmt.Errorf("%s is both shipped and listed in RetiredAssets",
 					filepath.Join(r.Dir, r.Name))
 			}
 			path := filepath.Join(targetDir, r.Name)
@@ -526,12 +632,12 @@ func Install(workspaceDir string, opts Options) ([]Result, error) {
 			case os.IsNotExist(err):
 				continue
 			case err != nil:
-				return nil, err
+				return nil, nil, nil, err
 			}
 			recorded := prev.Assets[r.Name]
 			if opts.Force || (recorded != "" && sum(got) == recorded) {
 				groupRemovals = append(groupRemovals, r.Name)
-				results = append(results, Result{g.Dir, r.Name, Removed})
+				results = append(results, Result{Dir: g.Dir, Name: r.Name, Action: Removed})
 				continue
 			}
 			conflicts = append(conflicts, Conflict{
@@ -539,37 +645,35 @@ func Install(workspaceDir string, opts Options) ([]Result, error) {
 				Reason: retiredReason(recorded != ""),
 			})
 		}
-		removals[g.Dir] = groupRemovals
-		pending[g.Dir] = groupPending
-		manifests[g.Dir] = next
+		plan.removals[g.Dir] = groupRemovals
+		plan.pending[g.Dir] = groupPending
+		plan.manifests[g.Dir] = next
 	}
+	return plan, results, conflicts, nil
+}
 
-	if len(conflicts) > 0 {
-		return results, &ConflictError{WorkspaceDir: workspaceDir, Conflicts: conflicts}
-	}
-	if opts.DryRun {
-		return results, nil
-	}
+// apply writes what planJetStore decided.
+func (p *jetstorePlan) apply(workspaceDir string) error {
 	for _, g := range AssetGroups {
 		targetDir := filepath.Join(workspaceDir, g.Dir)
 		if err := os.MkdirAll(targetDir, 0755); err != nil {
-			return nil, err
+			return err
 		}
-		for name, data := range pending[g.Dir] {
+		for name, data := range p.pending[g.Dir] {
 			if err := os.WriteFile(filepath.Join(targetDir, name), data, 0644); err != nil {
-				return nil, err
+				return err
 			}
 		}
-		for _, name := range removals[g.Dir] {
+		for _, name := range p.removals[g.Dir] {
 			if err := os.Remove(filepath.Join(targetDir, name)); err != nil && !os.IsNotExist(err) {
-				return nil, err
+				return err
 			}
 		}
-		if err := writeManifest(targetDir, manifests[g.Dir]); err != nil {
-			return nil, err
+		if err := writeManifest(targetDir, p.manifests[g.Dir]); err != nil {
+			return err
 		}
 	}
-	return results, nil
+	return nil
 }
 
 // reason names which conflict this is, because the fix differs. In a group
