@@ -1734,8 +1734,13 @@ const (
 	// paths that reach the same authority without resolving a statement: DropTable
 	// below, and the inline resubmit_pipeline arm in jets/apiserver.
 	CapabilityRunPipelines = "run_pipelines"
-	// CapabilityDeleteSession gates preview_session_deletion and delete_sessions.
+	// CapabilityDeleteSession gates preview_session_deletion and delete_sessions,
+	// and, with CapabilityClientConfig, preview_client_purge and purge_client.
 	CapabilityDeleteSession = "delete_session"
+	// CapabilityClientConfig is what the client and source configuration
+	// statements of sql_stmts.go require, named here for preview_client_purge and
+	// purge_client, which delete that configuration without resolving one.
+	CapabilityClientConfig = "client_config"
 )
 
 // requireCapability is the read-side counterpart of VerifyUserPermission's use

@@ -284,7 +284,7 @@ describe("a table action naming something the set does not define", () => {
 
   it("reports a doAction whose actionName the action document does not define", () => {
     const set = clientRegistrySet();
-    delete set.actions.actions["deleteClientAction"];
+    delete set.actions.actions["purgeClientAction"];
     const findings = validateTableActions(set.actions, set.forms, tables());
     expect(findings.map((f) => [f.code, f.document, f.path])).toEqual([
       // `/actions/1/` since 2026-10-01: the *+ Add* is the client table's

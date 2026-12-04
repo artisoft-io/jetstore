@@ -441,6 +441,11 @@ describe("the flows' action documents", () => {
     // `client`/`org` offer `deleteClientAction` and `deleteOrgAction`
     // (`data_table_config.dart`). Nothing names `crShowVendorUF`.
     //
+    // **`deleteClientAction` became `purgeClientAction` on 2026-12-04**: the
+    // *Delete Client* button deleted the `client_registry` row and nothing
+    // else, and *Purge Client* deletes the client's configuration and queues
+    // its sessions for deletion (`clientPurge.ts`).
+    //
     // **`crAddClientUF` became `crAddClientOk` on 2026-10-01**:
     // the `create_client` state it was
     // the action of is gone, and the client is added from an *Add Client* dialog
@@ -449,9 +454,9 @@ describe("the flows' action documents", () => {
       "crAddClientOk",
       "crAddVendorOk",
       "crSelectClientUF",
-      "deleteClientAction",
       "deleteOrgAction",
       "dialogCancel",
+      "purgeClientAction",
     ]);
   });
 
@@ -651,11 +656,14 @@ describe("the flows' action documents", () => {
     // `fetchStageToClipboard` because a `post` drops the body it needs, and
     // `copySchemaEvent` because it reads one column of a query result. Neither is
     // a transcription of a Dart arm, so neither is a candidate for becoming grammar.
+    // **Eight since 2026-12-04**: *Purge Client*'s `previewClientPurge`, whose
+    // confirmation is the body of a server preview, which a `post` drops.
     expect([...new Set(escapes)].sort()).toEqual([
       "copySchemaEvent",
       "downloadMapping",
       "fetchStageToClipboard",
       "loadRawRows",
+      "previewClientPurge",
       "readXlsxSheetOption",
       "saveSourceConfigForFileType",
       "updateHomeFilters",
@@ -840,6 +848,15 @@ describe("every form-state key is a declared constant's value", () => {
      */
     "dk_check_table_name",
     "dk_check_count",
+    /**
+     * **Purge Client's keys (2026-12-04)**: `expected` is `purge_client`'s
+     * request field, the session ids the preview listed; the two others are
+     * where `previewClientPurge` writes those ids and the confirmation's text
+     * (`clientPurge.ts`). New with the purge, so no Dart constant declares them.
+     */
+    "expected",
+    "client_purge_expected",
+    "client_purge_preview",
   ]);
 
   it("reads the constants file it depends on", () => {
