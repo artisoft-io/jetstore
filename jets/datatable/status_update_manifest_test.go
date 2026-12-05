@@ -41,6 +41,7 @@ var manifestRunTables = []string{
 	"cpipes_execution_status",
 	"cpipes_execution_status_details",
 	"input_registry",
+	"compute_pipes_shard_registry",
 	"process_config",
 	"session_registry",
 	"source_period",
