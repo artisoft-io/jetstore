@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,6 +22,8 @@ type dirStore struct {
 	root      string
 	uploads   []string
 	downloads int
+	// failOn, when set, fails the next upload of that key, once.
+	failOn string
 }
 
 func (s *dirStore) Exists(_ context.Context, key string) (bool, error) {
@@ -34,6 +37,10 @@ func (s *dirStore) Download(_ context.Context, key, local string) error {
 }
 
 func (s *dirStore) Upload(_ context.Context, key, local string) error {
+	if key == s.failOn {
+		s.failOn = ""
+		return errors.New("injected upload failure")
+	}
 	s.uploads = append(s.uploads, key)
 	dst := filepath.Join(s.root, key)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -416,5 +423,38 @@ func TestASharedObjectTypeGetsOneSentinelAfterAllItsData(t *testing.T) {
 	}
 	if len(sentinels) != len(data) {
 		t.Errorf("sentinels in %d directories, data in %d: %v", len(sentinels), len(data), st.uploads)
+	}
+}
+
+// A run that stops between the control report and its sentinel is finished
+// by the retry, which writes that sentinel and nothing else.
+func TestARetryWritesTheControlReportsMissingSentinel(t *testing.T) {
+	cfg, lib := testConfig(t), testLibrary(t)
+	cfg.Sentinel = "_DONE"
+	st := &dirStore{root: t.TempDir()}
+	reportSentinel := "jets/input/client=Widgets/org=North/object_type=" + segmented.ControlReportObjectType +
+		"/year=2026/month=12/day=4/notice_1.txt/_DONE"
+	st.failOn = reportSentinel
+	size := land(t, st, rawKey, sample(t))
+	if err := process(context.Background(), cfg, st, lib, rawKey, size); err == nil {
+		t.Fatal("the injected failure was not returned")
+	}
+	if last := st.uploads[len(st.uploads)-1]; !strings.HasSuffix(last, segmented.ControlReportCSV) {
+		t.Fatalf("the failed run did not stop right after the control report: %v", st.uploads)
+	}
+	st.uploads = nil
+	if err := process(context.Background(), cfg, st, lib, rawKey, size); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.uploads) != 1 || st.uploads[0] != reportSentinel {
+		t.Errorf("the retry uploaded %v; want only %s", st.uploads, reportSentinel)
+	}
+	if st.downloads != 1 {
+		t.Errorf("the retry read the file again: %d downloads", st.downloads)
+	}
+	// and a further retry writes nothing
+	st.uploads = nil
+	if err := process(context.Background(), cfg, st, lib, rawKey, size); err != nil || len(st.uploads) != 0 {
+		t.Errorf("a third run uploaded %v (%v)", st.uploads, err)
 	}
 }

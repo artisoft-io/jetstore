@@ -101,8 +101,9 @@ func (j *job) controlReportKey(cfg *config) string {
 //     a reader of control reports sees rejected files too.
 //
 // Each key already present is left as it is, and a file whose control report
-// is already under the input prefix is not processed again, so a retried or
-// repeated event writes nothing twice and registers nothing twice.
+// is already under the input prefix is not processed again (only the
+// report's sentinel is written, if an earlier attempt stopped before it), so
+// a retried or repeated event writes nothing twice and registers nothing twice.
 func process(ctx context.Context, cfg *config, st store, lib *segmented.Library, key string, size int64) error {
 	j, err := newJob(cfg, key)
 	if err != nil {
@@ -122,20 +123,23 @@ func process(ctx context.Context, cfg *config, st store, lib *segmented.Library,
 		return nil
 	}
 	reportKey := j.controlReportKey(cfg)
+	reportDir := j.outputDir(cfg, segmented.ControlReportObjectType)
 	done, err := st.Exists(ctx, reportKey)
 	if err != nil {
 		return err
 	}
-	if done {
-		log.Printf("%s was pre-processed already: %s exists", key, reportKey)
-		return nil
-	}
-
 	work, err := os.MkdirTemp(cfg.WorkDir, "edi-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(work)
+	if done {
+		// An earlier attempt may have stopped between the control report and
+		// its sentinel; without the sentinel the report's directory is never
+		// registered. Every other sentinel precedes the report.
+		log.Printf("%s was pre-processed already: %s exists", key, reportKey)
+		return putSentinel(ctx, cfg, st, reportDir, work)
+	}
 	raw := filepath.Join(work, "raw")
 	records := filepath.Join(work, "records")
 	reports := filepath.Join(work, "reports")
@@ -166,7 +170,6 @@ func process(ctx context.Context, cfg *config, st store, lib *segmented.Library,
 	}
 	csvReport := filepath.Join(reports, segmented.ControlReportCSV)
 
-	reportDir := j.outputDir(cfg, segmented.ControlReportObjectType)
 	if rep.Accepted {
 		// Every record file first, then one sentinel per directory: two record
 		// types of one layout may share an object type, and so a directory, and
