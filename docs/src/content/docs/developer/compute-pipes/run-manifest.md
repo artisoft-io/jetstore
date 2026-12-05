@@ -10,14 +10,14 @@ sidebar:
 check what produced it. Anything here that changes is a breaking change for them, which is why
 the document carries a version and why this page states what is guaranteed and what is not.
 
-Added 2026-09-21.
+Added 2026-09-21. `inputs` and `files_read` added 2026-12-04, within `v1` (§3.3).
 
 ---
 
 ## 1. What it is
 
 One JSON document per pipeline run, describing **what the run's configuration declared as
-deliverables, and what the run wrote for each of them**.
+deliverables, and what the run wrote for each of them**, and the inputs it read.
 
 Its subject is the *declaration* — the compute pipes document's own `output_tables` and
 `output_files` — and never the compute graph. An edge of the graph is how the engine got there;
@@ -83,6 +83,21 @@ own (`JETS_BUCKET`).
       "parts_count": 1,
       "sinks_count": 1
     }
+  ],
+  "inputs": [
+    {
+      "role": "main",
+      "input_registry_key": 2051,
+      "file_key": "client=c1/org=o1/object_type=Claim/year=2026/month=9/day=21/claims.csv",
+      "object_type": "Claim",
+      "source_type": "file"
+    }
+  ],
+  "files_read": [
+    {
+      "file_key": "client=c1/org=o1/object_type=Claim/year=2026/month=9/day=21/claims.csv",
+      "file_size": 73400320
+    }
   ]
 }
 ```
@@ -98,6 +113,8 @@ own (`JETS_BUCKET`).
 | `status` | The run's terminal status. It is `completed` in every manifest that exists; it is written down so the document says what it is rather than leaving a consumer to infer it from the document's own existence |
 | `written_at` | When the manifest was produced, UTC, RFC 3339 |
 | `entries` | One per declared deliverable. Order follows the document: `output_tables` then `output_files` |
+| `inputs` | The registered inputs the run took, the main input first, then its merged inputs by `input_registry` key. See §3.3 |
+| `files_read` | Each object the run's sharding step read, once however many shards it was split into, by file key. See §3.3 |
 
 ### 3.2 An entry
 
@@ -119,6 +136,30 @@ handle two shapes to learn one thing, and the authored split is recoverable from
 | `sinks_count` | How many sink instances the run folded into this deliverable. A splitter writing one output channel into many partitions reports one each |
 | `error_message` | What the writers reported for this deliverable, if anything. A completed run can still have carried an error on a channel |
 | `note` | The manifest's own reservation about the entry, in prose. Empty is the ordinary case |
+
+### 3.3 The inputs
+
+**Added 2026-12-04, as new fields within `v1`.** They are additive: nothing was moved or removed,
+and a reader that does not know them can ignore them. A manifest written before that date has
+neither field; one written since always has both, as a list that is empty when there is nothing to
+list, so **an absent field means an older manifest, never "none"**.
+
+An `inputs` entry is one registered input, as `pipeline_execution_status` names them
+(`main_input_registry_key`, `merged_input_registry_keys`), with what `input_registry` says of it.
+
+| Field | Meaning |
+|---|---|
+| `role` | `main` or `merged` |
+| `input_registry_key` | The `input_registry` row; `null` when the run names none for its main input |
+| `file_key` | The key the input was registered under: a file, or the folder of a multi-part input. For the main input, the file key the run was started with. Absent for an input with no file, such as a domain table |
+| `object_type` | `input_registry.object_type`: the domain key the input was registered under, not the file's object type |
+| `source_type` | `input_registry.source_type`, e.g. `file` or `domain_table` |
+
+`files_read` lists the objects the sharding step assigned to its nodes
+(`jetsapi.compute_pipes_shard_registry` for the run's session): the files under the main input's
+key, or under the stage folder the step reads, as listed when the run started, each with its size in
+bytes. It is the sharding step's list alone: a merged input is named in `inputs`, and its files are
+not listed here.
 
 ## 4. `records_count: null` is not zero
 
@@ -181,3 +222,6 @@ The observed half is one `GROUP BY` over `jetsapi.pipeline_execution_channel_det
 run's `session_id`, grouped by `(output_type, output_channel)`. That table carries `session_id`
 on the row and is written by every worker of every step, in both the Go and the Python engine, so
 one query covers the run and a mixed-engine pipeline is described truthfully.
+
+The inputs are read from `pipeline_execution_status` and `input_registry` for the run, and the
+files read from `compute_pipes_shard_registry` for its session (`ReadRunInputs`).
