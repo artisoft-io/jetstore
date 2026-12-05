@@ -11,8 +11,9 @@
 // finding with its JSON Pointer and exits 1 when any is an error.
 //
 // parse writes one `<record>.csv` per record type into the output directory,
-// and the control report as control_report.json and control_report.csv. A
-// rejected file writes the control report only, and exits 1. A directory of
+// which must be new or empty, and the control report as control_report.json
+// and control_report.csv. A rejected file writes the control report only, and
+// exits 1. A directory of
 // layouts selects the layout by the file's transaction and version.
 //
 // Exit status: 0 valid or accepted, 1 invalid or rejected, 2 usage or I/O.
@@ -35,7 +36,7 @@ import (
 
 const usage = `usage:
   edi_layout validate <layout file or directory>...
-  edi_layout parse <layout file or directory> <input file> <out dir>
+  edi_layout parse <layout file or directory> <input file> <new or empty out dir>
 `
 
 func main() {
@@ -136,6 +137,13 @@ func validate(paths []string, stdout, stderr io.Writer) int {
 }
 
 func parse(layoutPath, inputPath, outDir string, stdout, stderr io.Writer) int {
+	// The output directory must be new or empty: a rejected file writes the
+	// control report only, and record files of an earlier run beside it would
+	// read as this file's.
+	if entries, err := os.ReadDir(outDir); err == nil && len(entries) > 0 {
+		fmt.Fprintf(stderr, "%s is not empty; give a new or empty output directory\n", outDir)
+		return 2
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2

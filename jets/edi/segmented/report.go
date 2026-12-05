@@ -28,6 +28,11 @@ type Report struct {
 	// qualifier value. Declared is false for a segment the layout does not
 	// declare at all.
 	Unmapped []UnmappedCount `json:"unmapped"`
+	// Unemitted counts the segments a record type reads that no written
+	// record read, by loop, segment and qualifier value: an Each occurrence
+	// whose element groups are all empty, or a segment read only by a record
+	// type that wrote no record for its instance.
+	Unemitted []UnmappedCount `json:"unemitted"`
 	// ElementFaults counts the elements that break their definition. They
 	// reject the file only when the layout's controls say so.
 	ElementFaults []ElementFaultCount `json:"elementFaults"`
@@ -141,19 +146,21 @@ func (r *Report) fault(f Fault) {
 
 // tally accumulates the report's counted sections while a file is read.
 type tally struct {
-	unmapped map[UnmappedCount]*UnmappedCount
-	faults   map[ElementFaultCount]*ElementFaultCount
-	controls map[string]*ControlCheck
-	order    []string
-	records  map[string]int
+	unmapped  map[UnmappedCount]*UnmappedCount
+	unemitted map[UnmappedCount]*UnmappedCount
+	faults    map[ElementFaultCount]*ElementFaultCount
+	controls  map[string]*ControlCheck
+	order     []string
+	records   map[string]int
 }
 
 func newTally() *tally {
 	return &tally{
-		unmapped: map[UnmappedCount]*UnmappedCount{},
-		faults:   map[ElementFaultCount]*ElementFaultCount{},
-		controls: map[string]*ControlCheck{},
-		records:  map[string]int{},
+		unmapped:  map[UnmappedCount]*UnmappedCount{},
+		unemitted: map[UnmappedCount]*UnmappedCount{},
+		faults:    map[ElementFaultCount]*ElementFaultCount{},
+		controls:  map[string]*ControlCheck{},
+		records:   map[string]int{},
 	}
 }
 
@@ -163,6 +170,16 @@ func (t *tally) addUnmapped(loop, segment, qualifier string, declared bool, at i
 	if u == nil {
 		u = &UnmappedCount{Loop: loop, Segment: segment, Qualifier: qualifier, Declared: declared, FirstAt: at}
 		t.unmapped[k] = u
+	}
+	u.Count++
+}
+
+func (t *tally) addUnemitted(loop, segment, qualifier string, at int) {
+	k := UnmappedCount{Loop: loop, Segment: segment, Qualifier: qualifier, Declared: true}
+	u := t.unemitted[k]
+	if u == nil {
+		u = &UnmappedCount{Loop: loop, Segment: segment, Qualifier: qualifier, Declared: true, FirstAt: at}
+		t.unemitted[k] = u
 	}
 	u.Count++
 }
@@ -215,13 +232,8 @@ func (t *tally) check(name, kind, scope, instance, sender, computed, status stri
 
 // fill writes the tally into the report, sorted.
 func (t *tally) fill(r *Report, p *Parser) {
-	r.Unmapped = []UnmappedCount{}
-	for _, u := range t.unmapped {
-		r.Unmapped = append(r.Unmapped, *u)
-	}
-	slices.SortFunc(r.Unmapped, func(a, b UnmappedCount) int {
-		return cmp.Or(cmp.Compare(a.Loop, b.Loop), cmp.Compare(a.Segment, b.Segment), cmp.Compare(a.Qualifier, b.Qualifier))
-	})
+	r.Unmapped = sortedCounts(t.unmapped)
+	r.Unemitted = sortedCounts(t.unemitted)
 	r.ElementFaults = []ElementFaultCount{}
 	for _, f := range t.faults {
 		r.ElementFaults = append(r.ElementFaults, *f)
@@ -245,4 +257,15 @@ func (t *tally) fill(r *Report, p *Parser) {
 			r.Records = append(r.Records, RecordCount{Record: rec.def.Name, ObjectType: rec.def.ObjectType, Count: n})
 		}
 	}
+}
+
+func sortedCounts(m map[UnmappedCount]*UnmappedCount) []UnmappedCount {
+	out := []UnmappedCount{}
+	for _, u := range m {
+		out = append(out, *u)
+	}
+	slices.SortFunc(out, func(a, b UnmappedCount) int {
+		return cmp.Or(cmp.Compare(a.Loop, b.Loop), cmp.Compare(a.Segment, b.Segment), cmp.Compare(a.Qualifier, b.Qualifier))
+	})
+	return out
 }

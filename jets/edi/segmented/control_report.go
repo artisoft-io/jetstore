@@ -16,6 +16,9 @@ const (
 	ControlReportJSON       = "control_report.json"
 	ControlReportCSV        = "control_report.csv"
 	ControlReportObjectType = "EdiControlReport"
+	// ReservedRecordName is the one name a record type may not take: its
+	// file would be the control report's.
+	ReservedRecordName = "control_report"
 )
 
 // ControlReportColumns are the columns of the flattened control report. A
@@ -26,6 +29,7 @@ const (
 //	fault          kind, loop, segment, position, message
 //	record         name (record type), object_type, count
 //	unmapped       loop, segment, qualifier, declared, count, position (first)
+//	unemitted      loop, segment, qualifier, count, position (first)
 //	element_fault  loop, segment, element, component, name (record.column), kind, count, position (first)
 //	control        name, kind, scope, instance, sender, computed, status
 //	control_total  name, kind, scope, count (checked), matched, failed, absent
@@ -65,6 +69,10 @@ func (r *Report) Rows() [][]string {
 	for _, u := range r.Unmapped {
 		row("unmapped", "loop", u.Loop, "segment", u.Segment, "qualifier", u.Qualifier,
 			"declared", strconv.FormatBool(u.Declared), "count", itoa(u.Count), "position", itoa(u.FirstAt))
+	}
+	for _, u := range r.Unemitted {
+		row("unemitted", "loop", u.Loop, "segment", u.Segment, "qualifier", u.Qualifier,
+			"count", itoa(u.Count), "position", itoa(u.FirstAt))
 	}
 	for _, f := range r.ElementFaults {
 		name := ""

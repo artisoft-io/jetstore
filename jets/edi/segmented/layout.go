@@ -246,10 +246,12 @@ type ColumnDef struct {
 // reader's contract. Date is the input pattern of a date, written with YYYY
 // (or CCYY), YY, MM and DD and literal characters, and the output is
 // YYYY-MM-DD; a two-digit year is 20YY below 50 and 19YY from 50. Decimal
-// writes a number in canonical form: no plus sign, no leading zeros, a zero
+// writes a number in canonical form: no leading zeros, a zero
 // before a bare decimal point and no trailing point. ImpliedDecimals reads an
 // integer as having that many implied decimal places ("1250" with 2 is
-// "12.50") and implies Decimal. Negate flips the sign of a number. A value
+// "12.50") and implies Decimal. Negate flips the sign of a number. A number
+// may carry a leading minus and never a plus, as everywhere in this package
+// (element types, totals). Year 0000 is not a date. A value
 // that cannot be normalised is written empty and counted in the report's
 // element faults, under its record and column.
 type Normalise struct {

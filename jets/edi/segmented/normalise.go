@@ -102,7 +102,6 @@ func (n *normaliser) apply(v string) (string, string) {
 			v = "-" + v
 		}
 	}
-	v = strings.TrimPrefix(v, "+")
 	if !decimalPattern.MatchString(v) {
 		return "", "not_decimal"
 	}
@@ -169,7 +168,7 @@ func (n *normaliser) parseDate(v string) (string, bool) {
 		return "", false
 	}
 	d := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
-	if d.Year() != year || int(d.Month()) != month || d.Day() != day {
+	if year < 1 || d.Year() != year || int(d.Month()) != month || d.Day() != day {
 		return "", false
 	}
 	return d.Format("2006-01-02"), true

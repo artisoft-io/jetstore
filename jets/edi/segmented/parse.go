@@ -20,6 +20,8 @@ type occurrence struct {
 	// instance's occurrences of the segment with that qualifier value.
 	qualifier string
 	index     int
+	// used is set when a written record reads the occurrence.
+	used bool
 }
 
 func (o *occurrence) id() string { return o.fields[0] }
@@ -80,6 +82,9 @@ type run struct {
 	ordinals map[*loopRT]int
 	hier     map[string]*instance
 	sinkErr  error
+	// writing is set while a record is written, so that read marks what it
+	// reads as used.
+	writing bool
 }
 
 // Parse reads one file with the layout and writes its records to sink, then
@@ -192,6 +197,8 @@ func (r *run) segment(raw []byte) {
 		r.level, r.ihd = 1, o
 		r.rep.Interchanges++
 		r.validate(o, LevelInterchange)
+		// The identity may be carried by any envelope header, this one too.
+		r.checkIdentity(o)
 	case r.level == 0:
 		r.stopf(o, "segment %q comes before the interchange header", id)
 	case env.Group != nil && id == env.Group.Header:
@@ -537,7 +544,37 @@ func (r *run) closeTop() {
 		r.emit(inst, rec)
 	}
 	if loop.retain && inst.parent != nil && inst.parent.retained[loop] == nil {
+		// An ancestor's record may still read it: counted when the ancestor
+		// completes.
 		inst.parent.retained[loop] = inst
+		return
+	}
+	r.countUnemitted(inst)
+}
+
+// countUnemitted counts the occurrences that a record type reads but that no
+// written record read: an Each occurrence whose element groups are all empty,
+// or a segment read only by such a record. Together with the unmapped
+// segments, it is what keeps a segment from being dropped silently. It counts
+// an instance's retained descendants too, which its records were the last to
+// read.
+func (r *run) countUnemitted(inst *instance) {
+	if inst.loop == nil {
+		return
+	}
+	loopID := inst.loop.id()
+	for id, occs := range inst.segs {
+		if r.p.envSegs[id] {
+			continue
+		}
+		for _, o := range occs {
+			if !o.used && r.p.isMapped(loopID, id, o.qualifier, o.index) {
+				r.t.addUnemitted(loopID, id, o.qualifier, o.at)
+			}
+		}
+	}
+	for _, child := range inst.retained {
+		r.countUnemitted(child)
 	}
 }
 
@@ -618,6 +655,11 @@ func (r *run) write(rec *recordRT, inst *instance, each *occurrence, occ, group 
 		return
 	}
 	values := make([]string, len(rec.cols))
+	r.writing = true
+	defer func() { r.writing = false }()
+	if each != nil {
+		each.used = true
+	}
 	for i, c := range rec.cols {
 		v := r.read(inst, c, each, occ, group)
 		if c.norm != nil && v != "" {
@@ -701,6 +743,9 @@ func (r *run) read(inst *instance, c *columnRT, each *occurrence, occ, group int
 	occurrence := max(d.Occurrence, 1)
 	for _, o := range target.segs[d.Segment] {
 		if o.qualifier == d.Qualifier && o.index == occurrence {
+			if r.writing {
+				o.used = true
+			}
 			return r.value(o, d.Element, d.Component, d.Repetition)
 		}
 	}
@@ -885,11 +930,12 @@ func checkValue(v, typ string, min, max int) string {
 		if layout == "" || !digitsPattern.MatchString(v) {
 			return "not_date"
 		}
-		if _, err := time.Parse(layout, v); err != nil {
+		if d, err := time.Parse(layout, v); err != nil || d.Year() < 1 {
 			return "not_date"
 		}
 	case TypeTime:
-		if !digitsPattern.MatchString(v) || n < 4 || n > 8 || v[0:2] > "23" || v[2:4] > "59" || (n >= 6 && v[4:6] > "59") {
+		// HHMM, HHMMSS, HHMMSSd or HHMMSSdd.
+		if !digitsPattern.MatchString(v) || n < 4 || n == 5 || n > 8 || v[0:2] > "23" || v[2:4] > "59" || (n >= 6 && v[4:6] > "59") {
 			return "not_time"
 		}
 	}

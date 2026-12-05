@@ -137,6 +137,7 @@
       { "name": "delivery_date", "segment": "DTX", "qualifier": "DL", "element": 2, "normalise": { "date": "YYYYMMDD" } }
     ] },
     { "name": "item", "loop": "item", "objectType": "WidgetItem", "columns": [
+      { "name": "transaction", "generated": "transaction" },
       { "name": "shipment_position", "generated": "position", "loop": "shipment" },
       { "name": "package_position", "generated": "position", "loop": "package" },
       { "name": "item_position", "generated": "position" },
@@ -151,6 +152,7 @@
     { "name": "charge", "loop": "item", "objectType": "WidgetCharge",
       "each": { "segment": "CHG", "groups": { "first": 2, "size": 3, "count": 3 } },
       "columns": [
+        { "name": "transaction", "generated": "transaction" },
         { "name": "shipment_position", "generated": "position", "loop": "shipment" },
         { "name": "package_position", "generated": "position", "loop": "package" },
         { "name": "item_position", "generated": "position" },

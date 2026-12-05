@@ -64,9 +64,11 @@ one library may share them (the *version key*).
 
 Each separator is located by exactly one of: `offset`, the 0-based character position from the start of
 the interchange header; `element`, the value of that element of the interchange header (component and
-repetition separators only); or `value`, a fixed character. The element separator and the terminator
-take `offset` or `value`, since they are needed to split the header. Component and repetition
-separators are optional. A file whose separators collide, or are letters or digits, is rejected. A
+repetition separators only); or `value`, a fixed character, one ASCII character other than a letter or
+digit. The element separator and the terminator take `offset` or `value`, since they are needed to split
+the header. The component separator is required when any element has `components`, and the repetition
+separator when any element `repeats`; otherwise they are optional. A file whose separators collide, or
+are letters or digits, is rejected. A
 UTF-8 byte order mark and whitespace before the header are skipped, and line breaks between segments
 are ignored.
 
@@ -96,8 +98,9 @@ declared in `segments` and be distinct.
 ```
 
 Each element and component may give `name`, `type` (`string`, the default, `id`, `integer`, `decimal`,
-`date` as `YYYYMMDD` or `YYMMDD`, `time` as `HHMM` to `HHMMSSdd`), `min` and `max` length (digits only for
-a number), and `required`. An element declares `repeats` when it may carry several values separated by
+`date` as `YYYYMMDD` or `YYMMDD`, `time` as `HHMM`, `HHMMSS`, `HHMMSSd` or `HHMMSSdd`), `min` and `max`
+length (digits only for a number), and `required`. A number may carry a leading `-` and never a leading
+`+`, in an element, a normalised column and a total alike, and year `0000` is not a date. An element declares `repeats` when it may carry several values separated by
 the repetition separator, and `components` when it is a composite. **Neither separator is applied to an
 element that does not declare it.**
 
@@ -153,7 +156,8 @@ Within `loop`, the occurrences of `segment` are told apart by the value of `elem
   { "name": "colour", "segment": "PID", "element": 1, "component": 1 } ] }
 ```
 
-A record type is emitted once per completed instance of its `loop`, as a file registered with its
+A record's `name` is its file's name, so `control_report` is reserved for the control report. A record
+type is emitted once per completed instance of its `loop`, as a file registered with its
 `objectType`. With `"each": { "segment": "CHG" }` it is emitted once per occurrence of that segment in
 the instance (of one `qualifier` value, when given); with `"each": { "segment": "CHG", "groups": { "first": 2, "size": 3, "count": 3 } }`
 once per **non-empty element group** of each occurrence: elements 2–4, 5–7 and 8–10 here. A column of
@@ -184,7 +188,7 @@ A column may be **normalised** for its reader's contract:
 | Field | Effect |
 |---|---|
 | `date` | The input pattern, with `YYYY` or `CCYY`, `YY`, `MM`, `DD` and literal characters; the output is `YYYY-MM-DD`. A two-digit year is 20YY below 50 and 19YY from 50 |
-| `decimal` | A number in canonical form: no plus sign or leading zeros, `0.5` for `.5`, no trailing point; the places given are kept |
+| `decimal` | A number in canonical form: no leading zeros, `0.5` for `.5`, no trailing point; the places given are kept |
 | `impliedDecimals` | Reads an integer as having that many implied places (`1250` with 2 is `12.50`); implies `decimal` |
 | `negate` | Flips the sign of a number; zero stays unsigned |
 
@@ -210,7 +214,10 @@ A total compares, in every instance of its `scope` (default the root), the value
 `total`, read in that instance, with one the parser computes in it: the `sum` of its terms over the
 instance and its descendants (exact decimal arithmetic; a term's `sign` may be `-1`), or a `count` of
 instances of a loop below the scope, or of occurrences of a segment. A missing total fails the control
-unless `optional`. In the root, the transaction trailer may carry the total.
+unless `optional`. In the root, the transaction trailer may carry the total. A `total` read from the
+scope's own opening segment (or the trailer) takes no `qualifier` or `occurrence`, since there is one,
+and a `repetition` only of an element that repeats: a path that could never be read is refused rather
+than left to make an optional control absent for ever.
 
 `elementFaults` is `report` (the default), which counts an element that breaks its definition in the
 report, or `reject`, which rejects the file for one.
@@ -221,13 +228,23 @@ report, or `reject`, which rejects the file for one.
 file. A `segmented.Library` (`LoadLibrary`) holds several layouts and selects one by the file's
 transaction and version.
 
-- **Every segment no record reads is counted**, by loop, segment and qualifier value, with whether the
-  layout declares it at all. None is dropped silently. Envelope segments are not counted.
+- **Every segment no record reads is counted** as *unmapped*, by loop, segment and qualifier value, with
+  whether the layout declares it at all. None is dropped silently. Envelope segments are not counted.
+- **Every segment a record reads that reached no written record is counted** as *unemitted*, the same
+  way: an `each` occurrence whose element groups are all empty, or a segment read only by a record type
+  that wrote no record for its instance (a segment read only by an `each` record, in an instance with
+  none of its occurrences). A file can then be reconciled segment by segment: read and written,
+  unmapped, or unemitted.
+- **The file's identity is checked on whichever envelope header carries it**, the interchange header
+  included.
 - **A file is rejected whole** when its envelope fails (a segment out of place, a control number or
   count that does not match, no interchange trailer, content after it, separators that cannot be read),
   its structure fails (a transaction or version not the layout's, a loop beyond its `max` or below its
   `min`, a hierarchical parent that does not match), or a total fails. The records go to a `Sink`, which
   publishes nothing before `Commit`; a rejected file's sink is discarded, so it yields no partial output.
+  The directory sink, `segmented.DirSink`, writes each record file under a temporary name and publishes
+  them all or none: it never replaces a file already there, and on any failure removes what it had
+  published.
 - A segment longer than 1 MiB (`MaxSegmentLength`) rejects the file.
 
 ## The control report
@@ -236,13 +253,13 @@ Every file gets a control report, accepted or rejected, in two forms written bes
 
 - **`control_report.json`**, the `segmented.Report` as one JSON object: whether the file was accepted and
   why not, the separators, the counts of interchanges, groups, transactions and segments, the records
-  written by type, the unmapped segments, the element faults, and every control (the envelope's and the
+  written by type, the unmapped and the unemitted segments, the element faults, and every control (the envelope's and the
   layout's totals) with the value the sender gave, the value computed and the status, `matched`,
   `failed` or `absent`.
 - **`control_report.csv`**, the same content as one comma-separated table with a header row, one row
   per fact, for a pipeline to register and load like any delimited file. Its columns are
   `segmented.ControlReportColumns`; the first, `section`, says which others a row fills (`file`,
-  `envelope`, `fault`, `record`, `unmapped`, `element_fault`, `control_total`, `control`). The suggested
+  `envelope`, `fault`, `record`, `unmapped`, `unemitted`, `element_fault`, `control_total`, `control`). The suggested
   object type for it is **`EdiControlReport`** (`segmented.ControlReportObjectType`).
 
 ## The edi_layout command
@@ -263,7 +280,9 @@ edi_layout parse <layout file or directory> <input file> <out dir>
   directory, checks that no two share a version key. It prints each finding with its severity, code and
   JSON Pointer, and exits 1 when any is an error.
 - **`parse`** writes one `<record>.csv` per record type into the output directory, comma-separated with a
-  header row, and the two control reports, exactly as the pre-processor does. A rejected file writes the
+  header row, and the two control reports, exactly as the pre-processor does. The output directory must
+  be new or empty: a directory holding anything is refused, with exit status 2 and nothing written, so a
+  rejected file's report is never read beside an earlier run's records. A rejected file writes the
   control reports only and exits 1. Given a directory of layouts, it selects one by the file's
   transaction and version.
 
@@ -283,10 +302,14 @@ edi_layout parse jets/edi/segmented/testdata/widget_notice.edilayout.json \
 - that the **references resolve**: every loop, segment and record a section names exists, the loop tree
   has one root opened by the transaction header and no cycle, and the identity is read from envelope
   headers;
-- that **sibling loops are distinguishable**: two loops that may open at the same point with the same
-  segment (siblings, or a parent and its child) have qualifiers on one element with disjoint values; a
-  member that a child loop always takes is an error, and a member that shadows an ancestor's loop a
-  warning;
+- that **loops are distinguishable**: two loops with the same opening segment whose parents can be open
+  at once (siblings, a parent and its child, a grandchild and its grandparent, an uncle and its nephew:
+  any two whose parents lie on one path from the root) have qualifiers on one element with disjoint
+  values. A member that a loop always takes instead, because the loop opens with it unqualified under
+  the member's own loop or under one of its descendants, is an error (`unreachable_member`,
+  `captured_member`); a member that shadows the opening of a loop under an ancestor is a warning
+  (`shadowed_opener`);
+- that a **record's name is not reserved** and the **separators the layout needs are located**;
 - that **every column path resolves**, and every control's: the segment is read in the loop, the loop is
   the record's, an ancestor or a single descendant, a group element is within its groups;
 - that **element positions are within their segment**, and components within their element;

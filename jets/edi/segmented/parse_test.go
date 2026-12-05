@@ -3,6 +3,7 @@ package segmented
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -393,7 +394,10 @@ func TestNormalise(t *testing.T) {
 		{Normalise{Decimal: true}, "0012.50", "12.50", ""},
 		{Normalise{Decimal: true}, ".5", "0.5", ""},
 		{Normalise{Decimal: true}, "-007.", "-7", ""},
-		{Normalise{Decimal: true}, "+3", "3", ""},
+		{Normalise{Decimal: true}, "+3", "", "not_decimal"},
+		{Normalise{ImpliedDecimals: 2}, "+3", "", "not_integer"},
+		{Normalise{Date: "YYYYMMDD"}, "00000101", "", "not_date"},
+		{Normalise{Date: "YYYYMMDD"}, "+0260101", "", "not_date"},
 		{Normalise{Decimal: true}, "1e3", "", "not_decimal"},
 		{Normalise{ImpliedDecimals: 2}, "1250", "12.50", ""},
 		{Normalise{ImpliedDecimals: 2}, "-5", "-0.05", ""},
@@ -560,7 +564,162 @@ func TestDirSink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if lines := strings.Split(strings.TrimSpace(string(b)), "\n"); len(lines) != 5 ||
-		lines[0] != "shipment_position,package_position,item_position,charge_segment,charge_group,sku,context,code,amount,credit,quantity" {
+		lines[0] != "transaction,shipment_position,package_position,item_position,charge_segment,charge_group,sku,context,code,amount,credit,quantity" {
 		t.Errorf("charge.csv:\n%s", b)
+	}
+}
+
+// An identity element carried on the interchange header is checked like one
+// on a group or transaction header.
+func TestIdentityOnTheInterchangeHeaderIsChecked(t *testing.T) {
+	p, fs := NewParser(mutate(t, func(l map[string]any) {
+		obj(l, "identity")["version"] = "010"
+		obj(l, "identity")["versionAt"] = map[string]any{"segment": "IHD", "element": 1}
+	}))
+	if p == nil {
+		t.Fatalf("layout refused: %v", fs)
+	}
+	if rep, _ := parseString(t, p, pipeNotice()); !rep.Accepted {
+		t.Fatalf("the matching version was rejected: %v", rep.Faults)
+	}
+	rep, sink := parseString(t, p, pipeNotice("IHD|010|", "IHD|999|"))
+	if rep.Accepted || sink.Committed || len(rep.Faults) != 1 || rep.Faults[0].Kind != FaultStructure {
+		t.Errorf("another version was not rejected: accepted=%v faults=%v", rep.Accepted, rep.Faults)
+	}
+}
+
+// A segment that is read only by records that wrote nothing from it is
+// counted as unemitted, not lost silently.
+func TestReadButNotEmittedIsCounted(t *testing.T) {
+	unemitted := func(rep *Report, segment string) int {
+		n := 0
+		for _, u := range rep.Unemitted {
+			if u.Segment == segment {
+				n += u.Count
+			}
+		}
+		return n
+	}
+	// a charge whose element groups are all empty writes no record
+	rep, sink := parseString(t, widgetParser(t), pipeNotice("CHG|LN|FR|1.50|1|HD|0.75|1~", "CHG|XX~"))
+	if !rep.Accepted {
+		t.Fatalf("%v", rep.Faults)
+	}
+	if n := len(sink.Records["charge"]); n != 2 {
+		t.Errorf("charge records = %d, want 2", n)
+	}
+	if n := unemitted(rep, "CHG"); n != 1 {
+		t.Errorf("CHG unemitted = %d, want 1: %+v", n, rep.Unemitted)
+	}
+	// a segment read only by the each record, in an item with no CHG
+	p := mustParse(t, mutate(t, func(l map[string]any) {
+		recs := l["records"].([]any)
+		item := recs[2].(map[string]any)
+		cols := item["columns"].([]any)
+		kept := []any{}
+		for _, c := range cols {
+			if c.(map[string]any)["segment"] != "PID" {
+				kept = append(kept, c)
+			}
+		}
+		item["columns"] = kept
+		charge := recs[3].(map[string]any)
+		charge["columns"] = append(charge["columns"].([]any), map[string]any{"name": "colour", "segment": "PID", "element": 1, "component": 1})
+	}))
+	file := strings.Replace(pipeNotice("CHG|LN|FR|1.50|1|HD|0.75|1~\n", ""), "TXT|29|", "TXT|28|", 1)
+	rep, _ = parseString(t, p, file)
+	if !rep.Accepted {
+		t.Fatalf("%v", rep.Faults)
+	}
+	if n := unemitted(rep, "PID"); n != 1 {
+		t.Errorf("PID unemitted = %d, want 1: %+v", n, rep.Unemitted)
+	}
+	// and the widget file itself emits everything it reads
+	if rep, _ := parseString(t, widgetParser(t), pipeNotice()); len(rep.Unemitted) != 0 {
+		t.Errorf("unemitted in the sample: %+v", rep.Unemitted)
+	}
+}
+
+func mustParse(t *testing.T, b []byte) *Parser {
+	t.Helper()
+	p, fs := NewParser(b)
+	if p == nil {
+		t.Fatalf("layout refused: %v", fs)
+	}
+	return p
+}
+
+// Two transactions in one group: the transaction column tells their records
+// apart, since every position restarts in each transaction.
+func TestTwoTransactionsAreToldApart(t *testing.T) {
+	p := widgetParser(t)
+	one := pipeNotice()
+	start, end := strings.Index(one, "TXH|"), strings.Index(one, "GTR|")
+	second := strings.ReplaceAll(one[start:end], "|0001~", "|0002~")
+	file := one[:end] + second + strings.Replace(one[end:], "GTR|1|", "GTR|2|", 1)
+	rep, sink := parseString(t, p, file)
+	if !rep.Accepted {
+		t.Fatalf("%v", rep.Faults)
+	}
+	for _, record := range []string{"notice", "item", "charge"} {
+		seen := map[string]int{}
+		for _, r := range rowsByColumn(p, sink, record) {
+			seen[r["transaction"]]++
+		}
+		if len(seen) != 2 || seen["1"] != seen["2"] || seen["1"] == 0 {
+			t.Errorf("%s by transaction: %v", record, seen)
+		}
+	}
+}
+
+func TestTimeValues(t *testing.T) {
+	for v, want := range map[string]string{
+		"1230": "", "123059": "", "1230591": "", "12305912": "",
+		"123": "not_time", "12345": "not_time", "123059123": "not_time", "2400": "not_time", "1260": "not_time",
+	} {
+		if got := checkValue(v, TypeTime, 0, 0); got != want {
+			t.Errorf("time %q = %q, want %q", v, got, want)
+		}
+	}
+	for v, want := range map[string]string{"20261204": "", "00000101": "not_date", "+0261204": "not_date"} {
+		if got := checkValue(v, TypeDate, 0, 0); got != want {
+			t.Errorf("date %q = %q, want %q", v, got, want)
+		}
+	}
+	for v, want := range map[string]string{"+5": "not_integer", "-5": ""} {
+		if got := checkValue(v, TypeInteger, 0, 0); got != want {
+			t.Errorf("integer %q = %q, want %q", v, got, want)
+		}
+	}
+	for v, want := range map[string]string{"+5.5": "not_decimal", "-5.5": ""} {
+		if got := checkValue(v, TypeDecimal, 0, 0); got != want {
+			t.Errorf("decimal %q = %q, want %q", v, got, want)
+		}
+	}
+	if _, ok := parseDecimal("+5"); ok {
+		t.Error("a total read +5 as a decimal")
+	}
+}
+
+// DirSink publishes every record file or none, and never replaces one.
+func TestDirSinkPublishesAllOrNone(t *testing.T) {
+	p := widgetParser(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shipment.csv"), []byte("theirs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Parse(strings.NewReader(pipeNotice()), NewDirSink(dir, p)); err == nil {
+		t.Fatal("a commit over an existing record file succeeded")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Name() != "shipment.csv" {
+		names := []string{}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("after a refused commit the directory holds %v", names)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "shipment.csv")); string(b) != "theirs\n" {
+		t.Errorf("the existing file was replaced: %q", b)
 	}
 }

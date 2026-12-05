@@ -80,3 +80,30 @@ func TestParse(t *testing.T) {
 		t.Errorf("parse with a directory: %d\n%s", code, out)
 	}
 }
+
+// parse never mixes its output with what a directory already holds: a second
+// run into the same directory is refused, and nothing in it changes.
+func TestParseRefusesANonEmptyDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if code, out, errOut := runCmd("parse", layout, sample, dir); code != 0 {
+		t.Fatalf("first run: %d\n%s%s", code, out, errOut)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, "control_report.json"))
+	code, _, errOut := runCmd("parse", layout, sample, dir)
+	if code != 2 || !strings.Contains(errOut, "is not empty") {
+		t.Errorf("second run: %d\n%s", code, errOut)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "control_report.json")); !bytes.Equal(before, after) {
+		t.Error("the refused run changed the control report")
+	}
+	// a directory holding anything else is refused too
+	other := t.TempDir()
+	_ = os.WriteFile(filepath.Join(other, "notes.txt"), []byte("x"), 0o644)
+	if code, _, _ := runCmd("parse", layout, sample, other); code != 2 {
+		t.Errorf("directory with another file: %d", code)
+	}
+	// and a new one is made
+	if code, _, errOut := runCmd("parse", layout, sample, filepath.Join(t.TempDir(), "new")); code != 0 {
+		t.Errorf("new directory: %d\n%s", code, errOut)
+	}
+}

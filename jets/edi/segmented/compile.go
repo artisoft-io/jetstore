@@ -272,6 +272,25 @@ func (p *Parser) checkIdentityAndSyntax(c *checker) {
 		}
 		c.element(l, at.ref.Segment, at.ref.Element, 0, path+"/element")
 	}
+	// A composite or repeating element needs its separator located, or the
+	// parser would read its value whole (Locator, Syntax).
+	composite, repeats := "", ""
+	for _, id := range sortedKeys(l.Segments) {
+		for i, e := range l.Segments[id].Elements {
+			if len(e.Components) > 0 && composite == "" {
+				composite = ptr("segments", id, "elements", i)
+			}
+			if e.Repeats && repeats == "" {
+				repeats = ptr("segments", id, "elements", i)
+			}
+		}
+	}
+	if composite != "" && l.Syntax.ComponentSeparator == nil {
+		c.errorf("separator", "/syntax", "%s is a composite element, so syntax must locate the componentSeparator", composite)
+	}
+	if repeats != "" && l.Syntax.RepetitionSeparator == nil {
+		c.errorf("separator", "/syntax", "%s repeats, so syntax must locate the repetitionSeparator", repeats)
+	}
 	header := l.Envelope.Interchange.Header
 	values := map[string]string{}
 	offsets := map[int]string{}
@@ -299,6 +318,9 @@ func (p *Parser) checkIdentityAndSyntax(c *checker) {
 				c.errorf("separator", path+"/element", "element %d of %q carries a separator and cannot repeat or be a composite", loc.loc.Element, header)
 			}
 		case loc.loc.Value != "":
+			if v := loc.loc.Value; len(v) != 1 || v[0] >= 0x80 || isAlnum(v[0]) {
+				c.errorf("separator", path+"/value", "%q is not one ASCII character other than a letter or digit; a separator is one byte", v)
+			}
 			if other, dup := values[loc.loc.Value]; dup {
 				c.errorf("separator", path+"/value", "%q is also the %s", loc.loc.Value, other)
 			}
@@ -399,45 +421,69 @@ func (p *Parser) checkLoops(c *checker) {
 	p.checkDistinguishable(c)
 }
 
-// checkDistinguishable checks that two loops which may open at the same point
-// in a file, siblings or a parent and its child, with the same segment are
-// told apart by their qualifiers; and that a loop's member is not unreachable
-// behind a child it opens.
+// onOnePath reports whether instances of a and b can be open at once: one is
+// the other or its ancestor.
+func onOnePath(a, b *loopRT) bool {
+	return a == b || a.isAncestorOf(b) || b.isAncestorOf(a)
+}
+
+// checkDistinguishable checks the segments the walk could read two ways.
+//
+// A segment opens a loop when that loop's parent is open, and the walk
+// (place) asks the open loops from the innermost outwards, each for a child it
+// opens and then for a member. So two loops opening with one segment compete
+// whenever their parents can be open at once, which is when one parent is the
+// other or its ancestor: siblings, a loop and its child, a grandchild and its
+// grandparent, a descendant and a later sibling of its ancestor. Every such
+// pair must carry qualifiers on one element with disjoint values (an error
+// otherwise). A member of loop M that an unqualified loop opens, under M or
+// under a descendant of M, is captured by that loop whenever its parent is
+// open (an error: never read as a member when the parent is M itself). A
+// member of M that opens a loop under one of M's ancestors keeps that loop
+// from opening while M is open (a warning, which a layout may intend).
+//
+// Until 2026-12-04 the first check compared a loop with its children and
+// later siblings only, and missed the grandparent and the ancestor's sibling.
 func (p *Parser) checkDistinguishable(c *checker) {
-	for _, a := range p.loopList {
-		candidates := slices.Clone(a.children)
-		if a.parent != nil {
-			for _, s := range a.parent.children {
-				if s.index > a.index {
-					candidates = append(candidates, s)
-				}
-			}
+	for i, a := range p.loopList {
+		if a == p.root {
+			continue
 		}
-		for _, b := range candidates {
-			if a.def.Segment != b.def.Segment || a == p.root {
+		for _, b := range p.loopList[i+1:] {
+			if b == p.root || a.def.Segment != b.def.Segment || !onOnePath(a.parent, b.parent) {
 				continue
 			}
 			if !qualifiersDisjoint(a.def.Qualifier, b.def.Qualifier) {
 				c.errorf("indistinguishable_loops", ptr("loops", b.index),
-					"loops %q and %q both open with %q at the same point, and no qualifier on one element with disjoint values tells them apart",
-					a.id(), b.id(), a.def.Segment)
+					"loops %q (under %q) and %q (under %q) both open with %q and can be open at once, and no qualifier on one element with disjoint values tells them apart",
+					a.id(), a.parent.id(), b.id(), b.parent.id(), a.def.Segment)
 			}
 		}
-		for m := range a.members {
-			for _, ch := range a.children {
-				if ch.def.Segment == m && ch.def.Qualifier == nil {
-					c.errorf("unreachable_member", ptr("loops", a.index, "segments"),
-						"segment %q is a member of loop %q and opens its child loop %q with no qualifier, so it is never read as a member",
-						m, a.id(), ch.id())
+	}
+	for _, m := range p.loopList {
+		members := make([]string, 0, len(m.members))
+		for s := range m.members {
+			members = append(members, s)
+		}
+		slices.Sort(members)
+		for _, s := range members {
+			for _, other := range p.loopList {
+				if other == p.root || other.def.Segment != s {
+					continue
 				}
-			}
-			for anc := a.parent; anc != nil; anc = anc.parent {
-				for _, other := range anc.children {
-					if other != a && other.def.Segment == m {
-						c.warnf("shadowed_opener", ptr("loops", a.index, "segments"),
-							"segment %q is a member of loop %q and opens loop %q; while %q is open, %q is read as its member",
-							m, a.id(), other.id(), a.id(), m)
-					}
+				switch {
+				case other.parent == m && other.def.Qualifier == nil:
+					c.errorf("unreachable_member", ptr("loops", m.index, "segments"),
+						"segment %q is a member of loop %q and opens its child loop %q with no qualifier, so it is never read as a member",
+						s, m.id(), other.id())
+				case m.isAncestorOf(other.parent) && other.def.Qualifier == nil:
+					c.errorf("captured_member", ptr("loops", m.index, "segments"),
+						"segment %q is a member of loop %q and opens loop %q under %q with no qualifier, so it is read as %q whenever a %q is open",
+						s, m.id(), other.id(), other.parent.id(), other.id(), other.parent.id())
+				case other.parent.isAncestorOf(m):
+					c.warnf("shadowed_opener", ptr("loops", m.index, "segments"),
+						"segment %q is a member of loop %q and opens loop %q; while %q is open, %q is read as its member",
+						s, m.id(), other.id(), m.id(), s)
 				}
 			}
 		}
@@ -551,6 +597,10 @@ func (p *Parser) checkRecords(c *checker) {
 			c.errorf("duplicate_id", base+"/name", "record %q is declared twice", d.Name)
 		}
 		names[d.Name] = true
+		if d.Name == ReservedRecordName {
+			c.errorf("reserved_name", base+"/name", "%q is reserved: the control report is written as %s and %s beside the records",
+				d.Name, ControlReportJSON, ControlReportCSV)
+		}
 		loop := p.loops[d.Loop]
 		if loop == nil {
 			c.errorf("unknown_loop", base+"/loop", "%q is not a loop", d.Loop)
@@ -799,10 +849,19 @@ func (p *Parser) checkTotals(c *checker) {
 			continue
 		}
 		e := c.element(p.layout, d.Total.Segment, d.Total.Element, d.Total.Component, tp+"/element")
-		if d.Total.Segment != scope.def.Segment && !(scope == p.root && d.Total.Segment == p.layout.Envelope.Transaction.Trailer) {
+		col := &ColumnDef{Name: d.Name, Path: d.Total}
+		// The same checks as a column's path (checkColumn): a total that can
+		// never be read would make an optional control absent for ever.
+		p.checkRepetition(c, e, col, tp)
+		if d.Total.Segment == scope.def.Segment || (scope == p.root && d.Total.Segment == p.layout.Envelope.Transaction.Trailer) {
+			if d.Total.Qualifier != "" || d.Total.Occurrence > 1 {
+				c.errorf("control_path", tp, "segment %q occurs once in an instance of loop %q; give no qualifier or occurrence",
+					d.Total.Segment, scope.id())
+				continue
+			}
+		} else {
 			p.checkQualifier(c, scope, d.Total.Segment, d.Total.Qualifier, tp+"/qualifier", false)
 		}
-		col := &ColumnDef{Name: d.Name, Path: d.Total}
 		t.total = &columnRT{def: col, loop: scope, relation: relSelf, element: e}
 		p.totals = append(p.totals, t)
 		scope.totals = append(scope.totals, t)

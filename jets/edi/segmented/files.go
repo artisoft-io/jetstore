@@ -18,8 +18,9 @@ const partialSuffix = ".partial"
 
 // DirSink writes one delimited file per record type into a directory. Each is
 // written under a temporary name and renamed on Commit, and deleted on
-// Discard, so a rejected file leaves no record file behind. Every record type
-// has a file once committed, empty but for its header when it had no record.
+// Discard, so a rejected file leaves no record file behind. Commit publishes
+// all of them or none. Every record type has a file once committed, empty but
+// for its header when it had no record.
 type DirSink struct {
 	dir     string
 	types   []RecordType
@@ -68,6 +69,9 @@ func (s *DirSink) Write(record string, values []string) error {
 	return fmt.Errorf("no record type %q", record)
 }
 
+// Commit publishes every record file or none: it renames them into place
+// one by one, refuses to replace a file already there, and on any failure
+// removes the files it had published and the rest of its temporary files.
 func (s *DirSink) Commit() error {
 	var errs []error
 	for _, rt := range s.types {
@@ -83,12 +87,26 @@ func (s *DirSink) Commit() error {
 		_ = s.Discard()
 		return err
 	}
-	for name := range s.files {
-		if err := os.Rename(s.RecordFile(name)+partialSuffix, s.RecordFile(name)); err != nil {
-			errs = append(errs, err)
+	var published []string
+	for _, rt := range s.types {
+		final := s.RecordFile(rt.Name)
+		err := error(nil)
+		if _, statErr := os.Lstat(final); statErr == nil {
+			err = fmt.Errorf("%s already exists", final)
+		} else {
+			err = os.Rename(final+partialSuffix, final)
 		}
+		if err != nil {
+			for _, p := range published {
+				_ = os.Remove(p)
+			}
+			_ = s.Discard()
+			return fmt.Errorf("publishing the record files: %w", err)
+		}
+		published = append(published, final)
 	}
-	return errors.Join(errs...)
+	s.files, s.writers = map[string]*os.File{}, map[string]*csv.Writer{}
+	return nil
 }
 
 func (s *DirSink) Discard() error {

@@ -87,16 +87,16 @@ func TestEachCheckRefusesItsFault(t *testing.T) {
 			obj(l, "records", 1)["columns"] = append(cols, map[string]any{"name": "sku", "loop": "item", "segment": "ITM", "element": 2})
 		}, "column_path", "/records/1/columns/9/loop"},
 		"unrelated loop": {func(l map[string]any) {
-			obj(l, "records", 2, "columns", 3)["loop"] = "ship_to"
-			obj(l, "records", 2, "columns", 3)["segment"] = "PTY"
-		}, "column_path", "/records/2/columns/3/loop"},
+			obj(l, "records", 2, "columns", 4)["loop"] = "ship_to"
+			obj(l, "records", 2, "columns", 4)["segment"] = "PTY"
+		}, "column_path", "/records/2/columns/4/loop"},
 		"control term outside scope": {func(l map[string]any) {
 			obj(l, "controls", "totals", 2, "count")["loop"] = "ship_to"
 		}, "control_path", "/controls/totals/2/count/loop"},
 		"group element without groups": {func(l map[string]any) {
 			cols := at(l, "records", 2, "columns").([]any)
 			obj(l, "records", 2)["columns"] = append(cols, map[string]any{"name": "code", "groupElement": 1})
-		}, "column_path", "/records/2/columns/10/groupElement"},
+		}, "column_path", "/records/2/columns/11/groupElement"},
 		// element positions are within their segment
 		"element past the end": {func(l map[string]any) {
 			obj(l, "records", 0, "columns", 3)["element"] = 4
@@ -138,6 +138,40 @@ func TestEachCheckRefusesItsFault(t *testing.T) {
 			obj(l, "identity", "versionAt")["segment"] = "BEG"
 		}, "identity", "/identity/versionAt/segment"},
 		"duplicate record": {func(l map[string]any) { obj(l, "records", 1)["name"] = "notice" }, "duplicate_id", "/records/1/name"},
+		// loops that can be open at once are told apart (review of the first draft)
+		"grandchild with an ancestor's opener": {func(l map[string]any) {
+			l["loops"] = append(l["loops"].([]any), map[string]any{"id": "subpkg", "parent": "item", "segment": "PKG", "segments": []any{}})
+		}, "indistinguishable_loops", "/loops/6"},
+		"later uncle with a descendant's opener": {func(l map[string]any) {
+			l["loops"] = append(l["loops"].([]any), map[string]any{"id": "remark", "parent": "notice", "segment": "ITM", "segments": []any{}})
+		}, "indistinguishable_loops", "/loops/6"},
+		"member captured by a grandchild loop": {func(l map[string]any) {
+			root := obj(l, "loops", 0)
+			root["segments"] = append(root["segments"].([]any), "PKG")
+		}, "captured_member", "/loops/0/segments"},
+		// a total reads a value that can exist
+		"total qualifier on the scope's opener": {func(l map[string]any) {
+			obj(l, "controls", "totals", 2, "total")["qualifier"] = "X"
+		}, "control_path", "/controls/totals/2/total"},
+		"total occurrence on the scope's opener": {func(l map[string]any) {
+			obj(l, "controls", "totals", 2, "total")["occurrence"] = 2
+		}, "control_path", "/controls/totals/2/total"},
+		"total repetition of a simple element": {func(l map[string]any) {
+			obj(l, "controls", "totals", 2, "total")["repetition"] = 2
+		}, "", "/controls/totals/2/total/repetition"},
+		// the separators a layout needs are located
+		"composite without a component separator": {func(l map[string]any) {
+			delete(obj(l, "syntax"), "componentSeparator")
+		}, "separator", "/syntax"},
+		"repeat without a repetition separator": {func(l map[string]any) {
+			delete(obj(l, "syntax"), "repetitionSeparator")
+		}, "separator", "/syntax"},
+		"separator value not ASCII": {func(l map[string]any) {
+			obj(l, "syntax")["segmentTerminator"] = map[string]any{"value": "\u00a7"}
+		}, "separator", "/syntax/segmentTerminator/value"},
+		"record named control_report": {func(l map[string]any) {
+			obj(l, "records", 1)["name"] = ReservedRecordName
+		}, "reserved_name", "/records/1/name"},
 		"bad date pattern": {func(l map[string]any) {
 			obj(l, "records", 0, "columns", 4, "normalise")["date"] = "YYYYMMXX"
 		}, "normalise", "/records/0/columns/4/normalise"},
@@ -146,7 +180,7 @@ func TestEachCheckRefusesItsFault(t *testing.T) {
 		fs := ValidateLayout(mutate(t, c.edit))
 		found := false
 		for _, f := range wsvalidate.ErrorsOnly(fs) {
-			if f.Code == c.code && (c.path == "" || f.Path == c.path) {
+			if (c.code == "" || f.Code == c.code) && (c.path == "" || f.Path == c.path) {
 				found = true
 			}
 		}
