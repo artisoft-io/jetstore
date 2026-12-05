@@ -1,0 +1,861 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jetstore.artisoft.io/schemas/edilayout.schema.json",
+  "title": "Segmented EDI layout",
+  "description": "A layout of one transaction at one version of a segmented EDI standard, read by the parser in jets/edi/segmented. The reference is docs/src/content/docs/developer/engine/segmented-edi-layout.md. The schema checks the shape; ValidateLayout checks the references between sections.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "formatVersion",
+    "identity",
+    "syntax",
+    "envelope",
+    "segments",
+    "loops",
+    "records"
+  ],
+  "properties": {
+    "formatVersion": {
+      "const": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transaction",
+        "version",
+        "transactionAt",
+        "versionAt"
+      ],
+      "properties": {
+        "transaction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transactionAt": {
+          "$ref": "#/$defs/elementRef"
+        },
+        "versionAt": {
+          "$ref": "#/$defs/elementRef"
+        }
+      }
+    },
+    "syntax": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "elementSeparator",
+        "segmentTerminator"
+      ],
+      "properties": {
+        "elementSeparator": {
+          "$ref": "#/$defs/fixedLocator"
+        },
+        "componentSeparator": {
+          "$ref": "#/$defs/locator"
+        },
+        "repetitionSeparator": {
+          "$ref": "#/$defs/locator"
+        },
+        "segmentTerminator": {
+          "$ref": "#/$defs/fixedLocator"
+        }
+      }
+    },
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interchange",
+        "transaction"
+      ],
+      "properties": {
+        "interchange": {
+          "$ref": "#/$defs/envelopeLevel"
+        },
+        "group": {
+          "$ref": "#/$defs/envelopeLevel"
+        },
+        "transaction": {
+          "$ref": "#/$defs/envelopeLevel"
+        }
+      }
+    },
+    "segments": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/segmentId"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "elements"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "elements": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/element"
+            }
+          }
+        }
+      }
+    },
+    "loops": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "segment"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/name"
+          },
+          "description": {
+            "type": "string"
+          },
+          "parent": {
+            "$ref": "#/$defs/name"
+          },
+          "segment": {
+            "$ref": "#/$defs/segmentId"
+          },
+          "qualifier": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "element",
+              "values"
+            ],
+            "properties": {
+              "element": {
+                "$ref": "#/$defs/position"
+              },
+              "component": {
+                "$ref": "#/$defs/position"
+              },
+              "values": {
+                "$ref": "#/$defs/values"
+              }
+            }
+          },
+          "min": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "segments": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/segmentId"
+            }
+          },
+          "hierarchy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "parent"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/position"
+              },
+              "parent": {
+                "$ref": "#/$defs/position"
+              }
+            }
+          }
+        }
+      }
+    },
+    "qualified": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "loop",
+          "segment",
+          "element",
+          "values"
+        ],
+        "properties": {
+          "loop": {
+            "$ref": "#/$defs/name"
+          },
+          "segment": {
+            "$ref": "#/$defs/segmentId"
+          },
+          "element": {
+            "$ref": "#/$defs/position"
+          },
+          "component": {
+            "$ref": "#/$defs/position"
+          },
+          "values": {
+            "$ref": "#/$defs/values"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "records": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "loop",
+          "objectType",
+          "columns"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "description": {
+            "type": "string"
+          },
+          "loop": {
+            "$ref": "#/$defs/name"
+          },
+          "objectType": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+          },
+          "each": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "segment"
+            ],
+            "properties": {
+              "segment": {
+                "$ref": "#/$defs/segmentId"
+              },
+              "qualifier": {
+                "type": "string",
+                "minLength": 1
+              },
+              "groups": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "first",
+                  "size",
+                  "count"
+                ],
+                "properties": {
+                  "first": {
+                    "$ref": "#/$defs/position"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          },
+          "columns": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/column"
+            }
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "elementFaults": {
+          "enum": [
+            "report",
+            "reject"
+          ]
+        },
+        "totals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "total"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "sum"
+                ]
+              },
+              {
+                "required": [
+                  "count"
+                ]
+              }
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "description": {
+                "type": "string"
+              },
+              "scope": {
+                "$ref": "#/$defs/name"
+              },
+              "sum": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "loop",
+                    "segment",
+                    "element"
+                  ],
+                  "properties": {
+                    "loop": {
+                      "$ref": "#/$defs/name"
+                    },
+                    "segment": {
+                      "$ref": "#/$defs/segmentId"
+                    },
+                    "qualifier": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "element": {
+                      "$ref": "#/$defs/position"
+                    },
+                    "component": {
+                      "$ref": "#/$defs/position"
+                    },
+                    "sign": {
+                      "enum": [
+                        1,
+                        -1
+                      ]
+                    }
+                  }
+                }
+              },
+              "count": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "loop"
+                ],
+                "properties": {
+                  "loop": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "segment": {
+                    "$ref": "#/$defs/segmentId"
+                  },
+                  "qualifier": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "total": {
+                "$ref": "#/$defs/path"
+              },
+              "optional": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+    },
+    "segmentId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9]{1,8}$"
+    },
+    "position": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999
+    },
+    "values": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "elementRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "segment",
+        "element"
+      ],
+      "properties": {
+        "segment": {
+          "$ref": "#/$defs/segmentId"
+        },
+        "element": {
+          "$ref": "#/$defs/position"
+        }
+      }
+    },
+    "separatorValue": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1023
+    },
+    "fixedLocator": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "offset": {
+          "$ref": "#/$defs/offset"
+        },
+        "value": {
+          "$ref": "#/$defs/separatorValue"
+        }
+      }
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "offset": {
+          "$ref": "#/$defs/offset"
+        },
+        "element": {
+          "$ref": "#/$defs/position"
+        },
+        "value": {
+          "$ref": "#/$defs/separatorValue"
+        }
+      }
+    },
+    "envelopeLevel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "header",
+        "trailer"
+      ],
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/segmentId"
+        },
+        "trailer": {
+          "$ref": "#/$defs/segmentId"
+        },
+        "controlNumber": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "header",
+            "trailer"
+          ],
+          "properties": {
+            "header": {
+              "$ref": "#/$defs/position"
+            },
+            "trailer": {
+              "$ref": "#/$defs/position"
+            }
+          }
+        },
+        "count": {
+          "$ref": "#/$defs/position"
+        }
+      }
+    },
+    "fieldSpec": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "id",
+            "integer",
+            "decimal",
+            "date",
+            "time"
+          ]
+        },
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "required": {
+          "type": "boolean"
+        }
+      }
+    },
+    "element": {
+      "$ref": "#/$defs/fieldSpec",
+      "unevaluatedProperties": false,
+      "properties": {
+        "repeats": {
+          "type": "boolean"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/component"
+          }
+        }
+      }
+    },
+    "component": {
+      "$ref": "#/$defs/fieldSpec",
+      "unevaluatedProperties": false
+    },
+    "path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "segment",
+        "element"
+      ],
+      "properties": {
+        "loop": {
+          "$ref": "#/$defs/name"
+        },
+        "segment": {
+          "$ref": "#/$defs/segmentId"
+        },
+        "qualifier": {
+          "type": "string",
+          "minLength": 1
+        },
+        "occurrence": {
+          "$ref": "#/$defs/position"
+        },
+        "element": {
+          "$ref": "#/$defs/position"
+        },
+        "component": {
+          "$ref": "#/$defs/position"
+        },
+        "repetition": {
+          "$ref": "#/$defs/position"
+        }
+      }
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "description": {
+          "type": "string"
+        },
+        "envelope": {
+          "enum": [
+            "interchange",
+            "group",
+            "transaction"
+          ]
+        },
+        "groupElement": {
+          "$ref": "#/$defs/position"
+        },
+        "generated": {
+          "enum": [
+            "transaction",
+            "group",
+            "instance",
+            "position",
+            "occurrence",
+            "elementGroup"
+          ]
+        },
+        "normalise": {
+          "$ref": "#/$defs/normalise"
+        },
+        "loop": {
+          "$ref": "#/$defs/name"
+        },
+        "segment": {
+          "$ref": "#/$defs/segmentId"
+        },
+        "qualifier": {
+          "type": "string",
+          "minLength": 1
+        },
+        "occurrence": {
+          "$ref": "#/$defs/position"
+        },
+        "element": {
+          "$ref": "#/$defs/position"
+        },
+        "component": {
+          "$ref": "#/$defs/position"
+        },
+        "repetition": {
+          "$ref": "#/$defs/position"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "a path into a loop instance",
+          "required": [
+            "segment",
+            "element"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "envelope"
+                ]
+              },
+              {
+                "required": [
+                  "groupElement"
+                ]
+              },
+              {
+                "required": [
+                  "generated"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "description": "an element of an envelope level's header",
+          "required": [
+            "envelope",
+            "element"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "loop"
+                ]
+              },
+              {
+                "required": [
+                  "segment"
+                ]
+              },
+              {
+                "required": [
+                  "qualifier"
+                ]
+              },
+              {
+                "required": [
+                  "occurrence"
+                ]
+              },
+              {
+                "required": [
+                  "groupElement"
+                ]
+              },
+              {
+                "required": [
+                  "generated"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "description": "an element of the current element group",
+          "required": [
+            "groupElement"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "loop"
+                ]
+              },
+              {
+                "required": [
+                  "segment"
+                ]
+              },
+              {
+                "required": [
+                  "qualifier"
+                ]
+              },
+              {
+                "required": [
+                  "occurrence"
+                ]
+              },
+              {
+                "required": [
+                  "element"
+                ]
+              },
+              {
+                "required": [
+                  "envelope"
+                ]
+              },
+              {
+                "required": [
+                  "generated"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "description": "a generated value",
+          "required": [
+            "generated"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "segment"
+                ]
+              },
+              {
+                "required": [
+                  "qualifier"
+                ]
+              },
+              {
+                "required": [
+                  "occurrence"
+                ]
+              },
+              {
+                "required": [
+                  "element"
+                ]
+              },
+              {
+                "required": [
+                  "component"
+                ]
+              },
+              {
+                "required": [
+                  "repetition"
+                ]
+              },
+              {
+                "required": [
+                  "envelope"
+                ]
+              },
+              {
+                "required": [
+                  "groupElement"
+                ]
+              },
+              {
+                "required": [
+                  "normalise"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "normalise": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "date": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32
+        },
+        "decimal": {
+          "type": "boolean"
+        },
+        "impliedDecimals": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18
+        },
+        "negate": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
