@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
+	"github.com/artisoft-io/jetstore/jets/edi/segmented"
 	"github.com/artisoft-io/jetstore/jets/workspace"
 )
 
@@ -18,11 +19,14 @@ import (
 // asked for this test rather than a data-driven registry.
 
 // fileTypesNotShownInTheIde are the validated file types that no section lists,
-// each on purpose, with the reason. **Empty, and kept**: a type goes here only
+// each on purpose, with the reason. **Empty until 2026-12-04, and kept**: a type goes here only
 // when somebody decides the IDE should not show it, and the reason is written
 // beside it. A type missing from both this list and every section turns
 // TestEveryValidatedFileTypeIsShownInTheIde red.
-var fileTypesNotShownInTheIde = map[string]string{}
+var fileTypesNotShownInTheIde = map[string]string{
+	segmented.LayoutSuffix: "a segmented EDI layout is a file of the deployment and never of a workspace; " +
+		"its row refuses the save (2026-12-04)",
+}
 
 // shownBy names a section whose Filters list a file of this type, or "".
 //
