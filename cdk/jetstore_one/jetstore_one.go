@@ -391,6 +391,9 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// RegisterKey Lambda
 	jsComp.BuildRegisterKeyLambdas(scope, stack, props)
 
+	// The segmented EDI pre-processor Lambda, when JETS_EDI_LAYOUTS_DIR is set
+	jsComp.BuildEdiPreprocessLambda(scope, stack, props)
+
 	// ---------------------------------------
 	// Allow JetStore Tasks Running in JetStore Container
 	// permission to execute the StateMachines
@@ -689,6 +692,11 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_S3_KMS_KEY_ARN (optional, default to account default KMS key) Server side encryption of s3 objects
 // JETS_SECRETS_ROTATION_DAYS (required, nbr of days to trigger secret rotation, default 30 days)
 // JETS_SENTINEL_FILE_NAME (optional, fixed file name for multipart sentinel file - file of size 0)
+// JETS_EDI_LAYOUTS_DIR (optional, absolute path in the cpipes Lambda image of the segmented EDI layouts, /edi_layouts
+//   as dockerfiles/Dockerfile.compile_ws installs them; unset builds no pre-processor Lambda)
+// JETS_s3_EDI_PREFIX (optional) where raw segmented EDI files land, default replace '/input' with '/edi_input' in JETS_s3_INPUT_PREFIX
+// JETS_s3_EDI_ERROR_PREFIX (optional) where a rejected one goes with its report, default replace '/input' with '/edi_error'
+// JETS_EDI_MAX_FILE_MB (optional, default 2048) the size above which the pre-processor refuses a file unread
 // JETS_SNS_ALARM_TOPIC_ARN (optional but recommended, sns topic every alarm sends to, the Lambda Errors
 //   alarms included; unset, the alarms exist and notify nobody)
 // JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY (optional, path to handler code for sqs register key lambda)
@@ -857,6 +865,10 @@ func main() {
 	log.Println("env JETS_s3_SCHEMA_TRIGGERS:", os.Getenv("JETS_s3_SCHEMA_TRIGGERS"))
 	log.Println("env JETS_S3_KMS_KEY_ARN:", os.Getenv("JETS_S3_KMS_KEY_ARN"))
 	log.Println("env JETS_SENTINEL_FILE_NAME:", os.Getenv("JETS_SENTINEL_FILE_NAME"))
+	log.Println("env JETS_EDI_LAYOUTS_DIR:", os.Getenv("JETS_EDI_LAYOUTS_DIR"))
+	log.Println("env JETS_s3_EDI_PREFIX:", os.Getenv("JETS_s3_EDI_PREFIX"))
+	log.Println("env JETS_s3_EDI_ERROR_PREFIX:", os.Getenv("JETS_s3_EDI_ERROR_PREFIX"))
+	log.Println("env JETS_EDI_MAX_FILE_MB:", os.Getenv("JETS_EDI_MAX_FILE_MB"))
 	log.Println("env JETS_SNS_ALARM_TOPIC_ARN:", os.Getenv("JETS_SNS_ALARM_TOPIC_ARN"))
 	log.Println("env JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY:", os.Getenv("JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY"))
 	log.Println("env JETS_API_GATEWAY_LAMBDA_ENTRY:", os.Getenv("JETS_API_GATEWAY_LAMBDA_ENTRY"))

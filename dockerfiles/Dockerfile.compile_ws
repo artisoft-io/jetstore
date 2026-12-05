@@ -131,6 +131,54 @@ RUN \
   && WORKSPACES_HOME=${WORKSPACES_REPO} /app/install_workspace_assets -w=${WORKSPACE} \
   && if [ -n "${ASSET_PACKAGES_DIR}" ]; then rm -rf "$JETS_ASSET_PACKAGES_DIR"; fi
 
+# **The segmented EDI layouts, when the build provides them** (for the optional
+# pre-processor Lambda, cdk/jetstore_one/lambdas/edi_preprocess). A layout is a
+# file of the deployment, never of the workspace: the build copies a directory
+# of `*.edilayout.json` files to the root of the build context and passes its
+# name as EDI_LAYOUTS_DIR:
+#
+#   docker build --build-arg EDI_LAYOUTS_DIR=.edi_layouts ...
+#
+# The step moves it to /edi_layouts, outside the workspace tree, so neither the
+# compile, workspace.tgz, the IDE nor the agentic layer sees it, and
+# Dockerfile.cpipes_native_lambda_ws copies /edi_layouts into the Lambda image,
+# where the Lambda reads it at run time; it is not deleted from there. The
+# layouts are checked as a set first (edi_preprocess check-layouts: the schema,
+# every check of the layout validator, unique version keys), so a layout the
+# Lambda would refuse at its start fails this build instead.
+#
+# **/edi_layouts is created whether or not layouts are provided**, empty when
+# not, because Dockerfile.cpipes_native_lambda_ws copies it for every
+# workspace. The name is checked as ASSET_PACKAGES_DIR's is: one hidden
+# directory at the workspace root, not .git, a directory and not a link. As
+# with the asset packages, the COPY layer above keeps it in this image's
+# history; this image is not pushed, and the images that are copy named paths
+# out of it.
+ARG EDI_LAYOUTS_DIR
+RUN \
+  mkdir -p /edi_layouts \
+  && if [ -n "${EDI_LAYOUTS_DIR}" ]; then \
+       SRC="$WORKSPACES_REPO/$WORKSPACE/${EDI_LAYOUTS_DIR}" \
+       && case "${EDI_LAYOUTS_DIR}" in \
+            .git|*/*) BAD=1 ;; \
+            .[!.]*) BAD= ;; \
+            *) BAD=1 ;; \
+          esac \
+       && if [ -n "$BAD" ]; then \
+            echo "EDI_LAYOUTS_DIR must be one hidden directory name at the workspace root, such as .edi_layouts, and not .git; got '${EDI_LAYOUTS_DIR}'" \
+            && exit 1; \
+          fi \
+       && if [ -L "$SRC" ] || [ ! -d "$SRC" ]; then \
+            echo "EDI_LAYOUTS_DIR='${EDI_LAYOUTS_DIR}' is not a directory at the workspace root" \
+            && exit 1; \
+          fi \
+       && cp -R "$SRC"/. /edi_layouts/ \
+       && rm -rf "$SRC" \
+       && /app/edi_preprocess check-layouts /edi_layouts; \
+     fi \
+  && chmod -R a+rX /edi_layouts \
+  && echo "Segmented EDI layouts in /edi_layouts: $(find /edi_layouts -name '*.edilayout.json' | wc -l)"
+
 # **The compile validates the workspace's user_flows/ and table_configs/ first,
 # and an invalid document fails this build** (2026-10-01;
 # jets/workspace/asset_validation.go). Nothing here sets that up: the

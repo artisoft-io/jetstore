@@ -294,6 +294,62 @@ edi_layout parse jets/edi/segmented/testdata/widget_notice.edilayout.json \
   jets/edi/segmented/testdata/widget_notice.txt /tmp/widget_out
 ```
 
+## The pre-processor Lambda
+
+`cdk/jetstore_one/lambdas/edi_preprocess` runs the parser on files landing in S3, before the normal
+registration. It is optional, built only when the stack sets `JETS_EDI_LAYOUTS_DIR`
+([Stack components](/docs/install/reference/stack-components/#segmented-edi-pre-processor-lambda-optional)).
+
+**The layouts are installed at the image build, outside the workspace tree.** The build copies a
+directory of layouts to the root of the workspace's build context and names it with the build
+argument `EDI_LAYOUTS_DIR` (a hidden name such as `.edi_layouts`). `Dockerfile.compile_ws` checks them
+as a set with `edi_preprocess check-layouts`, moves them to `/edi_layouts`, and
+`Dockerfile.cpipes_native_lambda_ws` copies that directory into the per-workspace cpipes Lambda image,
+which carries the `edi_preprocess` binary. Neither the compile, the workspace archive, the IDE nor the
+agentic layer sees them, and they are not deleted from the image: the Lambda reads them at its start.
+A workspace that uses none gets an empty `/edi_layouts`.
+
+**What it does with a file.** It is notified of each object created under `JETS_s3_EDI_PREFIX`, whose
+key carries the usual `client=`, `org=` and `object_type=` components. For a raw file
+`<edi prefix>/<dir>/object_type=<raw>/<more>/<name>`:
+
+| Outcome | What is written |
+|---|---|
+| Accepted | `<input prefix>/<dir>/object_type=<record's objectType>/<more>/<name>/<record>.csv`, one per record type that has records, then `.../object_type=EdiControlReport/<more>/<name>/control_report.csv` |
+| Rejected | the raw file at `<error prefix>/<dir>/object_type=<raw>/<more>/<name>`, with `<name>.control_report.json` and `<name>.control_report.csv` beside it, then the control report under the input prefix as for an accepted file |
+
+- **The control report under the input prefix is written last** and is registered like any file, with
+  the object type `EdiControlReport`, so a reader of control reports sees rejected files too. A record
+  type with no record writes no file, so no pipeline starts on an empty one; the control report counts
+  it as 0.
+- **Each raw file's outputs are under a directory of its own name**, so two files never share a file
+  key. With `JETS_SENTINEL_FILE_NAME` set, an empty sentinel follows the data in each directory.
+- **A retried or repeated event writes nothing twice.** A file whose control report is under the input
+  prefix is not processed again, and each output already present is left as it is, so a retry after a
+  partial run writes only what is missing and registers nothing twice.
+- **A file is refused unread** when it is larger than `JETS_EDI_MAX_FILE_MB` (default 2048), or when
+  its key has no `object_type=` component; the report says why.
+- Nothing is written under the raw files' prefix, and the prefixes may not contain one another, so the
+  Lambda is never notified of its own output and the register-key Lambda never sees a raw file.
+
+**Limits, measured 2026-12-04** with `edi_layout parse`, which does what the Lambda does between the
+download and the upload, on files of the fictional standard (one workstation core):
+
+| File | Time | Peak memory | Record files |
+|---|---|---|---|
+| 63 MB, one transaction | 7.2 s | 17 MB | 115 MB |
+| 63 MB, 100 transactions | 7.1 s | 17 MB | 112 MB |
+| 630 MB, one transaction | 72.7 s | 17 MB | 1.2 GB |
+
+So about 8.7 MB/s with the records written, and **memory does not grow with the file**: an instance's
+segments are released when its records are emitted, unless a record of an ancestor reads them. The
+default limit of 2 GB is about four minutes of parsing at that rate, a quarter of the Lambda's 15
+minutes, and the file, its records and the reports fit the 10 GB of ephemeral storage. A layout with
+more columns per record writes more than 1.8 times its input, and a record of the root that reads a
+repeated descendant's segments keeps them for the whole transaction; measure a real layout before
+raising the limit.
+
+## Validation
 ## Validation
 
 `segmented.ValidateLayout` checks, each finding with a JSON Pointer into the layout:

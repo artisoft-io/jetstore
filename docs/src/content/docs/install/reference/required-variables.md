@@ -86,7 +86,8 @@ than trusting the exit status.
 Other conditional components behave the same way by design, and their absence is normal:
 `RETENTION_DAYS` (purge data), `JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY` (SQS ingest),
 `JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY`, `DEPLOY_CPIPES_NATIVE`, `BASTION_HOST_KEYPAIR_NAME`,
-`JETS_AGENTIC_DETECT_HOUR_UTC` (the daily agentic detection task). The two opt-outs,
+`JETS_AGENTIC_DETECT_HOUR_UTC` (the daily agentic detection task), `JETS_EDI_LAYOUTS_DIR` (the
+segmented EDI pre-processor Lambda). The two opt-outs,
 `JETS_SKIP_REPORTS_SM` and `JETS_VPC_ENDPOINTS_EXCLUDE`, remove components on purpose; see
 [Leaving out what an installation does not use](/docs/install/planning/multiple-stacks/#leaving-out-what-an-installation-does-not-use).
 
