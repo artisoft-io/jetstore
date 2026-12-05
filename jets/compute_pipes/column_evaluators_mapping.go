@@ -18,6 +18,41 @@ type mapColumnEval struct {
 	// (map_record), and false when it accumulates into a value kept across
 	// records (aggregate, map_reduce). See Update for what it changes.
 	perRecord bool
+	// asArray is whether the output column is an array data property, for a
+	// cleansing function that returns several values (sliceCleansingFunctions):
+	// nil when that is not known. See sliceTargetArity.
+	asArray *bool
+}
+
+// sliceCleansingFunctions are the cleansing functions that return several
+// values, a []string.
+var sliceCleansingFunctions = map[string]bool{
+	"split_on":        true,
+	"unique_split_on": true,
+	"slice_input":     true,
+}
+
+// sliceTargetArity is whether output column outputName is an array data
+// property of the workspace, or nil when it is not a data property or the
+// workspace's properties cannot be read. A map column whose cleansing function
+// returns several values casts them with it (CastToRdfType): all of them for an
+// array property, the first for a single-valued one, and, when it is not known,
+// all of them when there are several. It names a split into a single-valued
+// property in the log, since that keeps one value of several.
+func sliceTargetArity(outputName, cleansingFunction string) *bool {
+	dpMap, err := GetWorkspaceDataProperties()
+	if err != nil || dpMap == nil {
+		return nil
+	}
+	dp := dpMap[outputName]
+	if dp == nil {
+		return nil
+	}
+	if !dp.AsArray && cleansingFunction != "slice_input" {
+		log.Printf("WARNING map column %s: %s into a single-valued property keeps the first of its values",
+			outputName, cleansingFunction)
+	}
+	return new(dp.AsArray)
 }
 
 // markPerRecord tells a map column evaluator that it writes one record per input
@@ -144,8 +179,8 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 		}
 		outputVal = blankToNil(outputVal)
 		if outputVal != nil {
-			// Cast to rdf type
-			outputVal, err = CastToRdfType(outputVal, mapConfig.RdfType, nil)
+			// Cast to rdf type; several values by the output's arity, see sliceTargetArity
+			outputVal, err = CastToRdfType(outputVal, mapConfig.RdfType, ctx.asArray)
 			if err != nil {
 				err = fmt.Errorf("while casting value to rdf type '%s': %v", mapConfig.RdfType, err)
 				outputVal = nil
@@ -304,7 +339,12 @@ func (ctx *BuilderContext) BuildMapTCEvaluator(source *InputChannel, outCh *Outp
 	if err := cleansingCtx.CheckFunction(spec.MapExpr.CleansingFunction, spec.MapExpr.Argument); err != nil {
 		return nil, fmt.Errorf("mapping column %s (input column '%s'): %v", spec.Name, expr, err)
 	}
+	var asArray *bool
+	if sliceCleansingFunctions[spec.MapExpr.CleansingFunction] {
+		asArray = sliceTargetArity(spec.Name, spec.MapExpr.CleansingFunction)
+	}
 	return &mapColumnEval{
+		asArray: asArray,
 		mapConfig: &mapColumnConfig{
 			inputPos:     inputPos,
 			outputPos:    outputPos,

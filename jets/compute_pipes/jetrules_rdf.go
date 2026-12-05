@@ -116,6 +116,14 @@ func BuildCastToRdfTxtFunctions(domainClass string, properties []string) ([]*Cas
 // to [rdfType] and returned.
 // if isArray is nil, return a slice if the input is a slice, otherwise return a single value
 // If [inValue] is an empty slice, empty string, or nil value, a nil value is returned.
+//
+// A []string, as the column functions split_on, unique_split_on and slice_input
+// return, is cast as a slice of its elements is: several values for an array
+// property, or when isArray is nil and it has more than one element; one value
+// otherwise, its first non-blank element. A blank element is a null, as a blank
+// string is, and is skipped. Until 2026-12-04 a []string was refused as an
+// unknown type, so a map_record column using one of those functions sent every
+// record whose input was not blank to its error channel.
 func CastToRdfType(inValue any, rdfType string, isArray *bool) (any, error) {
 	if inValue == nil {
 		return nil, nil
@@ -128,6 +136,9 @@ func CastToRdfType(inValue any, rdfType string, isArray *bool) (any, error) {
 
 	case []any:
 		return CastSliceToRdfType(vv, rdfType, isArray)
+
+	case []string:
+		return CastSliceToRdfType(stringsAsValues(vv), rdfType, isArray)
 
 	case int:
 		return castToRdfTypeFromInt(vv, rdfType, isArray)
@@ -153,6 +164,17 @@ func CastToRdfType(inValue any, rdfType string, isArray *bool) (any, error) {
 		return castToRdfTypeFromUInt(uint(vv), rdfType, isArray)
 	}
 	return nil, fmt.Errorf("error: unknown type %T for casting as rdfType %s", inValue, rdfType)
+}
+
+// stringsAsValues is values as a []any, a blank element as nil.
+func stringsAsValues(values []string) []any {
+	out := make([]any, len(values))
+	for i, v := range values {
+		if strings.TrimSpace(v) != "" {
+			out[i] = v
+		}
+	}
+	return out
 }
 
 func CastSliceToRdfType(inValue []any, rdfType string, isArray *bool) (any, error) {
