@@ -32,6 +32,16 @@ import (
 // key is still made from its other parts. This is the only format_date: jets/schema
 // had a second one, which refused such a value, until 2026-11-28.
 //
+// A key that is upper-cased (toUpper) is a key normalised for matching, and its
+// text parts are also trimmed of surrounding white space, as a text cell is when
+// it is cast (castToRdfTypeFromTxt): "123 " and "123" are one key, as they are one
+// value once cast, and a part that is only white space writes nothing, as a null
+// does. Until 2026-12-04 such a key was made from the raw, untrimmed value, so two
+// records the rules read as the same entity had two domain keys and grouped apart.
+// A key that is not upper-cased (a merge on columns, and a one-part domain key
+// under hashing override none, which may hold a key already computed) is used as
+// it is.
+//
 // Each function reads a column past the end of the record as a null (sortKeyAt,
 // as sort_by reads it), so a record too short to have the column writes what a
 // null writes: nothing. Until 2026-11-29 such a record panicked (index out of
@@ -96,7 +106,8 @@ func ParsePreprocessingExpressions(inputExprs []string, toUpper bool, columns *m
 	return preprocessingFncs, nil
 }
 
-// DefaultPF is when there is no preprocessing function, simply add the value to the byte buffer
+// DefaultPF is when there is no preprocessing function, simply add the value to the byte buffer.
+// With toUpper a string is trimmed and upper-cased (see the top of this file).
 type DefaultPF struct {
 	inputPos int
 	toUpper  bool
@@ -106,7 +117,7 @@ func (pf *DefaultPF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
 	switch vv := sortKeyAt(input, pf.inputPos).(type) {
 	case string:
 		if pf.toUpper {
-			buf.WriteString(strings.ToUpper(vv))
+			buf.WriteString(strings.ToUpper(strings.TrimSpace(vv)))
 		} else {
 			buf.WriteString(vv)
 		}
@@ -156,7 +167,9 @@ func (pf *FormatDatePF) String() string {
 	return fmt.Sprintf("FormatDatePF(inputPos=%d)", pf.inputPos)
 }
 
-// RemoveMiPF remove last 2 char if last-1 is a space, e.g. "martin f" becomes "martin"
+// RemoveMiPF remove last 2 char if last-1 is a space, e.g. "martin f" becomes "martin".
+// With toUpper the value is trimmed first (see the top of this file), so
+// "martin f " becomes "MARTIN" as "martin f" does.
 type RemoveMiPF struct {
 	inputPos int
 	toUpper  bool
@@ -180,7 +193,7 @@ func (pf *RemoveMiPF) ApplyPF(buf *bytes.Buffer, input *[]any) error {
 		return nil
 	}
 	if pf.toUpper {
-		value = strings.ToUpper(value)
+		value = strings.ToUpper(strings.TrimSpace(value))
 	}
 	l := len(value)
 	if l > 2 {
