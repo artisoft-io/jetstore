@@ -93,6 +93,11 @@ RUN echo "----------------JetStore-Version------------------" >> /VERSION.txt &&
 # Copy the binary as 'bootstrap' to the Lambda task root
 COPY --from=builder $JETS_SOURCE_DIR/bootstrap ${LAMBDA_RUNTIME_DIR}
 
+# The segmented EDI pre-processor, a second Lambda run from this image with its
+# own entrypoint (build_edi_preprocess_lambda.go, ediPreprocessEntrypoint). Inert
+# unless the stack builds that Lambda.
+COPY --from=builder $JETS_SOURCE_DIR/edi_preprocess ${LAMBDA_RUNTIME_DIR}/edi_preprocess
+
 # COPY native rule engine library
 COPY --from=builder ${JETS_BUILD_DIR}/jets/libjets.so /usr/local/lib/
 # libsqlite3 is not copied: libjets.so needs libsqlite3.so.0, and nothing here

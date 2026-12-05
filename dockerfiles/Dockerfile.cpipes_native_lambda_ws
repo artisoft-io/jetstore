@@ -23,3 +23,9 @@ ENV WORKSPACES_REPO=/workspaces
 
 # Copy the compiled workspace to workspace-specific image
 COPY --from=builder $WORKSPACES_REPO/$WORKSPACE $WORKSPACES_REPO/$WORKSPACE
+
+# The segmented EDI layouts Dockerfile.compile_ws installed, outside the
+# workspace tree, for the pre-processor Lambda. compile_ws always creates the
+# directory, empty when the build provides no layouts, so this copy holds for
+# every workspace.
+COPY --from=builder /edi_layouts /edi_layouts

@@ -75,6 +75,7 @@ Each is built against JetStore's packages and deployed by pointing the stack or 
 | Python operators | an image derived from the Python node Lambda's, with its own handler | the stock handler |
 | An SQS ingest Lambda | `JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY`, with `EXTERNAL_SQS_ARN` | not built |
 | The private REST API's Lambda | `JETS_API_GATEWAY_LAMBDA_ENTRY` | not built |
+| A pre-processor flattening segmented EDI files before registration | `JETS_EDI_LAYOUTS_DIR`, with the layouts installed by the image build (`EDI_LAYOUTS_DIR`) | not built |
 | A run-reports Lambda for compute-pipes pipelines | `JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY` | not built; `cpipesSM` uses the stock run-reports Lambda |
 
 An operator present in one of the three compute-pipes processes and absent from another fails a step,

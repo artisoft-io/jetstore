@@ -108,6 +108,11 @@ RUN go build -ldflags="-w -s" -o compile_workspace    ${JETS_SOURCE_DIR}/jets/cm
 # client workspace; runs in Dockerfile.compile_ws just before compile_workspace.
 RUN go build -ldflags="-w -s" -o install_workspace_assets ${JETS_SOURCE_DIR}/jets/cmds/install_workspace_assets
 RUN go build -ldflags="-w -s" -o bootstrap            ${JETS_SOURCE_DIR}/cdk/jetstore_one/lambdas/compute_pipes/cp_node_native
+# The optional segmented EDI pre-processor Lambda. Dockerfile.cpipes_native_lambda
+# copies it into the cpipes Lambda image, which runs it when the stack sets
+# JETS_EDI_LAYOUTS_DIR (cdk/jetstore_one/stack/build_edi_preprocess_lambda.go);
+# Dockerfile.compile_ws runs its check-layouts mode over the layouts it installs.
+RUN go build -ldflags="-w -s" -o edi_preprocess       ${JETS_SOURCE_DIR}/cdk/jetstore_one/lambdas/edi_preprocess
 RUN go build -ldflags="-w -s" -o cpipes_native_server ${JETS_SOURCE_DIR}/jets/cmds/cpipes_native_server
 # The rules unit-test harness: one test per process, launched by the apiserver's
 # pool, linking the C++ rule engine as cpipes_native_server does (cgo, libjets.so).
