@@ -92,6 +92,9 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 	}
 	var loadedRowCount int64
 	var badRowCount int64
+	// unknownRecordTypeCount: the bad rows that are fixed-width lines of a record
+	// type with no columns (LoadFromS3FilesResult.UnknownRecordTypeCount)
+	var unknownRecordTypeCount int64
 	if cpCtx.ChResults.LoadFromS3FilesResultCh != nil {
 		for loadFromS3FilesResult := range cpCtx.ChResults.LoadFromS3FilesResultCh {
 			if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
@@ -106,6 +109,7 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 			// saveResultsCtx.Save("S3 Readers", r)
 			loadedRowCount += loadFromS3FilesResult.LoadRowCount
 			badRowCount += loadFromS3FilesResult.BadRowCount
+			unknownRecordTypeCount += loadFromS3FilesResult.UnknownRecordTypeCount
 			if loadFromS3FilesResult.Err != nil {
 				processingErrors = append(processingErrors, loadFromS3FilesResult.Err.Error())
 				if err == nil {
@@ -114,9 +118,7 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 			}
 		}
 	}
-	if loadedRowCount == 0 && badRowCount > 0 {
-		loadErr := fmt.Errorf("error: node %d loaded no valid rows and got %d bad rows",
-			cpCtx.NodeId, badRowCount)
+	if loadErr := onlyBadRowsError(cpCtx.NodeId, loadedRowCount, badRowCount, unknownRecordTypeCount); loadErr != nil {
 		processingErrors = append(processingErrors, loadErr.Error())
 		if err == nil {
 			err = loadErr
@@ -375,6 +377,18 @@ func (cpCtx *ComputePipesContext) UpdatePipelineExecutionStatus(
 		reteSessionCount, outputRowCount, key)
 	if err != nil {
 		return fmt.Errorf("error updating in jetsapi.pipeline_execution_details table: %v", err)
+	}
+	return nil
+}
+
+// onlyBadRowsError is the error of a node that loaded no valid row and got bad
+// rows, or nil. A node whose bad rows are all fixed-width lines of a record type
+// with no columns (unknownRecordTypeCount, see readFixedWidthFile) read a file the
+// layout leaves those lines out of (a header and a trailer, say), and is not
+// failed for it: it loaded nothing, as it did before those lines were counted.
+func onlyBadRowsError(nodeId int, loadedRowCount, badRowCount, unknownRecordTypeCount int64) error {
+	if loadedRowCount == 0 && badRowCount-unknownRecordTypeCount > 0 {
+		return fmt.Errorf("error: node %d loaded no valid rows and got %d bad rows", nodeId, badRowCount)
 	}
 	return nil
 }
