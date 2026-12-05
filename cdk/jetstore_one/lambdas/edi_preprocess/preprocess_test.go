@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -355,5 +356,65 @@ func TestCheckLayouts(t *testing.T) {
 	out.Reset()
 	if checkLayouts(dir, &out) != 1 || !strings.Contains(out.String(), "duplicate_version_key") {
 		t.Errorf("a duplicate: %s", out.String())
+	}
+}
+
+// Two record types of one layout may share an object type, and so a
+// directory: in sentinel mode its one sentinel follows both files.
+func TestASharedObjectTypeGetsOneSentinelAfterAllItsData(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(testdata, "widget_notice.edilayout.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var layout map[string]any
+	if err := json.Unmarshal(b, &layout); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range layout["records"].([]any) {
+		if rec := r.(map[string]any); rec["name"] == "item" || rec["name"] == "charge" {
+			rec["objectType"] = "WidgetLine"
+		}
+	}
+	if b, err = json.Marshal(layout); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shared.edilayout.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib, _, err := segmented.LoadLibrary(os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(t)
+	cfg.Sentinel = "_DONE"
+	st := &dirStore{root: t.TempDir()}
+	size := land(t, st, rawKey, sample(t))
+	if err := process(context.Background(), cfg, st, lib, rawKey, size); err != nil {
+		t.Fatal(err)
+	}
+	data, sentinels := map[string]int{}, map[string]int{}
+	for _, k := range st.uploads {
+		d, file := k[:strings.LastIndex(k, "/")+1], k[strings.LastIndex(k, "/")+1:]
+		if file == "_DONE" {
+			sentinels[d]++
+			continue
+		}
+		if sentinels[d] > 0 {
+			t.Errorf("%s was written after the sentinel of its directory", k)
+		}
+		data[d]++
+	}
+	shared := "jets/input/client=Widgets/org=North/object_type=WidgetLine/year=2026/month=12/day=4/notice_1.txt/"
+	if data[shared] != 2 {
+		t.Errorf("the shared directory has %d data files, want 2: %v", data[shared], st.uploads)
+	}
+	for d := range data {
+		if sentinels[d] != 1 {
+			t.Errorf("%s has %d sentinels, want 1", d, sentinels[d])
+		}
+	}
+	if len(sentinels) != len(data) {
+		t.Errorf("sentinels in %d directories, data in %d: %v", len(sentinels), len(data), st.uploads)
 	}
 }

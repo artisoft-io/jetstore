@@ -166,7 +166,15 @@ func process(ctx context.Context, cfg *config, st store, lib *segmented.Library,
 	}
 	csvReport := filepath.Join(reports, segmented.ControlReportCSV)
 
+	reportDir := j.outputDir(cfg, segmented.ControlReportObjectType)
 	if rep.Accepted {
+		// Every record file first, then one sentinel per directory: two record
+		// types of one layout may share an object type, and so a directory, and
+		// a sentinel between their files would register the directory with
+		// part of its data. A directory the control report shares gets its
+		// sentinel after the report, below.
+		var dirs []string
+		seen := map[string]bool{reportDir: true}
 		for _, rc := range rep.Records {
 			if rc.Count == 0 {
 				continue
@@ -175,6 +183,12 @@ func process(ctx context.Context, cfg *config, st store, lib *segmented.Library,
 			if err := put(ctx, st, dir+rc.Record+segmented.RecordFileSuffix, filepath.Join(records, rc.Record+segmented.RecordFileSuffix)); err != nil {
 				return err
 			}
+			if !seen[dir] {
+				seen[dir] = true
+				dirs = append(dirs, dir)
+			}
+		}
+		for _, dir := range dirs {
 			if err := putSentinel(ctx, cfg, st, dir, work); err != nil {
 				return err
 			}
@@ -198,7 +212,7 @@ func process(ctx context.Context, cfg *config, st store, lib *segmented.Library,
 	if err := put(ctx, st, reportKey, csvReport); err != nil {
 		return err
 	}
-	return putSentinel(ctx, cfg, st, j.outputDir(cfg, segmented.ControlReportObjectType), work)
+	return putSentinel(ctx, cfg, st, reportDir, work)
 }
 
 // parseFile parses the raw file into dir with the layout the library selects.
