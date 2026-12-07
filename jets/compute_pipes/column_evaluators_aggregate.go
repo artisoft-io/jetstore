@@ -2,9 +2,41 @@ package compute_pipes
 
 import (
 	"fmt"
+	"log"
 	"strconv"
 	"time"
 )
+
+// maxAggregateRejectsLogged is how many ignored values an aggregate column logs
+// before it stops reporting them.
+const maxAggregateRejectsLogged = 10
+
+// aggregateRejects reports the values an aggregate column ignores.
+//
+// An aggregate (sum, min, max, avrg) ignores a value it cannot convert to its
+// rdf type, or cannot add to or compare with the value it holds, rather than
+// failing the pipeline: invalid input is nullified, as a map column does with
+// a value that fails its cast. This happens with bad data, and also when the
+// branches of a case write one output column as different types, so that a
+// value of one type meets a value of another held from an earlier record.
+// The value held is left as it was, so a run in which every value is
+// accepted gives the same result as before.
+type aggregateRejects struct {
+	op     string
+	column string
+	count  int
+}
+
+func (r *aggregateRejects) reject(value any, err error) {
+	r.count++
+	switch {
+	case r.count <= maxAggregateRejectsLogged:
+		log.Printf("%s aggregate on column '%s': value ignored: %v (%T): %v", r.op, r.column, value, value, err)
+	case r.count == maxAggregateRejectsLogged+1:
+		log.Printf("%s aggregate on column '%s': more than %d values ignored, stop reporting them",
+			r.op, r.column, maxAggregateRejectsLogged)
+	}
+}
 
 // TransformationColumnSpec Type count
 type countColumnEval struct {
@@ -232,6 +264,7 @@ type sumColumnEval struct {
 	outputPos    int
 	where        evalExpression
 	cast2RdfType *CastToRdfFnc
+	rejects      aggregateRejects
 }
 
 func (ctx *sumColumnEval) Update(currentValue *[]any, input *[]any) error {
@@ -254,9 +287,11 @@ func (ctx *sumColumnEval) Update(currentValue *[]any, input *[]any) error {
 	}
 	var err error
 	cv := (*currentValue)[ctx.outputPos]
-	cv, err = add(cv, (*input)[ctx.inputPos], ctx.cast2RdfType)
+	cv, err = add(cv, value, ctx.cast2RdfType)
 	if err != nil {
-		return err
+		// Ignore the value, keep the sum of the others
+		ctx.rejects.reject(value, err)
+		return nil
 	}
 	(*currentValue)[ctx.outputPos] = cv
 	return nil
@@ -296,6 +331,7 @@ func (ctx *BuilderContext) BuildSumTCEvaluator(source *InputChannel, outCh *Outp
 		outputPos:    outputPos,
 		where:        where,
 		cast2RdfType: cast2RdfType,
+		rejects:      aggregateRejects{op: "sum", column: spec.Name},
 	}, nil
 }
 
@@ -459,6 +495,7 @@ type minMaxColumnEval struct {
 	where        evalExpression
 	isMin        bool
 	cast2RdfType *CastToRdfFnc
+	rejects      aggregateRejects
 }
 
 func (ctx *minMaxColumnEval) Update(currentValue *[]any, input *[]any) error {
@@ -478,12 +515,13 @@ func (ctx *minMaxColumnEval) Update(currentValue *[]any, input *[]any) error {
 			return nil
 		}
 	}
-	var err error
-	(*currentValue)[ctx.outputPos], err = minMaxAgg((*currentValue)[ctx.outputPos], (*input)[ctx.inputPos],
-		ctx.cast2RdfType, ctx.isMin)
+	cv, err := minMaxAgg((*currentValue)[ctx.outputPos], value, ctx.cast2RdfType, ctx.isMin)
 	if err != nil {
-		return err
+		// Ignore the value, keep the value held
+		ctx.rejects.reject(value, err)
+		return nil
 	}
+	(*currentValue)[ctx.outputPos] = cv
 	return nil
 }
 func (ctx *minMaxColumnEval) Done(currentValue *[]any) error {
@@ -519,12 +557,17 @@ func (ctx *BuilderContext) BuildMinMaxTCEvaluator(source *InputChannel, outCh *O
 	if spec.AsRdfType != "" {
 		cast2RdfType = NewCastToRdfFnc("", spec.AsRdfType, new(false))
 	}
+	op := "max"
+	if isMin {
+		op = "min"
+	}
 	return &minMaxColumnEval{
 		inputPos:     inputPos,
 		outputPos:    outputPos,
 		where:        where,
 		isMin:        isMin,
 		cast2RdfType: cast2RdfType,
+		rejects:      aggregateRejects{op: op, column: spec.Name},
 	}, nil
 }
 
@@ -535,6 +578,7 @@ type avrgColumnEval struct {
 	where        evalExpression
 	nbrSamples   int64
 	cast2RdfType *CastToRdfFnc
+	rejects      aggregateRejects
 }
 
 func (ctx *avrgColumnEval) alphaFactor() float64 {
@@ -601,7 +645,10 @@ func (ctx *avrgColumnEval) Update(currentValue *[]any, input *[]any) error {
 	cv := (*currentValue)[ctx.outputPos]
 	cv, err = ctx.avrg(cv, value, ctx.cast2RdfType)
 	if err != nil {
-		return err
+		// Ignore the value, it is not a sample
+		ctx.nbrSamples--
+		ctx.rejects.reject(value, err)
+		return nil
 	}
 	(*currentValue)[ctx.outputPos] = cv
 	return nil
@@ -641,5 +688,6 @@ func (ctx *BuilderContext) BuildAvrgTCEvaluator(source *InputChannel, outCh *Out
 		outputPos:    outputPos,
 		where:        where,
 		cast2RdfType: cast2RdfType,
+		rejects:      aggregateRejects{op: "avrg", column: spec.Name},
 	}, nil
 }
