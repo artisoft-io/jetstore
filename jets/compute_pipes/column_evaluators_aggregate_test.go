@@ -233,3 +233,98 @@ func TestAggregateIgnoredValuesLogIsCapped(t *testing.T) {
 		t.Errorf("want one line saying the reporting stops:\n%s", out)
 	}
 }
+
+// whereLoIsZero is a where comparing the text column lo with a number, as a
+// count of zero values does: a value of lo that does not read as a number
+// cannot be compared.
+const whereLoIsZero = `{"lhs": {"type": "select", "expr": "lo"}, "op": "==", "rhs": {"type": "value", "expr": "0.00"}}`
+
+// A row for which an aggregate's where cannot be evaluated does not match the
+// where: it is skipped and logged, and the pipeline does not fail. Every
+// aggregate type evaluates its where the same way.
+func TestAggregateWhereErrorSkipsRow(t *testing.T) {
+	rows := [][]any{
+		{nil, "0", "2"},
+		{nil, "abc", "100"}, // where cannot be evaluated: skipped
+		{nil, "0.0", "4"},
+		{nil, "30", "8"}, // where is false
+	}
+	cases := []struct {
+		op, asRdfType string
+		want          any
+	}{
+		{"count", "", int64(2)},
+		{"distinct_count", "", int64(2)},
+		{"sum", "double", 6.0},
+		{"min", "double", 2.0},
+		{"max", "double", 4.0},
+		{"avrg", "double", 2.0/3.0*4.0 + 1.0/3.0*2.0},
+	}
+	for _, c := range cases {
+		t.Run(c.op, func(t *testing.T) {
+			buf := captureLog(t)
+			cast := ""
+			if c.asRdfType != "" {
+				cast = `"as_rdf_type": "` + c.asRdfType + `", `
+			}
+			evals := buildAggEvals(t, `[{"name": "hi", "type": "`+c.op+`", "expr": "hi", `+cast+`"where": `+whereLoIsZero+`}]`)
+			got := runAgg(t, evals, rows)
+			switch want := c.want.(type) {
+			case float64:
+				if v, ok := got[2].(float64); !ok || v < want-1e-9 || v > want+1e-9 {
+					t.Errorf("%s = %v (%T), want %v", c.op, got[2], got[2], want)
+				}
+			default:
+				if got[2] != want {
+					t.Errorf("%s = %v (%T), want %v", c.op, got[2], got[2], want)
+				}
+			}
+			out := buf.String()
+			if n := strings.Count(out, "row skipped"); n != 1 {
+				t.Errorf("logged %d skipped rows, want 1:\n%s", n, out)
+			}
+			if !strings.Contains(out, c.op+" aggregate on column 'hi'") {
+				t.Errorf("the log does not name the aggregate and its column:\n%s", out)
+			}
+		})
+	}
+}
+
+// A where whose operand casts a column with as_rdf_type skips the row whose
+// value does not cast, as a where comparing a number of days does.
+func TestAggregateWhereCastErrorSkipsRow(t *testing.T) {
+	captureLog(t)
+	evals := buildAggEvals(t, `[{"name": "hi", "type": "count", "expr": "*", "where":
+	  {"lhs": {"type": "select", "expr": "lo", "as_rdf_type": "int"}, "op": "==", "rhs": {"type": "value", "expr": "3"}}}]`)
+	got := runAgg(t, evals, [][]any{
+		{nil, "3", nil},
+		{nil, "three", nil},
+		{nil, " 3", nil},
+		{nil, "4", nil},
+	})
+	if got[2] != int64(2) {
+		t.Errorf("count = %v, want 2", got[2])
+	}
+}
+
+// The skipped rows are logged up to a limit per aggregate, then once to say
+// the reporting stops.
+func TestAggregateWhereSkippedRowsLogIsCapped(t *testing.T) {
+	buf := captureLog(t)
+	evals := buildAggEvals(t, `[{"name": "hi", "type": "count", "expr": "*", "where": `+whereLoIsZero+`}]`)
+	rows := [][]any{{nil, "0", nil}}
+	for range maxAggregateRejectsLogged + 5 {
+		rows = append(rows, []any{nil, "bad", nil})
+	}
+	got := runAgg(t, evals, rows)
+	if got[2] != int64(1) {
+		t.Errorf("count = %v, want 1", got[2])
+	}
+	out := buf.String()
+	if n := strings.Count(out, "row skipped"); n != maxAggregateRejectsLogged {
+		t.Errorf("logged %d skipped rows, want %d:\n%s", n, maxAggregateRejectsLogged, out)
+	}
+	if strings.Count(out, "stop reporting") != 1 {
+		t.Errorf("want one line saying the reporting stops:\n%s", out)
+	}
+}
