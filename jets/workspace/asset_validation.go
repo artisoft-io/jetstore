@@ -61,6 +61,9 @@ type compileOptions struct {
 	// raises, when set, receives the rules' jets:exception raises
 	// (CollectExceptionRaises)
 	raises *[]errorcode.Raise
+	// referenceDbPath, when set, is where the compile builds the reference
+	// database (BuildReferenceDb, reference_db.go)
+	referenceDbPath string
 }
 
 // SkipAssetValidation is the one way past the asset validation step, and the

@@ -401,6 +401,17 @@ func (s *JetRuleListener) ExitLookupTableStmt(ctx *parser.LookupTableStmtContext
 	if cs := ctx.ClientSupplied(); cs != nil && cs.GetManifestId() != nil {
 		lookupTbl.ClientSupplied = UnquoteString(cs.GetManifestId().GetText())
 	}
+	// $database: the database the rows are read from. Only the reference
+	// database can be named; lookup.db is the default and is not named.
+	if db := ctx.LookupDatabase(); db != nil && db.GetDbName() != nil {
+		dbName := UnquoteString(db.GetDbName().GetText())
+		if dbName != rete.LookupDatabaseReference {
+			s.logErrorf("** error: lookup table %s: $database is %q; the only database a lookup may name is %q (the reference database); omit $database for lookup.db\n",
+				name, dbName, rete.LookupDatabaseReference)
+		} else {
+			lookupTbl.Database = dbName
+		}
+	}
 	s.jetRuleModel.LookupTables = append(s.jetRuleModel.LookupTables, lookupTbl)
 	s.currentLookupTableColumns = nil
 }

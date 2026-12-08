@@ -128,6 +128,9 @@ type JetRuleListener interface {
 	// EnterClientSupplied is called when entering the clientSupplied production.
 	EnterClientSupplied(c *ClientSuppliedContext)
 
+	// EnterLookupDatabase is called when entering the lookupDatabase production.
+	EnterLookupDatabase(c *LookupDatabaseContext)
+
 	// EnterStringList is called when entering the stringList production.
 	EnterStringList(c *StringListContext)
 
@@ -313,6 +316,9 @@ type JetRuleListener interface {
 
 	// ExitClientSupplied is called when exiting the clientSupplied production.
 	ExitClientSupplied(c *ClientSuppliedContext)
+
+	// ExitLookupDatabase is called when exiting the lookupDatabase production.
+	ExitLookupDatabase(c *LookupDatabaseContext)
 
 	// ExitStringList is called when exiting the stringList production.
 	ExitStringList(c *StringListContext)

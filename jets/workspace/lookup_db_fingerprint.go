@@ -254,7 +254,9 @@ func EnsureLookupDb(lookupTables []*rete.LookupTableNode) (LookupDbResult, error
 
 func ensureLookupDb(lookupTables []*rete.LookupTableNode, wsDir, dbPath string) (LookupDbResult, error) {
 	start := time.Now()
-	tables := uniqueLookupTables(lookupTables)
+	// A reference table's rows are in the reference database, never here
+	// (reference_db.go): not packaged, not fingerprinted, its file not read.
+	tables := lookupDbTables(uniqueLookupTables(lookupTables))
 	var res LookupDbResult
 	// Before anything is hashed: an absent client-supplied file is refused by
 	// name with every other problem, not reported by the hash or the packager

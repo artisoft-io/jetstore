@@ -60,7 +60,7 @@ import (
 // when the inputs are unchanged (lookup_db_fingerprint.go).
 func PackageLookupTablesToSqlite(lookupTables []*rete.LookupTableNode) error {
 	wsDir := fmt.Sprintf("%s/%s", workspaceHome, wprefix)
-	tables := uniqueLookupTables(lookupTables)
+	tables := lookupDbTables(uniqueLookupTables(lookupTables))
 	clientLookups, _, err := checkClientSuppliedLookups(tables, wsDir)
 	if err != nil {
 		return err

@@ -24,6 +24,11 @@ ENV WORKSPACES_REPO=/workspaces
 # Copy the compiled workspace to workspace-specific image
 COPY --from=builder $WORKSPACES_REPO/$WORKSPACE $WORKSPACES_REPO/$WORKSPACE
 
+# The reference database Dockerfile.compile_ws built, outside the workspace
+# tree, read in place (jets/referencedb). compile_ws always creates the
+# directory, empty when the workspace declares no reference table.
+COPY --from=builder /jets_reference /jets_reference
+
 # The segmented EDI layouts Dockerfile.compile_ws installed, outside the
 # workspace tree, for the pre-processor Lambda. compile_ws always creates the
 # directory, empty when the build provides no layouts, so this copy holds for

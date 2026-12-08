@@ -81,6 +81,11 @@ ENV WORKSPACES_REPO=/workspaces
 # Copy the compiled workspace to cpipes workspace-specific image
 COPY --from=ws_builder $WORKSPACES_REPO/$WORKSPACE $WORKSPACES_REPO/$WORKSPACE
 
+# The reference database Dockerfile.compile_ws built, outside the workspace
+# tree, read in place (jets/referencedb). compile_ws always creates the
+# directory, empty when the workspace declares no reference table.
+COPY --from=ws_builder /jets_reference /jets_reference
+
 # Copy the built web app. The destination is the
 # default of the apiserver's -IDE_APP_DEPLOYMENT_DIR flag (jets/apiserver/main.go),
 # which is why no environment variable is set for it here. IDE_APP_DEPLOYMENT_DIR

@@ -194,6 +194,49 @@ func TestJetRuleListener_LookupClientSupplied(t *testing.T) {
 	}
 }
 
+// $database = "reference" reads a lookup's rows from the reference database;
+// a lookup without it is unchanged, and no other database can be named.
+func TestJetRuleListener_LookupDatabase(t *testing.T) {
+	jrCompiler, err := CompileJetRuleFiles("./testdata", "lookup_reference_db.jr", false, true, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if jrCompiler.ErrorLog().Len() > 0 {
+		t.Fatal(jrCompiler.ErrorLog().String())
+	}
+	got := map[string]string{}
+	for _, lt := range jrCompiler.JetRuleModel().LookupTables {
+		got[lt.Name] = lt.Database + "|" + lt.ClientSupplied
+		b, _ := json.Marshal(lt)
+		// An ordinary lookup's JSON carries no new key, so its lookup.db
+		// fingerprint is unchanged.
+		if has := strings.Contains(string(b), `"database":`); has != lt.IsReference() {
+			t.Errorf("%s: %s", lt.Name, b)
+		}
+	}
+	want := map[string]string{
+		"PairEditLookup": "reference|pair_edits",
+		"ProviderLookup": "reference|",
+		"ShippedLookup":  "|",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("lookups: %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: database|client_supplied %q, want %q", k, got[k], v)
+		}
+	}
+
+	jrCompiler = NewCompiler("./testdata", "lookup_reference_db_err.jr", false, true, false)
+	if err := jrCompiler.Compile(); err == nil {
+		t.Fatal("a $database naming another database must fail the compile")
+	}
+	if log := jrCompiler.ErrorLog().String(); !strings.Contains(log, `lookup table BadDatabaseLookup: $database is "lookup"`) {
+		t.Errorf("error log: %s", log)
+	}
+}
+
 func TestJetRuleListener_JetRule0(t *testing.T) {
 
 	jrCompiler, err := CompileJetRuleFiles("./testdata", "jetrule0.jr", false, true, false)
