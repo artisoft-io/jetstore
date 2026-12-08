@@ -200,6 +200,7 @@ var configDocumentChecks = []struct {
 	{"cpipes_config_splitter_input", validateSplitterInputs},
 	{"cpipes_config_compression", validateCompressions},
 	{"cpipes_config_source_position", validateSourcePosition},
+	{"cpipes_config_sqlite_lookup", validateSqliteLookups},
 }
 
 // validateConditionalStepsHavePipes is ValidatePipeSpecConfig's first check.

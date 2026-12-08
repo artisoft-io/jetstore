@@ -3018,7 +3018,8 @@
                 "discriminator": {
                   "mapping": {
                     "s3_csv_lookup": "#/$defs/LookupSpecS3CsvLookup",
-                    "sql_lookup": "#/$defs/LookupSpecSqlLookup"
+                    "sql_lookup": "#/$defs/LookupSpecSqlLookup",
+                    "sqlite_lookup": "#/$defs/LookupSpecSqliteLookup"
                   },
                   "propertyName": "type"
                 },
@@ -3028,6 +3029,9 @@
                   },
                   {
                     "$ref": "#/$defs/LookupSpecS3CsvLookup"
+                  },
+                  {
+                    "$ref": "#/$defs/LookupSpecSqliteLookup"
                   }
                 ]
               },
@@ -9366,7 +9370,8 @@
       "discriminator": {
         "mapping": {
           "s3_csv_lookup": "#/$defs/LookupSpecS3CsvLookup",
-          "sql_lookup": "#/$defs/LookupSpecSqlLookup"
+          "sql_lookup": "#/$defs/LookupSpecSqlLookup",
+          "sqlite_lookup": "#/$defs/LookupSpecSqliteLookup"
         },
         "propertyName": "type"
       },
@@ -9376,6 +9381,9 @@
         },
         {
           "$ref": "#/$defs/LookupSpecS3CsvLookup"
+        },
+        {
+          "$ref": "#/$defs/LookupSpecSqliteLookup"
         }
       ]
     },
@@ -9648,6 +9656,96 @@
         "query"
       ],
       "title": "LookupSpecSqlLookup",
+      "type": "object"
+    },
+    "LookupSpecSqliteLookup": {
+      "additionalProperties": false,
+      "description": "Lookup table read key by key, in place, from a table of the image's read-only reference database",
+      "properties": {
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TableColumnSpec"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Column metadata of the lookup table.",
+          "title": "Columns"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Free text for the reader; ignored by JetStore.",
+          "title": "Comment"
+        },
+        "key": {
+          "description": "The lookup table key referenced by the transformations.",
+          "title": "Key",
+          "type": "string"
+        },
+        "lookup_key": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Columns forming the lookup key.",
+          "title": "Lookup Key"
+        },
+        "lookup_values": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Columns returned as the lookup values.",
+          "title": "Lookup Values"
+        },
+        "table": {
+          "description": "The reference table read (sqlite_lookup): its name as the workspace declares it, with $database = \"reference\".",
+          "title": "Table",
+          "type": "string"
+        },
+        "type": {
+          "const": "sqlite_lookup",
+          "description": "The source kind. Range: sql_lookup, s3_csv_lookup, sqlite_lookup.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "type",
+        "table"
+      ],
+      "title": "LookupSpecSqliteLookup",
       "type": "object"
     },
     "LookupTokenNode": {

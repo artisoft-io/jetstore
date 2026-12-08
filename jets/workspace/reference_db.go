@@ -193,6 +193,17 @@ func (r ReferenceDbResult) String() string {
 	return b.String()
 }
 
+// BuildReferenceDatabase builds the reference database at dbPath from the
+// reference tables among lookupTables, whose files are under wsDir, as a
+// compile with BuildReferenceDb does. It is the builder without the compile,
+// for a test or a tool that has the declarations already.
+func BuildReferenceDatabase(lookupTables []*rete.LookupTableNode, wsDir, dbPath string) (ReferenceDbResult, error) {
+	if dbPath == "" {
+		return ReferenceDbResult{}, errors.New("BuildReferenceDatabase: no path given")
+	}
+	return ensureReferenceDb(lookupTables, wsDir, dbPath)
+}
+
 // ensureReferenceDb is the compile's step for the reference tables: it builds
 // the reference database at dbPath when dbPath is given, and otherwise only
 // names the tables it did not build.

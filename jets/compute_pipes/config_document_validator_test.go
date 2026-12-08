@@ -91,6 +91,12 @@ func TestConfigDocumentChecksAgreeWithTheStart(t *testing.T) {
 			`{"cluster_config": {}, "pipes_config": [{"type": "fan_out",
 			  "input_channel": {"type": "input", "name": "input_row", "compression": "lz4"}, "apply": []}]}`,
 			"cpipes_config_compression"},
+		"a sqlite_lookup with no table": {
+			`{"cluster_config": {}, "lookup_tables": [{"key": "edits", "type": "sqlite_lookup"}]}`,
+			"cpipes_config_sqlite_lookup"},
+		"a sqlite_lookup naming its table": {
+			`{"cluster_config": {}, "lookup_tables": [{"key": "edits", "type": "sqlite_lookup", "table": "example:Edits"}]}`,
+			""},
 		"a gzip input": {
 			`{"cluster_config": {}, "pipes_config": [{"type": "fan_out",
 			  "input_channel": {"type": "input", "name": "input_row", "compression": "gzip"}, "apply": []}]}`,
