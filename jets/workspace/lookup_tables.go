@@ -256,11 +256,14 @@ func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, s
 
 			}
 			buf.WriteString(";\n")
-			// Execute the insert statement
-			// fmt.Println("Insert statement is:\n", buf.String())
-			_, err = lookupDb.Exec(buf.String())
-			if err != nil {
-				return fmt.Errorf("while inserting record into lookup table %s: %v", lookupTbl.Name, err)
+			// Execute the insert statement, unless the file has a header and no
+			// record: the table is then left empty. An INSERT with no row is a
+			// syntax error, which used to stop the compile.
+			if len(records) > 1 {
+				_, err = lookupDb.Exec(buf.String())
+				if err != nil {
+					return fmt.Errorf("while inserting record into lookup table %s: %v", lookupTbl.Name, err)
+				}
 			}
 
 			log.Printf("Inserted %d records into lookup table %s from csv file %s", len(records)-1, lookupTbl.Name, filePath)
