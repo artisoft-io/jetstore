@@ -72,6 +72,13 @@ func (mgr *LookupTableManager) PrepareLookupTables(dbpool *pgxpool.Pool) error {
 			}
 			mgr.LookupTableMap[lookupTableConfig.Key] = tbl
 
+		case "sqlite_lookup":
+			tbl, err := NewLookupTableSqlite(lookupTableConfig, mgr.isVerbose)
+			if err != nil {
+				return fmt.Errorf("while calling NewLookupTableSqlite: %w", err)
+			}
+			mgr.LookupTableMap[lookupTableConfig.Key] = tbl
+
 		default:
 			return fmt.Errorf("error:unknown lookup table type: %s", lookupTableConfig.Type)
 		}

@@ -223,10 +223,10 @@ type Metric struct {
 }
 
 type LookupSpec struct {
-	Comment string `json:"comment,omitempty"` // free text for the reader; ignored by JetStore
-	// type range: sql_lookup, s3_csv_lookup
+	Comment      string            `json:"comment,omitempty"` // free text for the reader; ignored by JetStore
+	Table        string            `json:"table,omitempty"`   // for sqlite_lookup: the reference table it reads
 	Key          string            `json:"key"`
-	Type         string            `json:"type"`
+	Type         string            `json:"type"`                // range: sql_lookup, s3_csv_lookup, sqlite_lookup
 	Query        string            `json:"query,omitempty"`     // for sql_lookup
 	CsvSource    *CsvSourceSpec    `json:"csv_source,omitzero"` //for s3_csv_lookup
 	Columns      []TableColumnSpec `json:"columns,omitempty"`

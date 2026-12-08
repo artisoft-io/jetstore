@@ -1,6 +1,6 @@
 ---
 title: "Reference database"
-description: "Lookup tables too large for lookup.db: the $database declaration, the reference database the image build makes from the workspace's files, how a missing file refuses the build, and where the file lives."
+description: "Lookup tables too large for lookup.db: the $database declaration, the reference database the image build makes from the workspace's files, how a missing file refuses the build, where the file lives, and how a rule and a pipeline's sqlite_lookup read it in place."
 kind: reference
 sidebar:
   order: 6
@@ -10,7 +10,9 @@ sidebar:
 `lookup.db`. It is for large licensed or public code sets (a table of procedure-pair edits, a
 provider registry) that would make `lookup.db` heavy to rebuild, upload and fetch, and that a pipeline
 would otherwise load whole into every node's memory. From `jets/workspace` (`reference_db.go`),
-`jets/referencedb` and the rule compiler (`$database` in `JetRule.g4`).
+`jets/referencedb`, the rule compiler (`$database` in `JetRule.g4`), the rule engine
+(`LookupSqlHelper`, `jets/rete/lookup_sql_helper.h`) and the pipelines' `sqlite_lookup`
+(`lookup_table_sqlite.go`, `jets/compute_pipes`).
 
 ## The declaration
 
@@ -101,9 +103,50 @@ SELECT lookup_name, row_count, distinct_keys, sha256 FROM "__jets_reference_tabl
 The build's log names each table, its rows, its distinct keys and its digest, and the file's size and
 the time it took (`Reference database built at /jets_reference/reference.db in ...`).
 
+## Reading a reference table
+
+**From a rule, nothing changes**: `lookup`, `multi_lookup` and the other lookup operators name the
+table as they name any lookup table, and return the same rows. The rule engine reads `workspace.db`'s
+`lookup_tables.db_name` and opens the reference database for the tables whose `db_name` is
+`reference`, read-only and immutable, at the path `JETS_REFERENCE_DB` names or
+`/jets_reference/reference.db`; every other table stays on `lookup.db`. Each file is opened only when
+some table is in it, so a workspace with no reference table never looks for the file. A missing file
+fails the engine's load, and its log names the path, the variable, the tables and
+`compile_workspace -reference_db`; the engine never creates it. A `workspace.db` written before the
+column existed reads as having no reference table.
+
+**From a pipeline, a `sqlite_lookup`** reads a reference table key by key. It loads nothing: the step
+checks the table is in the file and prepares one statement when it loads its lookups, and each lookup
+is one indexed read of the file. See
+[lookup tables](/docs/developer/compute-pipes/lookup-tables/#a-sqlite_lookup-reads-the-reference-database):
+
+```json
+{"key": "pair_edits", "type": "sqlite_lookup", "table": "example:PairEditLookup",
+ "lookup_values": ["INDICATOR", "EFFECTIVE_DATE"]}
+```
+
+Both readers return, for a key with several rows, its first row in the file's order (`multi_lookup`
+returns them all).
+
 ## Measured
 
 On a workstation, with synthetic data of the real shape (2026-12-02): 4.5 million pair rows and
 8 million provider rows make a 655 MB file (about 238 MB at `gzip -1`), built in 53 s, with about
 7 µs a warm indexed lookup (read with Python's `sqlite3`). How long the first lookups take after a
 Lambda's cold start, when the image's pages are loaded lazily, is measured on a deployed stack.
+
+**Measuring the cold start.** A Lambda image is fetched lazily: the file is in the image, but its
+pages are read from the image store the first time they are touched, so the first lookups of a new
+execution environment pay for the pages their keys land on. To measure it on a deployed stack:
+
+1. Force cold starts: update the function's configuration (an environment variable such as a
+   timestamp) before each run, or run more concurrent invocations than there are warm environments.
+2. Run a step that reads a reference table, once cold and then again warm on the same input.
+3. Read the node's log, per invocation:
+   - the `REPORT` line's `Init Duration` (present only on a cold start) and `Duration`;
+   - for a rule, `LookupSqlHelper: reference database '/jets_reference/reference.db' opened read-only,
+     immutable, for lookup table(s) ...` and the `LookupTable '...' initialized` lines after it, whose
+     timestamps bound the open; the first rule session's time is the first lookups';
+   - for a pipeline, the step's time to load its lookups (`PrepareLookupTables`) and its run time.
+4. Compare cold against warm on the same input: the difference, over the number of distinct keys the
+   step reads, is the cost of the first touch. Record the image size and the file's size beside it.
