@@ -35,12 +35,21 @@ static int guard_meta(char const* fname, F&& f) {
 
 int create_jetstore_hdl(char const* rete_db_path,
                         char const* lookup_data_db_path, HJETS* handle) {
+  return create_jetstore_hdl_with_reference_db(rete_db_path, lookup_data_db_path,
+                                               nullptr, handle);
+}
+
+int create_jetstore_hdl_with_reference_db(char const* rete_db_path,
+                                          char const* lookup_data_db_path,
+                                          char const* reference_db_path,
+                                          HJETS* handle) {
   if (not rete_db_path or not handle) return -1;
 
   auto* factory = new ReteMetaStoreFactory();
   int res = 0;
   try {
-    res = factory->load_database(rete_db_path, lookup_data_db_path);
+    res = factory->load_database(rete_db_path, lookup_data_db_path,
+                                 reference_db_path ? reference_db_path : "");
     if (res != 0) {
       LOG(ERROR) << "create_jetstore_hdl: ERROR while loading database '"
                  << rete_db_path << "', code " << res;
@@ -64,6 +73,12 @@ int create_jetstore_hdl(char const* rete_db_path,
 
   *handle = factory;
   return 0;
+}
+
+int check_jetrule(HJETS jets_hdl, char const* jetrule_name) {
+  if (not jets_hdl or not jetrule_name) return -1;
+  auto* factory = static_cast<ReteMetaStoreFactory*>(jets_hdl);
+  return factory->main_rule_status(jetrule_name);
 }
 
 int delete_jetstore_hdl(HJETS handle) {
@@ -117,8 +132,10 @@ int create_rete_session(HJETS jets_hdl, HJRDF rdf_hdl, char const* jetrule_name,
   auto ms = factory->get_rete_meta_store(jetrule_name);
   if (not ms) {
     LOG(ERROR) << "::create_rete_session: ERROR ReteMetaStore not found for "
-                  "main_rule file ";
-    return -1;
+                  "main_rule file " << jetrule_name;
+    // the code of its load, for a rule set that did not load (check_jetrule)
+    int status = factory->main_rule_status(jetrule_name);
+    return status ? status : -1;
   }
   auto* rete_session = new ReteSession(ms, rdf_session);
   if (not rete_session) return -1;

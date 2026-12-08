@@ -1,0 +1,20 @@
+# Rete test fixture: a lookup table whose rows are in the reference database,
+# declared once and imported by three main rule files. Synthetic data only.
+import "data_model/jets_model.jr"
+
+class ref:Line {
+  $base_classes = [jets:Entity],
+  $data_properties = [
+    ref:code as text,
+    ref:table as resource,
+    ref:name as text
+  ],
+  $as_table = true
+};
+
+lookup_table ref:CodeNames {
+  $csv_file = "lookups/ref/code_names.csv",
+  $database = "reference",
+  $key = ["CODE"],
+  $columns = ["NAME" as text]
+};

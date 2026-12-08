@@ -12,6 +12,14 @@ extern "C"
 typedef void* HJETS;
 
 int create_jetstore_hdl( char const * rete_db_path, char const * lookup_data_db_path, HJETS * handle );
+// As create_jetstore_hdl, reading the reference database at reference_db_path; null
+// or "" is the default (JETS_REFERENCE_DB, else the image's /jets_reference/reference.db)
+int create_jetstore_hdl_with_reference_db( char const * rete_db_path, char const * lookup_data_db_path,
+  char const * reference_db_path, HJETS * handle );
+// Whether the main rule file jetrule_name can run on this handle: 0 when it loaded,
+// the code of its load when it did not (a rule set reading the reference database when
+// it cannot be opened; the handle still serves the others), -1 when there is no such file
+int check_jetrule( HJETS jets_hdl, char const * jetrule_name );
 int delete_jetstore_hdl( HJETS handle );
 
 typedef void* HJRETE;

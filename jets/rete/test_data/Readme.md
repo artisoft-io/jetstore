@@ -8,6 +8,16 @@ This directory contains test data files for the rete unit tests.
 - Two further tests loaded a complete workspace db built with compiler v1 and v2. The db was
   never in the repository, so they always skipped; they were removed on 2026-10-21.
 
+## `lookup_reference_db_test.cc`
+
+- `lookup_reference_db_workspace.db` is compiled by the Go compiler (`workspace.CompileWorkspace`)
+  from the four files of `lookup_reference_db/`, staged as `jet_rules/ref/` of a copy of
+  `jets/jetrules/test_ws` whose `workspace_control.json` lists only `ref_reader.jr`, `ref_free.jr`
+  and `ref_by_var.jr`, with `code_names.csv` at `lookups/ref/code_names.csv`. The compile's
+  `workspace.BuildReferenceDb` option wrote `lookup_reference_db_reference.db`, its reference
+  database. `jets/rulestest/harness/reference_db_test.go` stages and compiles a workspace the same
+  way. The workspace has no `lookup.db` table.
+
 ## To update workspace and lookup db of test cases
 
 This is based on the compiler v1 (python-based) and will need to be

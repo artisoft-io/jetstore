@@ -1,0 +1,13 @@
+# Reads a lookup table named by a variable, which may be any table.
+import "jet_rules/ref/ref_model.jr"
+
+volatile_resource refRow = "refRow";
+
+[RV01]:
+  (?l rdf:type ref:Line).
+  (?l ref:table ?t).
+  (?l ref:code ?c)
+  ->
+  (?l refRow (?t lookup ?c))
+;
+[RV02]: (?l refRow ?r).(?r NAME ?n) -> (?l ref:name ?n);

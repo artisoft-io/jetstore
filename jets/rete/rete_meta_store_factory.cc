@@ -32,12 +32,15 @@ ReteMetaStoreFactory::ReteMetaStoreFactory()
 
 
 int
-ReteMetaStoreFactory::load_database(std::string const& jetrule_rete_db, std::string const& lookup_data_db)
+ReteMetaStoreFactory::load_database(std::string const& jetrule_rete_db, std::string const& lookup_data_db,
+  std::string const& reference_db)
 {
   VLOG(1) << "Current path is " << std::filesystem::current_path();
   // Open database -- check that db exists
   this->jetrule_rete_db_ = jetrule_rete_db;
   this->lookup_data_db_ = lookup_data_db;
+  this->reference_db_ = reference_db;
+  this->failed_ms_map_.clear();
   std::filesystem::path p(this->jetrule_rete_db_);
   if(not std::filesystem::exists(p)) {
     LOG(ERROR) << "Load Workspace DB: ERROR: Invalid argument jetrule_rete_db: '" <<
@@ -109,7 +112,7 @@ ReteMetaStoreFactory::load_database(std::string const& jetrule_rete_db, std::str
   }
   
   // Load LookupSqlHelper
-  auto lookup_sql_helper = create_lookup_sql_helper(this->jetrule_rete_db_, this->lookup_data_db_);
+  auto lookup_sql_helper = create_lookup_sql_helper(this->jetrule_rete_db_, this->lookup_data_db_, this->reference_db_);
   err = lookup_sql_helper->initialize(this->rmgr_.get());
   if(err) {
     LOG(ERROR) << "Load Workspace DB: ERROR while initializing lookup helper";
@@ -120,6 +123,9 @@ ReteMetaStoreFactory::load_database(std::string const& jetrule_rete_db, std::str
   // Create a meta graph for each ReteMetaStore
   for(auto const& item: this->jr_map_) {
     int file_key = item.second;
+    // create_expr notes the lookup tables this file's rules name (note_lookup_table)
+    this->lookup_tables_named_.clear();
+    this->lookup_table_unnamed_ = false;
 
     // Load the node_vertexes
     NodeVertexVector node_vertexes;
@@ -135,6 +141,23 @@ ReteMetaStoreFactory::load_database(std::string const& jetrule_rete_db, std::str
     if ( err != SQLITE_OK ) {
     LOG(ERROR) << "Load Workspace DB: ERROR while loading alpha nodes";
       return err;
+    }
+
+    // Open the reference tables this file's rules name, all of them when a lookup
+    // names its table by a variable. A rule set that names none never opens the
+    // reference database, and one that does and cannot open it does not load,
+    // while the others do: main_rule_status says which, get_rete_meta_store refuses
+    // it. Until 2026-12-08 the helper opened the file for every rule set as soon as
+    // the workspace declared one reference table.
+    err = lookup_sql_helper->initialize_reference_tables(this->rmgr_.get(),
+      this->lookup_table_unnamed_ ? lookup_sql_helper->reference_table_names() : this->lookup_tables_named_,
+      item.first);
+    if(err) {
+      LOG(ERROR) << "Load Workspace DB: ERROR main rule file " << item.first <<
+        " cannot run without the reference database, code " << err << "; the other rule sets load";
+      this->failed_ms_map_.insert({file_key, err});
+      err = 0;
+      continue;
     }
 
     // Create the ReteMetaStore
@@ -718,6 +741,31 @@ ReteMetaStoreFactory::load_alpha_nodes(int file_key, NodeVertexVector const& nod
   return SQLITE_OK;
 }
 
+// The table a lookup operator reads is its first argument: a constant resource or
+// text names it (LookupVisitor and the others read NamedResource::name or
+// LString::data), anything else may name any table
+void
+ReteMetaStoreFactory::note_lookup_table(ExprBasePtr const& table_arg)
+{
+  auto const* cst = dynamic_cast<ExprCst const*>(table_arg.get());
+  std::string name;
+  if(cst) {
+    if(auto const* r = boost::get<rdf::NamedResource>(&cst->data())) {
+      name = r->name;
+    } else if(auto const* t = boost::get<rdf::LString>(&cst->data())) {
+      name = t->data;
+    }
+  }
+  if(name.empty()) {
+    this->lookup_table_unnamed_ = true;
+    return;
+  }
+  if(std::find(this->lookup_tables_named_.begin(), this->lookup_tables_named_.end(), name) ==
+      this->lookup_tables_named_.end()) {
+    this->lookup_tables_named_.push_back(name);
+  }
+}
+
 int
 ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
 {
@@ -777,6 +825,7 @@ ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
     if( res != SQLITE_OK ) return res;
     res = this->create_expr(arg1_key, rhs);
     if( res != SQLITE_OK ) return res;
+    if(op == "lookup" or op == "multi_lookup") this->note_lookup_table(lhs);
 
     expr = create_binary_expr(expr_key, lhs, op, rhs);
     return SQLITE_OK;
@@ -789,6 +838,7 @@ ReteMetaStoreFactory::create_expr(int expr_key, ExprBasePtr & expr)
     ExprBasePtr arg{};
     res = this->create_expr(arg0_key, arg);
     if( res != SQLITE_OK ) return res;
+    if(op == "lookup_rand" or op == "multi_lookup_rand") this->note_lookup_table(arg);
 
     expr = create_unary_expr(expr_key, op, arg);
     return SQLITE_OK;

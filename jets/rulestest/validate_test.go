@@ -433,6 +433,52 @@ func TestLoadTestDefinitionChecksInputFiles(t *testing.T) {
 	}
 }
 
+// reference_db names a file beside the test: relative and inside the test's
+// directory, top level only, and present when the test is loaded
+func TestReferenceDb(t *testing.T) {
+	for _, c := range []struct{ value, msg string }{
+		{"/abs/reference.db", "is absolute"},
+		{"../reference.db", "leaves the test definition's directory"},
+	} {
+		_, findings := parse(t, mutate(t, func(d map[string]any) { d["reference_db"] = c.value }))
+		requireFinding(t, findings, CodeInvalidValue, "/reference_db", c.msg)
+	}
+	_, findings := parse(t, mutate(t, func(d map[string]any) {
+		obj(d, "input_sessions", 0)["reference_db"] = "reference.db"
+	}))
+	requireFinding(t, findings, CodeMisplaced, "/input_sessions/0/reference_db", "top-level field")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ref.tst.json")
+	content := mutate(t, func(d map[string]any) {
+		d["reference_db"] = "ref/reference.db"
+		d["input_sessions"] = d["input_sessions"].([]any)[:1]
+	})
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "looping_input.csv"), []byte("jets:key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	td, findings, err := LoadTestDefinition(path)
+	if err != nil || td == nil {
+		t.Fatalf("LoadTestDefinition: %v", err)
+	}
+	if td.ReferenceDb != "ref/reference.db" {
+		t.Errorf("ReferenceDb = %q", td.ReferenceDb)
+	}
+	requireFinding(t, findings, CodeMissingFile, "/reference_db", "ref/reference.db")
+	if err := os.Mkdir(filepath.Join(dir, "ref"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ref", "reference.db"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, findings, _ = LoadTestDefinition(path); len(findings) != 0 {
+		t.Errorf("with the file present: %+v", findings)
+	}
+}
+
 func TestValidateContentIsAValidator(t *testing.T) {
 	var v wsvalidate.Validator = ValidateContent
 	if f := v(validDefinition); len(f) != 0 {

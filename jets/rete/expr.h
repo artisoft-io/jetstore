@@ -318,6 +318,13 @@ class ExprCst: public ExprBase {
     return out;
   }
 
+  // the constant, for the factory, which reads the table a lookup operator names
+  data_type const&
+  data()const
+  {
+    return this->data_;
+  }
+
  private:
   data_type data_;
 };

@@ -1,0 +1,12 @@
+# Reads the reference table by name.
+import "jet_rules/ref/ref_model.jr"
+
+volatile_resource refRow = "refRow";
+
+[RR01]:
+  (?l rdf:type ref:Line).
+  (?l ref:code ?c)
+  ->
+  (?l refRow (ref:CodeNames lookup ?c))
+;
+[RR02]: (?l refRow ?r).(?r NAME ?n) -> (?l ref:name ?n);

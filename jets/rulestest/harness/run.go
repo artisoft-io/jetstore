@@ -28,6 +28,12 @@ type Options struct {
 	Factory compute_pipes.JetRulesFactory
 }
 
+// ReferenceDbFactory is a factory whose engines can read a reference database
+// other than the default one (jetrules_native_adaptor's), for a test's reference_db.
+type ReferenceDbFactory interface {
+	WithReferenceDb(path string) compute_pipes.JetRulesFactory
+}
+
 // Run runs one test and returns its result. It never returns nil: whatever
 // stops the test is its status error, with the reason.
 func Run(opts Options) *rulestest.Result {
@@ -75,7 +81,19 @@ func Run(opts Options) *rulestest.Result {
 		}
 	}
 
-	run := runOnEngine(td, rulestest.EngineNative, opts.Factory, tables)
+	factory := opts.Factory
+	if td.ReferenceDb != "" {
+		// The test's own reference database, in place of JETS_REFERENCE_DB's: given
+		// to the engine's load, so the process environment is not changed
+		rf, ok := factory.(ReferenceDbFactory)
+		if !ok {
+			return failed(r, rulestest.StatusError, "reference_db: the %s engine of this harness cannot read a test's own reference database",
+				rulestest.EngineNative)
+		}
+		factory = rf.WithReferenceDb(filepath.Join(dir, td.ReferenceDb))
+	}
+
+	run := runOnEngine(td, rulestest.EngineNative, factory, tables)
 	r.LoadMs, r.RunMs = run.loadMs, run.runMs
 	r.Status, r.Reason = run.status, run.reason
 	r.Loops = run.loops

@@ -44,6 +44,8 @@ var (
 	ErrNullValue         = errors.New("null value")
 	ErrUnexpectedRdfType = errors.New("value with unexpected rdf type")
 	ErrLookupTable       = errors.New("error loading lookup tables")
+	// ErrRuleSetNotFound: CheckRuleSet was given a name that is not a main rule file
+	ErrRuleSetNotFound = errors.New("not a main rule file of the workspace")
 )
 
 // ResourceType
@@ -93,13 +95,23 @@ func GetTypeName(dtype int) string {
 }
 
 func LoadJetRules(process_name string, rete_db_path string, lookup_db_path string) (*JetStore, error) {
+	return LoadJetRulesWithReferenceDb(process_name, rete_db_path, lookup_db_path, "")
+}
+
+// LoadJetRulesWithReferenceDb is LoadJetRules reading the reference database at
+// reference_db_path; "" is the engine's default (JETS_REFERENCE_DB, else the
+// image's /jets_reference/reference.db).
+func LoadJetRulesWithReferenceDb(process_name string, rete_db_path string, lookup_db_path string,
+	reference_db_path string) (*JetStore, error) {
 	var js JetStore
 	js.process_name = process_name
 	cstr := C.CString(rete_db_path)
 	defer C.free(unsafe.Pointer(cstr))
 	lk_cstr := C.CString(lookup_db_path)
 	defer C.free(unsafe.Pointer(lk_cstr))
-	ret := int(C.create_jetstore_hdl(cstr, lk_cstr, &js.hdl))
+	ref_cstr := C.CString(reference_db_path)
+	defer C.free(unsafe.Pointer(ref_cstr))
+	ret := int(C.create_jetstore_hdl_with_reference_db(cstr, lk_cstr, ref_cstr, &js.hdl))
 	if ret != 0 {
 		err := loadJetRulesError(rete_db_path, lookup_db_path, ret)
 		fmt.Println("Error in LoadJetRules:", err)
@@ -121,6 +133,25 @@ func loadJetRulesError(rete_db_path string, lookup_db_path string, ret int) erro
 		return fmt.Errorf("%w: %s: engine return code %d, the engine log has the cause", ErrLookupTable, dbs, ret)
 	}
 	return fmt.Errorf("error loading workspace: %s: engine return code %d, the engine log has the cause", dbs, ret)
+}
+
+// CheckRuleSet says whether the main rule file ruleset can run on this handle. The
+// handle loads every rule set of the workspace, and one whose rules read a table of
+// the reference database does not load when the file cannot be opened, while the
+// others do; the error is then the engine's return code, whose cause (the path, the
+// tables) the engine has logged.
+func (jr *JetStore) CheckRuleSet(ruleset string) error {
+	cstr := C.CString(ruleset)
+	defer C.free(unsafe.Pointer(cstr))
+	ret := int(C.check_jetrule(jr.hdl, cstr))
+	switch {
+	case ret == 0:
+		return nil
+	case ret == -1:
+		return fmt.Errorf("rule set %s: %w", ruleset, ErrRuleSetNotFound)
+	}
+	return fmt.Errorf("rule set %s did not load: engine return code %d; it reads a table of the reference database, "+
+		"which could not be opened, and the engine log names the path and the tables", ruleset, ret)
 }
 
 func (jr *JetStore) ReleaseJetRules() error {
