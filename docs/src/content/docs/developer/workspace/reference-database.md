@@ -109,11 +109,31 @@ the time it took (`Reference database built at /jets_reference/reference.db in .
 table as they name any lookup table, and return the same rows. The rule engine reads `workspace.db`'s
 `lookup_tables.db_name` and opens the reference database for the tables whose `db_name` is
 `reference`, read-only and immutable, at the path `JETS_REFERENCE_DB` names or
-`/jets_reference/reference.db`; every other table stays on `lookup.db`. Each file is opened only when
-some table is in it, so a workspace with no reference table never looks for the file. A missing file
-fails the engine's load, and its log names the path, the variable, the tables and
-`compile_workspace -reference_db`; the engine never creates it. A `workspace.db` written before the
-column existed reads as having no reference table.
+`/jets_reference/reference.db`; every other table stays on `lookup.db`.
+
+**The reference database is opened per rule set** (since 2026-12-08). The engine loads every main
+rule file of the workspace, and opens the file for the reference tables a rule set's lookups name
+(`lookup`, `multi_lookup`, `lookup_rand`, `multi_lookup_rand`, whose first argument is the table). A
+lookup naming its table by a variable may read any table, so its rule set needs every reference
+table. A rule set whose lookups name no reference table never opens the file, even when it imports
+a file declaring one, and runs without it; a workspace with no reference table never looks for it.
+
+**A rule set that needs the file when it cannot be opened does not load, and the others do.** The
+engine's log names the path, the variable, the tables, the rule set and
+`compile_workspace -reference_db`, and the engine never creates the file. A pipeline or a rules unit
+test running that rule set, alone or in a rule sequence, fails when its engine loads:
+
+```
+rule set jet_rules/example_main.jr did not load: engine return code 14; it reads a table of the
+reference database, which could not be opened, and the engine log names the path and the tables
+```
+
+Until 2026-12-08 the file was opened for every rule set as soon as the workspace declared one
+reference table, so its absence failed every rule set of the workspace. A `workspace.db` written
+before the column existed reads as having no reference table.
+
+**A rules unit test may name its own reference database**, with `reference_db` in its `.tst.json`
+(see the [rules unit test reference](/docs/developer/testing/rules-unit-tests/reference/#the-test-definition)).
 
 **From a pipeline, a `sqlite_lookup`** reads a reference table key by key. It loads nothing: the step
 checks the table is in the file and prepares one statement when it loads its lookups, and each lookup
@@ -145,8 +165,8 @@ execution environment pay for the pages their keys land on. To measure it on a d
 3. Read the node's log, per invocation:
    - the `REPORT` line's `Init Duration` (present only on a cold start) and `Duration`;
    - for a rule, `LookupSqlHelper: reference database '/jets_reference/reference.db' opened read-only,
-     immutable, for lookup table(s) ...` and the `LookupTable '...' initialized` lines after it, whose
-     timestamps bound the open; the first rule session's time is the first lookups';
+     immutable, for lookup table(s) ... of rule set ...` (one per rule set that reads a reference
+     table) and the `LookupTable '...' initialized` lines after it, whose timestamps bound the open; the first rule session's time is the first lookups';
    - for a pipeline, the step's time to load its lookups (`PrepareLookupTables`) and its run time.
 4. Compare cold against warm on the same input: the difference, over the number of distinct keys the
    step reads, is the cost of the first touch. Record the image size and the file's size beside it.

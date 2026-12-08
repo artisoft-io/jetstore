@@ -581,8 +581,8 @@ class LookupSqlHelper {
   LookupSqlHelper() = delete;
 
   // reference_db_path empty is reference_db_path(): JETS_REFERENCE_DB, else the
-  // image's /jets_reference/reference.db. It is opened only when a lookup table's
-  // rows are there.
+  // image's /jets_reference/reference.db. It is opened only for a rule set whose
+  // rules name a table whose rows are there (initialize_reference_tables).
   LookupSqlHelper(std::string_view workspace_db_path, std::string_view lookup_db_path,
       std::string_view reference_db_path = {}) 
     : workspace_db_path_(workspace_db_path),
@@ -628,18 +628,19 @@ class LookupSqlHelper {
     // Prepare the LookupTable that will cast the retured columns
     err = 0;
     // Each table's rows are in lookup.db or in the reference database (db_name).
-    // A database is opened to get the range of __key__ only when a lookup table's
-    // rows are in it, and read-only: lookup.db used to be opened on every engine
-    // build with sqlite3_open's default flags, which create a missing file
+    // lookup.db is opened to get the range of __key__ only when a lookup table's
+    // rows are in it, and read-only: it used to be opened on every engine build
+    // with sqlite3_open's default flags, which create a missing file.
+    // The reference database is not opened here: initialize_reference_tables opens
+    // it for the reference tables a main rule file reads, so a rule set that reads
+    // none loads without the file (until 2026-12-08 the file was opened here
+    // whenever the workspace declared a reference table, and its absence failed
+    // the load of every rule set)
     bool wants_lookup_db = false;
-    std::string reference_tables;
     for(auto const& info: this->lookup_tbl_info_) {
       if(info.db_name.empty()) {
         wants_lookup_db = true;
-      } else if(info.db_name == kReferenceDbName) {
-        if(not reference_tables.empty()) reference_tables.append(", ");
-        reference_tables.append(info.name);
-      } else {
+      } else if(info.db_name != kReferenceDbName) {
         LOG(ERROR) << "LookupSqlHelper::initialize: ERROR: lookup table '" << info.name <<
           "' names database '" << info.db_name << "', which is neither lookup.db nor '" << kReferenceDbName << "'";
         return -1;
@@ -655,51 +656,23 @@ class LookupSqlHelper {
         return err;
       }
     }
-    // The reference database is the image's: a table declared there whose file the
-    // image does not carry is an error naming the tables, the path and the variable
-    sqlite3 * refdb = nullptr;
-    auto const ref_location = reference_db_location(this->reference_db_path_);
-    if(not reference_tables.empty()) {
-      err = sqlite3_open_v2(ref_location.path.c_str(), &refdb, ref_location.flags, nullptr);
-      if(not err) {
-        // an immutable open does not read the file until it is queried
-        err = sqlite3_exec(refdb, "SELECT count(*) FROM sqlite_schema", nullptr, nullptr, nullptr);
-      }
-      if( err ) {
-        LOG(ERROR) << "LookupSqlHelper::initialize: ERROR: Can't open the reference database: '" <<
-          this->reference_db_path_ << "' (" << kReferenceDbEnvVar << " overrides the path), error: " <<
-          sqlite3_errmsg(refdb) << "; the rows of lookup table(s) " << reference_tables <<
-          " are there, and the image build makes it (compile_workspace -reference_db)";
-        sqlite3_close_v2( refdb );
-        if(lkdb) sqlite3_close_v2( lkdb );
-        return err;
-      }
-      LOG(INFO) << "LookupSqlHelper: reference database '" << this->reference_db_path_ <<
-        "' opened read-only, immutable, for lookup table(s) " << reference_tables;
-    }
     for(auto const& info: this->lookup_tbl_info_) {
-      bool is_reference = not info.db_name.empty();
-      auto l = is_reference ?
-        create_lookup_table(rmgr, info.key, info.name, ref_location) :
-        create_lookup_table(rmgr, info.key, info.name, this->lookup_db_path_);
+      if(not info.db_name.empty()) continue;
+      auto l = create_lookup_table(rmgr, info.key, info.name, this->lookup_db_path_);
       this->lookup_tbl_map_.insert({info.name, l});
-      int xerr = l->initialize(this->workspace_db_, is_reference ? refdb : lkdb);
+      int xerr = l->initialize(this->workspace_db_, lkdb);
       if(xerr) {
         err = xerr;
-        LOG(ERROR) << "LookupSqlHelper::initialize: ERROR while initializing LookupTable: " << info.name <<
-          (is_reference ? " in the reference database " + this->reference_db_path_ : std::string());
+        LOG(ERROR) << "LookupSqlHelper::initialize: ERROR while initializing LookupTable: " << info.name;
       }
     }
-    int err2 = 0;
-    for(auto * db: {lkdb, refdb}) {
-      if(not db) continue;
-      int xerr = sqlite3_close_v2( db );
+    if(lkdb) {
+      int xerr = sqlite3_close_v2( lkdb );
       if ( xerr != SQLITE_OK ) {
-        err2 = xerr;
         LOG(ERROR) << "ERROR while closing lookup database connection, code: "<<xerr;
+        return xerr;
       }
     }
-    if( err2 ) return err2;
     if( err ) return err;
 
     // Prepare the type_of struct for casting. It is kept only when it initializes:
@@ -719,12 +692,103 @@ class LookupSqlHelper {
     return 0;
   }
 
+  // The names of the lookup tables whose rows are in the reference database
+  std::vector<std::string>
+  reference_table_names() const
+  {
+    std::vector<std::string> names;
+    for(auto const& info: this->lookup_tbl_info_) {
+      if(info.db_name == kReferenceDbName) names.push_back(info.name);
+    }
+    return names;
+  }
+
+  bool
+  is_reference_table(std::string const& name) const
+  {
+    for(auto const& info: this->lookup_tbl_info_) {
+      if(info.name == name) return info.db_name == kReferenceDbName;
+    }
+    return false;
+  }
+
+  /**
+   * @brief Open the reference tables among names that are not open yet
+   *
+   * Called by the factory once per main rule file, with the lookup tables the
+   * file's rules name, after initialize and before any rete session exists (the
+   * table map is not locked: lookups read it from many sessions at once).
+   * A name that is not a reference table, or is already open, is skipped, so a
+   * rule set that reads no reference table never opens the file. The file is
+   * opened read-only and immutable; when it cannot be, the error names the path,
+   * the variable, the tables and the rule set that needs them, and nothing is
+   * opened.
+   */
+  int initialize_reference_tables(rdf::RManager * rmgr, std::vector<std::string> const& names,
+    std::string_view needed_by)
+  {
+    if(not this->workspace_db_) {
+      LOG(ERROR) << "LookupSqlHelper::initialize_reference_tables: ERROR the helper is not initialized";
+      return -1;
+    }
+    std::vector<LookupInfo const*> wanted;
+    std::string reference_tables;
+    for(auto const& info: this->lookup_tbl_info_) {
+      if(info.db_name != kReferenceDbName) continue;
+      if(this->lookup_tbl_map_.contains(info.name)) continue;
+      if(std::find(names.begin(), names.end(), info.name) == names.end()) continue;
+      wanted.push_back(&info);
+      if(not reference_tables.empty()) reference_tables.append(", ");
+      reference_tables.append(info.name);
+    }
+    if(wanted.empty()) return 0;
+
+    // The reference database is the image's: a table declared there whose file the
+    // image does not carry is an error naming the tables, the path and the variable
+    sqlite3 * refdb = nullptr;
+    auto const ref_location = reference_db_location(this->reference_db_path_);
+    int err = sqlite3_open_v2(ref_location.path.c_str(), &refdb, ref_location.flags, nullptr);
+    if(not err) {
+      // an immutable open does not read the file until it is queried
+      err = sqlite3_exec(refdb, "SELECT count(*) FROM sqlite_schema", nullptr, nullptr, nullptr);
+    }
+    if( err ) {
+      LOG(ERROR) << "LookupSqlHelper::initialize: ERROR: Can't open the reference database: '" <<
+        this->reference_db_path_ << "' (" << kReferenceDbEnvVar << " overrides the path), error: " <<
+        sqlite3_errmsg(refdb) << "; the rows of lookup table(s) " << reference_tables <<
+        " are there, rule set " << needed_by << " reads them," <<
+        " and the image build makes it (compile_workspace -reference_db)";
+      sqlite3_close_v2( refdb );
+      return err;
+    }
+    LOG(INFO) << "LookupSqlHelper: reference database '" << this->reference_db_path_ <<
+      "' opened read-only, immutable, for lookup table(s) " << reference_tables <<
+      " of rule set " << needed_by;
+    for(auto const* info: wanted) {
+      auto l = create_lookup_table(rmgr, info->key, info->name, ref_location);
+      int xerr = l->initialize(this->workspace_db_, refdb);
+      if(xerr) {
+        err = xerr;
+        LOG(ERROR) << "LookupSqlHelper::initialize: ERROR while initializing LookupTable: " << info->name <<
+          " in the reference database " << this->reference_db_path_;
+        continue;
+      }
+      this->lookup_tbl_map_.insert({info->name, l});
+    }
+    int xerr = sqlite3_close_v2( refdb );
+    if ( xerr != SQLITE_OK ) {
+      LOG(ERROR) << "ERROR while closing the reference database connection, code: "<<xerr;
+      if(not err) err = xerr;
+    }
+    return err;
+  }
+
   inline
   int lookup(ReteSession * rete_session, std::string const& lookup_tbl, std::string const& key, RDFTTYPE * out) const
   {
     auto itor = this->lookup_tbl_map_.find(lookup_tbl);
     if(itor == this->lookup_tbl_map_.end()) {
-      LOG(ERROR) << "LookupSqlHelper::lookup: ERROR LookupTable not found: " << lookup_tbl;
+      this->log_not_found(lookup_tbl);
       return -1;
     }
     return itor->second->lookup(rete_session, key, out);
@@ -735,7 +799,7 @@ class LookupSqlHelper {
   {
     auto itor = this->lookup_tbl_map_.find(lookup_tbl);
     if(itor == this->lookup_tbl_map_.end()) {
-      LOG(ERROR) << "LookupSqlHelper::lookup: ERROR LookupTable not found: " << lookup_tbl;
+      this->log_not_found(lookup_tbl);
       return -1;
     }
     return itor->second->lookup_rand(rete_session, out);
@@ -746,7 +810,7 @@ class LookupSqlHelper {
   {
     auto itor = this->lookup_tbl_map_.find(lookup_tbl);
     if(itor == this->lookup_tbl_map_.end()) {
-      LOG(ERROR) << "LookupSqlHelper::lookup: ERROR LookupTable not found: " << lookup_tbl;
+      this->log_not_found(lookup_tbl);
       return -1;
     }
     return itor->second->multi_lookup(rete_session, key, out);
@@ -757,7 +821,7 @@ class LookupSqlHelper {
   {
     auto itor = this->lookup_tbl_map_.find(lookup_tbl);
     if(itor == this->lookup_tbl_map_.end()) {
-      LOG(ERROR) << "LookupSqlHelper::lookup: ERROR LookupTable not found: " << lookup_tbl;
+      this->log_not_found(lookup_tbl);
       return -1;
     }
     return itor->second->multi_lookup_rand(rete_session, out);
@@ -807,6 +871,19 @@ class LookupSqlHelper {
   }
 
  protected:
+
+  // A lookup of a table that is not open: a reference table is opened only for the
+  // rule sets whose rules name it (initialize_reference_tables)
+  void
+  log_not_found(std::string const& lookup_tbl) const
+  {
+    if(this->is_reference_table(lookup_tbl)) {
+      LOG(ERROR) << "LookupSqlHelper::lookup: ERROR reference table " << lookup_tbl <<
+        " is not open: it is opened for the rule sets whose rules name it";
+      return;
+    }
+    LOG(ERROR) << "LookupSqlHelper::lookup: ERROR LookupTable not found: " << lookup_tbl;
+  }
 
   // Whether the workspace db's lookup_tables has db_name: a workspace db compiled
   // before the reference database has not, and all its tables are in lookup.db

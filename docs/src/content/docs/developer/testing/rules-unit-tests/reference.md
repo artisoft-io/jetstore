@@ -90,7 +90,17 @@ start; the line is harmless, and setting the variable removes it.
     `optimizer_statistics` (a test writes no statistics; `rules_bench -stats` counts a bench's
     sessions).
 - **`process_name`** is a rule file listed in `rule_sets`, or a rule sequence name.
-- **`legacy` and `expect` are top-level only.**
+- **`reference_db`** names the [reference database](/docs/developer/workspace/reference-database/)
+  the test reads, a SQLite file relative to the test definition's directory (`"reference_db":
+  "ref/empty_reference.db"`), in place of the one `JETS_REFERENCE_DB` names (or the image's). A test of
+  a rule set reading a reference table can then supply its own rows, or a file whose tables are empty,
+  without a reference database at the default path. The file is given to the engine's load, so the
+  process environment is not changed. It must exist when the test runs; a path that is absolute or
+  leaves the test's directory is refused, and so is a missing file. The file has the reference
+  database's layout: one way to make it is the image build's compile
+  (`compile_workspace -reference_db=<path>`), then deleting rows from a copy. Without `reference_db`
+  the test reads the default file, and a rule set whose lookups name no reference table reads none.
+- **`legacy`, `expect` and `reference_db` are top-level only.**
 - **`legacy` no longer chooses anything.** It held the two `LEGACY` retraction switches,
   `recompute_on_retraction` and `withdrawn_row_stays`, until October 2026, when the `LEGACY`
   retraction mode was deleted and the C++ engine kept one behaviour, the one the switches chose when

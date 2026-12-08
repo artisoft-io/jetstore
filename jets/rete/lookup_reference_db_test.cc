@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include <sqlite3.h>
 #include <unistd.h>
@@ -14,8 +15,15 @@
 
 // A lookup table whose rows are in the reference database (lookup_tables.db_name =
 // 'reference'): the engine reads it in place from the file JETS_REFERENCE_DB names,
-// read-only and immutable, and not from lookup.db. The fixture is lookup_rand_test.cc's
-// (test_data/lookup_helper_test_workspace.db): its procedure lookup, key 100 one row, key 200 two rows.
+// read-only and immutable, and not from lookup.db.
+//
+// Two fixtures. test_data/lookup_reference_db_workspace.db is compiled from
+// test_data/lookup_reference_db/ (see test_data/Readme.md): one reference table,
+// ref:CodeNames, declared in a file three main rule files import; ref_reader.jr names
+// it in a lookup, ref_free.jr reads no lookup table, ref_by_var.jr looks up a table
+// named by a variable. test_data/lookup_reference_db_reference.db is its reference
+// database (C1 and C2). The older tests use lookup_rand_test.cc's fixture
+// (test_data/lookup_helper_test_workspace.db), whose main rule file has no rule.
 
 namespace jets::rete {
 namespace {
@@ -32,8 +40,8 @@ struct Scratch {
   ~Scratch() { std::filesystem::remove_all(dir); }
 };
 
-// A copy of the fixture's workspace db with lookup_tables.db_name, as the compiler
-// writes it since the reference database, set to db_name for every table.
+// A copy of the rule-less fixture's workspace db with lookup_tables.db_name, as the
+// compiler writes it since the reference database, set to db_name for every table.
 std::filesystem::path workspace_db(Scratch const& s, char const* db_name)
 {
   auto ws = s.dir / "workspace.db";
@@ -48,14 +56,20 @@ std::filesystem::path workspace_db(Scratch const& s, char const* db_name)
   return ws;
 }
 
+constexpr char const* kRefWorkspace = "test_data/lookup_reference_db_workspace.db";
+constexpr char const* kRefReader = "jet_rules/ref/ref_reader.jr";
+constexpr char const* kRefFree = "jet_rules/ref/ref_free.jr";
+constexpr char const* kRefByVar = "jet_rules/ref/ref_by_var.jr";
+
 struct EnvGuard {
   EnvGuard(char const* value) { setenv(kReferenceDbEnvVar, value, 1); }
   ~EnvGuard() { unsetenv(kReferenceDbEnvVar); }
 };
 
-int served_rows(ReteMetaStoreFactory & factory, std::string const& key)
+int served_rows(ReteMetaStoreFactory & factory, std::string const& main_rule,
+  std::string const& table, std::string const& key)
 {
-  auto meta_store = factory.get_rete_meta_store("lookup_helper_test_workspace.jr");
+  auto meta_store = factory.get_rete_meta_store(main_rule);
   EXPECT_TRUE(meta_store);
   if(not meta_store) return -1;
   auto rdf_session = rdf::create_rdf_session(rdf::create_rdf_graph(factory.get_rmgr()));
@@ -64,35 +78,132 @@ int served_rows(ReteMetaStoreFactory & factory, std::string const& key)
   auto helper = meta_store->get_lookup_sql_helper();
   auto * rmgr = rdf_session->rmgr();
   rdf::RdfAstType multi;
-  EXPECT_EQ(helper->multi_lookup(rete_session.get(), "acme:ProcedureLookup", key, &multi), 0);
+  EXPECT_EQ(helper->multi_lookup(rete_session.get(), table, key, &multi), 0);
   int rows = 0;
-  auto itor = rdf_session->find(rmgr->create_resource("jets:acme:ProcedureLookup:" + key),
+  auto itor = rdf_session->find(rmgr->create_resource("jets:" + table + ":" + key),
     rmgr->jets()->jets__lookup_multi_rows, rdf::make_any());
   for(; not itor.is_end(); itor.next()) rows++;
   return rows;
 }
 
+// Runs main_rule over one ref:Line per code (subject l<i>) and returns each line's
+// ref:name, "" for none. The lines name ref:CodeNames as their ref:table, which
+// ref_by_var.jr reads.
+std::vector<std::string> names_of(ReteMetaStoreFactory & factory, std::string const& main_rule,
+  std::vector<std::string> const& codes)
+{
+  std::vector<std::string> names;
+  auto meta_store = factory.get_rete_meta_store(main_rule);
+  EXPECT_TRUE(meta_store) << main_rule;
+  if(not meta_store) return names;
+  auto rdf_session = rdf::create_rdf_session(factory.get_meta_graph());
+  auto rete_session = create_rete_session(meta_store, rdf_session.get());
+  EXPECT_EQ(rete_session->initialize(), 0);
+  auto * rmgr = rdf_session->rmgr();
+  auto line = rmgr->create_resource("ref:Line");
+  auto code = rmgr->create_resource("ref:code");
+  auto table = rmgr->create_resource("ref:table");
+  auto name = rmgr->create_resource("ref:name");
+  for(size_t i=0; i<codes.size(); i++) {
+    auto s = rmgr->create_resource("l" + std::to_string(i));
+    rdf_session->insert(s, rmgr->jets()->rdf__type, line);
+    rdf_session->insert(s, code, rmgr->create_literal(codes[i]));
+    rdf_session->insert(s, table, rmgr->create_resource("ref:CodeNames"));
+  }
+  EXPECT_EQ(rete_session->execute_rules(), 0) << main_rule;
+  for(size_t i=0; i<codes.size(); i++) {
+    auto itor = rdf_session->find(rmgr->create_resource("l" + std::to_string(i)), name, rdf::make_any());
+    std::string n;
+    if(not itor.is_end()) {
+      auto const* v = boost::get<rdf::LString>(itor.get_object());
+      if(v) n = v->data;
+    }
+    names.push_back(n);
+  }
+  return names;
+}
+
 TEST(LookupReferenceDbTest, AReferenceTableIsReadFromTheReferenceDatabase)
 {
   Scratch s("lookup_reference_db");
-  auto ws = workspace_db(s, kReferenceDbName);
   auto ref = s.dir / "reference.db";
-  std::filesystem::copy_file("test_data/lookup_helper_test_data.db", ref);
+  std::filesystem::copy_file("test_data/lookup_reference_db_reference.db", ref);
   // lookup.db does not exist: a table in the reference database never opens it
   auto lookup = s.dir / "lookup.db";
   EnvGuard env(ref.c_str());
   {
     ReteMetaStoreFactory factory;
-    ASSERT_EQ(factory.load_database(ws.string(), lookup.string()), 0);
-    EXPECT_EQ(served_rows(factory, "200"), 2);
-    EXPECT_EQ(served_rows(factory, "100"), 1);
-    EXPECT_EQ(served_rows(factory, "999"), 0);
+    ASSERT_EQ(factory.load_database(kRefWorkspace, lookup.string()), 0);
+    EXPECT_EQ(names_of(factory, kRefReader, {"C1", "C2", "C9"}),
+      (std::vector<std::string>{"First code", "Second code", ""}));
+    EXPECT_EQ(served_rows(factory, kRefReader, "ref:CodeNames", "C2"), 1);
+    EXPECT_EQ(served_rows(factory, kRefReader, "ref:CodeNames", "C9"), 0);
   }
   EXPECT_FALSE(std::filesystem::exists(lookup)) << lookup << " was created";
   // nothing written beside the reference database: no journal, no lock file
   int files = 0;
   for(auto const& e: std::filesystem::directory_iterator(s.dir)) { (void)e; files++; }
-  EXPECT_EQ(files, 2) << "files beside the reference database";
+  EXPECT_EQ(files, 1) << "files beside the reference database";
+}
+
+// A rule set whose rules name no reference table loads and runs when the reference
+// database is absent; one whose rules name one does not load, its status is the
+// open's error, a session on it is refused, and the file is not created. Until
+// 2026-12-08 the load of the whole workspace failed.
+TEST(LookupReferenceDbTest, OnlyARuleSetReadingAReferenceTableNeedsTheFile)
+{
+  Scratch s("lookup_reference_missing");
+  auto ref = s.dir / "reference.db";
+  EnvGuard env(ref.c_str());
+  {
+    ReteMetaStoreFactory factory;
+    ASSERT_EQ(factory.load_database(kRefWorkspace, (s.dir / "lookup.db").string()), 0);
+    EXPECT_EQ(factory.main_rule_status(kRefFree), 0);
+    EXPECT_EQ(names_of(factory, kRefFree, {"C1"}), (std::vector<std::string>{"C1"}));
+
+    EXPECT_EQ(factory.main_rule_status(kRefReader), SQLITE_CANTOPEN);
+    EXPECT_FALSE(factory.get_rete_meta_store(kRefReader));
+    // a lookup naming its table by a variable may read any table, so it needs the file
+    EXPECT_EQ(factory.main_rule_status(kRefByVar), SQLITE_CANTOPEN);
+    EXPECT_FALSE(factory.get_rete_meta_store(kRefByVar));
+    EXPECT_EQ(factory.main_rule_status("jet_rules/ref/no_such.jr"), -1);
+
+    // the table is not open for the rule set that loaded
+    auto meta_store = factory.get_rete_meta_store(kRefFree);
+    auto rdf_session = rdf::create_rdf_session(rdf::create_rdf_graph(factory.get_rmgr()));
+    auto rete_session = create_rete_session(meta_store, rdf_session.get());
+    rete_session->initialize();
+    rdf::RdfAstType out;
+    EXPECT_NE(meta_store->get_lookup_sql_helper()->lookup(rete_session.get(), "ref:CodeNames", "C1", &out), 0);
+  }
+  EXPECT_FALSE(std::filesystem::exists(ref)) << ref << " was created";
+}
+
+// A lookup naming its table by a variable opens every reference table
+TEST(LookupReferenceDbTest, AVariableTableNameOpensEveryReferenceTable)
+{
+  Scratch s("lookup_reference_by_var");
+  auto ref = s.dir / "reference.db";
+  std::filesystem::copy_file("test_data/lookup_reference_db_reference.db", ref);
+  EnvGuard env(ref.c_str());
+  ReteMetaStoreFactory factory;
+  ASSERT_EQ(factory.load_database(kRefWorkspace, (s.dir / "lookup.db").string()), 0);
+  EXPECT_EQ(factory.main_rule_status(kRefByVar), 0);
+  EXPECT_EQ(names_of(factory, kRefByVar, {"C2", "C9"}), (std::vector<std::string>{"Second code", ""}));
+}
+
+// The path load_database is given is read instead of JETS_REFERENCE_DB's
+TEST(LookupReferenceDbTest, TheLoadsPathOverridesTheVariable)
+{
+  Scratch s("lookup_reference_path");
+  auto ref = s.dir / "given.db";
+  std::filesystem::copy_file("test_data/lookup_reference_db_reference.db", ref);
+  EnvGuard env((s.dir / "absent.db").c_str());
+  ReteMetaStoreFactory factory;
+  ASSERT_EQ(factory.load_database(kRefWorkspace, (s.dir / "lookup.db").string(), ref.string()), 0);
+  EXPECT_EQ(factory.main_rule_status(kRefReader), 0);
+  EXPECT_EQ(names_of(factory, kRefReader, {"C1"}), (std::vector<std::string>{"First code"}));
+  EXPECT_FALSE(std::filesystem::exists(s.dir / "absent.db"));
 }
 
 // The reference database's connections are read-only, and immutable
@@ -116,21 +227,6 @@ TEST(LookupReferenceDbTest, ReferenceConnectionsAreReadOnlyAndImmutable)
   pool.put_connection(lc);
 }
 
-// A table declared in the reference database whose file is absent is an error at
-// load, and the file is not created
-TEST(LookupReferenceDbTest, AMissingReferenceDatabaseIsAnErrorAndIsNotCreated)
-{
-  Scratch s("lookup_reference_missing");
-  auto ws = workspace_db(s, kReferenceDbName);
-  auto ref = s.dir / "reference.db";
-  EnvGuard env(ref.c_str());
-  {
-    ReteMetaStoreFactory factory;
-    EXPECT_NE(factory.load_database(ws.string(), "test_data/lookup_helper_test_data.db"), 0);
-  }
-  EXPECT_FALSE(std::filesystem::exists(ref)) << ref << " was created";
-}
-
 // A table in lookup.db (db_name NULL) is read from lookup.db, and the reference
 // database is not opened, whatever JETS_REFERENCE_DB names
 TEST(LookupReferenceDbTest, ALookupDbTableDoesNotOpenTheReferenceDatabase)
@@ -142,7 +238,7 @@ TEST(LookupReferenceDbTest, ALookupDbTableDoesNotOpenTheReferenceDatabase)
   {
     ReteMetaStoreFactory factory;
     ASSERT_EQ(factory.load_database(ws.string(), "test_data/lookup_helper_test_data.db"), 0);
-    EXPECT_EQ(served_rows(factory, "200"), 2);
+    EXPECT_EQ(served_rows(factory, "lookup_helper_test_workspace.jr", "acme:ProcedureLookup", "200"), 2);
   }
   EXPECT_FALSE(std::filesystem::exists(ref)) << ref << " was created";
 }

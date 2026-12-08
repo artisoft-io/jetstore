@@ -8,6 +8,7 @@
 #include <memory>
 #include <filesystem>
 #include <unordered_map>
+#include <vector>
 
 #include <glog/logging.h>
 #include "sqlite3.h"
@@ -109,6 +110,12 @@ class ReteMetaStoreFactory {
       LOG(WARNING) << "ReteMetaStoreFactory::create_rete_meta_store: WARNING main_rule file "<<main_rule<<" not found";
       return {};
     }
+    auto fitor = this->failed_ms_map_.find(itor->second);
+    if(fitor != this->failed_ms_map_.end()) {
+      LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: ERROR main_rule file " << main_rule <<
+        " did not load, code " << fitor->second << ": its rules read the reference database, which could not be opened (logged at load)";
+      return {};
+    }
     auto mitor = this->ms_map_.find(itor->second);
     if(mitor == this->ms_map_.end()) {
       LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: ERROR ReteMetaStore not found for main_rule file "<<
@@ -116,6 +123,24 @@ class ReteMetaStoreFactory {
       return {};
     }
     return mitor->second;
+  }
+
+  /**
+   * @brief Whether main_rule can run: 0 when its meta store loaded, the error code of
+   * its load when it did not, -1 when the workspace has no such main rule file
+   *
+   * load_database succeeds when a main rule file fails only for want of the
+   * reference database, so that the rule sets that read none still run; that
+   * file's meta store is not built, and this says so before a session is asked for.
+   */
+  int
+  main_rule_status(std::string const& main_rule) const
+  {
+    auto itor = this->jr_map_.find(main_rule);
+    if(itor == this->jr_map_.end()) return -1;
+    auto fitor = this->failed_ms_map_.find(itor->second);
+    if(fitor != this->failed_ms_map_.end()) return fitor->second;
+    return this->ms_map_.contains(itor->second) ? 0 : -1;
   }
 
   rdf::RDFGraph const*
@@ -133,8 +158,12 @@ class ReteMetaStoreFactory {
   /**
    * @brief Load the rete networks of jetrule_rete_db
    */
+  //
+  // reference_db is the reference database's path, empty for the helper's default
+  // (JETS_REFERENCE_DB, else the image's /jets_reference/reference.db)
   int
-  load_database(std::string const& jetrule_rete_db, std::string const& lookup_data_db);
+  load_database(std::string const& jetrule_rete_db, std::string const& lookup_data_db,
+    std::string const& reference_db = {});
 
   int 
   read_resources_cb(int argc, char **argv, char **colnm);
@@ -356,8 +385,20 @@ class ReteMetaStoreFactory {
     return count;
   }
 
+  // The lookup tables the expressions of the main rule file being loaded name, by
+  // the constant their lookup operator is given; lookup_table_unnamed_ when one is
+  // given anything else (a variable), which may name any table
+  void
+  note_lookup_table(ExprBasePtr const& table_arg);
+
   std::string jetrule_rete_db_;
   std::string lookup_data_db_;
+  std::string reference_db_;
+  std::vector<std::string> lookup_tables_named_;
+  bool lookup_table_unnamed_{false};
+  // main rule file key -> the error code of its load, for a file that needs the
+  // reference database when it cannot be opened
+  std::unordered_map<int, int> failed_ms_map_;
   rdf::RManagerPtr rmgr_;
   rdf::RDFGraphPtr meta_graph_;
 

@@ -32,7 +32,8 @@ func (factory *JetRulesFactoryNative) ClearCache() bool {
 
 func (factory *JetRulesFactoryNative) NewJetRuleEngine(_ *pgxpool.Pool, processName string, isDebug bool) (compute_pipes.JetRuleEngine, error) {
 
-	jsHdhle, err := bridge.LoadJetRules(processName, workspace.WorkspaceDbPath(), workspace.LookupDbPath())
+	jsHdhle, err := bridge.LoadJetRulesWithReferenceDb(processName, workspace.WorkspaceDbPath(), workspace.LookupDbPath(),
+		factory.referenceDb)
 	if err != nil {
 		return nil, fmt.Errorf("while loading the rule engine for process %s: %w", processName, err)
 	}
@@ -41,6 +42,21 @@ func (factory *JetRulesFactoryNative) NewJetRuleEngine(_ *pgxpool.Pool, processN
 	if err != nil {
 		jsHdhle.ReleaseJetRules()
 		return nil, fmt.Errorf("while loading workspace control: %v", err)
+	}
+	// The handle loads every rule set of the workspace, and one that reads a table
+	// of the reference database does not load when the file cannot be opened, while
+	// the others do: the process fails here, as it did at load until 2026-12-08, only
+	// when one of its own rule sets is that one. A name the workspace does not have
+	// is refused when a session is asked for, as before.
+	ruleSets := wc.RuleFileNames(processName)
+	if len(ruleSets) == 0 {
+		ruleSets = []string{processName}
+	}
+	for _, rs := range ruleSets {
+		if err := jsHdhle.CheckRuleSet(rs); err != nil && !errors.Is(err, bridge.ErrRuleSetNotFound) {
+			jsHdhle.ReleaseJetRules()
+			return nil, fmt.Errorf("while loading the rule engine for process %s: %w", processName, err)
+		}
 	}
 	isRuleset := 1
 	if wc.IsRuleSequence(processName) {

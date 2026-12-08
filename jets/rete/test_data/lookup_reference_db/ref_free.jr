@@ -1,0 +1,9 @@
+# Imports the reference table's declaration and reads no lookup table.
+import "jet_rules/ref/ref_model.jr"
+
+[RF01]:
+  (?l rdf:type ref:Line).
+  (?l ref:code ?c)
+  ->
+  (?l ref:name ?c)
+;
