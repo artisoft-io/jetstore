@@ -435,7 +435,7 @@ func (w *WorkspaceDB) SaveLookupTables(ctx context.Context, db *sql.DB, jetRuleM
 	}
 
 	// Insert new entries
-	insertStmt := "INSERT INTO lookup_tables (key, name, table_name, csv_file, lookup_key, lookup_resources, source_file_key) VALUES (?, ?, ?, ?, ?, ?, ?)"
+	insertStmt := "INSERT INTO lookup_tables (key, name, table_name, csv_file, lookup_key, lookup_resources, source_file_key, db_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 	insertColumns := "INSERT INTO lookup_columns (lookup_table_key, name, type, as_array) VALUES (?, ?, ?, ?)"
 	data := make([][]any, 0)
 	cData := make([][]any, 0)
@@ -453,7 +453,12 @@ func (w *WorkspaceDB) SaveLookupTables(ctx context.Context, db *sql.DB, jetRuleM
 			lt.Resources = append(lt.Resources, col.Name)
 			cData = append(cData, []any{maxKey, col.Name, col.Type, col.IsArray})
 		}
-		data = append(data, []any{maxKey, lt.Name, nil, lt.CsvFile, strings.Join(lt.Key, ","), strings.Join(lt.Resources, ","), sourceFileKey})
+		// db_name is NULL for lookup.db, the database every compile builds
+		var dbName any
+		if lt.Database != "" {
+			dbName = lt.Database
+		}
+		data = append(data, []any{maxKey, lt.Name, nil, lt.CsvFile, strings.Join(lt.Key, ","), strings.Join(lt.Resources, ","), sourceFileKey, dbName})
 	}
 	if len(data) > 0 {
 		err = DoStatement(ctx, db, insertStmt, data)

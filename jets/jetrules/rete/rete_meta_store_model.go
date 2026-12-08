@@ -90,6 +90,22 @@ type LookupTableNode struct {
 	// the lookup overlay manifest, and empty for an ordinary lookup.
 	// See jets/workspace/lookup_overlay_manifest.go.
 	ClientSupplied string `json:"client_supplied,omitempty"`
+
+	// Database names the database the lookup's rows are read from ($database in
+	// the .jr declaration). Empty is lookup.db, which every compile builds;
+	// LookupDatabaseReference is the reference database, built only at the
+	// image build and read in place (jets/workspace/reference_db.go).
+	Database string `json:"database,omitempty"`
+}
+
+// LookupDatabaseReference is the one value of LookupTableNode.Database: the
+// reference database (reference.db), for tables too large to package into
+// lookup.db and synchronise through the JetStore database.
+const LookupDatabaseReference = "reference"
+
+// IsReference reports whether the lookup's rows are in the reference database.
+func (n *LookupTableNode) IsReference() bool {
+	return n != nil && n.Database == LookupDatabaseReference
 }
 
 type LookupTableColumn struct {

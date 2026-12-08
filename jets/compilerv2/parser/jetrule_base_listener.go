@@ -261,6 +261,12 @@ func (s *BaseJetRuleListener) EnterClientSupplied(ctx *ClientSuppliedContext) {}
 // ExitClientSupplied is called when production clientSupplied is exited.
 func (s *BaseJetRuleListener) ExitClientSupplied(ctx *ClientSuppliedContext) {}
 
+// EnterLookupDatabase is called when production lookupDatabase is entered.
+func (s *BaseJetRuleListener) EnterLookupDatabase(ctx *LookupDatabaseContext) {}
+
+// ExitLookupDatabase is called when production lookupDatabase is exited.
+func (s *BaseJetRuleListener) ExitLookupDatabase(ctx *LookupDatabaseContext) {}
+
 // EnterStringList is called when production stringList is entered.
 func (s *BaseJetRuleListener) EnterStringList(ctx *StringListContext) {}
 

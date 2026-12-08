@@ -1,0 +1,23 @@
+# Lookup tables read from the reference database, and one from lookup.db.
+
+lookup_table PairEditLookup {
+  $csv_file = "lookups/pair_edits/pairs.csv",
+  # The client's workspace supplies the file; its rows go to reference.db
+  $client_supplied = "pair_edits",
+  $database = "reference",
+  $key = ["CODE1", "CODE2"],
+  $columns = ["INDICATOR" as int]
+};
+
+lookup_table ProviderLookup {
+  $csv_file = "lookups/providers.csv",
+  $database = "reference",
+  $key = ["ID"],
+  $columns = ["NAME" as text]
+};
+
+lookup_table ShippedLookup {
+  $csv_file = "lookups/shipped.csv",
+  $key = ["CODE"],
+  $columns = ["NAME" as text]
+};

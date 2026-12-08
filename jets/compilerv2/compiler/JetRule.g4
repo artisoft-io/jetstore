@@ -167,6 +167,7 @@ lookupTableStmt: LookupTable lookupName=declIdentifier '{'
     csvLocation
     COMMENT*
     (clientSupplied COMMENT*)?
+    (lookupDatabase COMMENT*)?
     Key ASSIGN tblKeys=stringList ',' 
     COMMENT*
     Columns ASSIGN '[' COMMENT* columnDefSeq COMMENT* ']' ','?
@@ -182,6 +183,12 @@ csvLocation
 // manifestId is the id of its entry in lookups/manifest.yaml, the lookup
 // overlay manifest the compile checks the file against.
 clientSupplied: ClientSupplied ASSIGN manifestId=STRING ',' ;
+
+// The database a lookup's rows are read from. Absent, it is lookup.db, built by
+// every compile. "reference" is the reference database (reference.db), built
+// only at the image build and read in place by the rule engine and by a
+// pipeline's sqlite_lookup; see jets/workspace/reference_db.go.
+lookupDatabase: LookupDatabase ASSIGN dbName=STRING ',' ;
 
 stringList: '[' seqCtx=stringSeq? ']';
 stringSeq: slist+=STRING (',' slist+=STRING)* ;
@@ -329,6 +336,7 @@ LookupTable: 'lookup_table';
 TableName: '$table_name';
 CSVFileName: '$csv_file';
 ClientSupplied: '$client_supplied';
+LookupDatabase: '$database';
 Key: '$key';
 Columns: '$columns';
 

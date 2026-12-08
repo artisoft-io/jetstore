@@ -10,6 +10,11 @@ ENV WORKSPACES_REPO=/workspaces
 # Copy the compiled workspace to cpipes workspace-specific image
 COPY --from=builder $WORKSPACES_REPO/$WORKSPACE $WORKSPACES_REPO/$WORKSPACE
 
+# The reference database Dockerfile.compile_ws built, outside the workspace
+# tree, read in place (jets/referencedb). compile_ws always creates the
+# directory, empty when the workspace declares no reference table.
+COPY --from=builder /jets_reference /jets_reference
+
 # Copy the resources (for future needs - currently is the ui container that needs it)
 COPY --from=builder /usr/local/bin/jets_schema.json      /usr/local/bin/jets_schema.json
 COPY --from=builder /usr/local/bin/workspace_schema.sql  /usr/local/bin/workspace_schema.sql

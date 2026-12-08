@@ -134,6 +134,10 @@ CREATE TABLE IF NOT EXISTS lookup_tables (
   lookup_key TEXT,
   lookup_resources TEXT,
   source_file_key INTEGER NOT NULL,
+  -- the database the table's rows are read from: NULL for lookup.db, or
+  -- 'reference' for the reference database (reference.db, built at the image
+  -- build and read in place; jets/workspace/reference_db.go)
+  db_name TEXT,
   UNIQUE (name, source_file_key)
 );
 

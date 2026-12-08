@@ -185,11 +185,24 @@ RUN \
 # script is /app/jets_validate_workspace.mjs beside /app/compile_workspace and node
 # is on PATH, both inherited from cpipes_builder. The findings print with file and
 # JSON Pointer in the build log, above the error.
+#
+# **And it builds the reference database, /jets_reference/reference.db** (jets/referencedb,
+# jets/workspace/reference_db.go): the rows of the lookup tables the workspace
+# declares with `$database = "reference"`, from the files they name, refusing
+# the build naming every absent or unpinned file, as a client-supplied lookup is
+# refused. It is a file of the image, outside the workspace tree, read in place
+# by the rule engine and by sqlite_lookup, and never synchronised through the
+# database. A workspace declaring no reference table builds no file, and the
+# directory is created either way, empty, because Dockerfile.cpipes_ws,
+# Dockerfile.cpipes_native_lambda_ws and Dockerfile.ui_service_ws copy it for every workspace.
 RUN \
   echo "Compiling workspace in $WORKSPACES_REPO/$WORKSPACE" \
   && rm -rf $WORKSPACES_REPO/$WORKSPACE/cdk/jetstore_one/cdk.out/* \  
   && ls -la $WORKSPACES_REPO/$WORKSPACE/ \
-  && WORKSPACES_HOME=${WORKSPACES_REPO} /app/compile_workspace -w=${WORKSPACE} -v=${JETS_VERSION}
+  && mkdir -p /jets_reference \
+  && WORKSPACES_HOME=${WORKSPACES_REPO} /app/compile_workspace -w=${WORKSPACE} -v=${JETS_VERSION} \
+       -reference_db=/jets_reference/reference.db \
+  && chmod -R a+rX /jets_reference
 
 # The same again, and it is not a duplicate of the one after the COPY — **do not
 # delete either thinking it is.** That one normalises what the client shipped,
