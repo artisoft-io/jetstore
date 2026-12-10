@@ -12,11 +12,11 @@ import (
 // share the package.
 func withEnv(t *testing.T, home, prefix, repo string) {
 	t.Helper()
-	oldHome, oldPrefix, oldVersion := workspaceHome, wprefix, workspaceVersion
-	workspaceHome, wprefix, workspaceVersion = home, prefix, "1787999999"
+	oldHome, oldPrefix, oldVersion, oldLink := workspaceHome, wprefix, workspaceVersion, linkedSeed
+	workspaceHome, wprefix, workspaceVersion, linkedSeed = home, prefix, "1787999999", nil
 	t.Setenv("WORKSPACES_REPO", repo)
 	t.Cleanup(func() {
-		workspaceHome, wprefix, workspaceVersion = oldHome, oldPrefix, oldVersion
+		workspaceHome, wprefix, workspaceVersion, linkedSeed = oldHome, oldPrefix, oldVersion, oldLink
 	})
 }
 
