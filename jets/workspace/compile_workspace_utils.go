@@ -309,8 +309,8 @@ func ensureLocalRepoSeeded(skipTopLevel ...string) error {
 // (`lookup.db` and `workspace.db` in the engine, `reference.db` immutable), and
 // `jets/compute_pipes` calls no compile. And a Lambda loads its container image
 // lazily, so copying reads every byte of the workspace out of the image on the
-// cold start (71 MB in 24.2 s on a test stack, 2026-12-09), where reading in
-// place fetches only the pages the run opens. The compiled databases are in
+// cold start (116.8 MB in 24.2 s on a test stack, 2026-12-09, with 71.1 MB
+// already skipped), where reading in place fetches only the pages the run opens. The compiled databases are in
 // rollback-journal mode, not WAL, so a read-only open needs no file beside them
 // and works on the image's read-only filesystem; checked in the shipped image,
 // 2026-12-09.

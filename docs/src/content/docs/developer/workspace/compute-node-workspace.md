@@ -23,8 +23,9 @@ is enough because a compute-pipes node never writes its workspace:
 - `jets/compute_pipes` calls no compile, the only thing that rebuilds `lookup.db`.
 
 **The copy cost more than its size suggests because a Lambda loads its container image lazily.**
-Copying reads every byte of the workspace out of the image on the cold start: 71 MB in 24.2 s on
-a test stack, 2026-12-09. Reading in place fetches only the pages the run opens.
+Copying reads every byte of the workspace out of the image on the cold start: 116.8 MB in 24.2 s
+on a test stack, 2026-12-09, with 71.1 MB already left out. Reading in place fetches only the
+pages the run opens.
 
 **Two properties make it safe, and both were checked rather than assumed.** The compiled
 databases are in rollback-journal mode, not WAL (the header's version bytes are `1 1` for all
