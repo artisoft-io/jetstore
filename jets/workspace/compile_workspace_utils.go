@@ -153,6 +153,11 @@ func SyncWorkspaceFiles(dbpool *pgxpool.Pool, workspaceName, contentType string,
 		log.Printf("while reading the asset packages' retired files, only JetStore's are skipped: %v", err)
 		retirements = nil
 	}
+	// Whatever follows writes into the workspace, which on a Lambda reading its
+	// image in place is a link into a read-only filesystem.
+	if err = materialiseLinkedSeed(workspaceName); err != nil {
+		return false, err
+	}
 	for _, fo := range fileObjects {
 		// An override of a document JetStore or an asset package has retired is
 		// not applied: the install deleted the document
@@ -279,18 +284,62 @@ func resolveWorkspacePath(baseDir, fileName string) (string, error) {
 // No-op wherever WORKSPACES_REPO is unset (the zip lambdas carry no workspace),
 // where it equals WORKSPACES_HOME, or where the destination already holds the
 // workspace - which is every container, cbooter having got there first. Lambda's
-// /tmp is writable and lives as long as the execution environment, so the copy
-// happens once per cold start and warm invocations find it already there.
+// /tmp lives as long as the execution environment, so the seed happens once per
+// cold start and warm invocations find it already there.
 //
 // It copies the whole directory, as cbooter does, rather than the subset the
-// runtime is known to read. The workspace is a client artifact and what reads
-// what is not this function's business to predict; jets_ws measures 110 MB, of
-// which .git is a few, against an S3 fetch and untar of the compiled halves.
+// runtime is known to read, unless the caller names entries to leave out.
 // skipTopLevel names top-level entries this caller does not need. **The list is
 // the caller's because the contract is the caller's**: `SyncWorkspaceFiles`
 // already says what each runtime fetches, by `contentType`, and the seed exists
 // to stand in for that fetch. See ensureLocalRepoSeeded's own note.
+//
+// It copies, and is for a caller that writes into the workspace (`run_reports`
+// recompiles it). A caller that only reads uses ensureLocalRepoLinked.
 func ensureLocalRepoSeeded(skipTopLevel ...string) error {
+	return seedLocalRepo(false, skipTopLevel...)
+}
+
+// ensureLocalRepoLinked is ensureLocalRepoSeeded for a caller that only reads
+// the workspace: it points WORKSPACES_HOME/<workspace> at the image's copy with
+// a symbolic link instead of copying it (JM-692, 2026-12-09).
+//
+// **Why a link.** The copy is a byte copy, with nothing transformed, of files a
+// compute-pipes node never writes: every SQLite open on that path is read-only
+// (`lookup.db` and `workspace.db` in the engine, `reference.db` immutable), and
+// `jets/compute_pipes` calls no compile. And a Lambda loads its container image
+// lazily, so copying reads every byte of the workspace out of the image on the
+// cold start (71 MB in 24.2 s on a test stack, 2026-12-09), where reading in
+// place fetches only the pages the run opens. The compiled databases are in
+// rollback-journal mode, not WAL, so a read-only open needs no file beside them
+// and works on the image's read-only filesystem; checked in the shipped image,
+// 2026-12-09.
+//
+// **What it needs that the copy needed too**: the image's tree readable by the
+// Lambda's identity, which `Dockerfile.compile_ws` already ensures for the copy
+// (see docs/src/content/docs/developer/workspace/compute-node-workspace.md).
+//
+// **A write turns the link back into a copy.** A warm Lambda that later finds a
+// newer workspace version fetches it into WORKSPACES_HOME, which must then be a
+// real directory: SyncWorkspaceFiles calls materialiseLinkedSeed first, which
+// replaces the link with the copy this function did not make, skipping the same
+// entries. So the newer version lands on exactly what it landed on before.
+//
+// If the link cannot be made, it copies, as before.
+func ensureLocalRepoLinked(skipTopLevel ...string) error {
+	return seedLocalRepo(true, skipTopLevel...)
+}
+
+// linkedSeed is the link ensureLocalRepoLinked made, kept so that
+// materialiseLinkedSeed can replace it with a copy before anything writes.
+var linkedSeed *seedLink
+
+type seedLink struct {
+	dest, src string
+	skip      []string
+}
+
+func seedLocalRepo(link bool, skipTopLevel ...string) error {
 	repo := os.Getenv("WORKSPACES_REPO")
 	if repo == "" || workspaceHome == "" || wprefix == "" || repo == workspaceHome {
 		return nil
@@ -308,6 +357,22 @@ func ensureLocalRepoSeeded(skipTopLevel ...string) error {
 			"workspace version %s matches this image's, but the image carries no workspace at %s: %v",
 			workspaceVersion, src, err)
 	}
+	if link {
+		err := utils.EnsureWorkspaceDir(workspaceHome)
+		if err == nil {
+			err = os.Symlink(src, dest)
+		}
+		if err == nil {
+			linkedSeed = &seedLink{dest: dest, src: src, skip: skipTopLevel}
+			log.Printf("Linked %s to the image's %s, read in place", dest, src)
+			return nil
+		}
+		log.Printf("Could not link %s to %s, copying instead: %v", dest, src, err)
+	}
+	return copySeed(dest, src, skipTopLevel)
+}
+
+func copySeed(dest, src string, skipTopLevel []string) error {
 	skip := make(map[string]bool, len(skipTopLevel))
 	for _, name := range skipTopLevel {
 		skip[name] = true
@@ -323,6 +388,37 @@ func ensureLocalRepoSeeded(skipTopLevel ...string) error {
 		float64(copied)/1e6, float64(skipped)/1e6, skipTopLevel)
 	return nil
 }
+
+// materialiseLinkedSeed replaces the link ensureLocalRepoLinked made for
+// workspaceName with a copy, so that what is about to be written lands in
+// WORKSPACES_HOME and not through the link into the image. No-op when there is
+// no such link, which is every runtime but a Lambda reading its image in place.
+func materialiseLinkedSeed(workspaceName string) error {
+	if linkedSeed == nil || linkedSeed.dest != filepath.Join(workspaceHome, workspaceName) {
+		return nil
+	}
+	ls := linkedSeed
+	info, err := os.Lstat(ls.dest)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		linkedSeed = nil
+		return nil
+	}
+	if err := os.Remove(ls.dest); err != nil {
+		return fmt.Errorf("while removing the link %s before writing the workspace: %v", ls.dest, err)
+	}
+	linkedSeed = nil
+	log.Printf("Replacing the link %s with a copy before writing into it", ls.dest)
+	return copySeed(ls.dest, ls.src, ls.skip)
+}
+
+// computePipesSeedSkips are the top-level entries a compute-pipes node does not
+// need from the image: none is in the `workspace.tgz` and `sqlite` it would
+// otherwise fetch. `.git` is version-control metadata; `lookups/` is the CSV
+// source compiled into `lookup.db`, and only a compile reads it, which nothing
+// in `jets/compute_pipes` calls; `test_data/` is the workspace's own test
+// inputs, which nothing on a node reads (74 MB of one test workspace's image,
+// 2026-12-09). They matter only where the link cannot be made or is replaced.
+var computePipesSeedSkips = []string{".git", "lookups", "test_data"}
 
 // copyWorkspaceExcept copies src to dest, leaving out the named top-level
 // entries, and reports the bytes on each side of that decision.
@@ -516,14 +612,10 @@ func SyncComputePipesWorkspace(dbpool *pgxpool.Pool) (bool, error) {
 		if len(localRepoVersion) > 0 && localRepoVersion == workspaceVersion {
 			// No need to sync since workspace taken from local repo
 			log.Printf("Skipping sync of workspace.tgz and sqlite since workspace version %s is same as local repo version", workspaceVersion)
-			// The two entries the fetch this stands in for would not have
-			// delivered: `.git` is version-control metadata, and `lookups/` is
-			// the CSV source compiled into the `lookup.db` that `sqlite` brings.
-			// 53 MB of 113 MB, measured. Safe here because nothing in
-			// `jets/compute_pipes` calls `CompileWorkspace` — the compile is the
-			// only thing that reads the CSVs, and it lives on the apiserver and
-			// `run_reports` paths, which pass no exclusions.
-			return false, ensureLocalRepoSeeded(".git", "lookups")
+			// A compute-pipes node only reads the workspace, so it reads the
+			// image's copy in place (ensureLocalRepoLinked). The skips are for
+			// the copy it falls back to; see computePipesSeedSkips.
+			return false, ensureLocalRepoLinked(computePipesSeedSkips...)
 		}
 		// Get the compiled rules
 		_, err = SyncWorkspaceFiles(dbpool, os.Getenv("WORKSPACE"), "workspace.tgz", true, false)
