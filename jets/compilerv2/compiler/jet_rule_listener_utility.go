@@ -47,6 +47,10 @@ func (s *JetRuleListener) ParseObjectAtom(txt string, keywordsContextValue strin
 		if res, exists := s.resourceManager.ResourceById[r.Id]; exists {
 			return res
 		}
+		// Declared later in the buffer: the declaration, as if it came first
+		if res := s.declaredLater(r.Id); res != nil {
+			return res
+		}
 		// Resource not found - log error and create it as inline resource
 		if !s.autoAddResources {
 			s.logErrorf("warning: identifier '%s' must be defined in a declaration section before use, creating as resource\n", r.Id)

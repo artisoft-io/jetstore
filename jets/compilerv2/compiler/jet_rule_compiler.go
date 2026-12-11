@@ -82,6 +82,10 @@ func (c *Compiler) CompileBuffer(combinedContent string) error {
 	// Build the tree
 	tree := p.Jetrule()
 
+	// Read the declarations first, so that a name resolves to its declaration
+	// wherever in the buffer it is used (declarations.go)
+	c.listener.declarations = collectDeclarations(tree)
+
 	// Finally walk the tree
 	var hasError bool
 	antlr.ParseTreeWalkerDefault.Walk(c.listener, tree)
