@@ -550,6 +550,85 @@ struct AbsVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeed
   BetaRow const* br;
 };
 
+// exp, ln and pow (2026-12-10)
+// --------------------------------------------------------------------------------------
+// (exp ?x) is e to the power ?x, (ln ?x) the natural logarithm of ?x, and (?x pow ?y) ?x
+// to the power ?y. Each reads a number of any type (int, uint, long, ulong, double) as a
+// double and gives a double, two integers included: (2 pow 3) is the double 8, and
+// to_int makes an integer of it. A long or a ulong past 2^53 is read to the nearest
+// double.
+//  - The result is null when it is not a finite double: ln of zero or of a negative
+//    number, a negative number to a power that is not an integer, zero to a negative
+//    power, a result past a double's range (exp of 1000), and an operand that is a NaN
+//    or an infinity where the result is one. The division of doubles follows IEEE
+//    instead (+inf, -inf, NaN); these give null because a factor computed from them
+//    is meant to be multiplied into a stored value, where an infinity or a NaN would
+//    pass unseen.
+//  - An operand that is not a number (null, text, a resource, a blank node, a date) is
+//    null, with a row or without, as a type mismatch is in + - * / and abs. Text is not
+//    read as a number: to_double does that.
+//  - There is no log. It is the natural logarithm in C, Go and Python and the base-10
+//    one in a spreadsheet, so ln names the one given; a base-10 logarithm is
+//    ((ln ?x) / (ln 10)).
+template<class T>
+inline std::optional<double>
+number_as_double(T const&)
+{
+  return std::nullopt;
+}
+inline std::optional<double> number_as_double(rdf::LInt32  const& v){return static_cast<double>(v.data);}
+inline std::optional<double> number_as_double(rdf::LUInt32 const& v){return static_cast<double>(v.data);}
+inline std::optional<double> number_as_double(rdf::LInt64  const& v){return static_cast<double>(v.data);}
+inline std::optional<double> number_as_double(rdf::LUInt64 const& v){return static_cast<double>(v.data);}
+inline std::optional<double> number_as_double(rdf::LDouble const& v){return v.data;}
+
+inline RDFTTYPE
+finite_or_null(double v)
+{
+  if(not std::isfinite(v)) return rdf::Null();
+  return rdf::LDouble{v};
+}
+
+struct ExpVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
+{
+  ExpVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
+  template<class T> RDFTTYPE operator()(T const& x) const
+  {
+    auto const v = number_as_double(x);
+    if(not v) return rdf::Null();   // not a number
+    return finite_or_null(std::exp(*v));
+  }
+  ReteSession * rs;
+  BetaRow const* br;
+};
+
+struct LnVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
+{
+  LnVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
+  template<class T> RDFTTYPE operator()(T const& x) const
+  {
+    auto const v = number_as_double(x);
+    if(not v) return rdf::Null();   // not a number
+    return finite_or_null(std::log(*v));
+  }
+  ReteSession * rs;
+  BetaRow const* br;
+};
+
+struct PowVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
+{
+  PowVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
+  template<class T, class U> RDFTTYPE operator()(T const& base, U const& exponent) const
+  {
+    auto const b = number_as_double(base);
+    auto const e = number_as_double(exponent);
+    if(not b or not e) return rdf::Null();   // not a number
+    return finite_or_null(std::pow(*b, *e));
+  }
+  ReteSession * rs;
+  BetaRow const* br;
+};
+
 // The order that breaks a tie between equal values in min_of, max_of and sorted_head,
 // so that the object chosen does not depend on the order the graph holds them in (a hash
 // set's, which varies from run to run). A total order, as it was in the Go engine:

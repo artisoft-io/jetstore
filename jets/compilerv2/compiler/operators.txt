@@ -31,6 +31,7 @@ binary +
 binary -
 binary /
 binary *
+binary pow
 binary max_of
 binary min_of
 binary sorted_head
@@ -79,6 +80,8 @@ binary cast_to
 
 # Arithmetic
 unary abs
+unary exp
+unary ln
 unary to_int
 unary to_double
 unary to_text
