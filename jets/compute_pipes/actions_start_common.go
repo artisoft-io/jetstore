@@ -449,6 +449,7 @@ func (args *StartComputePipesArgs) shardingInitializeCpipes(ctx context.Context,
 		// Main input file is a domain entity, ie, an entity mapped into a jetstore data model
 		cpipesStartup.MainInputDomainClass = tableName
 		cpipesStartup.MainInputDomainKeysSpec = cpipesStartup.DomainKeysSpecByClass[tableName]
+		setDomainTableInputEnv(mainInputSchemaProvider, args.FileKey, cpipesStartup.InputSessionId)
 	}
 
 wrapUp:
