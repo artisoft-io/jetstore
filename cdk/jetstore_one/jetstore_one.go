@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -192,33 +193,37 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		Username: username,
 	})
 
-	// Need to accomodate for different version in different env,
-	// default is the latest used by jetstore
-	dbVersion := awsrds.AuroraPostgresEngineVersion_VER_15_10()
-	switch os.Getenv("JETS_DB_VERSION") {
-	case "14.5":
-		dbVersion = awsrds.AuroraPostgresEngineVersion_VER_14_5()
-	case "15.10":
-		dbVersion = awsrds.AuroraPostgresEngineVersion_VER_15_10()
-	case "15.15":
-		dbVersion = awsrds.AuroraPostgresEngineVersion_VER_15_15()
-	case "15.17":
-		dbVersion = awsrds.AuroraPostgresEngineVersion_VER_15_17()
+	// The engine version is resolved in main (jetstorestack.ResolveDbVersion): JETS_DB_VERSION,
+	// or the deployed cluster's version when Aurora has upgraded it past JETS_DB_VERSION.
+	// Any major.minor is accepted; the S3 features are those every version from 14.5 on has,
+	// and the cluster needs them for S3ExportBuckets and S3ImportBuckets.
+	dbVersion := awsrds.AuroraPostgresEngineVersion_Of(
+		jsii.String(props.DbEngineVersion.String()),
+		jsii.String(props.DbEngineVersion.MajorString()),
+		&awsrds.AuroraPostgresEngineFeatures{
+			S3Import: jsii.Bool(true),
+			S3Export: jsii.Bool(true),
+		})
+	var dbMaintenanceWindow *string
+	if props.DbMaintenanceWindow != "" {
+		dbMaintenanceWindow = jsii.String(props.DbMaintenanceWindow)
 	}
 
 	jsComp.RdsCluster = awsrds.NewDatabaseCluster(stack, jsii.String("pgCluster"), &awsrds.DatabaseClusterProps{
 		Engine: awsrds.DatabaseClusterEngine_AuroraPostgres(&awsrds.AuroraPostgresClusterEngineProps{
 			Version: dbVersion,
 		}),
-		Credentials:         awsrds.Credentials_FromSecret(jsComp.RdsSecret, username),
-		ClusterIdentifier:   props.MkId("jetstoreDb"),
-		DefaultDatabaseName: jsii.String("postgres"),
-		Port:                jsii.Number(5432),
-		DeletionProtection:  jsii.Bool(true),
+		Credentials:                awsrds.Credentials_FromSecret(jsComp.RdsSecret, username),
+		ClusterIdentifier:          props.MkId(jetstorestack.DbClusterName),
+		PreferredMaintenanceWindow: dbMaintenanceWindow,
+		DefaultDatabaseName:        jsii.String("postgres"),
+		Port:                       jsii.Number(5432),
+		DeletionProtection:         jsii.Bool(true),
 		Writer: awsrds.ClusterInstance_ServerlessV2(jsii.String("ClusterInstance"), &awsrds.ServerlessV2ClusterInstanceProps{
-			AllowMajorVersionUpgrade: jsii.Bool(true),
-			AutoMinorVersionUpgrade:  jsii.Bool(true),
-			PubliclyAccessible:       jsii.Bool(false),
+			AllowMajorVersionUpgrade:   jsii.Bool(true),
+			AutoMinorVersionUpgrade:    jsii.Bool(true),
+			PubliclyAccessible:         jsii.Bool(false),
+			PreferredMaintenanceWindow: dbMaintenanceWindow,
 		}),
 		Parameters:              &map[string]*string{"rds.force_ssl": aws.String("1")},
 		ServerlessV2MinCapacity: props.DbMinCapacity,
@@ -748,7 +753,11 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_API_GATEWAY_LAMBDA_ASSUME_ROLE_ARN (optional, API gateway lambda assume role arn, required for cross account access)
 // JETS_VPC_CIDR VPC cidr block, default 10.10.0.0/16
 // JETS_VPC_INTERNET_GATEWAY (optional, default to false), set to true to create VPC with internet gateway, if false JETS_NBR_NAT_GATEWAY is set to 0
-// JETS_DB_VERSION (optional, default to latest version supported by jetstore, expected values are 14.5, 15.10 etc. only specific versions are supported)
+// JETS_DB_VERSION (optional, default 15.10) Aurora PostgreSQL engine version, major.minor (14.5, 15.10, 16.4, ...), the minimum the
+// cluster declares: when the deployed cluster runs a higher version (Aurora upgrades minor versions on its own), that version is
+// declared instead, read at synth with rds:DescribeDBClusters. Raise it to upgrade the cluster, minor or major.
+// JETS_DB_MAINTENANCE_WINDOW (optional) weekly window for the database's maintenance (minor version and platform upgrades),
+// ddd:hh24:mi-ddd:hh24:mi in UTC, at least 30 minutes, such as sun:07:00-sun:07:30; unset leaves the window RDS assigned
 // JETS_DB_POOL_SIZE (optional, read by cpipes_native_server in the compute pipes ecs task, default 3, never less than 3)
 // CPIPES_DB_POOL_SIZE (optional, default is 3, used for cpipes node, may run jetrules as cpipes operator)
 // JETS_PIPELINE_THROTTLING_JSON json configuration ThrottlingSpec
@@ -833,6 +842,7 @@ func main() {
 	log.Println("env JETS_DB_MAX_CAPACITY:", os.Getenv("JETS_DB_MAX_CAPACITY"))
 	log.Println("env JETS_DB_MIN_CAPACITY:", os.Getenv("JETS_DB_MIN_CAPACITY"))
 	log.Println("env JETS_DB_VERSION:", os.Getenv("JETS_DB_VERSION"))
+	log.Println("env JETS_DB_MAINTENANCE_WINDOW:", os.Getenv("JETS_DB_MAINTENANCE_WINDOW"))
 	log.Println("env JETS_DB_POOL_SIZE:", os.Getenv("JETS_DB_POOL_SIZE"))
 	log.Println("env CPIPES_DB_POOL_SIZE:", os.Getenv("CPIPES_DB_POOL_SIZE"))
 	log.Println("env JETS_DOMAIN_KEY_HASH_ALGO:", os.Getenv("JETS_DOMAIN_KEY_HASH_ALGO"))
@@ -1004,6 +1014,16 @@ func main() {
 			errMsg = append(errMsg, fmt.Sprintf("Invalid value for JETS_DB_MAX_CAPACITY: %s", os.Getenv("JETS_DB_MAX_CAPACITY")))
 		}
 	}
+	if _, err := jetstorestack.ParseDbVersion(cmp.Or(os.Getenv("JETS_DB_VERSION"), jetstorestack.DefaultDbVersion)); err != nil {
+		hasErr = true
+		errMsg = append(errMsg, fmt.Sprintf("Invalid value for JETS_DB_VERSION: %v", err))
+	}
+	if w := os.Getenv("JETS_DB_MAINTENANCE_WINDOW"); w != "" {
+		if err := jetstorestack.ValidateMaintenanceWindow(w); err != nil {
+			hasErr = true
+			errMsg = append(errMsg, err.Error())
+		}
+	}
 	// 60 when unset: the alarm was the literal 60 before it read this variable.
 	CpuUtilizationAlarmThreshold := 60.0
 	if os.Getenv("JETS_CPU_UTILIZATION_ALARM_THRESHOLD") != "" {
@@ -1065,6 +1085,26 @@ func main() {
 	if os.Getenv("JETS_STACK_ID") != "" {
 		stackId = os.Getenv("JETS_STACK_ID")
 	}
+	// The database engine version: JETS_DB_VERSION, or the deployed cluster's when higher.
+	// Not reading the cluster is a warning: the deployment then declares JETS_DB_VERSION, as it
+	// did before the lookup, and CloudFormation refuses it if the cluster is already past it.
+	dbClusterId := (&jetstorestack.JetstoreOneStackProps{StackSuffix: os.Getenv("JETS_STACK_SUFFIX")}).MkId(jetstorestack.DbClusterName)
+	currentDbVersion, err := jetstorestack.LookupDbEngineVersion(os.Getenv("AWS_REGION"), *dbClusterId)
+	if err != nil {
+		log.Printf("Warning: could not read the engine version of database cluster %s, declaring JETS_DB_VERSION: %v", *dbClusterId, err)
+	} else if currentDbVersion == "" {
+		log.Printf("Database cluster %s not found, a new cluster is created", *dbClusterId)
+	} else {
+		log.Printf("Database cluster %s runs engine version %s", *dbClusterId, currentDbVersion)
+	}
+	dbEngineVersion, dbMsg, err := jetstorestack.ResolveDbVersion(os.Getenv("JETS_DB_VERSION"), currentDbVersion)
+	if err != nil {
+		log.Panic("** ", err)
+	}
+	if dbMsg != "" {
+		log.Println("Note:", dbMsg)
+	}
+	log.Println("Database engine version declared:", dbEngineVersion)
 	NewJetstoreOneStack(app, stackId, &jetstorestack.JetstoreOneStackProps{
 		StackProps: awscdk.StackProps{
 			Env:                   env(),
@@ -1075,6 +1115,8 @@ func main() {
 		StackSuffix:                  os.Getenv("JETS_STACK_SUFFIX"),
 		DbMinCapacity:                &dBMinCapacity,
 		DbMaxCapacity:                &dBMaxCapacity,
+		DbEngineVersion:              dbEngineVersion,
+		DbMaintenanceWindow:          strings.ToLower(os.Getenv("JETS_DB_MAINTENANCE_WINDOW")),
 		CpuUtilizationAlarmThreshold: &CpuUtilizationAlarmThreshold,
 		SnsAlarmTopicArn:             snsAlarmTopicArn,
 	})

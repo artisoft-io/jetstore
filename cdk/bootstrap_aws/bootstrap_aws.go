@@ -98,6 +98,16 @@ func NewBootstrapAWSStack(scope constructs.Construct, id string, props *Bootstra
 						),
 						Resources: jsii.Strings(fmt.Sprintf("arn:aws:cloudformation:%s:%s:stack/CDKToolkit/*", os.Getenv("AWS_REGION"), os.Getenv("AWS_ACCOUNT"))),
 					}),
+					// The jetstore_one synth reads the deployed database cluster's engine version,
+					// so it never declares a lower one than Aurora's own upgrades have reached.
+					// The synth runs as this role, not as a cdk-* role.
+					iam.NewPolicyStatement(&iam.PolicyStatementProps{
+						Effect: iam.Effect_ALLOW,
+						Actions: jsii.Strings(
+							"rds:DescribeDBClusters",
+						),
+						Resources: jsii.Strings(fmt.Sprintf("arn:aws:rds:%s:%s:cluster:*", os.Getenv("AWS_REGION"), os.Getenv("AWS_ACCOUNT"))),
+					}),
 				},
 			}),
 		},

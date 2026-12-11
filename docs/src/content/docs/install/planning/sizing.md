@@ -27,7 +27,11 @@ capacity units (ACU), and Aurora scales within it.
 |---|---|---|
 | `JETS_DB_MIN_CAPACITY` | `0.5` | The lowest capacity, paid for even when idle. Must parse as a number, or the synth refuses to run |
 | `JETS_DB_MAX_CAPACITY` | `6` | The highest capacity Aurora scales to. Must parse as a number |
-| `JETS_DB_VERSION` | `15.10` | The engine version. `14.5`, `15.10`, `15.15` and `15.17` are recognised; any other value gives the default |
+| `JETS_DB_VERSION` | `15.10` | The lowest engine version the stack declares, `major.minor`; a deployed cluster Aurora has upgraded past it keeps its own. Anything else stops the synth |
+| `JETS_DB_MAINTENANCE_WINDOW` | the one RDS assigned | The weekly window, in UTC, in which Aurora upgrades the cluster, such as `sun:07:00-sun:07:30` |
+
+How the version and the window are managed, and how to move the cluster to a new Aurora serverless
+platform version, is in [Upgrade the database](/docs/install/how-to/upgrade-the-database/).
 
 The minimum and maximum also set two of the database alarms (`jetstore_alarms.go`):
 *ServerlessDatabaseCapacity* fires at 80% of `JETS_DB_MAX_CAPACITY`, and *FreeableMemory* when free
