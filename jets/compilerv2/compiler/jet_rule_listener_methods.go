@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/antlr4-go/antlr/v4"
 	"github.com/artisoft-io/jetstore/jets/compilerv2/parser"
 	"github.com/artisoft-io/jetstore/jets/jetrules/rete"
 	"github.com/artisoft-io/jetstore/jets/stack"
@@ -188,91 +189,45 @@ func (s *JetRuleListener) ExitDefineRuleSeqStmt(ctx *parser.DefineRuleSeqStmtCon
 // Literals
 // -------------------------------------------------------------------------------------
 // ExitInt32LiteralStmt is called when production int32Literal is exited.
+// The declarations are built by the functions of declarations.go, which the
+// collector that reads them before the rules calls too.
 func (s *JetRuleListener) ExitInt32LiteralStmt(ctx *parser.Int32LiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: ctx.GetDeclValue().GetText(),
-		})
-	}
+	s.addDeclaration(literalDeclaration[parser.IIntExprContext](ctx, false))
 }
 
 // exitUInt32LiteralStmt is called when production uint32Literal is exited.
 func (s *JetRuleListener) ExitUInt32LiteralStmt(ctx *parser.UInt32LiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: ctx.GetDeclValue().GetText(),
-		})
-	}
+	s.addDeclaration(literalDeclaration[parser.IUintExprContext](ctx, false))
 }
 
 // ExitInt64LiteralStmt is called when production int64Literal is exited.
 func (s *JetRuleListener) ExitInt64LiteralStmt(ctx *parser.Int64LiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: ctx.GetDeclValue().GetText(),
-		})
-	}
+	s.addDeclaration(literalDeclaration[parser.IIntExprContext](ctx, false))
 }
 
 // ExitUInt64LiteralStmt is called when production uint64Literal is exited.
 func (s *JetRuleListener) ExitUInt64LiteralStmt(ctx *parser.UInt64LiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: ctx.GetDeclValue().GetText(),
-		})
-	}
+	s.addDeclaration(literalDeclaration[parser.IUintExprContext](ctx, false))
 }
 
 // exitDoubleLiteralStmt is called when production doubleLiteral is exited.
 func (s *JetRuleListener) ExitDoubleLiteralStmt(ctx *parser.DoubleLiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: ctx.GetDeclValue().GetText(),
-		})
-	}
+	s.addDeclaration(literalDeclaration[parser.IDoubleExprContext](ctx, false))
 }
 
 // exitStringLiteralStmt is called when production stringLiteral is exited.
 func (s *JetRuleListener) ExitStringLiteralStmt(ctx *parser.StringLiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: UnquoteString(ctx.GetDeclValue().GetText()),
-		})
-	}
+	s.addDeclaration(literalDeclaration[antlr.Token](ctx, true))
 }
 
 // exitDateLiteralStmt is called when production dateLiteral is exited.
 func (s *JetRuleListener) ExitDateLiteralStmt(ctx *parser.DateLiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: UnquoteString(ctx.GetDeclValue().GetText()),
-		})
-	}
+	s.addDeclaration(literalDeclaration[antlr.Token](ctx, true))
 }
 
 // exitDatetimeLiteralStmt is called when production datetimeLiteral is exited.
 func (s *JetRuleListener) ExitDatetimeLiteralStmt(ctx *parser.DatetimeLiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: UnquoteString(ctx.GetDeclValue().GetText()),
-		})
-	}
+	s.addDeclaration(literalDeclaration[antlr.Token](ctx, true))
 }
 
 // exitBooleanLiteralStmt is called when production booleanLiteral is exited.
@@ -281,16 +236,17 @@ func (s *JetRuleListener) ExitDatetimeLiteralStmt(ctx *parser.DatetimeLiteralStm
 // It was not until 2026-10-11, so `bool x = "false";` reached the engines as
 // "\"false\"", which C++ read as true and Go as false.
 func (s *JetRuleListener) ExitBooleanLiteralStmt(ctx *parser.BooleanLiteralStmtContext) {
-	if ctx.GetVarType() != nil && ctx.GetVarName() != nil && ctx.GetDeclValue() != nil {
-		value := UnquoteString(ctx.GetDeclValue().GetText())
-		if !s.checkBoolLiteral(ctx.GetStart().GetLine(), value) {
-			return
-		}
-		s.AddResource(&rete.ResourceNode{
-			Type:  ctx.GetVarType().GetText(),
-			Id:    ctx.GetVarName().GetText(),
-			Value: value,
-		})
+	r := literalDeclaration[antlr.Token](ctx, true)
+	if r == nil || !s.checkBoolLiteral(ctx.GetStart().GetLine(), r.Value) {
+		return
+	}
+	s.AddResource(r)
+}
+
+// addDeclaration adds a declared resource, when the parse gave one.
+func (s *JetRuleListener) addDeclaration(r *rete.ResourceNode) {
+	if r != nil {
+		s.AddResource(r)
 	}
 }
 
@@ -299,50 +255,19 @@ func (s *JetRuleListener) ExitBooleanLiteralStmt(ctx *parser.BooleanLiteralStmtC
 // -------------------------------------------------------------------------------------
 // exitNamedResourceStmt is called when production namedResourceStmt is exited.
 func (s *JetRuleListener) ExitNamedResourceStmt(ctx *parser.NamedResourceStmtContext) {
-	if ctx.GetResCtx() == nil || ctx.GetResName() == nil {
-		return
-	}
-	id := EscR(ctx.GetResName().GetText())
-	var typ, value string
-	switch {
-	case ctx.GetResCtx().GetResVal() != nil:
-		value = UnquoteString(ctx.GetResCtx().GetResVal().GetText())
-		if after, ok := strings.CutPrefix(value, "_0:"); ok {
-			value = after
-			typ = "volatile_resource"
-		} else {
-			typ = "resource"
-		}
-	case ctx.GetResCtx().GetKws() != nil:
-		value = ctx.GetResCtx().GetKws().GetText()
-		typ = "symbol"
-	}
-	if len(value) == 0 {
-		return
-	}
-	s.AddResource(&rete.ResourceNode{
-		Type:           typ,
-		Id:             id,
-		Value:          value,
-		SourceFileName: s.currentRuleFileName,
-	})
+	s.addDeclaration(namedResourceDeclaration(ctx))
 }
 
 // exitVolatileResourceStmt is called when production volatileResourceStmt is exited.
 func (s *JetRuleListener) ExitVolatileResourceStmt(ctx *parser.VolatileResourceStmtContext) {
-	var id, value string
-	if ctx.GetResName() != nil {
-		id = ctx.GetResName().GetText()
+	r := volatileResourceDeclaration(ctx)
+	// A volatile resource is named by its value, and the engine refuses one
+	// with no name: every rule set of the workspace failed to load until 2026-12.
+	if ctx.GetResVal() != nil && len(r.Value) == 0 {
+		s.LogErrorAt(ctx.GetStart().GetLine(), fmt.Sprintf("volatile_resource %s has an empty value", r.Id))
+		return
 	}
-	if ctx.GetResVal() != nil {
-		value = UnquoteString(ctx.GetResVal().GetText())
-	}
-	s.AddResource(&rete.ResourceNode{
-		Type:           "volatile_resource",
-		Id:             id,
-		Value:          value,
-		SourceFileName: s.currentRuleFileName,
-	})
+	s.AddResource(r)
 }
 
 // =====================================================================================

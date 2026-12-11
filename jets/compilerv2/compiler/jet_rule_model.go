@@ -31,6 +31,9 @@ type JetRuleListener struct {
 	autoAddResources bool
 	resourceManager  *ResourceManager
 	classesByName    map[string]*rete.ClassNode
+	// The buffer's declarations by name, read before the walk (declarations.go),
+	// for a name used before the walk reaches its declaration
+	declarations map[string]*rete.ResourceNode
 
 	// Internal state
 	currentRuleFileName       string

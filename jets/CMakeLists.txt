@@ -227,6 +227,9 @@ endif()
 #                               of its derivations, and goes with the last; and a
 #                               deleted triple that is both a parent row's and its
 #                               join withdraws the derivation
+#   go_empty_literal_engine     jets/compilerv2/compiler/empty_text_literal_engine_test.go
+#                               (tag engine_rules): a rule with an empty literal
+#                               loads, and "" matches and asserts the empty text
 option(JETS_GO_ENGINE_TESTS "Register with ctest the Go tests that link libjets.so" ON)
 find_program(JETS_GO_EXECUTABLE go)
 if(JETS_GO_ENGINE_TESTS AND JETS_GO_EXECUTABLE AND NOT JETS_SANITIZE)
@@ -237,7 +240,8 @@ if(JETS_GO_ENGINE_TESTS AND JETS_GO_EXECUTABLE AND NOT JETS_SANITIZE)
   # name, build tag, test name pattern, package
   foreach(go_test IN ITEMS
       "go_statistics_key_engine|engine_keys|TestStatisticsKeyAgreesWithTheEngine|./jets/compilerv2/compiler/"
-      "go_beta_row_pruning_engine|engine_rules|TruthMaintenance$|./jets/compilerv2/compiler/")
+      "go_beta_row_pruning_engine|engine_rules|TruthMaintenance$|./jets/compilerv2/compiler/"
+      "go_empty_literal_engine|engine_rules|EmptyTextLiteral|./jets/compilerv2/compiler/")
     string(REPLACE "|" ";" go_test "${go_test}")
     list(GET go_test 0 go_test_name)
     list(GET go_test 1 go_test_tag)

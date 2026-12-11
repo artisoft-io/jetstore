@@ -232,10 +232,14 @@ ReteMetaStoreFactory::read_resources_cb(int argc, char **argv, char **colnm)
     return SQLITE_OK;
   }
 
+  // An empty literal has the value "", not NULL: a workspace.db compiled before
+  // 2026-12 wrote it as NULL, and is compiled again to load
   if(not value and not symbol) {
-    LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: ERROR: read_resources_cb: resource has no value and no symbol!!";
+    LOG(ERROR) << "ReteMetaStoreFactory::create_rete_meta_store: ERROR: read_resources_cb: resource with key " <<
+      key << ", type " << type << " and id " << (id ? id : "NULL") <<
+      " has no value and no symbol; an empty literal compiled before 2026-12 is written so, compile the workspace again";
     return SQLITE_ERROR;
-  } 
+  }
 
   if( strcmp(type, "resource") == 0 ) {
     if(value) {

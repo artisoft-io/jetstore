@@ -12,6 +12,52 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## Null where a rule expects nothing: lookups and aggregates — 2026-12-10
+
+A consequent asserts the value its object evaluates to, null included: `(?x ex:p null)` is a triple
+like any other. So where an operator gives null, a rule that reads the property finds a triple and
+fires, and a rule that tests for its absence does not. Three places a rule author meets this
+without warning, none of them new, with what to test instead. Measured on 2026-12-10 against the
+engine, with a rule compiled and run in a session.
+
+**A lookup that finds no row is null, and the consequent asserts it.** `lookup` and `multi_lookup`
+give the row's subject, `jets:<T>:<key>`, when the table holds the key, and null when it does not
+(`LookupTable::lookup_internal_c` in `jets/rete/lookup_sql_helper.cc`). So in
+
+```
+[FindCode]: (?c ex:code ?k) -> (?c ex:codeRow (ex:CodeLookup lookup ?k));
+[UseCode]:  (?c ex:codeRow ?row) -> (?c ex:checked "yes");
+```
+
+`UseCode` fires for every `?c`, found or not: on a miss `?row` is null. To act on a row that was
+found, test it, `(?c ex:codeRow ?row).[?row != null]`, or join one of its columns,
+`(?c ex:codeRow ?row).(?row ex:DESCRIPTION ?d)`, which a null `?row` never matches; a found row
+always carries `jets:row_id`. To act on a miss, match the null: `(?c ex:codeRow null)`. Asserting
+nothing on a miss was considered and not done, because it would change what the rules that read a
+miss this way compute.
+
+**An aggregate over no values is null.** `max_of`, `min_of`, `sum_values`, `join_values` and
+`sorted_head` over an entity with no values give null (see *Aggregate configurations*, below), and
+a consequent asserts it. A rule that then passes the value to another operator gets what that
+operator does with null, which differs by operator: some give null, and on 2026-12-10
+`literal_regex` throws `Invalid arguments for REGEX: (null, …)`, which fails the session's
+`ExecuteRules` (`RegexVisitor` in `jets/rete/expr_op_strings.h`). Either way the rule sees no
+value, so test it first:
+
+```
+[Highest]: (?m ex:member ?x) -> (?x ex:highestCode (?x max_of ex:code));
+[Prefix]:  (?x ex:highestCode ?c).[?c != null] -> (?x ex:prefix (?c literal_regex "^(\w{3})"));
+```
+
+**A NULL cell of a row that was found is a triple with a null object.** When a lookup finds a row,
+it asserts every column on the row's subject, and a column whose cell is SQL `NULL` is asserted as
+`(?row column null)`, not left out (`LookupTable::lookup_internal_c`). So the row *has* the
+property: `(?row exist_not ex:MODIFIER)` is false, a negated antecedent `not(?row ex:MODIFIER null)`
+does not fire, `is_literal` of the value is false, and `to_text` of it is not the empty text. Test
+the value: `(?row ex:MODIFIER ?v).[?v == null]` for a row with no modifier, and
+`[?v != null]` for one with a modifier. `==` and `!=` take null on either side, and null equals
+only null (`EqVisitor` and `NeVisitor` in `jets/rete/expr_op_logics.h`).
+
 ## Dates read from text — 2026-11-28
 
 Both engines read a date or a datetime from text by one rule. The Go side is `rdf.ParseDate` and

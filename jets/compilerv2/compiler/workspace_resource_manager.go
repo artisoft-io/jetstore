@@ -71,12 +71,21 @@ func (rm *WorkspaceResourceManager) SaveResources(ctx context.Context, db *sql.D
 		}
 
 		var value, symbol, isBinded, varPos, id any
-		if resource.Type == "symbol" {
+		switch resource.Type {
+		case "symbol":
 			symbol = resource.Value
-		} else {
+		case "var", "resource", "volatile_resource":
 			if len(resource.Value) > 0 {
 				value = resource.Value
 			}
+		default:
+			// A literal's value is written even when it is empty: "" is the empty
+			// text, bool("") is null, and date("") is a date that does not parse,
+			// as any other unparsable date literal is. Written as NULL, the engine
+			// reads a row with no value and no symbol and refuses every rule set
+			// of the workspace (read_resources_cb, jets/rete/rete_meta_store_factory.cc),
+			// which it did until 2026-12.
+			value = resource.Value
 		}
 		if resource.Type == "var" {
 			isBinded = resource.IsBinded
