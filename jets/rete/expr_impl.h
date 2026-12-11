@@ -1,6 +1,8 @@
 #ifndef JETS_RETE_EXPR_IMPL_H
 #define JETS_RETE_EXPR_IMPL_H
 
+#include <optional>
+
 #include "../rete/beta_row.h"
 #include "../rete/expr.h"
 
@@ -65,6 +67,10 @@ typename ExprBinaryOp<Op>::ExprDataType
 ExprBinaryOp<Op>::eval(ReteSession * rete_session, BetaRow const* beta_row)const 
 {
   typename ExprBinaryOp<Op>::ExprDataType lhs = this->lhs_->eval(rete_session, beta_row);
+  if constexpr (op_short_circuits<Op>) {
+    // `and` and `or`: the right operand is not evaluated when the left decides (expr.h)
+    if(auto decided = Op::left_decides(lhs)) return *std::move(decided);
+  }
   typename ExprBinaryOp<Op>::ExprDataType rhs = this->rhs_->eval(rete_session, beta_row);
   return boost::apply_visitor(Op(rete_session, beta_row), lhs, rhs);
 }

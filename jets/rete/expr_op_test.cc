@@ -2136,5 +2136,110 @@ TEST_F(ExprOpTest, ExistExistNotAndSizeOfTakeABlankNodeSubject) {
 }
 
 
+// The unary string operators give null for a null argument, in a session's rule as with
+// no row: to_upper, to_lower, trim, length_of, parse_usd_currency, uuid_md5 and
+// uuid_sha1. Each threw "Invalid arguments for ..." in a session's rule and failed the
+// session. An argument that is neither text nor null still throws in a session's rule.
+TEST(StringOperators, NullInNullOut) {
+  SessionRow sr;
+  To_upperVisitor to_upper(nullptr, sr.row.get());
+  To_lowerVisitor to_lower(nullptr, sr.row.get());
+  TrimVisitor trim(nullptr, sr.row.get());
+  LengthOfVisitor length_of(nullptr, sr.row.get());
+  ParseUsdCurrencyVisitor parse_usd_currency(nullptr, sr.row.get());
+  CreateNamedMd5UUIDVisitor uuid_md5(nullptr, sr.row.get());
+  CreateNamedSha1UUIDVisitor uuid_sha1(nullptr, sr.row.get());
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  RDFTTYPE const nil = rdf::Null();
+  RDFTTYPE const five = rdf::LInt32(5);
+  auto check = [&](auto & op, char const* name, RDFTTYPE text, RDFTTYPE expected) {
+    EXPECT_TRUE(null(or_threw(op, nil))) << name << " of null: " << or_threw(op, nil);
+    EXPECT_TRUE(threw(or_threw(op, five))) << name << " of 5";
+    EXPECT_EQ(or_threw(op, text), expected) << name << " of " << text;
+  };
+  check(to_upper, "to_upper", rdf::LString("ab"), rdf::LString("AB"));
+  check(to_lower, "to_lower", rdf::LString("AB"), rdf::LString("ab"));
+  check(trim, "trim", rdf::LString("  ab "), rdf::LString("ab"));
+  check(length_of, "length_of", rdf::LString("abc"), rdf::LInt32(3));
+  check(parse_usd_currency, "parse_usd_currency", rdf::LString("$1,234.50"), rdf::LDouble(1234.5));
+  EXPECT_TRUE(null(or_threw(uuid_md5, nil)));
+  EXPECT_TRUE(threw(or_threw(uuid_md5, five)));
+  EXPECT_TRUE(null(or_threw(uuid_sha1, nil)));
+  EXPECT_TRUE(threw(or_threw(uuid_sha1, five)));
+  // the messages name the operator
+  EXPECT_EQ(or_threw(trim, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for trim: (5)")));
+  EXPECT_EQ(or_threw(to_lower, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for to_lower: (5)")));
+  EXPECT_EQ(or_threw(parse_usd_currency, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for parse_usd_currency: (5)")));
+  EXPECT_EQ(or_threw(uuid_sha1, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for uuid_sha1: (5)")));
+}
+
+// `and` does not evaluate its right operand when the left one decides, which is when the
+// table gives false whatever the right one is; `or` likewise, which is when the left one
+// is neither a number nor text. Until 2026-12-10 both operands were evaluated, so
+// (is_literal ?x) and ((trim ?x) == "") threw on a null ?x. The result is the table's
+// in every case: the grid below compares each expression with its visitor.
+TEST(LogicalOperators, AndAndOrShortCircuit) {
+  SessionRow sr;
+  auto cst = [](RDFTTYPE v) { return create_expr_cst(v); };
+  // a right operand that throws whenever it is evaluated in a session's rule
+  auto boom = create_expr_unary_operator<RaiseExceptionVisitor>(0, cst(rdf::LString("evaluated")));
+  auto eval = [&](ExprBasePtr e) -> RDFTTYPE {
+    try { return e->eval(nullptr, sr.row.get()); }
+    catch(std::exception const& ex) { return rdf::LString(std::string("threw: ") + ex.what()); }
+  };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  auto and_of = [&](RDFTTYPE l, ExprBasePtr r) { return eval(create_expr_binary_operator<AndVisitor>(0, cst(l), r)); };
+  auto or_of = [&](RDFTTYPE l, ExprBasePtr r) { return eval(create_expr_binary_operator<OrVisitor>(0, cst(l), r)); };
+  RDFTTYPE const F = rdf::False();
+
+  std::vector<RDFTTYPE> const neither_number_nor_text = {
+    rdf::Null(), rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
+    rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
+  };
+  std::vector<RDFTTYPE> const false_numbers_and_text = {
+    rdf::LInt32(0), rdf::LUInt32(0), rdf::LInt64(0), rdf::LUInt64(0), rdf::LDouble(0), rdf::LString(""),
+  };
+  std::vector<RDFTTYPE> const true_numbers_and_text = {
+    rdf::LInt32(1), rdf::LUInt32(2), rdf::LInt64(-3), rdf::LUInt64(4), rdf::LDouble(0.5),
+    rdf::LDouble(std::numeric_limits<double>::quiet_NaN()), rdf::LString("x"),
+  };
+  for(auto const& l: neither_number_nor_text) {
+    EXPECT_EQ(and_of(l, boom), F) << l << " and ...";
+    EXPECT_EQ(or_of(l, boom), F) << l << " or ...";
+  }
+  for(auto const& l: false_numbers_and_text) {
+    EXPECT_EQ(and_of(l, boom), F) << l << " and ...";
+    EXPECT_TRUE(threw(or_of(l, boom))) << l << " or ... is evaluated";
+  }
+  for(auto const& l: true_numbers_and_text) {
+    EXPECT_TRUE(threw(and_of(l, boom))) << l << " and ... is evaluated";
+    EXPECT_TRUE(threw(or_of(l, boom))) << l << " or ... is evaluated";
+  }
+
+  // the guard of the report: (is_literal ?x) and ((trim ?x) == "") with ?x not a literal
+  for(auto const& x: {RDFTTYPE(rdf::NamedResource("r")), RDFTTYPE(rdf::BlankNode(3))}) {
+    auto trimmed_is_empty = create_expr_binary_operator<EqVisitor>(0,
+      create_expr_unary_operator<TrimVisitor>(0, cst(x)), cst(rdf::LString("")));
+    auto guarded = create_expr_binary_operator<AndVisitor>(0,
+      create_expr_unary_operator<IsLiteralVisitor>(0, cst(x)), trimmed_is_empty);
+    EXPECT_EQ(eval(guarded), F) << x;
+  }
+
+  // every result is the table's: the expression against the visitor, over a grid
+  std::vector<RDFTTYPE> grid = neither_number_nor_text;
+  grid.insert(grid.end(), false_numbers_and_text.begin(), false_numbers_and_text.end());
+  grid.insert(grid.end(), true_numbers_and_text.begin(), true_numbers_and_text.end());
+  AndVisitor and_table(nullptr, sr.row.get());
+  OrVisitor or_table(nullptr, sr.row.get());
+  for(auto const& l: grid) {
+    for(auto const& r: grid) {
+      EXPECT_EQ(and_of(l, cst(r)), boost::apply_visitor(and_table, l, r)) << l << " and " << r;
+      EXPECT_EQ(or_of(l, cst(r)), boost::apply_visitor(or_table, l, r)) << l << " or " << r;
+    }
+  }
+}
+
+
 }   // namespace
 }   // namespace jets::rdf

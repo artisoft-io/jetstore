@@ -75,6 +75,14 @@ struct RegexVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNe
   BetaRow const* br;
 };
 
+// The unary string operators: to_upper, to_lower, trim, length_of, parse_usd_currency,
+// uuid_md5 and uuid_sha1. Each gives null for a null argument, in a session's rule as with
+// no row: null in, null out. Until 2026-12-10 a null fell to the catch-all, which threw
+// "Invalid arguments for TRIM" in a session's rule and failed the session; and
+// since `and` evaluated both operands, (is_literal ?x) and ((trim ?x) == "") did not guard
+// it (see ExprBinaryOp's short circuit, expr_impl.h). Any other argument that is not text
+// still throws in a session's rule.
+
 // To_upperVisitor
 // --------------------------------------------------------------------------------------
 struct To_upperVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
@@ -82,6 +90,7 @@ struct To_upperVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbac
   To_upperVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   To_upperVisitor(): rs(nullptr), br(nullptr) {}
   template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for to_upper: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out
   RDFTTYPE operator()(rdf::LString lhs)const
   {
     std::transform(lhs.data.begin(), lhs.data.end(), lhs.data.begin(),
@@ -98,7 +107,8 @@ struct To_lowerVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbac
 {
   To_lowerVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   To_lowerVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for TOLOWER: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for to_lower: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out
   RDFTTYPE operator()(rdf::LString lhs)const
   {
     std::transform(lhs.data.begin(), lhs.data.end(), lhs.data.begin(),
@@ -115,7 +125,8 @@ struct TrimVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNee
 {
   TrimVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   TrimVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for TRIM: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for trim: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out
   RDFTTYPE operator()(rdf::LString lhs)const
   {
     return rdf::LString(rdf::trim(lhs.data));
@@ -235,6 +246,7 @@ struct LengthOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbac
 {
   LengthOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for length_of: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out
   RDFTTYPE operator()(rdf::LString lhs)const
   {
     return rdf::LInt32(static_cast<std::int32_t>(TextUnits::size(lhs.data)));
@@ -249,7 +261,8 @@ struct ParseUsdCurrencyVisitor: public boost::static_visitor<RDFTTYPE>, public N
 {
   ParseUsdCurrencyVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   ParseUsdCurrencyVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for TRIM: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for parse_usd_currency: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out
   RDFTTYPE operator()(rdf::LString lhs)const
   {
     if(lhs.data.empty()) return rdf::LDouble(0.0);
@@ -493,6 +506,7 @@ struct CreateNamedMd5UUIDVisitor: public boost::static_visitor<RDFTTYPE>, public
 {
   CreateNamedMd5UUIDVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for uuid_md5: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out
   RDFTTYPE operator()(rdf::LString lhs)const
   {
     return rdf::LString(rdf::create_md5_uuid(std::move(lhs.data)));
@@ -508,7 +522,8 @@ struct CreateNamedMd5UUIDVisitor: public boost::static_visitor<RDFTTYPE>, public
 struct CreateNamedSha1UUIDVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
   CreateNamedSha1UUIDVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for uuid_md5: ("<<lhs<<")");};
+  template<class T>RDFTTYPE operator()(T lhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for uuid_sha1: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out
   RDFTTYPE operator()(rdf::LString lhs)const
   {
     return rdf::LString(rdf::create_sha1_uuid(std::move(lhs.data)));

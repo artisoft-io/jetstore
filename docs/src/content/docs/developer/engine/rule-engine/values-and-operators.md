@@ -58,6 +58,48 @@ the value: `(?row ex:MODIFIER ?v).[?v == null]` for a row with no modifier, and
 `[?v != null]` for one with a modifier. `==` and `!=` take null on either side, and null equals
 only null (`EqVisitor` and `NeVisitor` in `jets/rete/expr_op_logics.h`).
 
+## The string operators of null, and an `and` its left operand decides — 2026-12-10
+
+**`to_upper`, `to_lower`, `trim`, `length_of`, `parse_usd_currency`, `uuid_md5` and `uuid_sha1`
+of null are null**, in a session's rule as with no row: null in, null out.
+- Until 2026-12-10 each threw `Invalid arguments for TRIM` (or its own name) in a session's rule,
+  which failed the session.
+- An argument that is neither text nor null (a number, a resource, a date) still throws.
+- The messages name the operator: `to_lower` said `TOLOWER`, `parse_usd_currency` said `TRIM`,
+  and `uuid_sha1` said `uuid_md5`.
+- The binary string operators (`contains`, `starts_with`, `ends_with`, `literal_regex`,
+  `apply_format`, `substring_of`, `char_at`, `replace_char_of`) are unchanged: a null operand
+  still throws in a session's rule.
+
+**`and` and `or` do not evaluate their right operand when the left one decides the result.** The
+two operators read their operands by a table: two numbers by whether they are zero, two texts by
+whether they are empty, and any other pair is false. So the left operand decides `and` when it is
+false or not a number or text, and decides `or` only when it is neither a number nor text:
+
+| Left operand | `and` | `or` |
+|---|---|---|
+| a number other than zero (a NaN included), or text that is not empty | the right operand is evaluated | the right operand is evaluated |
+| zero, or empty text | false; the right operand is not evaluated | the right operand is evaluated |
+| null, a resource, a blank node, a date or a datetime | false; the right operand is not evaluated | false; the right operand is not evaluated |
+
+- **No result changes**: each row gives what the table gave with both operands evaluated. What a
+  right operand that is not evaluated no longer does is throw, record a `jets:exception` (a truth
+  test of text that is not a bool, `not "maybe"`), or make a node.
+- **A filter can now guard an operator that throws**, which it could not before, since both
+  operands were evaluated:
+
+  ```
+  [(is_literal ?x) and ((trim ?x) == "")]
+  ```
+
+- **A true left operand does not decide `or`**: the table gives true for a right operand that is
+  a number and false for one that is not (`1 or null` is false), so the right operand is still
+  evaluated.
+- The rows are `StringOperators.NullInNullOut` and `LogicalOperators.AndAndOrShortCircuit` in
+  `expr_op_test.cc`; the second compares each expression with its operator's table over a grid of
+  18 by 18 operands. The hook is `ShortCircuits` (`expr.h`) and the visitors' `left_decides`
+  (`expr_op_logics.h`).
+
 ## `exist`, `exist_not` and `size_of` of a lookup row — 2026-12-10
 
 **A row that `multi_lookup` or `multi_lookup_rand` serves is a blank node, and `exist`, `exist_not`
