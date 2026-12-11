@@ -10,6 +10,7 @@
 
 #include "../rdf/rdf_types.h"
 #include "../rete/rete_types.h"
+#include "../rete/rete_types_impl.h"
 #include "../rete/rete_meta_store_factory.h"
 #include "../rete/lookup_sql_helper.h"
 
@@ -259,6 +260,55 @@ TEST(LookupReferenceDbTest, ThePathIsTheVariableElseTheImages)
   EnvGuard env("/tmp/elsewhere/reference.db");
   EXPECT_EQ(reference_db_path(), "/tmp/elsewhere/reference.db");
   EXPECT_EQ(immutable_db_uri("/a b/50%?#.db"), "file:/a b/50%25%3f%23.db?mode=ro&immutable=1");
+}
+
+// The operators by name, as a rule's expression reaches them: create_binary_expr is a
+// protected member of the factory (see expr_operator_factory_test.cc).
+struct OperatorFactory : public ReteMetaStoreFactory {
+  using ReteMetaStoreFactory::create_binary_expr;
+};
+
+// A row multi_lookup serves is a blank node, and exist, exist_not and size_of take it as
+// their subject in a session's rule. Until 2026-12-10 exist_not on such a row threw
+// "Invalid arguments for exist_not: (bn(...), ...)" and the session failed; exist and
+// size_of threw the same way.
+TEST(LookupReferenceDbTest, ExistAndExistNotTakeAServedRow)
+{
+  Scratch s("lookup_reference_exist");
+  auto ref = s.dir / "reference.db";
+  std::filesystem::copy_file("test_data/lookup_reference_db_reference.db", ref);
+  EnvGuard env(ref.c_str());
+  ReteMetaStoreFactory factory;
+  ASSERT_EQ(factory.load_database(kRefWorkspace, (s.dir / "lookup.db").string()), 0);
+  auto meta_store = factory.get_rete_meta_store(kRefReader);
+  ASSERT_TRUE(meta_store);
+  // a session on the meta graph, as a pipeline runs one: the rule's resources resolve in it
+  auto rdf_session = rdf::create_rdf_session(factory.get_meta_graph());
+  auto rete_session = create_rete_session(meta_store, rdf_session.get());
+  ASSERT_EQ(rete_session->initialize(), 0);
+  auto * rmgr = rdf_session->rmgr();
+  rdf::RdfAstType multi;
+  ASSERT_EQ(meta_store->get_lookup_sql_helper()->multi_lookup(rete_session.get(), "ref:CodeNames", "C2", &multi), 0);
+  auto itor = rdf_session->find(rmgr->create_resource("jets:ref:CodeNames:C2"),
+    rmgr->jets()->jets__lookup_multi_rows, rdf::make_any());
+  ASSERT_FALSE(itor.is_end());
+  rdf::RdfAstType const row = *itor.get_object();
+  ASSERT_EQ(row.which(), rdf::rdf_blank_node_t);
+
+  OperatorFactory ops;
+  auto vertex = create_node_vertex(nullptr, 0, 0, false, 10, {}, "", {});
+  auto beta_row = create_beta_row(vertex.get(), 0);
+  auto eval = [&](char const* op, char const* property) {
+    auto expr = ops.create_binary_expr(0, create_expr_cst(row), op,
+      create_expr_cst(rdf::RdfAstType(rdf::NamedResource(property))));
+    return expr->eval(rete_session.get(), beta_row.get());
+  };
+  // NAME is a column of the table; ref:name is a property the row does not have
+  EXPECT_EQ(eval("exist", "NAME"), rdf::RdfAstType(rdf::LInt32(1)));
+  EXPECT_EQ(eval("exist_not", "NAME"), rdf::RdfAstType(rdf::LInt32(0)));
+  EXPECT_EQ(eval("exist", "ref:name"), rdf::RdfAstType(rdf::LInt32(0)));
+  EXPECT_EQ(eval("exist_not", "ref:name"), rdf::RdfAstType(rdf::LInt32(1)));
+  EXPECT_EQ(eval("size_of", "NAME"), rdf::RdfAstType(rdf::LInt32(1)));
 }
 
 }   // namespace

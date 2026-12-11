@@ -58,6 +58,35 @@ the value: `(?row ex:MODIFIER ?v).[?v == null]` for a row with no modifier, and
 `[?v != null]` for one with a modifier. `==` and `!=` take null on either side, and null equals
 only null (`EqVisitor` and `NeVisitor` in `jets/rete/expr_op_logics.h`).
 
+## `exist`, `exist_not` and `size_of` of a lookup row — 2026-12-10
+
+**A row that `multi_lookup` or `multi_lookup_rand` serves is a blank node, and `exist`, `exist_not`
+and `size_of` take a blank node as their subject.** A rule may ask whether a looked-up row carries
+a column, or how many values it has:
+
+```
+[R01]:
+  (?item ex:rows ?rows).
+  (?rows jets:lookup_multi_rows ?row)
+  [?row exist_not EFFECTIVE_DATE]
+  ->
+  (?item ex:undated_row ?row)
+;
+```
+
+- A blank node the session does not hold is as a named resource it does not hold: `exist` is
+  false, `exist_not` true and `size_of` 0.
+- Until 2026-12-10 the three took a named resource only. A blank node fell to their catch-all,
+  which threw `Invalid arguments for exist_not` in a session's rule and failed the session, so a
+  rule could only test a served row's columns by matching them in its antecedent.
+- Any other subject (text, a number, null) and a property that is not a resource still throw.
+- So what *Null where a rule expects nothing* says of a found row's NULL cell, that
+  `(?row exist_not ex:MODIFIER)` is false, holds for a row `multi_lookup` serves too; until
+  2026-12-10 that test threw on such a row.
+- The rows are `ExprOpTest.ExistExistNotAndSizeOfTakeABlankNodeSubject` in `expr_op_test.cc`
+  and, through `multi_lookup` and the operator factory, `LookupReferenceDbTest.ExistAndExistNotTakeAServedRow`
+  in `lookup_reference_db_test.cc`.
+
 ## Dates read from text — 2026-11-28
 
 Both engines read a date or a datetime from text by one rule. The Go side is `rdf.ParseDate` and

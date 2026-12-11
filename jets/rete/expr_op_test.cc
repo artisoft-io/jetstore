@@ -2093,5 +2093,48 @@ TEST(CastToAnUnsigned, ToTypeOfVisitor) {
 }
 
 
+// exist, exist_not and size_of take a blank node as their subject, in a session's rule:
+// the subject of a row multi_lookup serves is one (RManager::create_bnode in
+// LookupTable::lookup_internal_c). Until 2026-12-10 a blank node fell to the operators'
+// catch-all, which threw "Invalid arguments for exist_not" and failed the session. A
+// blank node the session does not hold is as a named resource it does not hold: exist
+// false, exist_not true, size_of 0.
+TEST_F(ExprOpTest, ExistExistNotAndSizeOfTakeABlankNodeSubject) {
+  SessionRow sr;
+  auto sess = this->rete_session->rdf_session();
+  auto rmgr = sess->rmgr();
+  auto row = rmgr->create_bnode();
+  auto column = rmgr->create_resource("column");
+  rmgr->create_resource("absent");
+  sess->insert(row, column, rmgr->create_literal("a"));
+  sess->insert(row, column, rmgr->create_literal("b"));
+  ExistVisitor exist(this->rete_session.get(), sr.row.get());
+  ExistNotVisitor exist_not(this->rete_session.get(), sr.row.get());
+  SizeOfVisitor size_of(this->rete_session.get(), sr.row.get());
+  RDFTTYPE const bn = *row;
+  RDFTTYPE const unknown_bn = rdf::BlankNode(987654);
+  RDFTTYPE const has = rdf::NamedResource("column");
+  RDFTTYPE const absent = rdf::NamedResource("absent");
+  auto I = [](int v) { return RDFTTYPE(rdf::LInt32(v)); };
+  EXPECT_EQ(or_threw(exist, bn, has), I(1));
+  EXPECT_EQ(or_threw(exist, bn, absent), I(0));
+  EXPECT_EQ(or_threw(exist_not, bn, has), I(0));
+  EXPECT_EQ(or_threw(exist_not, bn, absent), I(1));
+  EXPECT_EQ(or_threw(size_of, bn, has), I(2));
+  EXPECT_EQ(or_threw(size_of, bn, absent), I(0));
+  EXPECT_EQ(or_threw(exist, unknown_bn, has), I(0));
+  EXPECT_EQ(or_threw(exist_not, unknown_bn, has), I(1));
+  EXPECT_EQ(or_threw(size_of, unknown_bn, has), I(0));
+  // a named subject is as it was
+  sess->insert(rmgr->create_resource("subject"), column, rmgr->create_literal("a"));
+  EXPECT_EQ(or_threw(exist, RDFTTYPE(rdf::NamedResource("subject")), has), I(1));
+  EXPECT_EQ(or_threw(exist_not, RDFTTYPE(rdf::NamedResource("subject")), has), I(0));
+  // a subject that is not a node still throws in a session's rule
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  EXPECT_TRUE(threw(or_threw(exist_not, RDFTTYPE(rdf::LString("x")), has)));
+  EXPECT_TRUE(threw(or_threw(exist_not, bn, RDFTTYPE(rdf::LString("column")))));
+}
+
+
 }   // namespace
 }   // namespace jets::rdf
