@@ -129,6 +129,28 @@ Installation-specific ingest from an SQS queue.
 - **Security**: SQS permissions are scoped to the single queue ARN; batch size 1.
 - **Integrations**: SQS, Aurora, S3, Step Functions.
 
+## Segmented EDI Pre-processor Lambda (optional)
+
+Flattens segmented EDI files into one CSV file per record type before the normal registration
+([Segmented EDI layout format](/docs/developer/engine/segmented-edi-layout/#the-pre-processor-lambda)).
+
+- **Deployment**: `JETS_EDI_LAYOUTS_DIR`, the absolute path of the layouts in the image, `/edi_layouts`
+  as `Dockerfile.compile_ws` installs them. Unset or empty builds nothing, and the synthesised template
+  is the one it was before the Lambda existed (`build_edi_preprocess_lambda_test.go`). The Lambda is a
+  `DockerImageFunction` from the per-workspace cpipes Lambda image (`CPIPES_LAMBDA_ECR_REPO_ARN` at
+  `CPIPES_IMAGE_TAG`) with the entrypoint `/var/runtime/edi_preprocess`. `JETS_s3_EDI_PREFIX` (default:
+  `/input` replaced by `/edi_input` in `JETS_s3_INPUT_PREFIX`) is where raw files land, and
+  `JETS_s3_EDI_ERROR_PREFIX` (default `/edi_error`) where rejected ones go; the synth stops when any of
+  these, the input prefix and the schema-triggers prefix is a string prefix of another.
+  `JETS_EDI_MAX_FILE_MB` (default 2048) is the size above which a file is refused unread.
+- **IAM / SG**: own generated role with `SourceBucket.GrantReadWrite` and the external-KMS grant; no
+  database. `VpcEndpointsSg`, isolated subnets. 2048 MB, 10 GB ephemeral storage, 15 minutes.
+- **Security**: the S3 notification on its own prefix is the only invoke path; tagged PHI and PII.
+- **Integrations**: S3 only. Its outputs reach the register-key Lambda as any file under the input
+  prefix does.
+- **No Errors alarm yet**: the Lambda is not a field of `JetStoreStackComponents`, so
+  `AddLambdaErrorAlarms` does not list it.
+
 ## Compute Pipes Lambdas
 
 `CpipesNodeLambda`, `CpipesStartShardingLambda`, `CpipesStartReducingLambda`, and

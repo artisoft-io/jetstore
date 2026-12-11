@@ -196,6 +196,15 @@ body {
   text-decoration: none;
   white-space: nowrap;
 }
+/* An entry that opens a dialog rather than a link (*Global Configuration*): a
+   button, drawn as the links are. */
+button.flowmenu-item {
+  border: none;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
 .flowmenu-item:hover { background: var(--rule); color: var(--ink); }
 .flowmenu-item.is-active { background: var(--rule); color: var(--ink); font-weight: 600; }
 /* An entry the user lacks the capability for: visible and inert, as .navlink.is-disabled. */

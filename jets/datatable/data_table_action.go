@@ -1453,6 +1453,14 @@ func (ctx *DataTableContext) InsertRows(dataTableAction *DataTableAction, token 
 				return
 			}
 
+		case globalConfigStatements[dataTableAction.FromClauses[0].Table]:
+			// A global configuration is refused here, with the reason, rather
+			// than stored and then stopping every run it reaches (global_config.go).
+			if err = normaliseGlobalConfig(dataTableAction.Data[irow]); err != nil {
+				httpStatus = http.StatusBadRequest
+				return
+			}
+
 		case strings.HasSuffix(dataTableAction.FromClauses[0].Table, "user_git_profile"):
 			gitToken := dataTableAction.Data[irow]["git_token"]
 			if gitToken != nil && gitToken != "" {

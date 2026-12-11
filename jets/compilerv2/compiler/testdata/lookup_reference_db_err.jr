@@ -1,0 +1,8 @@
+# $database names a database that does not exist.
+
+lookup_table BadDatabaseLookup {
+  $csv_file = "lookups/codes.csv",
+  $database = "lookup",
+  $key = ["CODE"],
+  $columns = ["NAME" as text]
+};

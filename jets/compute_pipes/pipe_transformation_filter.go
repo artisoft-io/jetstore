@@ -104,7 +104,7 @@ func (ctx *BuilderContext) NewFilterTransformationPipe(source *InputChannel, out
 		if config.When != nil {
 			ex, err := ctx.BuildExprNodeEvaluator(source.Name, *source.Columns, config.When)
 			if err != nil {
-				return nil, fmt.Errorf("while building when clause: %v", err)
+				return nil, fmt.Errorf("while building the when clause of the filter writing to channel '%s': %v", spec.OutputChannel.Name, err)
 			}
 			whenExpr = &ex
 		}

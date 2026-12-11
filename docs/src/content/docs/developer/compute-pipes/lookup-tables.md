@@ -1,6 +1,6 @@
 ---
 title: "Lookup tables"
-description: "A pipeline's lookup tables: where a sql_lookup and an s3_csv_lookup load from, and the read-only database login a sql_lookup's query runs as."
+description: "A pipeline's lookup tables: where a sql_lookup and an s3_csv_lookup load from, the read-only database login a sql_lookup's query runs as, and the sqlite_lookup that reads the reference database in place."
 kind: reference
 sidebar:
   order: 3
@@ -17,9 +17,39 @@ node of the step loads them at its start, before it reads its input (`PrepareLoo
 |---|---|---|
 | `sql_lookup` | the rows of `query`, run on the database | `NewLookupTableSql`, `lookup_table_sql.go` |
 | `s3_csv_lookup` | a CSV file in S3, named by `csv_source` | `NewLookupTableS3`, `lookup_table_s3.go` |
+| `sqlite_lookup` | nothing: each lookup reads a table of the image's reference database | `NewLookupTableSqlite`, `lookup_table_sqlite.go` |
 
 `columns` lists the columns in the order the query returns them, `lookup_key` the columns joined to
 form the key (each a text column), and `lookup_values` the columns a lookup returns.
+
+## A `sqlite_lookup` reads the reference database
+
+A `sqlite_lookup` reads a table of the [reference database](/docs/developer/workspace/reference-database/),
+the file the image build makes from the lookup tables a workspace declares with
+`$database = "reference"`. It is for tables too large to hold in every node's memory: nothing is
+loaded. When the step loads its lookups it opens the file read-only and immutable (once per process,
+shared by every lookup), checks the table is there and prepares one statement; each lookup is then one
+indexed read.
+
+```json
+{"key": "pair_edits", "type": "sqlite_lookup", "table": "example:PairEditLookup",
+ "lookup_values": ["INDICATOR", "EFFECTIVE_DATE"]}
+```
+
+- **`table`** is the reference table's name as the workspace declares it, and is required: the
+  `.pc.json` save and the pipeline's start refuse a `sqlite_lookup` without one.
+- **`lookup_values`** names the columns a lookup returns, in order; absent, every value column of the
+  table, in its order. `query`, `csv_source`, `columns` and `lookup_key` are not read: the table carries
+  its key and its columns' types.
+- **The key** is the table's declared key, its `"jets:key"` column: the key columns' values joined with
+  nothing between them, which is how a `lookup` column transformation joins its `lookup_key`.
+- **A key with several rows returns its first**, in the file's order, as the rule engine's `lookup`
+  does. A `sql_lookup` or `s3_csv_lookup` keeps its last.
+- **Values are typed by the table**: an integer column returns an `int`, a double a `float64`, a text or
+  date a string, and a NULL `nil`.
+- **The step fails when it loads its lookups** if the file is not there (naming the path,
+  `JETS_REFERENCE_DB` and `compile_workspace -reference_db`), if the file has no such table (naming the
+  tables it has), or if `lookup_values` names a column the table does not have.
 
 ## A `sql_lookup`'s query runs as `jets_reader`
 

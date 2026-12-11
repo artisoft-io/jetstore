@@ -12,6 +12,10 @@ are separate mechanisms that happen to bite the same field.
 
 ## `context` assigns, it does not default
 
+*The levels the env is assembled from before `context` applies, the workspace's, client's and
+vendor's global configuration below the run's own, are in
+[Global configuration settings](/docs/user/concepts/global-configuration/) (2026-12-10).*
+
 `prepareCpipesEnv` (`prepareCpipesEnv`, `actions_start_common.go`) makes the main input schema
 provider's `Env` *be* `envSettings` and then walks `cpConfig.Context` over the top of it. So every
 `context` entry the engine had until now — `value`, `file_key_component`,
@@ -31,6 +35,22 @@ keeps working.
 row read *"The value may be overriden by a schema provider"*, which is the order reversed; repaired
 in the same change. A contract entry that states a precedence backwards is worse than one that
 states none, because the reader who checks it stops.
+
+## A domain_table run's file key and input session
+
+A run whose main input is a domain table (`input_registry.source_type = 'domain_table'`) is
+started on the input registry row that registered the table, whose `file_key` is the file key of
+the run that wrote it (or, when that run had none, a key built from the client, the period and the
+table). **Since release 4.1.29 that key is the run's `$FILE_KEY`** when the document's `main_input`
+schema provider names none, as it already was for a file input (`setDomainTableInputEnv`,
+`domain_table_env.go`). Before, a domain_table run with no `main_input` schema provider had an
+empty `$FILE_KEY` (and a `$FULL_INPUT_FILE_KEY` ending in `/`), and a pipeline had to rebuild the
+key as `$PATH_FILE_KEY/$NAME_FILE_KEY`, which still works.
+
+**`$DOMAIN_TABLE_SESSIONID` names the session the domain table was written in**
+(`pipeline_execution_status.input_session_id`), so a pipeline over a domain table can select that
+session's rows; `$SESSIONID` remains the run's own session. It is set on a domain_table run only:
+on a file input it is not in the env, and a document naming it there keeps the text as written.
 
 ## An unresolved `${...}` bucket is a bucket literally so named
 

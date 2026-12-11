@@ -50,6 +50,7 @@ func (ctx *DataTableContext) startPipelinesForInputRegistryV2(inputRegistryKey, 
 		return fmt.Errorf("while getProcessInputKeys for inputRegistryKey = %d: %v", inputRegistryKey, err)
 	}
 	if len(processInputKeys) == 0 {
+		logNoProcessInput(ctx.Dbpool, inputRegistryKey, inputSessionId, objectType, fileKey)
 		return nil
 	}
 
@@ -58,10 +59,17 @@ func (ctx *DataTableContext) startPipelinesForInputRegistryV2(inputRegistryKey, 
 		return fmt.Errorf("while getPipelineConfig for processInputKeys in %v: %v", processInputKeys, err)
 	}
 	if len(pipelinesConfig) == 0 {
+		log.Printf("WARNING %s no pipeline started for file_key %q (input_registry %d, client %q, domain key %q): "+
+			"process_input %v match it, but no pipeline_config with automated = 1 takes them as its main or merged input",
+			inputSessionId, fileKey, inputRegistryKey, client, objectType, processInputKeys)
 		return nil
 	}
 
 	payload := make([]map[string]any, 0)
+	// The pipelines that take this input and were not started, for the log line
+	// when none was: already started (a resumed registration), or waiting for
+	// another of their inputs to be registered for the source period.
+	var alreadyStarted, waiting []string
 	baseSessionId := time.Now().UnixMilli()
 pipelineConfigLoop:
 	for i := range pipelinesConfig {
@@ -74,6 +82,7 @@ pipelineConfigLoop:
 			if started {
 				log.Printf("%s pipeline config %d (%s) already has a run for input registry %d; not started again",
 					inputSessionId, pc.key, pc.processName, inputRegistryKey)
+				alreadyStarted = append(alreadyStarted, pc.processName)
 				continue pipelineConfigLoop
 			}
 		}
@@ -135,14 +144,14 @@ pipelineConfigLoop:
 			mergeIrs := make([]int, 0)
 			mainIr, ok := pi2ir[pc.mainProcessInputKey]
 			if !ok {
-				// log.Printf("*** missing main process input key %d, next pipeline...", pc.mainProcessInputKey)
+				waiting = append(waiting, fmt.Sprintf("%s (process_input %d)", pc.processName, pc.mainProcessInputKey))
 				continue pipelineConfigLoop
 			}
 			for _, piKey := range pc.mergedProcessInputKeys {
 				if irKey, ok := pi2ir[piKey]; ok {
 					mergeIrs = append(mergeIrs, irKey)
 				} else {
-					// log.Printf("*** missing merged process input key %d, next pipeline...", piKey)
+					waiting = append(waiting, fmt.Sprintf("%s (process_input %d)", pc.processName, piKey))
 					continue pipelineConfigLoop
 				}
 			}
@@ -180,7 +189,11 @@ pipelineConfigLoop:
 		}
 	}
 	if len(payload) == 0 {
-		// log.Println("*** No pipeline to start!")
+		// Not a warning: a pipeline with several inputs waits for the last of
+		// them, and a resumed registration does not start a pipeline twice.
+		log.Printf("%s no pipeline started for file_key %q (input_registry %d, domain key %q): "+
+			"waiting for another input of source period %d: %v; already started: %v",
+			inputSessionId, fileKey, inputRegistryKey, objectType, sourcePeriodKey, waiting, alreadyStarted)
 		return nil
 	}
 	// Submit the processes
@@ -199,6 +212,56 @@ pipelineConfigLoop:
 		log.Println(err)
 	}
 	return err
+}
+
+// logNoProcessInput logs, as a warning, that the registered input
+// inputRegistryKey started nothing because no process_input row matches it.
+// A pipeline is found through process_input, which must name the input's client,
+// org, table_name, source_type and object_type, and the object_type an input is
+// registered under is a domain key of its source_config, not the file's object
+// type. A process_input naming the file's object type matched nothing and the
+// start said nothing, so the line names the input as registered and the
+// process_input rows of its client and org, the one a reader compares it with.
+// It only logs: a failure to read either is logged and the start is unchanged.
+func logNoProcessInput(dbpool *pgxpool.Pool, inputRegistryKey int, inputSessionId, domainKey, fileKey string) {
+	var client, org, objectType, tableName, sourceType sql.NullString
+	err := dbpool.QueryRow(context.TODO(),
+		`SELECT client, org, object_type, table_name, source_type FROM jetsapi.input_registry WHERE key = $1`,
+		inputRegistryKey).Scan(&client, &org, &objectType, &tableName, &sourceType)
+	if err != nil {
+		log.Printf("WARNING %s no pipeline started for file_key %q (input_registry %d, domain key %q): "+
+			"no process_input row matches it (and reading the input_registry row failed: %v)",
+			inputSessionId, fileKey, inputRegistryKey, domainKey, err)
+		return
+	}
+	candidates := make([]string, 0)
+	rows, err := dbpool.Query(context.TODO(),
+		`SELECT key, object_type, table_name, source_type FROM jetsapi.process_input
+		 WHERE client = $1 AND org = $2 ORDER BY key`, client, org)
+	if err == nil {
+		for rows.Next() {
+			var key int
+			var piObjectType, piTableName, piSourceType sql.NullString
+			if err = rows.Scan(&key, &piObjectType, &piTableName, &piSourceType); err != nil {
+				break
+			}
+			candidates = append(candidates, fmt.Sprintf("%d: object_type %q, table_name %q, source_type %q",
+				key, piObjectType.String, piTableName.String, piSourceType.String))
+		}
+		rows.Close()
+		if err == nil {
+			err = rows.Err()
+		}
+	}
+	others := fmt.Sprintf("process_input rows for this client and org: %v", candidates)
+	if err != nil {
+		others = fmt.Sprintf("reading the process_input rows for this client and org failed: %v", err)
+	}
+	log.Printf("WARNING %s no pipeline started for file_key %q (input_registry %d): no process_input row matches "+
+		"client %q, org %q, object_type %q, table_name %q, source_type %q; process_input.object_type must name "+
+		"the domain key the file is registered under, not the file's object type; %s",
+		inputSessionId, fileKey, inputRegistryKey, client.String, org.String, objectType.String,
+		tableName.String, sourceType.String, others)
 }
 
 func getProcessInputKeys(dbpool *pgxpool.Pool, inputRegistryKey int) ([]int, error) {

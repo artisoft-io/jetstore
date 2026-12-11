@@ -1,6 +1,6 @@
 ---
 title: "Values and operators"
-description: "What the rule engine computes for dates read from text, date casts, sums, doubles, text and its characters, substrings, regular expressions, arithmetic, comparisons, ties, lookups and text read as a bool."
+description: "What the rule engine computes for dates read from text, date casts, sums, doubles, text and its characters, substrings, regular expressions, arithmetic, exp, ln and pow, comparisons, ties, lookups and text read as a bool."
 kind: reference
 sidebar:
   order: 2
@@ -11,6 +11,161 @@ settled on 2026-10-22, when the C++ and Go engines were compared value by value 
 decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engine/)); what the Go engine did is kept as history, and a Go file
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
+
+## Null where a rule expects nothing: lookups and aggregates — 2026-12-10
+
+A consequent asserts the value its object evaluates to, null included: `(?x ex:p null)` is a triple
+like any other. So where an operator gives null, a rule that reads the property finds a triple and
+fires, and a rule that tests for its absence does not. Three places a rule author meets this
+without warning, none of them new, with what to test instead. Measured on 2026-12-10 against the
+engine, with a rule compiled and run in a session.
+
+**A lookup that finds no row is null, and the consequent asserts it.** `lookup` and `multi_lookup`
+give the row's subject, `jets:<T>:<key>`, when the table holds the key, and null when it does not
+(`LookupTable::lookup_internal_c` in `jets/rete/lookup_sql_helper.cc`). So in
+
+```
+[FindCode]: (?c ex:code ?k) -> (?c ex:codeRow (ex:CodeLookup lookup ?k));
+[UseCode]:  (?c ex:codeRow ?row) -> (?c ex:checked "yes");
+```
+
+`UseCode` fires for every `?c`, found or not: on a miss `?row` is null. To act on a row that was
+found, test it, `(?c ex:codeRow ?row).[?row != null]`, or join one of its columns,
+`(?c ex:codeRow ?row).(?row ex:DESCRIPTION ?d)`, which a null `?row` never matches; a found row
+always carries `jets:row_id`. To act on a miss, match the null: `(?c ex:codeRow null)`. Asserting
+nothing on a miss was considered and not done, because it would change what the rules that read a
+miss this way compute.
+
+**An aggregate over no values is null.** `max_of`, `min_of`, `sum_values`, `join_values` and
+`sorted_head` over an entity with no values give null (see *Aggregate configurations*, below), and
+a consequent asserts it. A rule that then passes the value to another operator gets what that
+operator does with null, which differs by operator: some give null, and on 2026-12-10
+`literal_regex` throws `Invalid arguments for REGEX: (null, …)`, which fails the session's
+`ExecuteRules` (`RegexVisitor` in `jets/rete/expr_op_strings.h`). Either way the rule sees no
+value, so test it first:
+
+```
+[Highest]: (?m ex:member ?x) -> (?x ex:highestCode (?x max_of ex:code));
+[Prefix]:  (?x ex:highestCode ?c).[?c != null] -> (?x ex:prefix (?c literal_regex "^(\w{3})"));
+```
+
+**A NULL cell of a row that was found is a triple with a null object.** When a lookup finds a row,
+it asserts every column on the row's subject, and a column whose cell is SQL `NULL` is asserted as
+`(?row column null)`, not left out (`LookupTable::lookup_internal_c`). So the row *has* the
+property: `(?row exist_not ex:MODIFIER)` is false, a negated antecedent `not(?row ex:MODIFIER null)`
+does not fire, `is_literal` of the value is false, and `to_text` of it is not the empty text. Test
+the value: `(?row ex:MODIFIER ?v).[?v == null]` for a row with no modifier, and
+`[?v != null]` for one with a modifier. `==` and `!=` take null on either side, and null equals
+only null (`EqVisitor` and `NeVisitor` in `jets/rete/expr_op_logics.h`).
+
+## `exp`, `ln` and `pow` — 2026-12-10
+
+**Three arithmetic operators for factors computed by a formula**, such as a rate raised to a
+fractional power or a growth factor `e^(r·t)`:
+
+| Form | Result |
+|---|---|
+| `(exp ?x)` | e to the power `?x` |
+| `(ln ?x)` | the natural logarithm of `?x` |
+| `(?x pow ?y)` | `?x` to the power `?y` |
+
+```
+[R01]:
+  (?item ex:rate ?r).
+  (?item ex:years ?t)
+  ->
+  (?item ex:growth_factor (((1.0 + ?r) pow ?t) - 1.0))
+;
+```
+
+- **A number of any type is read as a double, and the result is a double**, two integers
+  included: `(2 pow 3)` is the double 8; `to_int` makes an integer of it. A `long` or a `ulong`
+  past 2^53 is read to the nearest double.
+- **A result that is not a finite double is null**: `ln` of zero or of a negative number, a
+  negative number to a power that is not an integer (`-8 pow 0.333…`), zero to a negative power,
+  a result past a double's range (`exp 1000`), and a NaN or an infinity operand where the result
+  is one. `exp` of minus infinity is 0. This differs from `/` on doubles, which follows IEEE
+  (`+inf`, `-inf`, NaN): a factor is meant to be multiplied into a stored value, where an infinity
+  or a NaN would pass unseen.
+- **An operand that is not a number is null** (null, text, a resource, a blank node, a date), with
+  a row or without, as a type mismatch is in `+ - * /`. Text is not read as a number: `to_double`
+  does that.
+- **There is no `log`.** It is the natural logarithm in C, Go and Python and the base-10 one in a
+  spreadsheet, so `ln` names the one given. A base-10 logarithm is `((ln ?x) / (ln 10))`.
+- The rows are `ArithmeticTypes.ExpLnAndPow` in `expr_op_test.cc` and
+  `OperatorFactoryTest.ExpLnAndPow` in `expr_operator_factory_test.cc`; the visitors are
+  `ExpVisitor`, `LnVisitor` and `PowVisitor` in `expr_op_arithmetics.h`.
+
+## The string operators of null, and an `and` its left operand decides — 2026-12-10
+
+**`to_upper`, `to_lower`, `trim`, `length_of`, `parse_usd_currency`, `uuid_md5` and `uuid_sha1`
+of null are null**, in a session's rule as with no row: null in, null out.
+- Until 2026-12-10 each threw `Invalid arguments for TRIM` (or its own name) in a session's rule,
+  which failed the session.
+- An argument that is neither text nor null (a number, a resource, a date) still throws.
+- The messages name the operator: `to_lower` said `TOLOWER`, `parse_usd_currency` said `TRIM`,
+  and `uuid_sha1` said `uuid_md5`.
+- The binary string operators (`contains`, `starts_with`, `ends_with`, `literal_regex`,
+  `apply_format`, `substring_of`, `char_at`, `replace_char_of`) are unchanged: a null operand
+  still throws in a session's rule.
+
+**`and` and `or` do not evaluate their right operand when the left one decides the result.** The
+two operators read their operands by a table: two numbers by whether they are zero, two texts by
+whether they are empty, and any other pair is false. So the left operand decides `and` when it is
+false or not a number or text, and decides `or` only when it is neither a number nor text:
+
+| Left operand | `and` | `or` |
+|---|---|---|
+| a number other than zero (a NaN included), or text that is not empty | the right operand is evaluated | the right operand is evaluated |
+| zero, or empty text | false; the right operand is not evaluated | the right operand is evaluated |
+| null, a resource, a blank node, a date or a datetime | false; the right operand is not evaluated | false; the right operand is not evaluated |
+
+- **No result changes**: each row gives what the table gave with both operands evaluated. What a
+  right operand that is not evaluated no longer does is throw, record a `jets:exception` (a truth
+  test of text that is not a bool, `not "maybe"`), or make a node.
+- **A filter can now guard an operator that throws**, which it could not before, since both
+  operands were evaluated:
+
+  ```
+  [(is_literal ?x) and ((trim ?x) == "")]
+  ```
+
+- **A true left operand does not decide `or`**: the table gives true for a right operand that is
+  a number and false for one that is not (`1 or null` is false), so the right operand is still
+  evaluated.
+- The rows are `StringOperators.NullInNullOut` and `LogicalOperators.AndAndOrShortCircuit` in
+  `expr_op_test.cc`; the second compares each expression with its operator's table over a grid of
+  18 by 18 operands. The hook is `ShortCircuits` (`expr.h`) and the visitors' `left_decides`
+  (`expr_op_logics.h`).
+
+## `exist`, `exist_not` and `size_of` of a lookup row — 2026-12-10
+
+**A row that `multi_lookup` or `multi_lookup_rand` serves is a blank node, and `exist`, `exist_not`
+and `size_of` take a blank node as their subject.** A rule may ask whether a looked-up row carries
+a column, or how many values it has:
+
+```
+[R01]:
+  (?item ex:rows ?rows).
+  (?rows jets:lookup_multi_rows ?row)
+  [?row exist_not EFFECTIVE_DATE]
+  ->
+  (?item ex:undated_row ?row)
+;
+```
+
+- A blank node the session does not hold is as a named resource it does not hold: `exist` is
+  false, `exist_not` true and `size_of` 0.
+- Until 2026-12-10 the three took a named resource only. A blank node fell to their catch-all,
+  which threw `Invalid arguments for exist_not` in a session's rule and failed the session, so a
+  rule could only test a served row's columns by matching them in its antecedent.
+- Any other subject (text, a number, null) and a property that is not a resource still throw.
+- So what *Null where a rule expects nothing* says of a found row's NULL cell, that
+  `(?row exist_not ex:MODIFIER)` is false, holds for a row `multi_lookup` serves too; until
+  2026-12-10 that test threw on such a row.
+- The rows are `ExprOpTest.ExistExistNotAndSizeOfTakeABlankNodeSubject` in `expr_op_test.cc`
+  and, through `multi_lookup` and the operator factory, `LookupReferenceDbTest.ExistAndExistNotTakeAServedRow`
+  in `lookup_reference_db_test.cc`.
 
 ## Dates read from text — 2026-11-28
 
@@ -523,8 +678,8 @@ specification:
 | Where | Empty | Not empty and not in the sets |
 |---|---|---|
 | Rule-file bool literal | null | compile error naming file and line (`checkBoolLiteral`, compilerv2); refused at load by the engine |
-| Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null | compile error naming lookup, CSV row, column and value |
-| Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null | compile error naming lookup, CSV row, column and value |
+| Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (`isNullCell`, since 2026-12-10) | compile error naming lookup, CSV row, column and value |
+| Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Rule configuration (`ParseRdfNodeValue`) | null | pipeline fails at start |
 | Text a rule tests for truth: filter, `and`, `or`, `not` | null; a filter does not pass; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
 | `map_record` bool cell | null (an empty cell is never cast) | record-level error under the operator's `on_error` |
@@ -536,6 +691,12 @@ wrote a numeric cell into its insert unquoted, so an empty one left a bare `,,`,
 any other text reached SQLite as written. It is now `NULL`, as an empty bool cell is, and a value that
 is not a number (a word, `NaN`, a hexadecimal or underscored form, `1e5` in an integer column) is a
 compile error naming where it is.
+
+**The text `NULL` is null in a number or bool column too, since 2026-12-10**, trimmed and in any
+case (`NULL`, `null`, ` Null `), as it always was in a text column and as an empty cell is. Until
+then it stopped the compile, in `lookup.db`'s packager and in the reference database's, so a public
+file writing `NULL` for a missing value had to declare its number columns as text and convert them
+in the rules. Any other word still stops the compile (`NULLS`, `NIL`, `N/A`).
 
 **Three things that were wrong on the way, and are fixed with it.** `bool x = "false";` kept its
 quotes, so both engines received `"false"` with the quote characters: true on C++, false on Go.

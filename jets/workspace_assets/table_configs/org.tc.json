@@ -13,6 +13,11 @@
     {
       "name": "details",
       "label": "Organization details"
+    },
+    {
+      "name": "schema_provider_json",
+      "label": "Global Configuration",
+      "isHidden": true
     }
   ],
   "sortColumn": "org",
@@ -58,6 +63,21 @@
       "label": "Show/Hide Select Row",
       "action": "toggleCheckboxVisible",
       "style": "secondary"
+    },
+    {
+      "key": "orgGlobalConfigDialog",
+      "label": "Global Configuration",
+      "action": "showDialog",
+      "style": "secondary",
+      "configForm": "ufOrgGlobalConfig",
+      "capability": "client_config",
+      "isVisibleWhenCheckboxVisible": true,
+      "isEnabledWhenHavingSelectedRows": true,
+      "navigationParams": {
+        "client": 0,
+        "org": 1,
+        "schema_provider_json": 3
+      }
     },
     {
       "key": "purgeOrg",

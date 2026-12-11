@@ -11,10 +11,20 @@ import (
 
 // Implementation types for cpipes facade types
 type JetRulesFactoryNative struct {
+	// referenceDb is the reference database the engines read, "" for the engine's
+	// default (JETS_REFERENCE_DB, else the image's /jets_reference/reference.db)
+	referenceDb string
 }
 
 func NewJetRulesFactory() compute_pipes.JetRulesFactory {
 	return &JetRulesFactoryNative{}
+}
+
+// WithReferenceDb is a factory whose engines read the reference database at path
+// rather than the default one; "" is the default. The rules unit-test harness uses
+// it for a test that names its own reference database.
+func (factory *JetRulesFactoryNative) WithReferenceDb(path string) compute_pipes.JetRulesFactory {
+	return &JetRulesFactoryNative{referenceDb: path}
 }
 
 type JetRuleEngineNative struct {

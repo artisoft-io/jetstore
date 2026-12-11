@@ -30,6 +30,10 @@ lookup_table example:CodeLookup {
 - **The file sits under `lookups/`** in the client's workspace, at `$csv_file`, relative to the
   workspace root, beside the manifest that pins it. A reference package does not ship it, and does not
   ship `lookups/manifest.yaml` either: both are the client's.
+- **A client-supplied lookup may keep its rows in the
+  [reference database](/docs/developer/workspace/reference-database/)** rather than in `lookup.db`,
+  with `$database = "reference"` after `$client_supplied`; its file is then checked by the image
+  build that makes that database, in the same way.
 - **A lookup without `$client_supplied` is unchanged**, and a workspace that declares none never reads
   the manifest: its `lookup.db` is built exactly as before, byte for byte.
 

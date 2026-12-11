@@ -1,6 +1,6 @@
 ---
 title: "The workspace on a compute node"
-description: "How a baked workspace is seeded onto a compute node, the directory permissions that broke the native lambda, and what the seed leaves out."
+description: "How a baked workspace is seeded onto a compute node, why the native lambda reads it in place, the directory permissions that broke it, and what a copy leaves out."
 kind: explanation
 sidebar:
   order: 2
@@ -8,6 +8,42 @@ sidebar:
 
 How the native lambda, which carries the rule engine, puts the workspace baked into its image where
 the pipelines read it, from `jets/workspace` and `jets/utils`.
+
+## The native lambda reads its image's workspace in place
+
+**Since 2026-12-09 the native lambda links `WORKSPACES_HOME/<workspace>` to the image's
+`WORKSPACES_REPO/<workspace>` instead of copying it** (`ensureLocalRepoLinked`,
+`jets/workspace/compile_workspace_utils.go`). Every path the pipelines read is built from
+`WORKSPACES_HOME`, read once when the process starts, so something has to bridge the two; a link
+is enough because a compute-pipes node never writes its workspace:
+
+- the copy it replaces was a byte copy, with nothing transformed;
+- every SQLite open on that path is read-only: `lookup.db` and `workspace.db` in the rule
+  engine, `reference.db` read-only and immutable;
+- `jets/compute_pipes` calls no compile, the only thing that rebuilds `lookup.db`.
+
+**The copy cost more than its size suggests because a Lambda loads its container image lazily.**
+Copying reads every byte of the workspace out of the image on the cold start: 116.8 MB in 24.2 s
+on a test stack, 2026-12-09, with 71.1 MB already left out. Reading in place fetches only the
+pages the run opens.
+
+**Two properties make it safe, and both were checked rather than assumed.** The compiled
+databases are in rollback-journal mode, not WAL (the header's version bytes are `1 1` for all
+three in the shipped image), so a read-only open needs no file beside the database and works on
+the image's read-only filesystem. And the image's tree must be readable by the Lambda's identity,
+which the copy needed too and which `Dockerfile.compile_ws` already ensures (below).
+
+**A write turns the link back into a copy.** A warm Lambda that later finds a newer workspace
+version fetches `workspace.tgz` and `sqlite` into `WORKSPACES_HOME`. `SyncWorkspaceFiles` calls
+`materialiseLinkedSeed` before writing, which replaces the link with the copy that was not made,
+leaving out the same entries, so the newer version lands where it always did. If the link cannot be
+made at all, the seed copies, as before.
+
+`run_reports` still copies: it recompiles the workspace, which writes into it. Its Lambda is a zip
+Lambda with no workspace in its image, so it never seeds; on ECS, `cbooter` has copied first.
+
+The sections below describe the copy, which is now the fallback and the path after a newer
+version arrives.
 
 ## The workspace's directory permissions, and the lambda cold start they broke
 
@@ -228,6 +264,10 @@ build-time CLI (`jets/cmds/compile_workspace`).
 on the path that passes the exclusions can ever need them. That is a demonstrated
 property rather than an assumption about what gets read.
 
+**`test_data/` was added to the compute-pipes list on 2026-12-09.** It is a workspace's own test
+inputs, which nothing on a node reads, and it was 74 MB of one test workspace's image. The list is
+`computePipesSeedSkips`.
+
 **The default is to copy.** A new top-level entry is included unless somebody
 names it. An unnecessary copy costs seconds; a missing one breaks a pipeline, and
 the failure would look exactly like the two that preceded it.
@@ -235,6 +275,14 @@ the failure would look exactly like the two that preceded it.
 **The images are untouched.** `.git` and `lookups/` are still in every `*_ws`
 image, because the UI service needs both — it compiles the workspace locally and
 syncs it with git. What changed is only what the lambda copies into `/tmp`.
+
+**With one exception, since 2026-12-10: a reference table's file is left out of the compute-pipes
+images** (`Dockerfile.cpipes_ws`, `Dockerfile.cpipes_native_lambda_ws`), since the reference database
+beside the workspace carries its rows and nothing on a node compiles. `Dockerfile.compile_ws` lists
+those files (`compile_workspace -reference_sources`), and the two images delete what the list names
+before they copy the workspace. The UI service's image keeps them, for the git reason above: the IDE
+stages with `git add -A`, so a tracked file missing from its checkout would be committed as deleted.
+See [the reference database](/docs/developer/workspace/reference-database/#the-file).
 
 Byte counts for both sides are logged, so a skip that stops paying says so:
 

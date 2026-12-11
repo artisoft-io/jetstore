@@ -112,8 +112,45 @@ type CpipesManifestEntry struct {
 	Note string `json:"note,omitempty"`
 }
 
+// Values of CpipesManifestInput.Role.
+const (
+	ManifestInputMain   = "main"
+	ManifestInputMerged = "merged"
+)
+
+// CpipesManifestInput is one registered input the run took: its main input or
+// one of its merged inputs, as pipeline_execution_status names them, with what
+// input_registry says of each.
+type CpipesManifestInput struct {
+	// Role is ManifestInputMain or ManifestInputMerged.
+	Role string `json:"role"`
+	// InputRegistryKey is null when the run names no input_registry row for its
+	// main input (a run started by hand on a file key).
+	InputRegistryKey *int `json:"input_registry_key"`
+	// FileKey is the key the input was registered under: a file, or the folder
+	// of a multi-part input. Empty for an input with no file (a domain table).
+	FileKey string `json:"file_key,omitempty"`
+	// ObjectType is input_registry.object_type, the domain key the input was
+	// registered under.
+	ObjectType string `json:"object_type,omitempty"`
+	SourceType string `json:"source_type,omitempty"`
+}
+
+// CpipesManifestFile is one object the run's sharding step read, once however
+// many shards it was split into.
+type CpipesManifestFile struct {
+	FileKey  string `json:"file_key"`
+	FileSize int64  `json:"file_size"`
+}
+
 // CpipesRunManifest is the run's manifest: one document describing every
-// declared deliverable of the whole run.
+// declared deliverable of the whole run, and the inputs it read.
+//
+// Inputs and FilesRead were added on 2026-12-04 under the same schema version:
+// they are additive, a reader that does not know them ignores them, and a
+// manifest written before then has neither. Each is a list, empty when there is
+// nothing to list, so an absent field means a manifest from before them and
+// never "none".
 type CpipesRunManifest struct {
 	Schema               string `json:"schema"`
 	SessionId            string `json:"session_id"`
@@ -127,6 +164,14 @@ type CpipesRunManifest struct {
 	// WrittenAt is when the manifest was produced, in UTC.
 	WrittenAt time.Time             `json:"written_at"`
 	Entries   []CpipesManifestEntry `json:"entries"`
+	// Inputs are the registered inputs the run took, the main one first.
+	Inputs []CpipesManifestInput `json:"inputs"`
+	// FilesRead are the objects the sharding step read (the run's
+	// compute_pipes_shard_registry), by file key: the files of the main input's
+	// folder, or of the stage the step reads, as listed when the run started.
+	// It is the sharding step's list alone: a merged input is named in Inputs
+	// and its files are not listed here.
+	FilesRead []CpipesManifestFile `json:"files_read"`
 }
 
 // RunManifestFileKey builds the manifest's object key. It is run-scoped: no
@@ -226,6 +271,8 @@ type RunManifestMeta struct {
 	PipelineExecutionKey int
 	Status               string
 	WrittenAt            time.Time
+	Inputs               []CpipesManifestInput
+	FilesRead            []CpipesManifestFile
 }
 
 // BuildRunManifest joins the document's declarations to what the run wrote.
@@ -279,6 +326,14 @@ func BuildRunManifest(cfg *ComputePipesConfig, observed []ObservedChannel,
 	if writtenAt.IsZero() {
 		writtenAt = time.Now()
 	}
+	inputs := meta.Inputs
+	if inputs == nil {
+		inputs = []CpipesManifestInput{}
+	}
+	filesRead := meta.FilesRead
+	if filesRead == nil {
+		filesRead = []CpipesManifestFile{}
+	}
 	return &CpipesRunManifest{
 		Schema:               RunManifestSchema,
 		SessionId:            meta.SessionId,
@@ -287,6 +342,8 @@ func BuildRunManifest(cfg *ComputePipesConfig, observed []ObservedChannel,
 		Status:               meta.Status,
 		WrittenAt:            writtenAt.UTC(),
 		Entries:              entries,
+		Inputs:               inputs,
+		FilesRead:            filesRead,
 	}, nil
 }
 
@@ -374,6 +431,85 @@ const runManifestMetaSQL = `
 	FROM jetsapi.cpipes_execution_status ces, jetsapi.pipeline_execution_status pe
 	WHERE ces.session_id = $1 AND ces.pipeline_execution_status_key = pe.key`
 
+// runInputsSQL reads the run's registered inputs: its main input, then its
+// merged inputs by input_registry key. The main input's file key is the one the
+// run was started with (main_input_file_key), else its registration's.
+const runInputsSQL = `
+	SELECT role, ir_key, file_key, object_type, source_type FROM (
+		SELECT 0 AS ord, 'main' AS role, pe.main_input_registry_key AS ir_key,
+		       coalesce(nullif(pe.main_input_file_key, ''), ir.file_key) AS file_key,
+		       ir.object_type, ir.source_type
+		FROM jetsapi.pipeline_execution_status pe
+		LEFT JOIN jetsapi.input_registry ir ON ir.key = pe.main_input_registry_key
+		WHERE pe.key = $1
+		UNION ALL
+		SELECT 1, 'merged', ir.key, ir.file_key, ir.object_type, ir.source_type
+		FROM jetsapi.pipeline_execution_status pe
+		JOIN jetsapi.input_registry ir ON ir.key = ANY(pe.merged_input_registry_keys)
+		WHERE pe.key = $1
+	) inputs
+	ORDER BY ord, ir_key`
+
+// filesReadSQL reads the objects the sharding step assigned to its nodes, once
+// each: a file split into several shards has a row per shard.
+const filesReadSQL = `
+	SELECT file_key, max(file_size)
+	FROM jetsapi.compute_pipes_shard_registry
+	WHERE session_id = $1
+	GROUP BY file_key
+	ORDER BY file_key`
+
+// ReadRunInputs reads the registered inputs of the run whose
+// pipeline_execution_status key is peKey, and the files its session's sharding
+// step read.
+func ReadRunInputs(ctx context.Context, dbpool *pgxpool.Pool, peKey int,
+	sessionId string) ([]CpipesManifestInput, []CpipesManifestFile, error) {
+	rows, err := dbpool.Query(ctx, runInputsSQL, peKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("while reading the inputs of session %q: %v", sessionId, err)
+	}
+	inputs := make([]CpipesManifestInput, 0)
+	for rows.Next() {
+		var in CpipesManifestInput
+		var fileKey, objectType, sourceType *string
+		if err = rows.Scan(&in.Role, &in.InputRegistryKey, &fileKey, &objectType, &sourceType); err != nil {
+			rows.Close()
+			return nil, nil, fmt.Errorf("while scanning the inputs of session %q: %v", sessionId, err)
+		}
+		if fileKey != nil {
+			in.FileKey = *fileKey
+		}
+		if objectType != nil {
+			in.ObjectType = *objectType
+		}
+		if sourceType != nil {
+			in.SourceType = *sourceType
+		}
+		inputs = append(inputs, in)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("while reading the inputs of session %q: %v", sessionId, err)
+	}
+	rows, err = dbpool.Query(ctx, filesReadSQL, sessionId)
+	if err != nil {
+		return nil, nil, fmt.Errorf("while reading compute_pipes_shard_registry for session %q: %v", sessionId, err)
+	}
+	defer rows.Close()
+	files := make([]CpipesManifestFile, 0)
+	for rows.Next() {
+		var f CpipesManifestFile
+		if err = rows.Scan(&f.FileKey, &f.FileSize); err != nil {
+			return nil, nil, fmt.Errorf("while scanning compute_pipes_shard_registry for session %q: %v", sessionId, err)
+		}
+		files = append(files, f)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("while reading compute_pipes_shard_registry for session %q: %v", sessionId, err)
+	}
+	return inputs, files, nil
+}
+
 // RunManifestUploader is awsi.UploadBufToS3, indirected so that the producer's
 // own test can observe the S3 half without an AWS account.
 //
@@ -417,12 +553,18 @@ func WriteRunManifest(ctx context.Context, dbpool *pgxpool.Pool, sessionId, stat
 	if err != nil {
 		return err
 	}
+	inputs, filesRead, err := ReadRunInputs(ctx, dbpool, peKey, sessionId)
+	if err != nil {
+		return err
+	}
 	manifest, err := BuildRunManifest(&startup.CpConfig, observed, RunManifestMeta{
 		SessionId:            sessionId,
 		ProcessName:          processName,
 		PipelineExecutionKey: peKey,
 		Status:               status,
 		WrittenAt:            time.Now(),
+		Inputs:               inputs,
+		FilesRead:            filesRead,
 	})
 	if err != nil {
 		return err

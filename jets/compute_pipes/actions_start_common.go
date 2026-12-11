@@ -204,6 +204,15 @@ func (args *StartComputePipesArgs) shardingInitializeCpipes(ctx context.Context,
 		}
 	}
 
+	// The global configuration of the workspace, the client and the client
+	// organization (global_config.go). It sets only what the run's own
+	// configuration leaves unset: the pipeline configuration and the schema
+	// event, merged above, keep their values, and process_config.env_json and
+	// source_config.schema_provider_json, merged further down, replace its.
+	if err = applyGlobalConfig(ctx, dbpool, wsPrefix, client, org, mainInputSchemaProvider); err != nil {
+		return cpipesStartup, err
+	}
+
 	// Set the period ID env vars for lookback_periods
 	mainInputSchemaProvider.Env["${MONTH_PERIOD}"] = monthPeriod
 	mainInputSchemaProvider.Env["${WEEK_PERIOD}"] = weekPeriod
@@ -449,6 +458,7 @@ func (args *StartComputePipesArgs) shardingInitializeCpipes(ctx context.Context,
 		// Main input file is a domain entity, ie, an entity mapped into a jetstore data model
 		cpipesStartup.MainInputDomainClass = tableName
 		cpipesStartup.MainInputDomainKeysSpec = cpipesStartup.DomainKeysSpecByClass[tableName]
+		setDomainTableInputEnv(mainInputSchemaProvider, args.FileKey, cpipesStartup.InputSessionId)
 	}
 
 wrapUp:
@@ -955,7 +965,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 	if err := validateLatestSessionOnly(cpConfig); err != nil {
 		return err
 	}
-	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
+	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), validateSqliteLookups(cpConfig), validateFilterWhenLiterals(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
 		return err
 	}
 	for i := range pipeConfig {

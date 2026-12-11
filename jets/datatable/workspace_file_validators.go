@@ -12,6 +12,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/agentic/briefing"
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
+	"github.com/artisoft-io/jetstore/jets/edi/segmented"
 	"github.com/artisoft-io/jetstore/jets/optstats"
 	"github.com/artisoft-io/jetstore/jets/run_reports/directives"
 	"github.com/artisoft-io/jetstore/jets/runbook"
@@ -129,6 +130,15 @@ import (
 // lexically first, as the `.sql` row does. The three rows share a suffix, so
 // the dispatch prefers a scoped row to an unscoped one on a suffix of the same
 // length (validatorsFor).
+//
+// **The sixteenth row, segmented EDI layouts (2026-12-04), refuses every file
+// it matches**, and it is the first that does. A layout is a file of the
+// deployment, installed where the EDI pre-processor reads it, and never of a
+// workspace: one saved into a workspace would be read by nothing. So the row
+// is not scoped by `applies` to paths it never sees (this path sees workspace
+// files only, which would leave the row unreachable); it refuses the save,
+// and reports what segmented.ValidateLayout finds as well. A layout's author
+// checks it with the edi_layout command, which runs the same checks.
 var workspaceFileValidators = []struct {
 	suffix string
 	// applies, when set, narrows the row to the files it returns true for,
@@ -155,6 +165,7 @@ var workspaceFileValidators = []struct {
 	{path.Base(directives.ConfigFile), isReportsConfig, validateReportsConfig, reportsFilesFindings},
 	{".sql", isRunbookSQL, validateRunbookSQL, nil},
 	{".sql", isReportsSQL, sqlscript.ValidateScript, reportsSQLFindings},
+	{segmented.LayoutSuffix, nil, segmented.ValidateInWorkspace, nil},
 }
 
 // inWorkspaceCheck is a row's check of a file against the rest of the

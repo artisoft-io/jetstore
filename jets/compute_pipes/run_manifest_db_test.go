@@ -244,7 +244,7 @@ func TestRunManifestNamesTheChannelNotTheEntity(t *testing.T) {
 // cpipes_config_json holds.
 func TestWriteRunManifestWritesBothStores(t *testing.T) {
 	pool := manifestTestPool(t, "pipeline_execution_channel_details", "cpipes_execution_status",
-		"pipeline_execution_status")
+		"pipeline_execution_status", "input_registry", "compute_pipes_shard_registry")
 	ctx := context.Background()
 
 	var peKey int
@@ -348,5 +348,125 @@ func TestWriteRunManifestRefusesWithoutAConfigRow(t *testing.T) {
 	}
 	if called {
 		t.Error("nothing should have been uploaded")
+	}
+}
+
+// TestWriteRunManifestNamesItsInputs: the manifest names the registered inputs
+// the run took, its main input first, and each file the sharding step read once,
+// however many shards it was split into. It named neither, so a consumer could
+// not tell from the manifest which delivery a run's outputs came from.
+func TestWriteRunManifestNamesItsInputs(t *testing.T) {
+	pool := manifestTestPool(t, "pipeline_execution_channel_details", "cpipes_execution_status",
+		"pipeline_execution_status", "input_registry", "compute_pipes_shard_registry")
+	ctx := context.Background()
+
+	irKeys := make([]int, 0, 3)
+	for _, r := range [][3]string{
+		{"MemberKey", "client=c1/object_type=Member/members_2026.txt", "file"},
+		{"PlanKey", "client=c1/object_type=Plan/plans.csv", "file"},
+		{"ProviderKey", "", "domain_table"},
+	} {
+		var key int
+		var fileKey any
+		if r[1] != "" {
+			fileKey = r[1]
+		}
+		if err := pool.QueryRow(ctx, `INSERT INTO jetsapi.input_registry
+			(client, org, object_type, file_key, source_period_key, table_name, source_type, session_id, user_email)
+			VALUES ('c1', '', $1, $2, 1, 'tbl_'||$1, $3, 'in-'||$1, 'system') RETURNING key`,
+			r[0], fileKey, r[2]).Scan(&key); err != nil {
+			t.Fatalf("inserting input_registry: %v", err)
+		}
+		irKeys = append(irKeys, key)
+	}
+	var peKey int
+	err := pool.QueryRow(ctx, `INSERT INTO jetsapi.pipeline_execution_status
+		(pipeline_config_key, main_input_registry_key, main_input_file_key, merged_input_registry_keys,
+		 client, process_name, main_object_type, session_id, source_period_key, status, user_email)
+		VALUES (1, $1, 'client=c1/object_type=Member/members_2026.txt', $2, 'c1', 'p', 'MemberKey',
+		 'sess-I', 1, 'submitted', 'x@y.z')
+		RETURNING key`, irKeys[0], []int{irKeys[2], irKeys[1]}).Scan(&peKey)
+	if err != nil {
+		t.Fatalf("inserting pipeline_execution_status: %v", err)
+	}
+	startupJson, _ := json.Marshal(CpipesStartup{ProcessName: "p",
+		CpConfig: ComputePipesConfig{OutputTables: []*TableSpec{{Key: "out", Name: "jetsapi.out"}}}})
+	if _, err := pool.Exec(ctx, `INSERT INTO jetsapi.cpipes_execution_status
+		(pipeline_execution_status_key, session_id, cpipes_startup_json) VALUES ($1, 'sess-I', $2)`,
+		peKey, string(startupJson)); err != nil {
+		t.Fatalf("inserting cpipes_execution_status: %v", err)
+	}
+	// One file in two shards, and a second file in one; and a row of another
+	// session, which is not this run's.
+	for _, r := range []struct {
+		session, fileKey string
+		size, start, end int64
+		shard            int
+	}{
+		{"sess-I", "client=c1/object_type=Member/members_2026.txt/part-b", 300, 0, 299, 2},
+		{"sess-I", "client=c1/object_type=Member/members_2026.txt/part-a", 1000, 0, 499, 0},
+		{"sess-I", "client=c1/object_type=Member/members_2026.txt/part-a", 1000, 500, 999, 1},
+		{"sess-other", "other/file", 5, 0, 4, 0},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO jetsapi.compute_pipes_shard_registry
+			(session_id, file_key, file_size, shard_start, shard_end, shard_id, channel_pos)
+			VALUES ($1, $2, $3, $4, $5, $6, 0)`, r.session, r.fileKey, r.size, r.start, r.end, r.shard); err != nil {
+			t.Fatalf("inserting compute_pipes_shard_registry: %v", err)
+		}
+	}
+	var uploaded []byte
+	restore := RunManifestUploader
+	RunManifestUploader = func(bucket, objKey string, buf []byte) error {
+		uploaded = buf
+		return nil
+	}
+	t.Cleanup(func() { RunManifestUploader = restore })
+	if err := WriteRunManifest(ctx, pool, "sess-I", "completed"); err != nil {
+		t.Fatalf("WriteRunManifest: %v", err)
+	}
+	var m CpipesRunManifest
+	if err := json.Unmarshal(uploaded, &m); err != nil {
+		t.Fatalf("the uploaded document does not parse: %v", err)
+	}
+	if len(m.Inputs) != 3 {
+		t.Fatalf("inputs %+v, want the main input and two merged ones", m.Inputs)
+	}
+	mainIn := m.Inputs[0]
+	if mainIn.Role != ManifestInputMain || mainIn.InputRegistryKey == nil || *mainIn.InputRegistryKey != irKeys[0] ||
+		mainIn.FileKey != "client=c1/object_type=Member/members_2026.txt" || mainIn.ObjectType != "MemberKey" ||
+		mainIn.SourceType != "file" {
+		t.Errorf("main input %+v", mainIn)
+	}
+	// merged by input_registry key: PlanKey, then the domain table with no file
+	if m.Inputs[1].Role != ManifestInputMerged || m.Inputs[1].FileKey != "client=c1/object_type=Plan/plans.csv" ||
+		m.Inputs[1].ObjectType != "PlanKey" {
+		t.Errorf("first merged input %+v", m.Inputs[1])
+	}
+	if m.Inputs[2].Role != ManifestInputMerged || m.Inputs[2].FileKey != "" ||
+		m.Inputs[2].SourceType != "domain_table" {
+		t.Errorf("second merged input %+v", m.Inputs[2])
+	}
+	want := []CpipesManifestFile{
+		{FileKey: "client=c1/object_type=Member/members_2026.txt/part-a", FileSize: 1000},
+		{FileKey: "client=c1/object_type=Member/members_2026.txt/part-b", FileSize: 300},
+	}
+	if len(m.FilesRead) != len(want) || m.FilesRead[0] != want[0] || m.FilesRead[1] != want[1] {
+		t.Errorf("files read %+v, want %+v", m.FilesRead, want)
+	}
+}
+
+// A manifest with no input and no file read to name says so with empty lists
+// rather than absent fields: an absent field is a manifest written before they
+// existed.
+func TestRunManifestInputListsAreNeverAbsent(t *testing.T) {
+	m, err := BuildRunManifest(&ComputePipesConfig{}, nil, RunManifestMeta{SessionId: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, _ := json.Marshal(m)
+	for _, want := range []string{`"inputs":[]`, `"files_read":[]`} {
+		if !strings.Contains(string(buf), want) {
+			t.Errorf("the manifest does not carry %s: %s", want, buf)
+		}
 	}
 }

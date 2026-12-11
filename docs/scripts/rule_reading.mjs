@@ -52,6 +52,7 @@ const ASSOCIATIVE = new Set(['and', 'or', '+', '*']);
 /** Binary operators written as a phrase around their operands, a and b already rendered. */
 const BINARY_PHRASE = {
 	apply_format: (a, b) => `${a} formatted with ${b}`,
+	pow: (a, b) => `${a} to the power ${b}`,
 	literal_regex: (a, b) => `the first group of ${a} matching the pattern ${b}`,
 	char_at: (a, b) => `the character of ${a} at position ${b}`,
 	range: (a, b) => `a range of ${b} values starting at ${a}`,
@@ -67,6 +68,8 @@ const BINARY_PHRASE = {
 const UNARY_PHRASE = {
 	not: (a) => `not ${a}`,
 	abs: (a) => `the absolute value of ${a}`,
+	exp: (a) => `e to the power ${a}`,
+	ln: (a) => `the natural logarithm of ${a}`,
 	to_int: (a) => `${a} as an integer`,
 	to_double: (a) => `${a} as a decimal number`,
 	to_text: (a) => `${a} as text`,

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <string>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <regex>
 
@@ -439,12 +440,58 @@ struct GtVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeede
   BetaRow const* br;
 };
 
+// Whether v is a number other than zero, a NaN included, as `and` and `or` read one
+struct IsNonZeroNumber: public boost::static_visitor<bool>
+{
+  template<class T> bool operator()(T const&)const{return false;}
+  bool operator()(rdf::LInt32  const& v)const{return v.data != 0;}
+  bool operator()(rdf::LUInt32 const& v)const{return v.data != 0;}
+  bool operator()(rdf::LInt64  const& v)const{return v.data != 0;}
+  bool operator()(rdf::LUInt64 const& v)const{return v.data != 0;}
+  bool operator()(rdf::LDouble const& v)const{return v.data != 0;}
+};
+inline bool
+is_number(RDFTTYPE const& v)
+{
+  switch(v.which()) {
+    case rdf::rdf_literal_int32_t:
+    case rdf::rdf_literal_uint32_t:
+    case rdf::rdf_literal_int64_t:
+    case rdf::rdf_literal_uint64_t:
+    case rdf::rdf_literal_double_t:
+      return true;
+    default:
+      return false;
+  }
+}
+
 // AndVisitor
 // --------------------------------------------------------------------------------------
-struct AndVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
+// The table: two numbers are true when both are not zero, two texts when both are not
+// empty, and anything else is false.
+//
+// Short circuit (2026-12-10): the right operand is not evaluated when the left one
+// decides, which is when the table gives false whatever the right one is: a left operand
+// that is zero, empty text, null, a resource, a blank node, a date or a datetime. So
+// (is_literal ?x) and ((trim ?x) == "") no longer evaluates trim when ?x is not a
+// literal. The result is the table's in every case; only a right operand that threw, or
+// recorded a jets:exception, or minted a resource, behaves differently: it is not
+// evaluated. Until then both operands were evaluated.
+struct AndVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded, public ShortCircuits
 {
   AndVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   AndVisitor(): rs(nullptr), br(nullptr) {} // for use by other operators
+  static std::optional<RDFTTYPE> left_decides(RDFTTYPE const& lhs)
+  {
+    if(is_number(lhs)) {
+      if(boost::apply_visitor(IsNonZeroNumber(), lhs)) return std::nullopt;
+      return rdf::False();
+    }
+    if(auto const* text = boost::get<rdf::LString>(&lhs)) {
+      if(not text->data.empty()) return std::nullopt;
+    }
+    return rdf::False();
+  }
   template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {return rdf::False();};
   RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
   RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
@@ -484,10 +531,25 @@ struct AndVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeed
 
 // OrVisitor
 // --------------------------------------------------------------------------------------
-struct OrVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
+// The table: two numbers are true when either is not zero, two texts when either is not
+// empty, and anything else is false, a number that is not zero with an operand that is
+// not a number included.
+//
+// Short circuit (2026-12-10): the right operand is not evaluated when the left one
+// decides, which is when the table gives false whatever the right one is: a left operand
+// that is neither a number nor text (null, a resource, a blank node, a date, a
+// datetime). A left operand that is true does NOT decide: the table then gives true for a
+// right operand that is a number and false for one that is not, so the right operand is
+// still evaluated. The result is the table's in every case.
+struct OrVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded, public ShortCircuits
 {
-  OrVisitor(ReteSession * rs, BetaRow const* br): rs(rs) {}
+  OrVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   OrVisitor(): rs(nullptr), br(nullptr) {} // for use by other operators
+  static std::optional<RDFTTYPE> left_decides(RDFTTYPE const& lhs)
+  {
+    if(is_number(lhs) or lhs.which() == rdf::rdf_literal_string_t) return std::nullopt;
+    return rdf::False();
+  }
   template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {return rdf::False();};
   RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
   RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}

@@ -17,6 +17,73 @@
         { "action": "ufNext", "label": "Next", "style": "secondary" }
       ]
     },
+    "ufClientGlobalConfig": {
+      "rows": [
+        [{ "field": "spacer" }],
+        [
+          {
+            "field": "label",
+            "text": "The client's global configuration: a schema provider, as JSON, for every pipeline run of the client's files. A vendor's global configuration overrides it, and so does each configuration of the run itself. Leave it empty to set nothing."
+          }
+        ],
+        [
+          {
+            "field": "text",
+            "key": "client",
+            "label": "Client Name",
+            "isReadOnly": true
+          }
+        ],
+        [
+          {
+            "field": "text",
+            "key": "schema_provider_json",
+            "label": "Schema Provider JSON",
+            "hint": "The client's Schema Provider JSON, for example {\"encoding\": \"ISO-8859-1\"}",
+            "maxLines": 13,
+            "maxLength": 102400,
+            "rules": [{ "rule": "json", "message": "Schema Provider JSON is not a valid json" }]
+          }
+        ],
+        [{ "field": "spacer" }]
+      ],
+      "actions": [
+        { "action": "ufPrevious", "label": "Previous", "style": "primary" },
+        { "action": "ufNext", "label": "Next", "style": "secondary" }
+      ]
+    },
+    "ufOrgGlobalConfig": {
+      "title": "Organization Global Configuration",
+      "rows": [
+        [
+          {
+            "field": "label",
+            "text": "The vendor's global configuration: a schema provider, as JSON, for every pipeline run of the client's files from this vendor. It overrides the client's, and each configuration of the run itself overrides it. Leave it empty to set nothing."
+          }
+        ],
+        [
+          {
+            "field": "text",
+            "key": "schema_provider_json",
+            "label": "Schema Provider JSON",
+            "hint": "The vendor's Schema Provider JSON, for example {\"encoding\": \"ISO-8859-1\"}",
+            "maxLines": 20,
+            "maxLength": 102400,
+            "autofocus": true,
+            "rules": [{ "rule": "json", "message": "Schema Provider JSON is not a valid json" }]
+          }
+        ]
+      ],
+      "actions": [
+        {
+          "action": "crSaveOrgGlobalConfigOk",
+          "label": "Save",
+          "style": "primary",
+          "capability": "client_config"
+        },
+        { "action": "dialogCancel", "label": "Cancel", "style": "secondary" }
+      ]
+    },
     "ufShowVendor": {
       "rows": [[{ "field": "dataTable", "key": "org", "table": "org" }]],
       "actions": [

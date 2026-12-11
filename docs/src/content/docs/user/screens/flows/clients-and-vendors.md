@@ -1,6 +1,6 @@
 ---
 title: Clients & Vendors
-description: The Clients & Vendors flow, which lists, adds and purges the clients of an installation and the vendors, or organisations, that send each client's files.
+description: The Clients & Vendors flow, which lists, adds and purges the clients of an installation and the vendors, or organisations, that send each client's files, and sets the global configuration of each.
 kind: reference
 ---
 
@@ -9,12 +9,12 @@ client its **vendors**, also called organisations, which send the client's files
 apart is explained in [Clients, organisations and object types](/docs/user/concepts/clients-and-object-types/).
 
 **Reach it** from the *JetStore Workspace* menu at the left of the top bar, *Clients & Vendors*.
-Reading needs `jetstore_read`; adding and purging need `client_config`, and a purge that deletes
-sessions needs `delete_session` as well.
+Reading needs `jetstore_read`; adding, purging and saving a global configuration need
+`client_config`, and a purge that deletes sessions needs `delete_session` as well.
 
 ## Step 1: select a client
 
-![The client list: Any, CI (Clinical Intel) and JetsA, with the + Add and Delete Client buttons, and Close and Next below.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/select-client.png)
+![The client list: Any, CI (Clinical Intel) and JetsA, with the + Add and Purge Client buttons, and Close and Next below.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/select-client.png)
 
 | Column | What it shows |
 |---|---|
@@ -30,7 +30,7 @@ sessions needs `delete_session` as well.
 | **+ Add** | Opens the *Add Client* dialog. |
 | **Purge Client** | Deletes the selected client from the database, its data with it, after listing what it deletes and asking you to confirm. See [Purging a client](#purging-a-client). |
 | **Close** | Leaves the flow. |
-| **Next** | Goes to the selected client's vendors. A client must be selected. |
+| **Next** | Goes to the selected client's global configuration, then its vendors. A client must be selected. |
 
 ![The Add Client dialog: Client Name and Client Details, with Add and Cancel.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/add-client-dialog.png)
 
@@ -75,7 +75,27 @@ If a file is loaded or a run starts between the list and your confirmation, it r
 Deleting sessions needs the `delete_session` capability as well as `client_config`. A client with no
 session needs `client_config` alone, as *Delete Client* did; the same holds for *Purge Organization*.
 
-## Step 2: the client's vendors
+## Step 2: the client's global configuration
+
+The client's **global configuration**: a schema provider, as JSON, for every pipeline run of the
+client's files. It sets what is true of all of them, such as their encoding or the layout of their
+dates, below each vendor's, the pipeline configuration, the schema event and the source configuration.
+What it may hold, and which level wins, are in
+[Global configuration settings](/docs/user/concepts/global-configuration/).
+
+![The client's global configuration step: the client CI, read-only, an empty Schema Provider JSON box, and Previous and Next.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/client-global-config.png)
+
+| Field | Rule |
+|---|---|
+| **Client Name** | The client, read-only. |
+| **Schema Provider JSON** | Optional. A JSON object holding only the settings a global configuration may hold. Empty sets nothing. |
+
+| Button | What it does |
+|---|---|
+| **Previous** | Back to the client list, without saving. |
+| **Next** | Saves the configuration when you changed it, then goes to the client's vendors. Text that is not JSON stops here with a message; a key a global configuration does not hold is refused by the server, naming it. Saving needs `client_config`; going on without a change does not. |
+
+## Step 3: the client's vendors
 
 ![The vendors of CI: one organisation, D1, the base vendor for Clinical Intel files, with the + Add, Show/Hide Select Row and Delete Organization buttons.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/vendors.png)
 
@@ -89,6 +109,7 @@ session needs `client_config` alone, as *Delete Client* did; the same holds for 
 |---|---|
 | **+ Add** | Opens the dialog that adds a vendor to the client. |
 | **Show/Hide Select Row** | Shows or hides the column of tick boxes. |
+| **Global Configuration** | Shown with the tick boxes, and enabled when a vendor is selected. Opens the vendor's global configuration. See [A vendor's global configuration](#a-vendors-global-configuration). |
 | **Purge Organization** | Deletes the selected vendor from the database, its data with it, after listing what it deletes and asking you to confirm. See [Purging a vendor](#purging-a-vendor). |
 | **Previous** | Back to the client list. |
 
@@ -99,6 +120,16 @@ session needs `client_config` alone, as *Delete Client* did; the same holds for 
 | **Client Name** | The client, read-only. |
 | **Vendor/Org Name** | Required. A short name, up to 20 characters. |
 | **Details** | Optional notes, up to 80 characters. |
+
+### A vendor's global configuration
+
+*Global Configuration* opens a dialog with the selected vendor's **Schema Provider JSON**: the
+settings for every pipeline run of the client's files from that vendor. They override the client's
+and the workspace's, and each configuration of the run itself overrides them; see
+[Global configuration settings](/docs/user/concepts/global-configuration/). **Save** stores it, and
+an empty box sets nothing; **Cancel** closes the dialog. Saving needs `client_config`.
+
+![The Organization Global Configuration dialog: an empty Schema Provider JSON box, with Save and Cancel.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/vendor-global-config-dialog.png)
 
 ### Purging a vendor
 

@@ -259,6 +259,25 @@ func compileWorkspaceV2(dbpool *pgxpool.Pool, workspaceControl *rete.WorkspaceCo
 	}
 	buf.WriteString(lookupDbResult.String())
 
+	// The reference tables are not in lookup.db: the image build packages them
+	// into the reference database (reference_db.go), and every other compile
+	// only says so.
+	referenceDbResult, err := ensureReferenceDb(lookupTables,
+		fmt.Sprintf("%s/%s", workspaceHome, workspaceName), options.referenceDbPath)
+	if err != nil {
+		log.Println("Error building the reference database:", err)
+		return buf.String(), err
+	}
+	buf.WriteString(referenceDbResult.String())
+	// The image build's list of the files only the reference database reads,
+	// which the compute-pipes images leave out (WriteReferenceSources).
+	if options.referenceSourcesPath != "" {
+		sources := referenceSources(lookupTables, fmt.Sprintf("%s/%s", workspaceHome, workspaceName), referenceDbResult)
+		if err := writeReferenceSources(options.referenceSourcesPath, sources); err != nil {
+			return buf.String(), err
+		}
+	}
+
 	// Archive reports: an empty archive when the workspace has no reports/
 	// (reportsArchivePaths).
 	inputPath := reportsArchivePaths(workspaceHome, workspaceName)

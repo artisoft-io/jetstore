@@ -35,7 +35,9 @@ import (
 //     a channel or schema provider cannot be read or written in (2026-12-03,
 //     validateCompressions), a jets:source_position column asked of a main
 //     input format or encoding that cannot give it (2026-12-03,
-//     validateSourcePosition), and
+//     validateSourcePosition), a filter whose when compares with a literal
+//     that does not parse, such as an unquoted word (2026-12-10,
+//     validateFilterWhenLiterals), and
 //     an output table column whose rdf_type is outside schema.PgTypeNames. Each reads the document and nothing else: not the
 //     env, not a step's when, not the schema event. Both start paths call
 //     ValidatePipeSpecConfig before a step runs and neither succeeds without
@@ -200,6 +202,8 @@ var configDocumentChecks = []struct {
 	{"cpipes_config_splitter_input", validateSplitterInputs},
 	{"cpipes_config_compression", validateCompressions},
 	{"cpipes_config_source_position", validateSourcePosition},
+	{"cpipes_config_sqlite_lookup", validateSqliteLookups},
+	{"cpipes_config_filter_when", validateFilterWhenLiterals},
 }
 
 // validateConditionalStepsHavePipes is ValidatePipeSpecConfig's first check.

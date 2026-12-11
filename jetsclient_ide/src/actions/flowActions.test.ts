@@ -245,7 +245,12 @@ describe("the flows' action documents", () => {
     // `wpRepairDomainKeysUF`, on the page that lists the file registrations whose
     // domain keys are not their source configuration's. Neither has a Dart
     // predecessor.
-    expect(names).toHaveLength(61);
+    //
+    // **63 since 2026-12-10**: `clientRegistryUF` gained the global
+    // configuration's two saves, `crSaveClientGlobalConfigUF`, the action of the
+    // new client step, and `crSaveOrgGlobalConfigOk`, the Save of the vendor
+    // table's *Global Configuration* dialog. Neither has a Dart predecessor.
+    expect(names).toHaveLength(63);
     expect(new Set(names).size).toBeLessThan(names.length); // dialogCancel repeats across flows
   });
 
@@ -455,9 +460,15 @@ describe("the flows' action documents", () => {
     // the `create_client` state it was
     // the action of is gone, and the client is added from an *Add Client* dialog
     // on the `client` table, as a vendor is from the `org` table's.
+    //
+    // **The two global configuration saves since 2026-12-10**: the
+    // `client_config` state's action, and the Save of the `org` table's
+    // `ufOrgGlobalConfig` dialog.
     expect(Object.keys((clientRegistry as ActionDocument).actions).sort()).toEqual([
       "crAddClientOk",
       "crAddVendorOk",
+      "crSaveClientGlobalConfigUF",
+      "crSaveOrgGlobalConfigOk",
       "crSelectClientUF",
       "dialogCancel",
       "purgeClientAction",
@@ -715,7 +726,11 @@ describe("the flows' action documents", () => {
     // **23 since 2026-12-03**: both of `loadConfigUF`'s load arms end in a pair
     // of guards on `dk_check_count`, going to the domain key check when it is not
     // `"0"` and closing when it is.
-    expect(guarded).toHaveLength(23);
+    //
+    // **24 since 2026-12-10**: `crSaveClientGlobalConfigUF` posts the client's
+    // global configuration only when it differs from the stored value, so a
+    // user who only reads it, without `client_config`, can go on to the vendors.
+    expect(guarded).toHaveLength(24);
     // And `csvFromKey`. **Two sites in the Dart and three here**, because
     // `loadConfigInternal` is a helper two arms call and the documents have no
     // helper — `wpLoadConfigOkUF` and `wpLoadAllClientConfigUF` each spell it.
@@ -872,6 +887,14 @@ describe("every form-state key is a declared constant's value", () => {
     /** The source configuration's Purge's two, the same day. */
     "sc_purge_expected",
     "sc_purge_preview",
+    /**
+     * **The client's global configuration as stored (2026-12-10)**: a second
+     * binding of the `client` table's hidden `schema_provider_json` column, which
+     * the field does not write, so `crSaveClientGlobalConfigUF` can tell an
+     * edited configuration from the stored one. New with the global
+     * configuration, so no Dart constant declares it.
+     */
+    "client_global_config_read",
   ]);
 
   it("reads the constants file it depends on", () => {

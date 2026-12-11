@@ -29,7 +29,9 @@ Give each compile a version and compare it before doing the work again.
   Otherwise it uses the copy in its image.
 - A Lambda, which has no `cbooter` to copy the image's workspace into `WORKSPACES_HOME`, seeds it on
   the skip path (`ensureLocalRepoSeeded`), so a run about to fetch a newer workspace does not pay for
-  a copy it would overwrite.
+  a copy it would overwrite. Since 2026-12-09 the compute-pipes Lambda, which only reads its
+  workspace, seeds it with a link to the image's copy instead of a copy (`ensureLocalRepoLinked`):
+  see [The workspace on a compute node](/docs/developer/workspace/compute-node-workspace/).
 
 ## Consequences
 

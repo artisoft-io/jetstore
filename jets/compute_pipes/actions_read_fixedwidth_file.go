@@ -11,14 +11,70 @@ import (
 	"time"
 )
 
+// ReadFixedWidthFile reads a fixed-width file into computePipesInputCh and
+// returns the records it sent and its bad records.
+//
+// A line whose record type has no columns in the encoding is not loaded. It is
+// counted as a bad record, and the read logs how many lines of each such record
+// type it did not load; see readFixedWidthFile.
 func (cpCtx *ComputePipesContext) ReadFixedWidthFile(
 	filePath *FileName, fileReader ReaderAtSeeker,
 	fwEncodingInfo *FixedWidthEncodingInfo, castToRdfTxtTypeFncs []*CastToRdfTxtFnc,
 	reorderColumnsOnRead []int,
 	computePipesInputCh chan<- []any, badRowChannel *BadRowsChannel) (int64, int64, error) {
+	return cpCtx.readFixedWidthFile(filePath, fileReader, fwEncodingInfo, castToRdfTxtTypeFncs,
+		reorderColumnsOnRead, computePipesInputCh, badRowChannel, nil)
+}
+
+// readFixedWidthFile is ReadFixedWidthFile, adding to unknownRecordTypes, when
+// it is not nil, the lines of each record type it did not load.
+//
+// A line whose record type has no columns (a type the encoding does not name, or
+// a line too short to hold the record-type field, counted under "") was skipped,
+// and only a debug-mode run said so: a sender adding a record type lost its lines
+// with no count anywhere. Since 2026-12-04 each such line is a bad record, so the
+// node's bad records count shows it, and the read logs the count of each record
+// type, whatever the mode. It is not an error, and it is not written to the bad
+// rows channel: a layout may leave a record type out on purpose (a header or
+// trailer record), and that file must still load. loadMainInput reports these
+// lines apart (LoadFromS3FilesResult.UnknownRecordTypeCount), so that a node that
+// read nothing else is not failed for having no valid rows.
+func (cpCtx *ComputePipesContext) readFixedWidthFile(
+	filePath *FileName, fileReader ReaderAtSeeker,
+	fwEncodingInfo *FixedWidthEncodingInfo, castToRdfTxtTypeFncs []*CastToRdfTxtFnc,
+	reorderColumnsOnRead []int,
+	computePipesInputCh chan<- []any, badRowChannel *BadRowsChannel,
+	unknownRecordTypes map[string]int64) (int64, int64, error) {
 
 	var fwScanner *bufio.Scanner
 	var err error
+	// The lines of each record type with no columns this read did not load.
+	skipped := make(map[string]int64)
+	defer func() {
+		if len(skipped) == 0 {
+			return
+		}
+		types := make([]string, 0, len(skipped))
+		for recordType := range skipped {
+			types = append(types, recordType)
+		}
+		slices.Sort(types)
+		var b strings.Builder
+		var total int64
+		for i, recordType := range types {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "'%s': %d", recordType, skipped[recordType])
+			total += skipped[recordType]
+			if unknownRecordTypes != nil {
+				unknownRecordTypes[recordType] += skipped[recordType]
+			}
+		}
+		log.Printf("%s node %d WARNING fixed_width file %s: %d line(s) not loaded, of a record type with no columns "+
+			"(counted as bad records), by record type: %s", cpCtx.SessionId, cpCtx.NodeId, filePath.InFileKeyInfo.key,
+			total, b.String())
+	}()
 	// The main input's file is read with the main input channel's settings, a
 	// merge channel's with its own (FileName.ReadChannel), as the csv reader
 	// reads them. Until 2026-11-29 every file was read with the main input
@@ -248,10 +304,13 @@ loop_record:
 			}
 			columnsInfo, ok := fwEncodingInfo.ColumnsMap[recordType]
 			if !ok || columnsInfo == nil {
+				// Not loaded, and counted: see readFixedWidthFile.
 				if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
 					log.Printf("%s node %d No record info for record type '%s' in read fixed_width record, skipping record.",
 						cpCtx.SessionId, cpCtx.NodeId, recordType)
 				}
+				skipped[recordType]++
+				badRowCount++
 				continue loop_record
 			} else {
 				recordTypeOffset, ok = fwEncodingInfo.ColumnsOffsetMap[recordType]
@@ -266,8 +325,13 @@ loop_record:
 						maxEnd = columnInfo.End
 					}
 					switch {
-					case columnInfo.Start < ll && columnInfo.End <= ll:
-						s := strings.TrimSpace(line[columnInfo.Start:columnInfo.End])
+					case columnInfo.Start < ll && (columnInfo.End <= ll || !enforceRowMinLength):
+						// A field the line's end cuts short is read up to the end
+						// of the line, as a sender that trims trailing spaces
+						// writes a value shorter than its field: until 2026-12-10
+						// it read as null. Under enforce_row_min_length the line
+						// is a bad row, as it was.
+						s := strings.TrimSpace(line[columnInfo.Start:min(columnInfo.End, ll)])
 						switch {
 						case len(s) == 0:
 							record[recordTypeOffset+i] = nil

@@ -59,9 +59,9 @@ describe("the JetStore Workspace menu", () => {
     const last = FLOW_MENU[FLOW_MENU.length - 1]!;
     expect(last).toEqual({ to: "/userAdmin", label: "User Administration", capability: USER_ADMIN });
     expect(USER_ADMIN).toBe("user_admin");
-    // The one entry that declares a capability: the others are open to every
-    // signed-in user, and gated where they act.
-    expect(FLOW_MENU.filter((i) => i.capability !== undefined)).toEqual([last]);
+    // With Global Configuration, the two entries that declare a capability: the
+    // others are open to every signed-in user, and gated where they act.
+    expect(FLOW_MENU.filter((i) => i.capability !== undefined)).toEqual([FLOW_MENU[0], last]);
   });
 
   it("renders it last in the menu", async () => {

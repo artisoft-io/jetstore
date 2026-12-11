@@ -371,6 +371,19 @@ export const InsertTargetSchema = z
   .enum([
     "client_registry",
     "client_org_registry",
+    /**
+     * The global configuration of a client and of a client organization, the
+     * schema provider every pipeline run of its files starts from
+     * (`jets/compute_pipes/global_config.go`): `clientRegistryUF`'s second step
+     * and its vendor table's *Global Configuration* dialog. Each updates its own
+     * registry row, after the server checks the value
+     * (`normaliseGlobalConfig`, `jets/datatable/global_config.go`), and is gated
+     * by `client_config`. The workspace's, `update/workspace_global_config`, is
+     * posted by the shell's *Global Configuration* dialog, which is no flow, so
+     * it is not here.
+     */
+    "update/client_global_config",
+    "update/org_global_config",
     "pipeline_config",
     "update/pipeline_config",
     "delete/pipeline_config",

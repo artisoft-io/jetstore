@@ -313,6 +313,7 @@ describe("a table action naming something the set does not define", () => {
     expect(org.actions!.map((a) => a.action)).toEqual([
       "showDialog",
       "toggleCheckboxVisible",
+      "showDialog",
       "doAction",
     ]);
     org.actions![1]!.actionName = "notAnAction";

@@ -1,0 +1,177 @@
+{
+  "formatVersion": 1,
+  "description": "The Widget Shipment Notice (WSN), version 0100, of a fictional standard invented for these tests. Nothing in it describes a real EDI standard.",
+  "identity": {
+    "transaction": "WSN",
+    "version": "0100",
+    "transactionAt": { "segment": "TXH", "element": 1 },
+    "versionAt": { "segment": "GHD", "element": 6 }
+  },
+  "syntax": {
+    "elementSeparator": { "offset": 3 },
+    "repetitionSeparator": { "element": 5 },
+    "componentSeparator": { "element": 6 },
+    "segmentTerminator": { "offset": 43 }
+  },
+  "envelope": {
+    "interchange": { "header": "IHD", "trailer": "ITR", "controlNumber": { "header": 4, "trailer": 2 }, "count": 1 },
+    "group": { "header": "GHD", "trailer": "GTR", "controlNumber": { "header": 5, "trailer": 2 }, "count": 1 },
+    "transaction": { "header": "TXH", "trailer": "TXT", "controlNumber": { "header": 2, "trailer": 2 }, "count": 1 }
+  },
+  "segments": {
+    "IHD": { "description": "interchange header, fixed width", "elements": [
+      { "name": "syntax_version", "type": "id", "min": 3, "max": 3, "required": true },
+      { "name": "sender", "min": 10, "max": 10, "required": true },
+      { "name": "receiver", "min": 10, "max": 10, "required": true },
+      { "name": "control_number", "type": "integer", "min": 9, "max": 9, "required": true },
+      { "name": "repetition_separator", "min": 1, "max": 1, "required": true },
+      { "name": "component_separator", "min": 1, "max": 1, "required": true }
+    ] },
+    "ITR": { "elements": [
+      { "name": "group_count", "type": "integer", "required": true },
+      { "name": "control_number", "type": "integer", "required": true }
+    ] },
+    "GHD": { "elements": [
+      { "name": "function", "type": "id", "required": true },
+      { "name": "sender" },
+      { "name": "receiver" },
+      { "name": "date", "type": "date" },
+      { "name": "control_number", "type": "integer", "required": true },
+      { "name": "version", "type": "id", "required": true }
+    ] },
+    "GTR": { "elements": [
+      { "name": "transaction_count", "type": "integer", "required": true },
+      { "name": "control_number", "type": "integer", "required": true }
+    ] },
+    "TXH": { "elements": [
+      { "name": "transaction", "type": "id", "required": true },
+      { "name": "control_number", "required": true }
+    ] },
+    "TXT": { "elements": [
+      { "name": "segment_count", "type": "integer", "required": true },
+      { "name": "control_number", "required": true }
+    ] },
+    "BEG": { "elements": [
+      { "name": "purpose", "type": "id", "min": 2, "max": 2, "required": true },
+      { "name": "notice_number", "required": true },
+      { "name": "notice_date", "type": "date" }
+    ] },
+    "TOT": { "elements": [
+      { "name": "item_count", "type": "integer" },
+      { "name": "total_value", "type": "decimal" }
+    ] },
+    "NTE": { "elements": [ { "name": "text", "max": 80 } ] },
+    "PTY": { "elements": [
+      { "name": "role", "type": "id", "required": true },
+      { "name": "name" },
+      { "name": "party_id" }
+    ] },
+    "ADR": { "elements": [ { "name": "street" }, { "name": "city" }, { "name": "postal_code" } ] },
+    "CTC": { "elements": [ { "name": "contact" }, { "name": "phones", "repeats": true } ] },
+    "SHP": { "elements": [
+      { "name": "shipment_id", "required": true },
+      { "name": "carrier" },
+      { "name": "package_count", "type": "integer" }
+    ] },
+    "RFN": { "elements": [ { "name": "qualifier", "type": "id", "required": true }, { "name": "value" } ] },
+    "DTX": { "elements": [ { "name": "qualifier", "type": "id", "required": true }, { "name": "date", "type": "date" } ] },
+    "PKG": { "elements": [ { "name": "package_id" }, { "name": "package_type" } ] },
+    "MSR": { "elements": [
+      { "name": "measure", "required": true, "components": [
+        { "name": "kind", "type": "id", "required": true },
+        { "name": "unit", "type": "id" }
+      ] },
+      { "name": "value", "type": "decimal" }
+    ] },
+    "ITM": { "elements": [
+      { "name": "line", "type": "integer", "required": true },
+      { "name": "sku", "required": true },
+      { "name": "quantity", "type": "integer" },
+      { "name": "line_value", "type": "decimal" },
+      { "name": "description" }
+    ] },
+    "PID": { "elements": [
+      { "name": "attributes", "components": [ { "name": "colour" }, { "name": "size" }, { "name": "finish" } ] }
+    ] },
+    "CHG": { "description": "a charge context and three groups of code, amount and quantity", "elements": [
+      { "name": "context", "type": "id" },
+      { "name": "code_1", "type": "id" }, { "name": "amount_1", "type": "decimal" }, { "name": "quantity_1", "type": "integer" },
+      { "name": "code_2", "type": "id" }, { "name": "amount_2", "type": "decimal" }, { "name": "quantity_2", "type": "integer" },
+      { "name": "code_3", "type": "id" }, { "name": "amount_3", "type": "decimal" }, { "name": "quantity_3", "type": "integer" }
+    ] }
+  },
+  "loops": [
+    { "id": "notice", "segment": "TXH", "segments": ["BEG", "TOT", "NTE"] },
+    { "id": "ship_from", "parent": "notice", "segment": "PTY", "qualifier": { "element": 1, "values": ["SF"] }, "max": 1, "segments": ["ADR", "CTC"] },
+    { "id": "ship_to", "parent": "notice", "segment": "PTY", "qualifier": { "element": 1, "values": ["ST"] }, "max": 1, "segments": ["ADR", "CTC"] },
+    { "id": "shipment", "parent": "notice", "segment": "SHP", "min": 1, "segments": ["RFN", "DTX", "NTE"] },
+    { "id": "package", "parent": "shipment", "segment": "PKG", "segments": ["MSR"] },
+    { "id": "item", "parent": "package", "segment": "ITM", "segments": ["CHG", "PID"] }
+  ],
+  "qualified": [
+    { "loop": "shipment", "segment": "RFN", "element": 1, "values": ["PO", "BL", "IV"] },
+    { "loop": "shipment", "segment": "DTX", "element": 1, "values": ["SH", "DL"] },
+    { "loop": "package", "segment": "MSR", "element": 1, "component": 1, "values": ["WT", "VL"] }
+  ],
+  "records": [
+    { "name": "notice", "loop": "notice", "objectType": "WidgetNotice", "columns": [
+      { "name": "transaction", "generated": "transaction" },
+      { "name": "sender", "envelope": "interchange", "element": 2 },
+      { "name": "group_control", "envelope": "group", "element": 5 },
+      { "name": "notice_number", "segment": "BEG", "element": 2 },
+      { "name": "notice_date", "segment": "BEG", "element": 3, "normalise": { "date": "YYYYMMDD" } },
+      { "name": "ship_from_name", "loop": "ship_from", "segment": "PTY", "element": 2 },
+      { "name": "ship_to_name", "loop": "ship_to", "segment": "PTY", "element": 2 },
+      { "name": "ship_to_second_phone", "loop": "ship_to", "segment": "CTC", "element": 2, "repetition": 2 },
+      { "name": "total_value", "segment": "TOT", "element": 2, "normalise": { "decimal": true } }
+    ] },
+    { "name": "shipment", "loop": "shipment", "objectType": "WidgetShipment", "columns": [
+      { "name": "transaction", "generated": "transaction" },
+      { "name": "shipment_position", "generated": "position" },
+      { "name": "notice_number", "loop": "notice", "segment": "BEG", "element": 2 },
+      { "name": "shipment_id", "segment": "SHP", "element": 1 },
+      { "name": "carrier", "segment": "SHP", "element": 2 },
+      { "name": "purchase_order", "segment": "RFN", "qualifier": "PO", "element": 2 },
+      { "name": "bill_of_lading", "segment": "RFN", "qualifier": "BL", "element": 2 },
+      { "name": "ship_date", "segment": "DTX", "qualifier": "SH", "element": 2, "normalise": { "date": "YYYYMMDD" } },
+      { "name": "delivery_date", "segment": "DTX", "qualifier": "DL", "element": 2, "normalise": { "date": "YYYYMMDD" } }
+    ] },
+    { "name": "item", "loop": "item", "objectType": "WidgetItem", "columns": [
+      { "name": "transaction", "generated": "transaction" },
+      { "name": "shipment_position", "generated": "position", "loop": "shipment" },
+      { "name": "package_position", "generated": "position", "loop": "package" },
+      { "name": "item_position", "generated": "position" },
+      { "name": "sku", "segment": "ITM", "element": 2 },
+      { "name": "quantity", "segment": "ITM", "element": 3 },
+      { "name": "line_value", "segment": "ITM", "element": 4, "normalise": { "decimal": true } },
+      { "name": "package_weight", "loop": "package", "segment": "MSR", "qualifier": "WT", "element": 2 },
+      { "name": "weight_unit", "loop": "package", "segment": "MSR", "qualifier": "WT", "element": 1, "component": 2 },
+      { "name": "colour", "segment": "PID", "element": 1, "component": 1 },
+      { "name": "size", "segment": "PID", "element": 1, "component": 2 }
+    ] },
+    { "name": "charge", "loop": "item", "objectType": "WidgetCharge",
+      "each": { "segment": "CHG", "groups": { "first": 2, "size": 3, "count": 3 } },
+      "columns": [
+        { "name": "transaction", "generated": "transaction" },
+        { "name": "shipment_position", "generated": "position", "loop": "shipment" },
+        { "name": "package_position", "generated": "position", "loop": "package" },
+        { "name": "item_position", "generated": "position" },
+        { "name": "charge_segment", "generated": "occurrence" },
+        { "name": "charge_group", "generated": "elementGroup" },
+        { "name": "sku", "segment": "ITM", "element": 2 },
+        { "name": "context", "segment": "CHG", "element": 1 },
+        { "name": "code", "groupElement": 1 },
+        { "name": "amount", "groupElement": 2, "normalise": { "decimal": true } },
+        { "name": "credit", "groupElement": 2, "normalise": { "decimal": true, "negate": true } },
+        { "name": "quantity", "groupElement": 3 }
+      ] }
+  ],
+  "controls": {
+    "elementFaults": "report",
+    "totals": [
+      { "name": "item_count", "count": { "loop": "item" }, "total": { "segment": "TOT", "element": 1 } },
+      { "name": "total_value", "sum": [ { "loop": "item", "segment": "ITM", "element": 4 } ], "total": { "segment": "TOT", "element": 2 } },
+      { "name": "package_count", "scope": "shipment", "count": { "loop": "package" }, "total": { "segment": "SHP", "element": 3 } }
+    ]
+  }
+}

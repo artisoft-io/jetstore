@@ -91,7 +91,12 @@ type ComputePipesResult struct {
 type LoadFromS3FilesResult struct {
 	LoadRowCount int64
 	BadRowCount  int64
-	Err          error
+	// UnknownRecordTypeCount is how many of BadRowCount are fixed-width lines
+	// whose record type has no columns (readFixedWidthFile): lines a layout may
+	// leave out on purpose, which do not make a node that loaded nothing else
+	// one that read only bad rows.
+	UnknownRecordTypeCount int64
+	Err                    error
 }
 type JetrulesWorkerResult struct {
 	ReteSessionCount int64

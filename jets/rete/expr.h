@@ -156,6 +156,19 @@ struct ReadsGraph {};
 template<class Op>
 inline constexpr bool op_reads_graph = std::is_base_of_v<ReadsGraph, Op>;
 
+// Marker base for a binary operator visitor whose left operand may decide its result:
+// `and` and `or`. Such a visitor has a static member
+//     std::optional<rdf::RdfAstType> left_decides(rdf::RdfAstType const& lhs)
+// that returns the result when the left operand decides it, whatever the right operand
+// is, and nullopt otherwise. ExprBinaryOp then does not evaluate the right operand
+// (expr_impl.h), so a right operand that would throw, or record a jets:exception, is
+// guarded by a left operand that decides. It must return exactly what the visitor gives
+// for that left operand and any right one: skipping the right operand changes no result.
+struct ShortCircuits {};
+
+template<class Op>
+inline constexpr bool op_short_circuits = std::is_base_of_v<ShortCircuits, Op>;
+
 // Utility class for operator visitor that don't need to register callbacks
 // for truth maintenance
 struct NoCallbackNeeded
@@ -316,6 +329,13 @@ class ExprCst: public ExprBase {
   {
     out << "cst("<< this->data_ << ")";
     return out;
+  }
+
+  // the constant, for the factory, which reads the table a lookup operator names
+  data_type const&
+  data()const
+  {
+    return this->data_;
   }
 
  private:

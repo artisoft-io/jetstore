@@ -85,6 +85,10 @@ has them checked first**, against the files its client supplies and `lookups/man
 absent or mismatched one is refused in one message naming it. The manifest entries recorded in
 `lookup.db` are part of the fingerprint. A workspace that declares none is not affected.
 
+**A lookup declared with `$database = "reference"` is not in `lookup.db` at all**: its file is
+neither packaged nor fingerprinted, and only the image build's compile (`compile_workspace
+-reference_db`) reads it, to build the [reference database](/docs/developer/workspace/reference-database/).
+
 
 ## The compile sits between two halves of a schema migration, and the order is load-bearing
 

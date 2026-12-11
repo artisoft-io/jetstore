@@ -1,5 +1,25 @@
 FROM compile_ws:latest AS builder
 
+# **Leave out the files whose rows only the reference database holds**, which
+# Dockerfile.compile_ws lists (/jets_build/reference_sources.txt, one
+# workspace-relative path a line): this image never compiles the workspace, so
+# nothing in it reads a lookup's file, and the reference database below carries
+# their rows. The files stay in compile_ws, which Dockerfile.ui_service_ws
+# copies whole. A workspace declaring no reference table has an empty list and
+# its image is unchanged; a compile_ws built before the list existed has none,
+# and nothing is left out.
+RUN \
+  LIST=/jets_build/reference_sources.txt \
+  && if [ -f "$LIST" ]; then \
+       while IFS= read -r f; do \
+         case "$f" in \
+           ""|/*|..|../*|*/..|*/../*) echo "unexpected path in $LIST: '$f'" && exit 1 ;; \
+         esac; \
+         rm -f -- "$WORKSPACES_REPO/$WORKSPACE/$f"; \
+       done < "$LIST" \
+       && echo "Reference tables' source files left out of this image: $(wc -l < "$LIST")"; \
+     fi
+
 FROM cpipes:latest
 
 # Copy the compiled workspace to make cpipes a workspace-specific image
@@ -9,6 +29,11 @@ ENV WORKSPACES_REPO=/workspaces
 
 # Copy the compiled workspace to cpipes workspace-specific image
 COPY --from=builder $WORKSPACES_REPO/$WORKSPACE $WORKSPACES_REPO/$WORKSPACE
+
+# The reference database Dockerfile.compile_ws built, outside the workspace
+# tree, read in place (jets/referencedb). compile_ws always creates the
+# directory, empty when the workspace declares no reference table.
+COPY --from=builder /jets_reference /jets_reference
 
 # Copy the resources (for future needs - currently is the ui container that needs it)
 COPY --from=builder /usr/local/bin/jets_schema.json      /usr/local/bin/jets_schema.json

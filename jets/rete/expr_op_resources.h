@@ -36,6 +36,25 @@ inline int setup_callback_for_visitors(ReteSession * rs, int vertex, ExprBase::E
 
 using RDFTTYPE = rdf::RdfAstType;
 
+// The subject of exist, exist_not and size_of as the session's node: a named resource
+// by its name, a blank node by its key. A blank node is the subject of a row that
+// multi_lookup or multi_lookup_rand serves (jets/rete/lookup_sql_helper.cc), and of any
+// other node the session makes with RManager::create_bnode. Until 2026-12-10 the three
+// operators took a named resource only, and a blank node fell to their catch-all,
+// which threw "Invalid arguments for exist_not" in a session's rule and failed the
+// session. nullptr when the session holds no such node: exist is then false,
+// exist_not true and size_of 0, as for a named resource it does not hold.
+inline rdf::r_index
+subject_node(ReteSession * rs, rdf::NamedResource const& s)
+{
+  return rs->rdf_session()->rmgr()->get_resource(s.name);
+}
+inline rdf::r_index
+subject_node(ReteSession * rs, rdf::BlankNode const& s)
+{
+  return rs->rdf_session()->rmgr()->get_bnode(s.key);
+}
+
 // CreateEntityVisitor
 // --------------------------------------------------------------------------------------
 struct CreateEntityVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded, public MintsResource
@@ -141,12 +160,15 @@ struct ExistVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
   ExistVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for exist: ("<<lhs<<", "<<rhs<<")");};
 
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->exist(subject_node(this->rs, lhs), rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->exist(subject_node(this->rs, lhs), rhs);}
+
+  RDFTTYPE exist(rdf::r_index subject, rdf::NamedResource const& rhs)const
   {
     auto * sess = this->rs->rdf_session();
-    auto pr = get_resources(sess->rmgr(), lhs.name, rhs.name);
-    if(not pr.first or not pr.second) return rdf::LInt32(0);
-    auto objp = sess->get_object(pr.first, pr.second);
+    auto predicate = sess->rmgr()->get_resource(rhs.name);
+    if(not subject or not predicate) return rdf::LInt32(0);
+    auto objp = sess->get_object(subject, predicate);
     return rdf::LInt32(objp != nullptr);
   }
 
@@ -168,12 +190,15 @@ struct ExistNotVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGrap
   ExistNotVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for exist_not: ("<<lhs<<", "<<rhs<<")");};
 
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->exist_not(subject_node(this->rs, lhs), rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->exist_not(subject_node(this->rs, lhs), rhs);}
+
+  RDFTTYPE exist_not(rdf::r_index subject, rdf::NamedResource const& rhs)const
   {
     auto * sess = this->rs->rdf_session();
-    auto pr = get_resources(sess->rmgr(), lhs.name, rhs.name);
-    if(not pr.first or not pr.second) return rdf::LInt32(1);
-    auto objp = sess->get_object(pr.first, pr.second);
+    auto predicate = sess->rmgr()->get_resource(rhs.name);
+    if(not subject or not predicate) return rdf::LInt32(1);
+    auto objp = sess->get_object(subject, predicate);
     return rdf::LInt32(objp == nullptr);
   }
 
@@ -195,12 +220,15 @@ struct SizeOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
   SizeOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for size_of: ("<<lhs<<", "<<rhs<<")");};
 
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->size_of(subject_node(this->rs, lhs), rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->size_of(subject_node(this->rs, lhs), rhs);}
+
+  RDFTTYPE size_of(rdf::r_index subject, rdf::NamedResource const& rhs)const
   {
     auto * sess = this->rs->rdf_session();
-    auto pr = get_resources(sess->rmgr(), lhs.name, rhs.name);
-    if(not pr.first or not pr.second) return rdf::LInt32(0);
-    auto itor = sess->find(pr.first, pr.second, rdf::make_any());
+    auto predicate = sess->rmgr()->get_resource(rhs.name);
+    if(not subject or not predicate) return rdf::LInt32(0);
+    auto itor = sess->find(subject, predicate, rdf::make_any());
     int size = 0;
     while(not itor.is_end()) {
       ++size;

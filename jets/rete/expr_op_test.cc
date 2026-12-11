@@ -2093,5 +2093,216 @@ TEST(CastToAnUnsigned, ToTypeOfVisitor) {
 }
 
 
+// exist, exist_not and size_of take a blank node as their subject, in a session's rule:
+// the subject of a row multi_lookup serves is one (RManager::create_bnode in
+// LookupTable::lookup_internal_c). Until 2026-12-10 a blank node fell to the operators'
+// catch-all, which threw "Invalid arguments for exist_not" and failed the session. A
+// blank node the session does not hold is as a named resource it does not hold: exist
+// false, exist_not true, size_of 0.
+TEST_F(ExprOpTest, ExistExistNotAndSizeOfTakeABlankNodeSubject) {
+  SessionRow sr;
+  auto sess = this->rete_session->rdf_session();
+  auto rmgr = sess->rmgr();
+  auto row = rmgr->create_bnode();
+  auto column = rmgr->create_resource("column");
+  rmgr->create_resource("absent");
+  sess->insert(row, column, rmgr->create_literal("a"));
+  sess->insert(row, column, rmgr->create_literal("b"));
+  ExistVisitor exist(this->rete_session.get(), sr.row.get());
+  ExistNotVisitor exist_not(this->rete_session.get(), sr.row.get());
+  SizeOfVisitor size_of(this->rete_session.get(), sr.row.get());
+  RDFTTYPE const bn = *row;
+  RDFTTYPE const unknown_bn = rdf::BlankNode(987654);
+  RDFTTYPE const has = rdf::NamedResource("column");
+  RDFTTYPE const absent = rdf::NamedResource("absent");
+  auto I = [](int v) { return RDFTTYPE(rdf::LInt32(v)); };
+  EXPECT_EQ(or_threw(exist, bn, has), I(1));
+  EXPECT_EQ(or_threw(exist, bn, absent), I(0));
+  EXPECT_EQ(or_threw(exist_not, bn, has), I(0));
+  EXPECT_EQ(or_threw(exist_not, bn, absent), I(1));
+  EXPECT_EQ(or_threw(size_of, bn, has), I(2));
+  EXPECT_EQ(or_threw(size_of, bn, absent), I(0));
+  EXPECT_EQ(or_threw(exist, unknown_bn, has), I(0));
+  EXPECT_EQ(or_threw(exist_not, unknown_bn, has), I(1));
+  EXPECT_EQ(or_threw(size_of, unknown_bn, has), I(0));
+  // a named subject is as it was
+  sess->insert(rmgr->create_resource("subject"), column, rmgr->create_literal("a"));
+  EXPECT_EQ(or_threw(exist, RDFTTYPE(rdf::NamedResource("subject")), has), I(1));
+  EXPECT_EQ(or_threw(exist_not, RDFTTYPE(rdf::NamedResource("subject")), has), I(0));
+  // a subject that is not a node still throws in a session's rule
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  EXPECT_TRUE(threw(or_threw(exist_not, RDFTTYPE(rdf::LString("x")), has)));
+  EXPECT_TRUE(threw(or_threw(exist_not, bn, RDFTTYPE(rdf::LString("column")))));
+}
+
+
+// The unary string operators give null for a null argument, in a session's rule as with
+// no row: to_upper, to_lower, trim, length_of, parse_usd_currency, uuid_md5 and
+// uuid_sha1. Each threw "Invalid arguments for ..." in a session's rule and failed the
+// session. An argument that is neither text nor null still throws in a session's rule.
+TEST(StringOperators, NullInNullOut) {
+  SessionRow sr;
+  To_upperVisitor to_upper(nullptr, sr.row.get());
+  To_lowerVisitor to_lower(nullptr, sr.row.get());
+  TrimVisitor trim(nullptr, sr.row.get());
+  LengthOfVisitor length_of(nullptr, sr.row.get());
+  ParseUsdCurrencyVisitor parse_usd_currency(nullptr, sr.row.get());
+  CreateNamedMd5UUIDVisitor uuid_md5(nullptr, sr.row.get());
+  CreateNamedSha1UUIDVisitor uuid_sha1(nullptr, sr.row.get());
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  RDFTTYPE const nil = rdf::Null();
+  RDFTTYPE const five = rdf::LInt32(5);
+  auto check = [&](auto & op, char const* name, RDFTTYPE text, RDFTTYPE expected) {
+    EXPECT_TRUE(null(or_threw(op, nil))) << name << " of null: " << or_threw(op, nil);
+    EXPECT_TRUE(threw(or_threw(op, five))) << name << " of 5";
+    EXPECT_EQ(or_threw(op, text), expected) << name << " of " << text;
+  };
+  check(to_upper, "to_upper", rdf::LString("ab"), rdf::LString("AB"));
+  check(to_lower, "to_lower", rdf::LString("AB"), rdf::LString("ab"));
+  check(trim, "trim", rdf::LString("  ab "), rdf::LString("ab"));
+  check(length_of, "length_of", rdf::LString("abc"), rdf::LInt32(3));
+  check(parse_usd_currency, "parse_usd_currency", rdf::LString("$1,234.50"), rdf::LDouble(1234.5));
+  EXPECT_TRUE(null(or_threw(uuid_md5, nil)));
+  EXPECT_TRUE(threw(or_threw(uuid_md5, five)));
+  EXPECT_TRUE(null(or_threw(uuid_sha1, nil)));
+  EXPECT_TRUE(threw(or_threw(uuid_sha1, five)));
+  // the messages name the operator
+  EXPECT_EQ(or_threw(trim, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for trim: (5)")));
+  EXPECT_EQ(or_threw(to_lower, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for to_lower: (5)")));
+  EXPECT_EQ(or_threw(parse_usd_currency, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for parse_usd_currency: (5)")));
+  EXPECT_EQ(or_threw(uuid_sha1, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for uuid_sha1: (5)")));
+}
+
+// `and` does not evaluate its right operand when the left one decides, which is when the
+// table gives false whatever the right one is; `or` likewise, which is when the left one
+// is neither a number nor text. Until 2026-12-10 both operands were evaluated, so
+// (is_literal ?x) and ((trim ?x) == "") threw on a null ?x. The result is the table's
+// in every case: the grid below compares each expression with its visitor.
+TEST(LogicalOperators, AndAndOrShortCircuit) {
+  SessionRow sr;
+  auto cst = [](RDFTTYPE v) { return create_expr_cst(v); };
+  // a right operand that throws whenever it is evaluated in a session's rule
+  auto boom = create_expr_unary_operator<RaiseExceptionVisitor>(0, cst(rdf::LString("evaluated")));
+  auto eval = [&](ExprBasePtr e) -> RDFTTYPE {
+    try { return e->eval(nullptr, sr.row.get()); }
+    catch(std::exception const& ex) { return rdf::LString(std::string("threw: ") + ex.what()); }
+  };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  auto and_of = [&](RDFTTYPE l, ExprBasePtr r) { return eval(create_expr_binary_operator<AndVisitor>(0, cst(l), r)); };
+  auto or_of = [&](RDFTTYPE l, ExprBasePtr r) { return eval(create_expr_binary_operator<OrVisitor>(0, cst(l), r)); };
+  RDFTTYPE const F = rdf::False();
+
+  std::vector<RDFTTYPE> const neither_number_nor_text = {
+    rdf::Null(), rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
+    rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
+  };
+  std::vector<RDFTTYPE> const false_numbers_and_text = {
+    rdf::LInt32(0), rdf::LUInt32(0), rdf::LInt64(0), rdf::LUInt64(0), rdf::LDouble(0), rdf::LString(""),
+  };
+  std::vector<RDFTTYPE> const true_numbers_and_text = {
+    rdf::LInt32(1), rdf::LUInt32(2), rdf::LInt64(-3), rdf::LUInt64(4), rdf::LDouble(0.5),
+    rdf::LDouble(std::numeric_limits<double>::quiet_NaN()), rdf::LString("x"),
+  };
+  for(auto const& l: neither_number_nor_text) {
+    EXPECT_EQ(and_of(l, boom), F) << l << " and ...";
+    EXPECT_EQ(or_of(l, boom), F) << l << " or ...";
+  }
+  for(auto const& l: false_numbers_and_text) {
+    EXPECT_EQ(and_of(l, boom), F) << l << " and ...";
+    EXPECT_TRUE(threw(or_of(l, boom))) << l << " or ... is evaluated";
+  }
+  for(auto const& l: true_numbers_and_text) {
+    EXPECT_TRUE(threw(and_of(l, boom))) << l << " and ... is evaluated";
+    EXPECT_TRUE(threw(or_of(l, boom))) << l << " or ... is evaluated";
+  }
+
+  // the guard of the report: (is_literal ?x) and ((trim ?x) == "") with ?x not a literal
+  for(auto const& x: {RDFTTYPE(rdf::NamedResource("r")), RDFTTYPE(rdf::BlankNode(3))}) {
+    auto trimmed_is_empty = create_expr_binary_operator<EqVisitor>(0,
+      create_expr_unary_operator<TrimVisitor>(0, cst(x)), cst(rdf::LString("")));
+    auto guarded = create_expr_binary_operator<AndVisitor>(0,
+      create_expr_unary_operator<IsLiteralVisitor>(0, cst(x)), trimmed_is_empty);
+    EXPECT_EQ(eval(guarded), F) << x;
+  }
+
+  // every result is the table's: the expression against the visitor, over a grid
+  std::vector<RDFTTYPE> grid = neither_number_nor_text;
+  grid.insert(grid.end(), false_numbers_and_text.begin(), false_numbers_and_text.end());
+  grid.insert(grid.end(), true_numbers_and_text.begin(), true_numbers_and_text.end());
+  AndVisitor and_table(nullptr, sr.row.get());
+  OrVisitor or_table(nullptr, sr.row.get());
+  for(auto const& l: grid) {
+    for(auto const& r: grid) {
+      EXPECT_EQ(and_of(l, cst(r)), boost::apply_visitor(and_table, l, r)) << l << " and " << r;
+      EXPECT_EQ(or_of(l, cst(r)), boost::apply_visitor(or_table, l, r)) << l << " or " << r;
+    }
+  }
+}
+
+
+// exp, ln and pow (2026-12-10): a number of any type is read as a double and the result
+// is a double; a result that is not a finite double is null, and so is an operand that
+// is not a number, with a row or without.
+TEST(ArithmeticTypes, ExpLnAndPow) {
+  SessionRow sr;
+  ExpVisitor exp_op(nullptr, sr.row.get());
+  LnVisitor ln_op(nullptr, sr.row.get());
+  PowVisitor pow_op(nullptr, sr.row.get());
+  auto D = [](double v) { return RDFTTYPE(rdf::LDouble(v)); };
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto dbl = [](RDFTTYPE r) { auto const* d = boost::get<rdf::LDouble>(&r); return d ? d->data : -12345.0; };
+  double const inf = std::numeric_limits<double>::infinity();
+  double const nan = std::numeric_limits<double>::quiet_NaN();
+
+  // every number type is read as a double, and the result is a double
+  std::vector<RDFTTYPE> const twos = {rdf::LInt32(2), rdf::LUInt32(2), rdf::LInt64(2), rdf::LUInt64(2), rdf::LDouble(2)};
+  for(auto const& two: twos) {
+    EXPECT_EQ(or_threw(exp_op, two), D(std::exp(2.0))) << "exp " << two;
+    EXPECT_EQ(or_threw(ln_op, two), D(std::log(2.0))) << "ln " << two;
+    EXPECT_EQ(or_threw(pow_op, two, RDFTTYPE(rdf::LInt32(3))), D(8)) << two << " pow 3";
+    EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LDouble(1.5)), two), D(2.25)) << "1.5 pow " << two;
+  }
+  // values
+  EXPECT_EQ(or_threw(exp_op, RDFTTYPE(rdf::LInt32(0))), D(1));
+  EXPECT_EQ(or_threw(ln_op, RDFTTYPE(rdf::LInt32(1))), D(0));
+  EXPECT_DOUBLE_EQ(dbl(or_threw(ln_op, or_threw(exp_op, RDFTTYPE(rdf::LDouble(1.25))))), 1.25);
+  EXPECT_DOUBLE_EQ(dbl(or_threw(exp_op, RDFTTYPE(rdf::LInt32(1)))), 2.718281828459045);
+  EXPECT_DOUBLE_EQ(dbl(or_threw(ln_op, RDFTTYPE(rdf::LInt32(10)))), 2.302585092994046);
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(2)), RDFTTYPE(rdf::LInt32(-1))), D(0.5));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(4)), RDFTTYPE(rdf::LDouble(0.5))), D(2));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(0)), RDFTTYPE(rdf::LInt32(0))), D(1));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(-2)), RDFTTYPE(rdf::LInt32(3))), D(-8));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LDouble(-2)), RDFTTYPE(rdf::LDouble(2))), D(4));
+  EXPECT_DOUBLE_EQ(dbl(or_threw(pow_op, RDFTTYPE(rdf::LDouble(1.25)), RDFTTYPE(rdf::LDouble(0.4)))), std::pow(1.25, 0.4));
+  EXPECT_EQ(or_threw(exp_op, RDFTTYPE(rdf::LDouble(-inf))), D(0));   // finite
+
+  // a result that is not a finite double is null
+  for(auto const& x: {RDFTTYPE(rdf::LInt32(0)), RDFTTYPE(rdf::LDouble(0)), RDFTTYPE(rdf::LInt32(-1)),
+      RDFTTYPE(rdf::LDouble(-0.5)), RDFTTYPE(rdf::LDouble(inf)), RDFTTYPE(rdf::LDouble(nan))}) {
+    EXPECT_TRUE(null(or_threw(ln_op, x))) << "ln " << x;
+  }
+  for(auto const& x: {RDFTTYPE(rdf::LInt32(1000)), RDFTTYPE(rdf::LDouble(inf)), RDFTTYPE(rdf::LDouble(nan))}) {
+    EXPECT_TRUE(null(or_threw(exp_op, x))) << "exp " << x;
+  }
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(-8)), RDFTTYPE(rdf::LDouble(1.0 / 3)))));
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(0)), RDFTTYPE(rdf::LInt32(-1)))));
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(10)), RDFTTYPE(rdf::LInt32(400)))));
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LDouble(nan)), RDFTTYPE(rdf::LInt32(2)))));
+
+  // an operand that is not a number is null, either operand of pow, with a row or without
+  std::vector<RDFTTYPE> const others = {rdf::Null(), rdf::LString("2"), rdf::LString(""), rdf::NamedResource("r"),
+    rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)), rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00"))};
+  ExpVisitor exp_no_row(nullptr, nullptr);
+  for(auto const& x: others) {
+    EXPECT_TRUE(null(or_threw(exp_op, x))) << "exp " << x;
+    EXPECT_TRUE(null(or_threw(exp_no_row, x))) << "exp " << x << " with no row";
+    EXPECT_TRUE(null(or_threw(ln_op, x))) << "ln " << x;
+    EXPECT_TRUE(null(or_threw(pow_op, x, RDFTTYPE(rdf::LInt32(2))))) << x << " pow 2";
+    EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(2)), x))) << "2 pow " << x;
+  }
+}
+
+
 }   // namespace
 }   // namespace jets::rdf

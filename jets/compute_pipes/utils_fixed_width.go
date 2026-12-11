@@ -19,7 +19,8 @@ import (
 // In ColumnsMap elements, ColumnName is <record type>.<record column name> to make it unique across record types.
 // However RecordTypeColumn.ColumnName is <record column name> without prefix.
 // Note that all record type MUST have RecordTypeColumn.ColumnName with same start and end position.
-// Any record having a unrecognized record type (ie not found in ColumnsMap) are ignored.
+// A record of a record type not found in ColumnsMap is not loaded: it is counted as a bad record, and the
+// read logs the count of each such record type (readFixedWidthFile).
 type FixedWidthColumn struct {
 	Start      int
 	End        int

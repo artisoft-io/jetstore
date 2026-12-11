@@ -6,8 +6,8 @@ import (
 )
 
 // The list parses, has no repeat, and has the size of the C++ factory: 33 binary and 25
-// unary operators on 2026-10-22, and 35 binary since to_type_of and cast_to were enabled
-// on 2026-11-28. OperatorList in jets/rete/operator_list_test.cc is
+// unary operators on 2026-10-22, 35 binary since to_type_of and cast_to were enabled
+// on 2026-11-28, and 36 binary and 27 unary since pow, exp and ln (2026-12-10). OperatorList in jets/rete/operator_list_test.cc is
 // what proves the list equals the factory; this only stops a list that parsed as near
 // empty from making every other test here vacuous.
 func TestOperators_TheList(t *testing.T) {
@@ -21,8 +21,8 @@ func TestOperators_TheList(t *testing.T) {
 		seen[key] = true
 		count[op.exprType]++
 	}
-	if count["binary"] != 35 || count["unary"] != 25 {
-		t.Errorf("operators.txt lists %d binary and %d unary operators, want 35 and 25", count["binary"], count["unary"])
+	if count["binary"] != 36 || count["unary"] != 27 {
+		t.Errorf("operators.txt lists %d binary and %d unary operators, want 36 and 27", count["binary"], count["unary"])
 	}
 }
 
@@ -131,5 +131,19 @@ func TestOperators_CastsCompile(t *testing.T) {
 		"[C3]: (?x rdfType ex:Item).(?x ex:when ?w).[(?w to_type_of ex:day) == (?w cast_to \"date\")] -> (?x ex:ok true);\n"
 	if errs := compileFilterWritesCase(t, rules); len(errs) != 0 {
 		t.Fatalf("expected no error, got %d: %v", len(errs), errs)
+	}
+}
+
+// exp, ln and pow compile, in a consequent and in a filter (2026-12-10); log is not an
+// operator, ln names the natural logarithm.
+func TestOperators_ExpLnAndPow(t *testing.T) {
+	if errs := compileFilterWritesCase(t,
+		"[R8]: (?x rdfType ex:Item).(?x ex:code ?c).[(ln ?c) > 0.5] -> (?x ex:out (((1.0 + ?c) pow 0.4) - (exp ?c)));\n"); len(errs) != 0 {
+		t.Fatalf("expected no error, got %v", errs)
+	}
+	errs := compileFilterWritesCase(t,
+		"[R9]: (?x rdfType ex:Item).(?x ex:code ?c) -> (?x ex:out (log ?c));\n")
+	if len(errs) != 1 || !strings.Contains(errs[0], "log is not a unary operator") {
+		t.Fatalf("expected log to be refused, got %v", errs)
 	}
 }

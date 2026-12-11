@@ -764,6 +764,12 @@ class LookupSpecS3CsvLookup(LookupSpecBase):
     csv_source: CsvSourceSpec = Field(description="The s3 csv source of the table (s3_csv_lookup).")
 
 
+class LookupSpecSqliteLookup(LookupSpecBase):
+    """Lookup table read key by key, in place, from a table of the image's read-only reference database"""
+    type: Literal["sqlite_lookup"] = Field(description="The source kind. Range: sql_lookup, s3_csv_lookup, sqlite_lookup.")
+    table: str = Field(description="The reference table read (sqlite_lookup): its name as the workspace declares it, with $database = \"reference\".")
+
+
 class LookupTokenNode(_Base):
     """Ratio of column's data matching reference in lookup tables"""
     comment: str | None = Field(default=None, description="Free text for the reader; ignored by JetStore.")
@@ -1713,7 +1719,7 @@ Element = Annotated[Union[ElementParagraph, ElementGroup], Field(union_mode="lef
 FunctionTokenNode = Annotated[Union[FunctionTokenNodeParseDate, FunctionTokenNodeParseDouble, FunctionTokenNodeParseText], Field(discriminator="type")]
 InputChannelConfig = Annotated[Union[InputChannelConfigMemory, InputChannelConfigInput, InputChannelConfigStage, InputChannelConfigGenerator], Field(discriminator="type"), BeforeValidator(_tag_default("type", "memory"))]
 LookupColumnSpec = Annotated[Union[LookupColumnSpecSelect, LookupColumnSpecValue], Field(discriminator="type")]
-LookupSpec = Annotated[Union[LookupSpecSqlLookup, LookupSpecS3CsvLookup], Field(discriminator="type")]
+LookupSpec = Annotated[Union[LookupSpecSqlLookup, LookupSpecS3CsvLookup, LookupSpecSqliteLookup], Field(discriminator="type")]
 OutputChannelConfig = Annotated[Union[OutputChannelConfigMemory, OutputChannelConfigStage, OutputChannelConfigOutput, OutputChannelConfigSql], Field(discriminator="type"), BeforeValidator(_tag_default("type", "memory"))]
 PipeSpec = Annotated[Union[PipeSpecFanOut, PipeSpecMergeFiles, PipeSpecSplitter], Field(discriminator="type")]
 SchemaProviderSpec = Annotated[Union[SchemaProviderSpecDefault, SchemaProviderSpecPipelineCoordinatorMap], Field(discriminator="type")]
@@ -1784,6 +1790,7 @@ _MATRIX_KEYS = {
     "LookupColumnSpecValue": ("LookupColumnSpec", "value"),
     "LookupSpecS3CsvLookup": ("LookupSpec", "s3_csv_lookup"),
     "LookupSpecSqlLookup": ("LookupSpec", "sql_lookup"),
+    "LookupSpecSqliteLookup": ("LookupSpec", "sqlite_lookup"),
     "LookupTokenNode": ("LookupTokenNode", "*"),
     "MapExpression": ("MapExpression", "*"),
     "MapRecordSpec": ("MapRecordSpec", "*"),

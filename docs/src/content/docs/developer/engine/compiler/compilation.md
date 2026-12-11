@@ -18,7 +18,11 @@ compiles of one workspace write the same `workspace.db`. For each main rule file
 2. **Parse** (`JetRule.g4`, `parser/`). An ANTLR grammar; `parser/` is generated from it by
    `compiler/build.sh`.
 3. **Walk** (`jet_rule_listener*.go`). A listener over the parse tree builds the model: resources and
-   literals, classes and their properties, lookup tables, rule sequences and the rules. When a rule
+   literals, classes and their properties, lookup tables, rule sequences and the rules. The
+   declarations, `resource`, `volatile_resource` and the typed literals, are read first, by a walk
+   of their own (`collectDeclarations`, `declarations.go`), so that a name a rule uses resolves to
+   its declaration wherever in the buffer the declaration is (see
+   [Declarations and import order](#declarations-and-import-order)). When a rule
    ends (`ExitJetRuleStmt`) it is, in order:
    - given its properties: `o` (optimization, on unless `o=false`) and `s` (salience), either of
      which may be written in quotes (see [Rule properties](#rule-properties));
@@ -146,6 +150,39 @@ too. A workspace with no such literal compiles to the same `workspace.db`.
 part that could not be read; until then it was dropped with only the syntax error to say so. A term
 already refused with its own error, such as a bool literal the compiler cannot read, is not reported
 a second time.
+
+**An empty literal is a value.** `""`, `text("")` and a `text` declaration of `""` are the empty
+text; `bool("")` is null, as an empty bool is everywhere; `date("")` and `datetime("")` are a date
+that does not parse, as any other unparsable date literal is. A `volatile_resource` declared with an
+empty value names nothing, and is a compile error at its line.
+
+**Changed 2026-12-10.** `workspace.db` stored an empty literal's value as `NULL`, which the engine
+reads as a resource with no value, and it refused to load the workspace: every rule set failed with
+`read_resources_cb: resource ... has no value and no symbol`, so one `""` in one rule file stopped
+every pipeline of the workspace. The value is now stored as the empty string (`SaveResources`,
+`workspace_resource_manager.go`), and a workspace that has no empty literal compiles to the same
+`workspace.db`. A `workspace.db` compiled before the change still fails to load, and its log line
+now names the resource and says to compile the workspace again.
+
+## Declarations and import order
+
+A name a rule uses is the resource or literal its declaration gives it, whether the declaration
+comes before the rule in the buffer or after it, in the same file or in a file imported later. So
+the order of a main rule file's imports does not decide whether it compiles, and two orders give
+the same rules. Two declarations of one name that disagree, in type or value, are still an error,
+`resource Id conflict`, reported at the second of them. A name with no declaration anywhere is
+created as a resource named by itself, as it always was, with a warning unless the workspace sets
+`auto_add_resources`.
+
+**Changed 2026-12-10.** The listener resolved names in one walk, in buffer order. A name used
+before its declaration became a resource named by itself, and the declaration that came later was a
+`resource Id conflict` whenever its type or value was not that: a resource declared with a value
+other than its name, a `volatile_resource`, a typed literal. So whether a main rule file compiled
+depended on its import order. Worse, when the literal had already been written in a rule, as `10`
+before `int limit = 10;`, the declaration raised no error, and a rule that had used `limit` before
+it compared with a resource named `limit` rather than with 10, without a word. Every main rule file
+of the workspaces measured on 2026-12-10 compiles to the same `workspace.db` before and after the
+change: none uses a name before its declaration.
 
 ## Rule properties
 

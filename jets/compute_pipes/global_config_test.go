@@ -1,0 +1,206 @@
+package compute_pipes
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// globalConfigDB answers globalConfigStmt with the three levels it holds,
+// keyed by the arguments the statement is given, and records them.
+type globalConfigDB struct {
+	workspace, client, org map[string]string
+	args                   []any
+}
+
+type globalConfigRow struct {
+	values []sql.NullString
+}
+
+func (r globalConfigRow) Scan(dest ...any) error {
+	if len(dest) != len(r.values) {
+		return fmt.Errorf("%d destinations for %d values", len(dest), len(r.values))
+	}
+	for i := range dest {
+		*dest[i].(*sql.NullString) = r.values[i]
+	}
+	return nil
+}
+
+func (db *globalConfigDB) QueryRow(_ context.Context, stmt string, args ...any) pgx.Row {
+	db.args = args
+	lookup := func(m map[string]string, key string) sql.NullString {
+		v, ok := m[key]
+		return sql.NullString{String: v, Valid: ok}
+	}
+	ws, client, org := args[0].(string), args[1].(string), args[2].(string)
+	return globalConfigRow{values: []sql.NullString{
+		lookup(db.workspace, ws), lookup(db.client, client), lookup(db.org, client+"/"+org),
+	}}
+}
+
+func levels(workspace, client, org string) []globalConfigLevel {
+	return []globalConfigLevel{{"workspace", workspace}, {"client", client}, {"client/org", org}}
+}
+
+// The client's level overrides the workspace's, and the organization's the
+// client's, field by field and env entry by env entry; a level that sets
+// nothing for a key leaves the level below it in force.
+func TestGlobalConfigLevelOverridesTheLevelBelow(t *testing.T) {
+	sp := &SchemaProviderSpec{}
+	err := mergeGlobalConfig(levels(
+		`{"encoding": "ws", "read_date_layout": "ws", "write_date_layout": "ws",
+		  "env": {"$W": "ws", "$WC": "ws", "$CO": "ws"}}`,
+		`{"read_date_layout": "client", "write_date_layout": "client",
+		  "env": {"$WC": "client", "$CO": "client"}}`,
+		`{"write_date_layout": "org", "env": {"$CO": "org"}}`,
+	), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp.Encoding != "ws" || sp.ReadDateLayout != "client" || sp.WriteDateLayout != "org" {
+		t.Errorf("fields: encoding %q, read_date_layout %q, write_date_layout %q; want ws, client, org",
+			sp.Encoding, sp.ReadDateLayout, sp.WriteDateLayout)
+	}
+	want := map[string]any{"$W": "ws", "$WC": "client", "$CO": "org"}
+	if !reflect.DeepEqual(sp.Env, want) {
+		t.Errorf("env %v, want %v", sp.Env, want)
+	}
+}
+
+// What the run's own schema provider sets (the pipeline configuration's
+// main_input provider and the schema event, both merged before the global
+// configuration) stays, and the global configuration fills what it leaves
+// unset.
+func TestGlobalConfigIsBelowTheRunsOwnSchemaProvider(t *testing.T) {
+	sp := &SchemaProviderSpec{
+		FileConfig: FileConfig{Encoding: "pipeline", Delimiter: '|'},
+		Env:        map[string]any{"$P": "pipeline", "$EMPTY": ""},
+	}
+	err := mergeGlobalConfig(levels(
+		`{"encoding": "ws", "delimiter": 44, "trim_columns": true, "blank_field_markers": {"markers": ["NA"]},
+		  "env": {"$P": "ws", "$EMPTY": "ws", "$G": "ws"}}`, "", ""), sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp.Encoding != "pipeline" || sp.Delimiter != '|' {
+		t.Errorf("the run's own fields were overridden: encoding %q, delimiter %q", sp.Encoding, sp.Delimiter)
+	}
+	if !sp.TrimColumns || sp.BlankFieldMarkers == nil {
+		t.Errorf("the global fields the run leaves unset were not set: trim_columns %v, blank_field_markers %v",
+			sp.TrimColumns, sp.BlankFieldMarkers)
+	}
+	want := map[string]any{"$P": "pipeline", "$EMPTY": "", "$G": "ws"}
+	if !reflect.DeepEqual(sp.Env, want) {
+		t.Errorf("env %v, want %v", sp.Env, want)
+	}
+}
+
+// With every level blank, the schema provider is not touched: a run whose
+// registries hold no global configuration starts as it did before they could.
+func TestGlobalConfigBlankLevelsLeaveTheProviderUntouched(t *testing.T) {
+	newProvider := func() *SchemaProviderSpec {
+		return &SchemaProviderSpec{
+			Type: "default", Key: "_main_input_", SourceType: "main_input", Client: "c", Vendor: "o",
+			FileConfig: FileConfig{FileKey: "k", Encoding: "utf-8", Delimiter: ','},
+			Env:        map[string]any{"$A": 1.0, "$B": "b"},
+		}
+	}
+	for _, blank := range [][]globalConfigLevel{nil, levels("", "", ""), levels(" ", "\n", "")} {
+		sp, before := newProvider(), newProvider()
+		if err := mergeGlobalConfig(blank, sp); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(sp, before) {
+			t.Errorf("%v: the schema provider changed: %+v", blank, sp)
+		}
+		a, _ := json.Marshal(sp)
+		b, _ := json.Marshal(before)
+		if string(a) != string(b) {
+			t.Errorf("%v: the schema provider's json changed:\n%s\n%s", blank, a, b)
+		}
+	}
+	// A provider with no env gets none.
+	sp := &SchemaProviderSpec{}
+	if err := mergeGlobalConfig(levels("", "", ""), sp); err != nil || sp.Env != nil {
+		t.Errorf("env %v, err %v", sp.Env, err)
+	}
+}
+
+// A level that is not a JSON object stops the start, naming the level.
+func TestGlobalConfigRefusesALevelThatDoesNotDecode(t *testing.T) {
+	for _, bad := range []string{`[1]`, `{"encoding": 3}`, `{`} {
+		err := mergeGlobalConfig(levels("", bad, ""), &SchemaProviderSpec{})
+		if err == nil || !strings.Contains(err.Error(), "client") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+// The levels are read for the run's workspace, client and organization: the
+// input registration's, or the schema event's $CLIENT and $ORG when it sets
+// them (the Jets_Loader's registration is client Any).
+func TestApplyGlobalConfigReadsTheRunsWorkspaceClientAndOrg(t *testing.T) {
+	db := &globalConfigDB{
+		workspace: map[string]string{"ws": `{"env": {"$L": "ws"}}`},
+		client:    map[string]string{"c": `{"env": {"$L": "client c"}}`, "real": `{"env": {"$L": "client real"}}`},
+		org:       map[string]string{"c/o": `{"env": {"$L": "c/o"}}`, "real/ro": `{"env": {"$L": "real/ro"}}`},
+	}
+	sp := &SchemaProviderSpec{Env: map[string]any{}}
+	if err := applyGlobalConfig(context.Background(), db, "ws", "c", "o", sp); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(db.args, []any{"ws", "c", "o"}) || sp.Env["$L"] != "c/o" {
+		t.Errorf("args %v, $L %v", db.args, sp.Env["$L"])
+	}
+	sp = &SchemaProviderSpec{Env: map[string]any{"$CLIENT": "real", "$ORG": "ro"}}
+	if err := applyGlobalConfig(context.Background(), db, "ws", "Any", "", sp); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(db.args, []any{"ws", "real", "ro"}) || sp.Env["$L"] != "real/ro" {
+		t.Errorf("args %v, $L %v", db.args, sp.Env["$L"])
+	}
+	// Nothing registered: nothing set.
+	sp = &SchemaProviderSpec{Env: map[string]any{}}
+	if err := applyGlobalConfig(context.Background(), db, "other", "x", "y", sp); err != nil || len(sp.Env) != 0 {
+		t.Errorf("env %v, err %v", sp.Env, err)
+	}
+}
+
+func TestValidateGlobalConfig(t *testing.T) {
+	for _, ok := range []string{"", "  ", `{}`, `{"comment": "why", "encoding": "latin1", "delimiter": 124,
+		"blank_field_markers": {"markers": ["NA"]}, "env": {"$X": 1, "$Y": "y"}}`} {
+		if err := ValidateGlobalConfig(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for bad, says := range map[string]string{
+		`[1]`:                               "JSON object",
+		`null`:                              "JSON object",
+		`{"encoding": "x"`:                  "JSON object",
+		`{"format": "csv", "encodng": "x"}`: "sets encodng, format, which",
+		`{"delimiter": "x"}`:                "does not decode",
+		`{"env": ["x"]}`:                    "does not decode",
+	} {
+		err := ValidateGlobalConfig(bad)
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want an error saying %q", bad, err, says)
+		}
+	}
+	keys := GlobalConfigKeys()
+	for _, k := range []string{"comment", "encoding", "env", "delimiter"} {
+		found := false
+		for _, have := range keys {
+			found = found || have == k
+		}
+		if !found {
+			t.Errorf("GlobalConfigKeys %v lacks %s", keys, k)
+		}
+	}
+}

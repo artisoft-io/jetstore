@@ -50,7 +50,7 @@ func sameTargets(a, b []string) bool {
 }
 
 // A mapping edited between two runs reaches the second run in the same warm
-// process, where until JM-638 the first run's rows were served until a workspace
+// process, where until 2026-12 the first run's rows were served until a workspace
 // sync.
 func TestGetInputMappingRereadsForANewExecution(t *testing.T) {
 	rows := map[string][]string{"ex_mapping": {"ex:a"}}

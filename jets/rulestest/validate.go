@@ -30,7 +30,7 @@ const (
 
 // topLevelOnly are the fields of TestDefinition that are refused anywhere else
 // with a message naming where they belong.
-var topLevelOnly = map[string]bool{"legacy": true, "compare_engines": true, "expect": true}
+var topLevelOnly = map[string]bool{"legacy": true, "compare_engines": true, "expect": true, "reference_db": true}
 
 // RdfTypes are the type names ParseRdfNodeValue reads.
 var RdfTypes = []string{"null", "bn", "resource", "int", "bool", "long", "uint", "ulong", "double", "text", "date", "datetime"}
@@ -370,6 +370,11 @@ func validateDefinition(td *TestDefinition, raw map[string]any) []wsvalidate.Fin
 			"legacy.%s: true asks for a LEGACY retraction behaviour: %s; remove it or set it to false",
 			name, LegacyRetractionDeleted))
 	}
+	if td.ReferenceDb != "" {
+		if msg := relativePathProblem(td.ReferenceDb); msg != "" {
+			f = append(f, errorf(CodeInvalidValue, "/reference_db", "reference_db: %s", msg))
+		}
+	}
 	f = append(f, validateJetrulesConfig(td, raw)...)
 	if len(td.InputSessions) == 0 {
 		f = append(f, errorf(CodeRequired, "/input_sessions", "at least one input session is required"))
@@ -544,7 +549,7 @@ func relativePathProblem(p string) string {
 	case strings.TrimSpace(p) == "":
 		return "an input file name is empty"
 	case filepath.IsAbs(p):
-		return fmt.Sprintf("%q is absolute; input files are relative to the test definition's directory", p)
+		return fmt.Sprintf("%q is absolute; a test's files are relative to the test definition's directory", p)
 	case !filepath.IsLocal(p):
 		return fmt.Sprintf("%q leaves the test definition's directory", p)
 	}
@@ -553,6 +558,17 @@ func relativePathProblem(p string) string {
 
 func checkInputFiles(td *TestDefinition, dir string) []wsvalidate.Finding {
 	var f []wsvalidate.Finding
+	if td.ReferenceDb != "" && relativePathProblem(td.ReferenceDb) == "" {
+		st, err := os.Stat(filepath.Join(dir, td.ReferenceDb))
+		switch {
+		case err != nil:
+			f = append(f, errorf(CodeMissingFile, "/reference_db",
+				"reference database %q not found beside the test definition", td.ReferenceDb))
+		case st.IsDir():
+			f = append(f, errorf(CodeInvalidValue, "/reference_db",
+				"reference_db %q is a directory, not a SQLite file", td.ReferenceDb))
+		}
+	}
 	for i := range td.InputSessions {
 		for j, in := range td.InputSessions[i].Input {
 			if relativePathProblem(in) != "" {
