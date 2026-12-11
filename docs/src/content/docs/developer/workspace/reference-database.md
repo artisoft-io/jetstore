@@ -49,8 +49,8 @@ lookup_table example:PairEditLookup {
 So a compile at run time (the apiserver's, `run_reports`') never reads a reference table's file, and
 needs none to be present.
 
-**The image build** runs `compile_workspace -reference_db=/jets_reference/reference.db`
-(`dockerfiles/Dockerfile.compile_ws`). Before it writes anything, it checks every reference table's
+**The image build** runs `compile_workspace -reference_db=/jets_reference/reference.db
+-reference_sources=/jets_build/reference_sources.txt` (`dockerfiles/Dockerfile.compile_ws`). Before it writes anything, it checks every reference table's
 file, and **refuses the build naming every problem at once**: a client-supplied table's absent,
 unpinned or mismatched file, with the manifest entry it is owed, as for `lookup.db`; another table's
 absent file, with the path it was looked for at:
@@ -76,6 +76,22 @@ directory for every workspace, and `Dockerfile.cpipes_ws`, `Dockerfile.cpipes_na
 `Dockerfile.ui_service_ws` copy it into the runtime images. It is never copied to a node's working
 directory, never archived into `workspace.tgz`, never uploaded to the database, and does not depend
 on the workspace version: it is the image's. Refreshing a table is an image build.
+
+**The tables' own files are left out of the compute-pipes images** (since 2026-12-10). The image
+build's compile also lists, in `/jets_build/reference_sources.txt`, the files whose rows only the
+reference database holds (`compile_workspace -reference_sources`): one workspace-relative path a line,
+each built table's file once, never a file an ordinary lookup also reads, empty when the workspace
+declares no reference table. `Dockerfile.cpipes_ws` and `Dockerfile.cpipes_native_lambda_ws` delete
+those files before they copy the workspace, since a compute-pipes node never compiles and so never
+reads them; a large licensed table is no longer carried twice there. A workspace with no reference
+table builds the same images as before, layer for layer. **`Dockerfile.ui_service_ws` keeps them**:
+its workspace is the IDE's git checkout, which commits with `git add -A`, so a tracked file missing
+from it would be committed as a deletion. Its compile at run time does not read them either, so
+keeping a large table out of that image too means not committing it to the workspace's repository.
+
+Measured 2026-12-10 with a test workspace's eight reference tables: 98.3 MB of files (8.6 MB at
+`gzip -6`) left out of each compute-pipes image, 667 to 569 MB for the server image and 589 to 491 MB
+for the native Lambda's, uncompressed, and no other file changed.
 
 `JETS_REFERENCE_DB` overrides the path, for a workstation or a test; a deployed image sets nothing.
 Every reader opens the file **read-only and immutable** (`referencedb.URI`), so SQLite takes no lock

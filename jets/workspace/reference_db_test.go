@@ -319,3 +319,45 @@ func TestReferenceAndLookupDbReadNullTextAsNull(t *testing.T) {
 	}
 	assertContains(t, got[2], "COUNT=int64:7", "RATE=float64:2.5", "ACTIVE=int64:1", "NOTE=string:kept")
 }
+
+// The files only the reference database reads, for the image build to leave out
+// of the compute-pipes images: each built table's file once, sorted, not one an
+// ordinary lookup also reads, never a path outside the workspace, and nothing
+// when no reference database was built.
+func TestReferenceSources(t *testing.T) {
+	ws := t.TempDir()
+	tables := []*rete.LookupTableNode{
+		{Name: "example:B", CsvFile: "lookups/b/b.csv", Database: rete.LookupDatabaseReference},
+		{Name: "example:A", CsvFile: "./lookups/a.csv", Database: rete.LookupDatabaseReference},
+		{Name: "example:A2", CsvFile: "lookups/a.csv", Database: rete.LookupDatabaseReference},
+		{Name: "example:Shared", CsvFile: "lookups/shared.csv", Database: rete.LookupDatabaseReference},
+		{Name: "example:Ordinary", CsvFile: "lookups/shared.csv"},
+		{Name: "example:Outside", CsvFile: "../elsewhere/x.csv", Database: rete.LookupDatabaseReference},
+	}
+	res := ReferenceDbResult{Path: filepath.Join(ws, "reference.db")}
+	for _, tbl := range tables {
+		if tbl.IsReference() {
+			res.Tables = append(res.Tables, ReferenceTableRecord{LookupName: tbl.Name, CsvFile: tbl.CsvFile})
+		}
+	}
+	got := referenceSources(tables, ws, res)
+	if want := []string{"lookups/a.csv", "lookups/b/b.csv"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("referenceSources = %q, want %q", got, want)
+	}
+	if got := referenceSources(tables, ws, ReferenceDbResult{Tables: res.Tables}); got != nil {
+		t.Errorf("no reference database built, yet sources %q", got)
+	}
+	listPath := filepath.Join(t.TempDir(), "jets_build", "reference_sources.txt")
+	if err := writeReferenceSources(listPath, got); err != nil {
+		t.Fatal(err)
+	}
+	if b := readBytes(t, listPath); string(b) != "lookups/a.csv\nlookups/b/b.csv\n" {
+		t.Errorf("list file %q", b)
+	}
+	if err := writeReferenceSources(listPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b := readBytes(t, listPath); len(b) != 0 {
+		t.Errorf("empty list file %q", b)
+	}
+}

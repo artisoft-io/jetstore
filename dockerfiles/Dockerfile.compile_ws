@@ -195,13 +195,25 @@ RUN \
 # database. A workspace declaring no reference table builds no file, and the
 # directory is created either way, empty, because Dockerfile.cpipes_ws,
 # Dockerfile.cpipes_native_lambda_ws and Dockerfile.ui_service_ws copy it for every workspace.
+#
+# **It also lists the files whose rows only that database holds**, in
+# /jets_build/reference_sources.txt, one workspace-relative path a line, empty
+# when it built none (WriteReferenceSources, jets/workspace/reference_db.go).
+# Dockerfile.cpipes_ws and Dockerfile.cpipes_native_lambda_ws leave those files
+# out of their images: a compute-pipes node never compiles, so it never reads a
+# lookup's file, and a licensed table would otherwise be carried twice. They stay
+# in this tree, because Dockerfile.ui_service_ws copies it whole: the apiserver's
+# workspace is a git checkout the IDE commits with `git add -A`, which would
+# commit a tracked file's absence as its deletion. The list stays here: no
+# runtime image copies /jets_build.
 RUN \
   echo "Compiling workspace in $WORKSPACES_REPO/$WORKSPACE" \
   && rm -rf $WORKSPACES_REPO/$WORKSPACE/cdk/jetstore_one/cdk.out/* \  
   && ls -la $WORKSPACES_REPO/$WORKSPACE/ \
-  && mkdir -p /jets_reference \
+  && mkdir -p /jets_reference /jets_build \
   && WORKSPACES_HOME=${WORKSPACES_REPO} /app/compile_workspace -w=${WORKSPACE} -v=${JETS_VERSION} \
        -reference_db=/jets_reference/reference.db \
+       -reference_sources=/jets_build/reference_sources.txt \
   && chmod -R a+rX /jets_reference
 
 # The same again, and it is not a duplicate of the one after the COPY — **do not
