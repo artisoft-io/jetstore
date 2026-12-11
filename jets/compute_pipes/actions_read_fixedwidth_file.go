@@ -325,8 +325,13 @@ loop_record:
 						maxEnd = columnInfo.End
 					}
 					switch {
-					case columnInfo.Start < ll && columnInfo.End <= ll:
-						s := strings.TrimSpace(line[columnInfo.Start:columnInfo.End])
+					case columnInfo.Start < ll && (columnInfo.End <= ll || !enforceRowMinLength):
+						// A field the line's end cuts short is read up to the end
+						// of the line, as a sender that trims trailing spaces
+						// writes a value shorter than its field: until 2026-12-10
+						// it read as null. Under enforce_row_min_length the line
+						// is a bad row, as it was.
+						s := strings.TrimSpace(line[columnInfo.Start:min(columnInfo.End, ll)])
 						switch {
 						case len(s) == 0:
 							record[recordTypeOffset+i] = nil

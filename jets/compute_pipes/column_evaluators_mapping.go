@@ -69,6 +69,9 @@ type mapColumnConfig struct {
 	outputName   string
 	defaultValue any
 	mapConfig    *MapExpression
+	// codeBeforeCast is true when the code value mapping applies before the
+	// cast: the column has one and its rdf_type is not text (see Update).
+	codeBeforeCast bool
 }
 
 // mappingColumnError is the error a map column returns for a value it rejects
@@ -101,7 +104,10 @@ func (config *mapColumnConfig) columnError(detail string) error {
 //
 //   - The input value is present when it is not nil. A present value is passed
 //     through the cleansing function if any, cast to rdf_type, and mapped by the
-//     code value mapping if any.
+//     code value mapping if any. For an rdf_type other than text the code value
+//     mapping applies before the cast instead, so a code reaches a bool, a
+//     number or a date as the value it is mapped to, and the default, already
+//     of the rdf_type, is not mapped.
 //   - A present value is rejected when the cleansing function reports an error or
 //     the cast fails. It is empty when it is blank (empty or only white space)
 //     before or after cleansing, when the cast yields nil, or when the code value
@@ -144,7 +150,7 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 	if inputVal == nil {
 		// Absent input
 		if config.defaultValue != nil {
-			outputVal = blankToNil(ctx.applyCodeValueMapping(config.defaultValue))
+			outputVal = blankToNil(ctx.mappedDefault())
 			if outputVal != nil {
 				(*currentValue)[config.outputPos] = outputVal
 				return nil
@@ -178,6 +184,9 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 			}
 		}
 		outputVal = blankToNil(outputVal)
+		if outputVal != nil && config.codeBeforeCast {
+			outputVal = blankToNil(ctx.applyCodeValueMappingBeforeCast(outputVal))
+		}
 		if outputVal != nil {
 			// Cast to rdf type; several values by the output's arity, see sliceTargetArity
 			outputVal, err = CastToRdfType(outputVal, mapConfig.RdfType, ctx.asArray)
@@ -186,7 +195,7 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 				outputVal = nil
 			}
 		}
-		if outputVal != nil {
+		if outputVal != nil && !config.codeBeforeCast {
 			outputVal = blankToNil(ctx.applyCodeValueMapping(outputVal))
 		}
 	}
@@ -198,7 +207,7 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 	if outputVal == nil {
 		// Rejected or empty: use the default, else null
 		if config.defaultValue != nil {
-			outputVal = blankToNil(ctx.applyCodeValueMapping(config.defaultValue))
+			outputVal = blankToNil(ctx.mappedDefault())
 			if outputVal != nil {
 				// The default stands in for the rejected or empty value: not an error
 				err = nil
@@ -236,6 +245,30 @@ func (ctx *mapColumnEval) applyCodeValueMapping(value any) any {
 		}
 	}
 	return mappedVal
+}
+
+// applyCodeValueMappingBeforeCast maps the value a column whose rdf_type is not
+// text has before its cast: a string, or each of the strings a cleansing
+// function that returns several values gave.
+func (ctx *mapColumnEval) applyCodeValueMappingBeforeCast(value any) any {
+	if values, ok := value.([]string); ok {
+		mapped := make([]string, len(values))
+		for i, v := range values {
+			mapped[i], _ = ctx.applyCodeValueMapping(v).(string)
+		}
+		return mapped
+	}
+	return ctx.applyCodeValueMapping(value)
+}
+
+// mappedDefault is the column's default, mapped by the code value mapping when
+// the mapping applies after the cast (rdf_type text). Otherwise the default is of
+// the rdf_type already, and is not mapped.
+func (ctx *mapColumnEval) mappedDefault() any {
+	if ctx.mapConfig.codeBeforeCast {
+		return ctx.mapConfig.defaultValue
+	}
+	return ctx.applyCodeValueMapping(ctx.mapConfig.defaultValue)
 }
 
 // blankToNil returns nil for a string that is empty or only white space, so a
@@ -311,12 +344,10 @@ func (ctx *BuilderContext) BuildMapTCEvaluator(source *InputChannel, outCh *Outp
 			}
 		}
 	}
-	// validation
-	if spec.MapExpr.CodeValueMapping != nil {
-		if len(meRdfType) > 0 && meRdfType != "text" && meRdfType != "string" {
-			return nil, fmt.Errorf("error: code value mapping is only supported for string/text rdf type, but got rdf type: %s", meRdfType)
-		}
-	}
+	// A code value mapping applies before the cast for an rdf_type other than
+	// text (see Update). Until 2026-12-10 it was refused for one.
+	codeBeforeCast := spec.MapExpr.CodeValueMapping != nil &&
+		len(meRdfType) > 0 && meRdfType != "text" && meRdfType != "string"
 	expr := *spec.Expr
 	inputPos, ok := (*source.Columns)[expr]
 	if !ok {
@@ -346,11 +377,12 @@ func (ctx *BuilderContext) BuildMapTCEvaluator(source *InputChannel, outCh *Outp
 	return &mapColumnEval{
 		asArray: asArray,
 		mapConfig: &mapColumnConfig{
-			inputPos:     inputPos,
-			outputPos:    outputPos,
-			outputName:   spec.Name,
-			defaultValue: defaultValue,
-			mapConfig:    spec.MapExpr},
+			inputPos:       inputPos,
+			outputPos:      outputPos,
+			outputName:     spec.Name,
+			defaultValue:   defaultValue,
+			mapConfig:      spec.MapExpr,
+			codeBeforeCast: codeBeforeCast},
 		cleansingCtx: cleansingCtx,
 	}, nil
 }

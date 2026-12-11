@@ -192,7 +192,8 @@ record would be waste.
 
 The env carries `$FILE_KEY`, `$SESSIONID`, `$PROCESS_NAME`, `$PATH_FILE_KEY`,
 `$NAME_FILE_KEY`, `$DATE_FILE_KEY`, `$FULL_INPUT_FILE_KEY`, `$INPUT_BUCKET`,
-`$MAIN_SCHEMA_NAME`, `${REQUEST_ID}`, plus everything declared in the `context` section
+`$MAIN_SCHEMA_NAME`, `${REQUEST_ID}`, `$DOMAIN_TABLE_SESSIONID` on a run whose main input is a
+domain table, plus everything declared in the `context` section
 (`PrepareCpipesEnv`, `actions_start_common.go`).
 
 **Column placeholders compile at build time and render per record.** `{{col}}` becomes a

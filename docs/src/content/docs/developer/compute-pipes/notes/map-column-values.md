@@ -13,6 +13,13 @@ it through the cleansing function if any, casts it to `rdf_type`, and maps it th
 mapping if any. What it writes when that does not produce a value depends on two things: why there is
 no value, and whether the column writes one record per input record or accumulates across records.
 
+**For an `rdf_type` other than text the code value mapping applies before the cast**, since JetStore
+4.1.29: a code is mapped to the value it stands for, which is then cast, so a flag a sender codes as
+`Y` and `N` reaches a `bool` property through a mapping to `true` and `false`. A code the mapping
+does not name is cast as it is, and is rejected when the cast refuses it. Until then a code value
+mapping on such a column was refused when the column was built, which failed the step at its start.
+For a text column (`text`, `string`, or no `rdf_type`) the order is unchanged.
+
 **Three situations.**
 - **Absent**: the input value is null.
 - **Rejected**: the input has a value and the cleansing function reports an error or the cast fails.
@@ -36,7 +43,7 @@ no value, and whether the column writes one record per input record or accumulat
 | Rejected, with a default | the default, no error | **skipped**, no error |
 | Rejected, no default | **null is written**, and the cleansing or cast error is returned | **skipped**, no error |
 
-The default itself goes through the code value mapping; if that makes it blank, the result is null.
+On a text column the default itself goes through the code value mapping; if that makes it blank, the result is null. On a column of another `rdf_type` the default is of that type already and is not mapped.
 
 **Why the cases differ.**
 - **An absent input leaves the output alone** so that several map columns can fall back onto one
