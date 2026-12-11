@@ -302,7 +302,7 @@ func ensureLocalRepoSeeded(skipTopLevel ...string) error {
 
 // ensureLocalRepoLinked is ensureLocalRepoSeeded for a caller that only reads
 // the workspace: it points WORKSPACES_HOME/<workspace> at the image's copy with
-// a symbolic link instead of copying it (JM-692, 2026-12-09).
+// a symbolic link instead of copying it (since 2026-12-09).
 //
 // **Why a link.** The copy is a byte copy, with nothing transformed, of files a
 // compute-pipes node never writes: every SQLite open on that path is read-only
