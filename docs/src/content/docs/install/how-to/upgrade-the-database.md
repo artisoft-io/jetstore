@@ -131,9 +131,20 @@ as well as from a workstation. In order, it:
    version, platform version and every pending maintenance action, on the cluster and its writer. With
    no platform update on offer it stops there;
 2. lists the running executions of the stack's state machines (`cpipesSM`, `cpipesNativeSM`,
-   `reportsSM`, with the same suffix), and stops if there are any, since the writer restarts;
-3. asks for a `y`, applies the action, and waits until the cluster is `available` on the new platform
-   version, then prints how long it took and the cluster's events.
+   `reportsSM`, with the same suffix);
+3. asks for a `y`, then **puts the stack's pipeline starts on hold**, so a pipeline started from now
+   on waits as `pending`, and waits for the running executions to finish (up to `--drain-timeout`);
+   if they do not, it releases the hold and stops, having changed nothing;
+4. applies the action, and waits until the cluster is `available` on the new platform version, then
+   **releases the hold** and prints how long it took and the cluster's events. JetStore starts the
+   pending tasks within a minute.
+
+The hold is the Systems Manager parameter `/jetstore/pipelineHold` with `JETS_STACK_SUFFIX` appended,
+which exists while starts are held; the dot left of *Home* in JetStore's top bar turns amber, and a
+user with the `designated_admin` role can release it there too (see
+[Hold pipeline starts](/docs/user/how-to/hold-pipeline-starts/)). A hold that was already on when the
+script started is used and left on. The credentials running the script need `ssm:PutParameter` and
+`ssm:DeleteParameter` on it.
 
 ```bash
 cdk/jetstore_one/scripts/upgrade_db_platform.sh --region us-east-1 --dry-run   # steps 1 and 2 only
@@ -145,11 +156,13 @@ cdk/jetstore_one/scripts/upgrade_db_platform.sh --region us-east-1             #
 | `--suffix SUFFIX` | the stack's `JETS_STACK_SUFFIX`, when it has one (default: the variable, or none) |
 | `--cluster ID` | the cluster's identifier, instead of the stack's name for it |
 | `--dry-run` | print what is pending and whether a pipeline runs, and change nothing |
-| `--next-maintenance` | apply in the cluster's next maintenance window, and do not wait; a running pipeline does not stop it |
+| `--next-maintenance` | apply in the cluster's next maintenance window, and do not wait; a running pipeline does not stop it, and no hold is put on |
 | `--include-os-patches` | also apply the operating system patches pending on the cluster and its writer |
-| `--force` | apply even while a pipeline runs; the pipeline loses its database while the writer restarts |
+| `--force` | apply without waiting for the running pipelines; they lose their database while the writer restarts |
+| `--no-hold` | do not hold pipeline starts; the script then stops if a pipeline runs, unless `--force` |
+| `--drain-timeout MINUTES` | how long to wait for the running pipelines once starts are held (default 30) |
 | `--yes` | do not ask; without it, the script needs a terminal |
-| `--timeout MINUTES` | how long to wait (default 60); when it runs out the script exits 2 and the upgrade carries on |
+| `--timeout MINUTES` | how long to wait for the upgrade (default 60); when it runs out the script exits 2, the upgrade carries on, and the hold stays on: release it once the cluster is `available`, with the command the script prints or from the top bar |
 
 It exits 0 when the cluster is upgraded or nothing is pending, 1 when it refuses or meets an error, and
 2 when the wait runs out.

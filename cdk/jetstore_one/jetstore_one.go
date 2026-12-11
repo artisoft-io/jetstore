@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsrds"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awss3"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssns"
+	awslambdago "github.com/aws/aws-cdk-go/awscdklambdagoalpha/v2"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	constructs "github.com/aws/constructs-go/constructs/v10"
 	jsii "github.com/aws/jsii-runtime-go"
@@ -480,6 +481,30 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		// 	jsComp.ReportsSM.StateMachineArn(),
 		// },
 	}))
+
+	// ---------------------------------------
+	// The pipeline hold (jets/pipelinehold): a Systems Manager parameter that
+	// exists while pipeline starts are held. Every component that starts a
+	// pipeline reads it; the UI service also sets and clears it, from the top
+	// bar's Pipeline starts dialog. The stack does not create it, so the grant
+	// names its ARN rather than a resource of the stack. A component without
+	// the read permission is not held (a failed read is logged and fails open).
+	// ---------------------------------------
+	holdParameterArn := jsii.String(props.PipelineHoldParameterArn())
+	jsComp.EcsTaskRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		Actions:   jsii.Strings("ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"),
+		Resources: &[]*string{holdParameterArn},
+	}))
+	holdReaders := []awslambdago.GoFunction{jsComp.StatusUpdateLambda, jsComp.RegisterKeyV2Lambda}
+	if jsComp.SqsRegisterKeyLambda != nil {
+		holdReaders = append(holdReaders, jsComp.SqsRegisterKeyLambda)
+	}
+	for _, fn := range holdReaders {
+		fn.AddToRolePolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+			Actions:   jsii.Strings("ssm:GetParameter"),
+			Resources: &[]*string{holdParameterArn},
+		}))
+	}
 
 	// ---------------------------------------
 	// Add Secret Rotation Schedules

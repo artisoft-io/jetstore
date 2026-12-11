@@ -822,6 +822,15 @@ func listenAndServe() error {
 	server.Router.HandleFunc("/inferServer", inferServerOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/inferServer", jsonh(corsh(authh(server.DoInferServerAction)))).Methods("POST")
 
+	// Pipeline hold route -- the top bar's Pipeline starts dot and dialog.
+	// Note: authh validates the token only; the pipeline_hold capability is
+	// checked inside DoPipelineHoldAction, for set only.
+	pipelineHoldOptions := OptionConfig{Origin: "",
+		AllowedMethods: "POST, OPTIONS",
+		AllowedHeaders: "Content-Type, Authorization"}
+	server.Router.HandleFunc("/pipelineHold", pipelineHoldOptions.options).Methods("OPTIONS")
+	server.Router.HandleFunc("/pipelineHold", jsonh(corsh(authh(server.DoPipelineHoldAction)))).Methods("POST")
+
 	// Agentic supervision route — proposal staging, approval decisions and run
 	// transcripts for the Workspace IDE.
 	// Note: authh validates the token only; the agent_supervision capability is
@@ -899,6 +908,10 @@ func listenAndServe() error {
 	if err != nil {
 		return fmt.Errorf("while getting last rotation from database: %v", err)
 	}
+
+	// Start the pending tasks soon after the pipeline hold is released
+	// (api_pipeline_hold.go); nothing in dev mode or without a hold.
+	server.watchPipelineHold()
 
 	// Start a background tasks to identify timed out and pending tasks and watch for secret rotation
 	if !globalDevMode {
