@@ -19,7 +19,10 @@ it, which column identifies whom, and how its columns become the data model's pr
 - **The format.** A CSV file with a header row is the common case, and the one all three of `CI`'s
   sources use. JetStore also reads headerless CSV, XLSX with or without a header row, fixed-width
   files and Parquet. A headerless or fixed-width file needs its columns described, in the source
-  configuration or by a schema provider.
+  configuration or by a schema provider. A fixed-width line may end inside a field, as when the
+  sender trims trailing spaces: the field is read up to the line's end, and a field that starts
+  past it is empty. Until JetStore 4.1.29 a field cut short by the line's end read as empty. When
+  the row length is enforced (`enforce_row_min_length`), such a line is a bad row instead.
 - **The compression**, if any: `none`, `snappy`, `gzip` or `zip`, for a CSV, headerless CSV or
   fixed-width file. A `zip` file must hold exactly one file, which is read as the input; an archive
   holding more is refused, naming it and the count. A compressed file is read whole by one node, so
