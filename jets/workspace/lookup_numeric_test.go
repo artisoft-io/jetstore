@@ -96,6 +96,10 @@ func TestNumericLookupCell(t *testing.T) {
 	}{
 		{"", "int", "NULL", true},
 		{" \t", "double", "NULL", true},
+		{"NULL", "int", "NULL", true},
+		{"null", "double", "NULL", true},
+		{" Null ", "long", "NULL", true},
+		{"NULLS", "int", "", false},
 		{"42", "int", "42", true},
 		{" -7 ", "long", "-7", true},
 		{"+3", "int", "+3", true},

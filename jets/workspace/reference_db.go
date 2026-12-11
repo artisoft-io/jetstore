@@ -522,9 +522,9 @@ func prefixed(prefix string, names []string) []string {
 // referenceCell is a cell's value as lookup.db's packager writes it
 // (buildLookupDb), as a value to bind rather than as SQL text: text is NULL
 // when it reads NULL in any case and is otherwise as written; an integer or
-// double is NULL when empty and an error when it is not a number
-// (numericLookupCell); a bool is NULL when empty, 1 or 0, and an error outside
-// the accepted spellings (rdf.ParseBool).
+// double is NULL when empty or NULL in any case (isNullCell) and an error when
+// it is not a number (numericLookupCell); a bool is NULL when empty or NULL, 1
+// or 0, and an error outside the accepted spellings (rdf.ParseBool).
 func referenceCell(val, colType string) (any, error) {
 	switch colType {
 	case "int", "int32", "int64", "uint", "long", "ulong", "double":
@@ -542,7 +542,7 @@ func referenceCell(val, colType string) (any, error) {
 	case "bool":
 		b, err := rdf.ParseBool(val)
 		switch {
-		case errors.Is(err, rdf.ErrNullBool):
+		case isNullCell(val) || errors.Is(err, rdf.ErrNullBool):
 			return nil, nil
 		case err != nil:
 			return nil, err

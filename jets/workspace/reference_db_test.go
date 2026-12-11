@@ -265,15 +265,57 @@ func TestReferenceCellIsLookupDbs(t *testing.T) {
 		{"12", "int", int64(12)}, {" 12 ", "long", int64(12)}, {"", "int", nil}, {"1.5", "double", 1.5},
 		{"1e3", "double", 1000.0}, {"", "double", nil}, {"yes", "bool", int64(1)}, {"N", "bool", int64(0)},
 		{"", "bool", nil}, {"NULL", "text", nil}, {"null", "date", nil}, {"", "text", ""}, {"abc", "resource", "abc"},
+		{"NULL", "int", nil}, {" null ", "long", nil}, {"Null", "double", nil}, {"NULL", "bool", nil},
 	} {
 		got, err := referenceCell(c.val, c.typ)
 		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("referenceCell(%q, %s) = %#v, %v; want %#v", c.val, c.typ, got, err, c.want)
 		}
 	}
-	for _, c := range [][2]string{{"1e5", "int"}, {"abc", "double"}, {"maybe", "bool"}} {
+	for _, c := range [][2]string{{"1e5", "int"}, {"abc", "double"}, {"maybe", "bool"}, {"NULLS", "int"}, {"NIL", "bool"}} {
 		if _, err := referenceCell(c[0], c[1]); err == nil {
 			t.Errorf("referenceCell(%q, %s) must fail", c[0], c[1])
 		}
 	}
+}
+
+// The text NULL, in any case and trimmed, is null in a number or bool column of
+// either packager, as an empty cell is and as NULL already was in a text
+// column, so a file that writes NULL for a missing value needs no column
+// declared as text. Until 2026-12-10 both packagers stopped the build on it.
+func TestReferenceAndLookupDbReadNullTextAsNull(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "lookups/nulls/nulls.csv", "CODE,COUNT,RATE,ACTIVE,NOTE\n"+
+		"A1,NULL,null,NULL,NULL\n"+
+		"A2, Null ,NULL,null,null\n"+
+		"A3,7,2.5,yes,kept\n")
+	cols := []rete.LookupTableColumn{
+		{Name: "COUNT", Type: "int"}, {Name: "RATE", Type: "double"},
+		{Name: "ACTIVE", Type: "bool"}, {Name: "NOTE", Type: "text"},
+	}
+	tables := []*rete.LookupTableNode{
+		{Name: "example:NullsReference", CsvFile: "lookups/nulls/nulls.csv",
+			Database: rete.LookupDatabaseReference, Key: []string{"CODE"}, Columns: cols},
+		{Name: "example:NullsInLookupDb", CsvFile: "lookups/nulls/nulls.csv", Key: []string{"CODE"}, Columns: cols},
+	}
+	dbPath := filepath.Join(t.TempDir(), "reference.db")
+	if _, err := ensureReferenceDb(tables, ws, dbPath); err != nil {
+		t.Fatalf("reference database: %v", err)
+	}
+	lookupDb := filepath.Join(ws, "lookup.db")
+	if _, err := ensureLookupDb(tables, ws, lookupDb); err != nil {
+		t.Fatalf("lookup.db: %v", err)
+	}
+	got := tableRows(t, openRO(t, dbPath), "example:NullsReference")
+	want := tableRows(t, openRO(t, lookupDb), "example:NullsInLookupDb")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("reference rows:\n%s\nlookup.db rows:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(got) != 3 {
+		t.Fatalf("rows: %v", got)
+	}
+	for _, row := range got[:2] {
+		assertContains(t, row, "COUNT=<nil>:<nil>", "RATE=<nil>:<nil>", "ACTIVE=<nil>:<nil>", "NOTE=<nil>:<nil>")
+	}
+	assertContains(t, got[2], "COUNT=int64:7", "RATE=float64:2.5", "ACTIVE=int64:1", "NOTE=string:kept")
 }

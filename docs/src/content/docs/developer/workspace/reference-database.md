@@ -83,8 +83,9 @@ and looks for no journal, which is what a read-only image layer needs.
 
 **Each table has `lookup.db`'s layout**: `__key__`, `"jets:key"` (the key columns' values joined with
 nothing between them), then the declared columns with the same SQLite types, the same two indexes, and
-each cell converted as `lookup.db`'s packager converts it (an empty number or bool is NULL, a text
-reading `NULL` is NULL, a value that is not a number stops the build, naming the row and column).
+each cell converted as `lookup.db`'s packager converts it (a number or bool that is empty or reads
+`NULL` in any case is NULL, a text reading `NULL` is NULL, a value that is not a number stops the
+build, naming the row and column).
 `__key__` numbers each distinct key by its first row, as `lookup.db` does. Rows are streamed from the
 file, so the build holds neither the file nor its keys in memory.
 
