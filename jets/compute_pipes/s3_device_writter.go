@@ -131,7 +131,7 @@ func (ctx *S3DeviceWriter) WriteParquetPartitionV2(fout io.Writer) {
 }
 
 func (ctx *S3DeviceWriter) WriteCsvPartition(fout io.Writer) {
-	var count int
+	var count, padTo int
 	var cpErr, err error
 	var snWriter *snappy.Writer
 	var csvWriter *csv.Writer
@@ -179,11 +179,12 @@ func (ctx *S3DeviceWriter) WriteCsvPartition(fout io.Writer) {
 		}
 	}
 	// Write the rows into the temp file
+	padTo = stageCsvRowLength(&ctx.spec.OutputChannel, ctx.outputCh.Config)
 	for inRow := range ctx.source.Channel {
 		count++
 		// log.Printf("*** CSV.WRITE %d:%v\n", count, inRow)
 		// replace null with empty string, convert to string
-		row := make([]string, len(inRow))
+		row := make([]string, max(len(inRow), padTo))
 		for i := range inRow {
 			row[i] = encodeRdfTypeToTxt(inRow[i])
 		}
@@ -211,6 +212,21 @@ gotError:
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
 	close(ctx.doneCh)
+}
+
+// stageCsvRowLength is the length WriteCsvPartition pads a row of a stage file
+// in csv format to: its header's, the channel spec's columns. Such a file is read
+// with its header line setting the number of fields of every row, so a row shorter
+// than the header (a channel whose spec has more columns than its records carry)
+// made the next read of the file fail with "wrong number of fields". A row is
+// padded with empty values, which read as null. Other files are written as their
+// rows are: a headerless stage file is read at each row's own length, and an
+// output file is the deliverable as its pipeline makes it.
+func stageCsvRowLength(oc *OutputChannelConfig, spec *ChannelSpec) int {
+	if oc.Type != "stage" || oc.Format != "csv" || spec == nil {
+		return 0
+	}
+	return len(spec.Columns)
 }
 
 func (ctx *S3DeviceWriter) WriteFixedWidthPartition(fout io.Writer) {

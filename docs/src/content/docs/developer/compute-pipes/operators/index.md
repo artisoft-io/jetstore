@@ -139,7 +139,7 @@ domain keys' hashing override (`jets:hashing_override`) there (`splitInputChanne
 
 | Type | What it does |
 |---|---|
-| [`partition_writer`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecpartitionwriter) | Writes the records of its input channel to partition files in the stage area, as CSV, Parquet or fixed-width, and records each partition it wrote (`pipe_transformation_partition_writer.go`). |
+| [`partition_writer`](/docs/developer/reference/generated/pipeline-configuration/#transformationspecpartitionwriter) | Writes the records of its input channel to partition files in the stage area, as CSV, Parquet or fixed-width, and records each partition it wrote (`pipe_transformation_partition_writer.go`). A stage file in `csv` format has its channel spec's columns as its header line, and a later read takes the header's length as every row's; since JetStore 4.1.29 a record shorter than the spec is written padded with empty values, which read as null (`stageCsvRowLength`, `s3_device_writter.go`). Until then it was written at its own length, and the next read of the file failed with `wrong number of fields`. A headerless stage file and an output file are written at each record's length. |
 
 ## The ~override and ~site rows
 
