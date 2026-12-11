@@ -12,6 +12,10 @@ are separate mechanisms that happen to bite the same field.
 
 ## `context` assigns, it does not default
 
+*The levels the env is assembled from before `context` applies, the workspace's, client's and
+vendor's global configuration below the run's own, are in
+[Global configuration settings](/docs/user/concepts/global-configuration/) (2026-12-10).*
+
 `prepareCpipesEnv` (`prepareCpipesEnv`, `actions_start_common.go`) makes the main input schema
 provider's `Env` *be* `envSettings` and then walks `cpConfig.Context` over the top of it. So every
 `context` entry the engine had until now — `value`, `file_key_component`,

@@ -20,7 +20,7 @@ Every screen shows the same bar across the top.
 
 | Item | What it does |
 |---|---|
-| **JetStore Workspace ▾** | Opens the menu of configuration flows: *Clients & Vendors*, *Source Configuration*, *Source Mapping*, *Rules Configuration*, *Pipeline Configuration* and *User Administration*. |
+| **JetStore Workspace ▾** | Opens the menu of configuration flows: *Global Configuration*, *Clients & Vendors*, *Source Configuration*, *Source Mapping*, *Rules Configuration*, *Pipeline Configuration* and *User Administration*. *Global Configuration* opens a dialog over the current screen for the workspace's [global configuration](/docs/user/concepts/global-configuration/), and needs `client_config`. |
 | **Home** | The [Home](/docs/user/screens/home/) screen: runs, registered data, sessions and archived runs. |
 | **Filter Client** | Narrows every table that has a *Client* column to one client, on every screen, until you choose *Filter Client* again. It lists the clients of the installation. |
 | **Workspaces**, **Workspace IDE**, **Proposals**, **Incidents**, **Detection**, **Runbooks**, **Query Tool**, **Infer Server Admin** | The other screens. An entry you lack the capability for is shown disabled. |

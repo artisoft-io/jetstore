@@ -24,6 +24,44 @@
         { "do": "set", "key": "client", "value": { "fromKey": "client" } }
       ]
     },
+    "crSaveClientGlobalConfigUF": {
+      "description": "Save the client's global configuration (update/client_global_config) when it differs from the stored value, which the client table binds to client_global_config_read, so a user who only reads can go on to the vendors",
+      "steps": [
+        { "do": "validate" },
+        { "do": "post", "endpoint": "/dataTable", "action": "insert_rows", "table": "update/client_global_config",
+          "refresh": false,
+          "when": { "op": "not", "condition": { "op": "or", "conditions": [
+            { "op": "equals", "key": "schema_provider_json", "valueFromKey": "client_global_config_read" },
+            { "op": "and", "conditions": [
+              { "op": "isNullOrEmpty", "key": "schema_provider_json" },
+              { "op": "isNullOrEmpty", "key": "client_global_config_read" }
+            ] }
+          ] } },
+          "data": {
+            "rows": "fields",
+            "fields": {
+              "client": { "fromKey": "client" },
+              "schema_provider_json": { "fromKey": "schema_provider_json" }
+            }
+          } },
+        { "do": "set", "key": "client_global_config_read", "value": { "fromKey": "schema_provider_json" } }
+      ]
+    },
+    "crSaveOrgGlobalConfigOk": {
+      "description": "Save the vendor's global configuration (update/org_global_config) from its dialog, which closes on the response; the vendor list re-reads",
+      "steps": [
+        { "do": "validate" },
+        { "do": "post", "endpoint": "/dataTable", "action": "insert_rows", "table": "update/org_global_config",
+          "data": {
+            "rows": "fields",
+            "fields": {
+              "client": { "fromKey": "client" },
+              "org": { "fromKey": "org" },
+              "schema_provider_json": { "fromKey": "schema_provider_json" }
+            }
+          } }
+      ]
+    },
     "purgeClientAction": {
       "description": "List what purging the selected client deletes, confirm, then queue its sessions for deletion and delete its configuration",
       "steps": [
@@ -41,7 +79,8 @@
             }
           } },
         { "do": "clearSelection", "key": "client" },
-        { "do": "remove", "keys": ["client", "details", "ufVendorDetails", "ufClientDetails", "org", "client_purge_expected", "client_purge_preview"] },
+        { "do": "remove", "keys": ["client", "details", "ufVendorDetails", "ufClientDetails", "org", "client_purge_expected", "client_purge_preview",
+          "schema_provider_json", "client_global_config_read"] },
         { "do": "notify", "level": "info", "message": "Client purged: its configuration is deleted, and its sessions show as pending until they are deleted" }
       ]
     },

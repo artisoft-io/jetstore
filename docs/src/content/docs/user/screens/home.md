@@ -67,7 +67,7 @@ The tab has three rows of buttons. The first row acts on the whole table and nee
 | **Set Session Id** | Asks for one or more session ids, separated by commas, and shows only the runs whose own session, or whose input's session, is one of them. A file's session finds the runs that read the file; a run's session finds the run. The *Data Registry* tab then shows the inputs those runs read. | |
 | **Set Request Id** | The same, by request id. | |
 | **Clear Filters** | Removes the filters the three buttons above set, here and on the *Data Registry* and *Archived Pipelines* tabs. Disabled when there are none. | |
-| **Put Schema Event** | Opens a dialog to paste a schema event, as JSON. *Save* stores it in the installation's schema triggers folder, which registers the file it describes, as if the file had just arrived. | `run_pipelines` |
+| **Put Schema Event** | Opens a dialog to paste a schema event, as JSON. *Save* stores it in the installation's schema triggers folder, which registers the file it describes, as if the file had just arrived. The event is a schema provider, one of the levels a run's settings come from: see [Global configuration settings](/docs/user/concepts/global-configuration/). | `run_pipelines` |
 | **Check Pending** | Starts the runs waiting as `pending` that the installation's limit now has room for, such as runs inserted by SQL. | `run_pipelines` |
 
 The second and third rows act on the selected run. The four *View* buttons other than *View Incident*

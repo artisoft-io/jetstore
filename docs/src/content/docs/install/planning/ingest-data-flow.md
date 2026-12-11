@@ -128,7 +128,9 @@ later, inside `RegisterFileKeys`, so a hook that matches on any of the three mus
 the S3 event names when the bucket is versioned, and reads it as one `SchemaProviderSpec` or a list
 of them. `RegisterSchemaEvent` (`jets/datatable/pipeline_execution.go`) sends a
 `pipeline_coordinator_map` event to its own path; any other becomes one row with `year`, `month` and
-`day` from its `file_date`, the event itself as `schema_provider_json`, and `request_id` from the event or its `${REQUEST_ID}` env entry. The action
+`day` from its `file_date`, the event itself as `schema_provider_json` (one of the levels a run's
+settings come from, below the process and source configurations and above the global configuration;
+see [Global configuration settings](/docs/user/concepts/global-configuration/)), and `request_id` from the event or its `${REQUEST_ID}` env entry. The action
 is marked `IsSchemaEvent`. **An event with no `file_date`, or one that does not parse, takes the date
 its `file_key` carries** as `year=`, `month=` and `day=` components (`utils.FileKeyDate`; month and day
 default to 1), and 1970-01-01 only when the key carries no valid date either; a `file_date` that does

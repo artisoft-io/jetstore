@@ -14,6 +14,11 @@
       "name": "last_update",
       "label": "Last Updated At",
       "tooltip": "Indicates when the record was last updated"
+    },
+    {
+      "name": "schema_provider_json",
+      "label": "Global Configuration",
+      "isHidden": true
     }
   ],
   "sortColumn": "client",
@@ -22,7 +27,17 @@
   "isCheckboxVisible": true,
   "isCheckboxSingleSelect": true,
   "formStateBinding": {
-    "keyColumnIdx": 0
+    "keyColumnIdx": 0,
+    "otherColumns": [
+      {
+        "stateKey": "schema_provider_json",
+        "columnIdx": 3
+      },
+      {
+        "stateKey": "client_global_config_read",
+        "columnIdx": 3
+      }
+    ]
   },
   "source": "query",
   "from": [

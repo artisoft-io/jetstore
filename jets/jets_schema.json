@@ -122,6 +122,11 @@
         "dataType": "datetime",
         "default": "now()",
         "isNotNull": true
+      },
+      {
+        "columnName": "schema_provider_json",
+        "dataType": "text",
+        "description": "Global configuration of the workspace: a schema provider as JSON, the settings a source configuration's schema_provider_json may hold, applied to every pipeline run of the workspace. The lowest level of the configuration hierarchy: a client's, a client organization's and every configuration of the run itself override it. NULL sets nothing"
       }
     ],
     "tableConstraints": [
@@ -262,6 +267,11 @@
         "dataType": "datetime",
         "default": "now()",
         "isNotNull": true
+      },
+      {
+        "columnName": "schema_provider_json",
+        "dataType": "text",
+        "description": "Global configuration of the client: a schema provider as JSON, the settings a source configuration's schema_provider_json may hold, applied to every pipeline run of the client. Overrides the workspace's (workspace_registry.schema_provider_json); a client organization's and every configuration of the run itself override it. NULL sets nothing"
       }
     ]
   },
@@ -288,6 +298,11 @@
         "dataType": "datetime",
         "default": "now()",
         "isNotNull": true
+      },
+      {
+        "columnName": "schema_provider_json",
+        "dataType": "text",
+        "description": "Global configuration of the client organization: a schema provider as JSON, the settings a source configuration's schema_provider_json may hold, applied to every pipeline run of the client's files from this organization. Overrides the client's and the workspace's; every configuration of the run itself overrides it. NULL sets nothing"
       }
     ],
     "tableConstraints": [
