@@ -747,7 +747,7 @@ const (
 // is configured.
 type MapRecordSpec struct {
 	Comment              string               `json:"comment,omitempty"` // free text for the reader; ignored by JetStore
-	FileMappingTableName string               `json:"file_mapping_table_name"`
+	FileMappingTableName string               `json:"file_mapping_table_name,omitempty"`
 	ErrorChannel         *OutputChannelConfig `json:"error_channel,omitzero"`
 	OnError              string               `json:"on_error,omitempty"`
 	MaxErrorCount        int                  `json:"max_error_count,omitzero"`
