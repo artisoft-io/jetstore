@@ -97,6 +97,19 @@ func TestConfigDocumentChecksAgreeWithTheStart(t *testing.T) {
 		"a sqlite_lookup naming its table": {
 			`{"cluster_config": {}, "lookup_tables": [{"key": "edits", "type": "sqlite_lookup", "table": "example:Edits"}]}`,
 			""},
+		"a filter comparing with an unquoted word": {
+			`{"cluster_config": {}, "pipes_config": [{"type": "fan_out",
+			  "input_channel": {"type": "input", "name": "input_row"}, "apply": [{"type": "filter",
+			  "filter_config": {"when": {"lhs": {"type": "select", "expr": "status"}, "op": "==",
+			  "rhs": {"type": "value", "expr": "ACTIVE"}}}, "output_channel": {"name": "o"}}]}]}`,
+			"cpipes_config_filter_when"},
+		"a filter comparing with a quoted word, a number and an env var": {
+			`{"cluster_config": {}, "pipes_config": [{"type": "fan_out",
+			  "input_channel": {"type": "input", "name": "input_row"}, "apply": [{"type": "filter",
+			  "filter_config": {"when": {"lhs": {"lhs": {"type": "select", "expr": "status"}, "op": "==",
+			  "rhs": {"type": "value", "expr": "'ACTIVE'"}}, "op": "and", "rhs": {"lhs": {"type": "select", "expr": "n"},
+			  "op": ">", "rhs": {"type": "value", "expr": "$LIMIT"}}}}, "output_channel": {"name": "o"}}]}]}`,
+			""},
 		"a gzip input": {
 			`{"cluster_config": {}, "pipes_config": [{"type": "fan_out",
 			  "input_channel": {"type": "input", "name": "input_row", "compression": "gzip"}, "apply": []}]}`,

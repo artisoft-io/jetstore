@@ -956,7 +956,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 	if err := validateLatestSessionOnly(cpConfig); err != nil {
 		return err
 	}
-	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), validateSqliteLookups(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
+	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), validateSqliteLookups(cpConfig), validateFilterWhenLiterals(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
 		return err
 	}
 	for i := range pipeConfig {
