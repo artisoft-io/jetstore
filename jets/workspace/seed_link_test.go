@@ -11,7 +11,7 @@ import (
 )
 
 // A compute-pipes node only reads its workspace, so on a Lambda the image's copy
-// is read in place through a link rather than copied into /tmp (JM-692).
+// is read in place through a link rather than copied into /tmp.
 func TestLinkedSeedReadsTheImageInPlace(t *testing.T) {
 	dir := t.TempDir()
 	repo, home := filepath.Join(dir, "workspaces"), filepath.Join(dir, "tmp", "workspaces")
