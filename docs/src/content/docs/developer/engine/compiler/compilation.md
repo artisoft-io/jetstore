@@ -147,6 +147,19 @@ part that could not be read; until then it was dropped with only the syntax erro
 already refused with its own error, such as a bool literal the compiler cannot read, is not reported
 a second time.
 
+**An empty literal is a value.** `""`, `text("")` and a `text` declaration of `""` are the empty
+text; `bool("")` is null, as an empty bool is everywhere; `date("")` and `datetime("")` are a date
+that does not parse, as any other unparsable date literal is. A `volatile_resource` declared with an
+empty value names nothing, and is a compile error at its line.
+
+**Changed 2026-12-10.** `workspace.db` stored an empty literal's value as `NULL`, which the engine
+reads as a resource with no value, and it refused to load the workspace: every rule set failed with
+`read_resources_cb: resource ... has no value and no symbol`, so one `""` in one rule file stopped
+every pipeline of the workspace. The value is now stored as the empty string (`SaveResources`,
+`workspace_resource_manager.go`), and a workspace that has no empty literal compiles to the same
+`workspace.db`. A `workspace.db` compiled before the change still fails to load, and its log line
+now names the resource and says to compile the workspace again.
+
 ## Rule properties
 
 A rule's properties are written in its header, `[R1, o=false, s=10, description="..."]`, each a

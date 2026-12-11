@@ -336,6 +336,12 @@ func (s *JetRuleListener) ExitVolatileResourceStmt(ctx *parser.VolatileResourceS
 	}
 	if ctx.GetResVal() != nil {
 		value = UnquoteString(ctx.GetResVal().GetText())
+		// A volatile resource is named by its value, and the engine refuses one
+		// with no name: every rule set of the workspace failed to load until 2026-12.
+		if len(value) == 0 {
+			s.LogErrorAt(ctx.GetStart().GetLine(), fmt.Sprintf("volatile_resource %s has an empty value", id))
+			return
+		}
 	}
 	s.AddResource(&rete.ResourceNode{
 		Type:           "volatile_resource",
