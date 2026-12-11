@@ -390,8 +390,9 @@ Rotates all four secrets.
   synth (see [Required variables](/docs/install/reference/required-variables/)).
 - **Aurora Serverless v2 Postgres**: isolated subnets, `StorageEncrypted`, `DeletionProtection`,
   parameter `rds.force_ssl=1`, CloudWatch `postgresql` log export with 3-month retention, credentials
-  in a rotated `DatabaseSecret`. Version from `JETS_DB_VERSION` (14.5 / 15.10 / 15.15 / 15.17;
-  default 15.10), capacity from `JETS_DB_MIN_CAPACITY` / `JETS_DB_MAX_CAPACITY` (0.5 / 6).
+  in a rotated `DatabaseSecret`. Version from `JETS_DB_VERSION` (`major.minor`, default 15.10), or
+  the deployed cluster's when Aurora has upgraded it past that; maintenance window from
+  `JETS_DB_MAINTENANCE_WINDOW` ([Upgrade the database](/docs/install/how-to/upgrade-the-database/)); capacity from `JETS_DB_MIN_CAPACITY` / `JETS_DB_MAX_CAPACITY` (0.5 / 6).
 - **Secrets**: `apiSecret` (15 chars, JWT signing), `adminPwdSecret` (15), `encryptionKeySecret`
   (32, punctuation excluded), plus the RDS `DatabaseSecret`. All four are on the same rotation
   schedule.

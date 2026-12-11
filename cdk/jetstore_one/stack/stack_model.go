@@ -29,10 +29,15 @@ import (
 
 type JetstoreOneStackProps struct {
 	awscdk.StackProps
-	StackId                      string
-	StackSuffix                  string
-	DbMinCapacity                *float64
-	DbMaxCapacity                *float64
+	StackId       string
+	StackSuffix   string
+	DbMinCapacity *float64
+	DbMaxCapacity *float64
+	// DbEngineVersion is the Aurora PostgreSQL engine version the cluster declares,
+	// from ResolveDbVersion: JETS_DB_VERSION, or the deployed cluster's when higher.
+	DbEngineVersion DbVersion
+	// DbMaintenanceWindow is JETS_DB_MAINTENANCE_WINDOW; empty leaves the window to RDS.
+	DbMaintenanceWindow          string
 	CpuUtilizationAlarmThreshold *float64
 	SnsAlarmTopicArn             *string
 	MaxConcurrency               float64

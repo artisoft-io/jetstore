@@ -11,7 +11,7 @@ Nothing here is a known outage; several are things that would only be discovered
 |---|---|---|---|
 | 1 | Scope `states:StartExecution` to the state machine ARNs | P1 | one line each |
 | 2 | Restrict the infer instance security group to the load balancer | P1 | small |
-| 3 | Fail on an unrecognised `JETS_DB_VERSION` | P1 | small |
+| 3 | ~~Fail on an unrecognised `JETS_DB_VERSION`~~ done 2026-12-11 | P1 | small |
 | 4 | Make `JETS_API_GATEWAY_EXEC_ROLE_NAME` unique per stack | P1 | small |
 | 5 | Restrict bastion SSH ingress | P1 | small |
 | 6 | Validate the REST API's variables when the API is intended | P2 | small |
@@ -62,6 +62,11 @@ Replace the peer with the ALB's security group, or with the VPC CIDR at minimum.
 inference endpoint is unauthenticated, so the security group is the whole access control.
 
 ### 3. Fail on an unrecognised `JETS_DB_VERSION`
+
+**Done 2026-12-11.** The switch is gone: any `major.minor` is declared with
+`AuroraPostgresEngineVersion_Of`, anything else joins the preflight failures (`ParseDbVersion`,
+`stack/db_version.go`), and the synth declares the deployed cluster's version when Aurora has upgraded
+it past `JETS_DB_VERSION` (`ResolveDbVersion`). The finding as it was written:
 
 The switch at `jetstore_one.go:198` has **no `default` case**. `dbVersion` is initialised to
 `VER_15_10` and only four values are recognised — `14.5`, `15.10`, `15.15`, `15.17`. Anything else,

@@ -27,13 +27,16 @@ Run from **this directory**. Go stops at the first `go.work` walking up, which i
 root's `go.work`; run the same command from a checkout that contains this repository and has its own
 `go.work` and you get a different workspace, with the CDK modules dropped out.
 
-**There is one test file, and it is new.** `jetstore_one_test.go` is still the CDK scaffold's
+**Two test files hold claims.** `jetstore_one_test.go` is still the CDK scaffold's
 example, entirely commented out; `stack/build_cpipes_lambdas_test.go` (2026-09-12) is real and holds
 one claim — that the cpipes node Lambda's entry, with `JETS_CPIPES_NODE_LAMBDA_ENTRY` unset,
 resolves to the literal the property carried before the variable existed. It is a pure string test
 and synthesises nothing, so it runs in milliseconds and needs no environment.
+`stack/db_version_test.go` (2026-12-11) does synthesise, a cluster alone through jsii (so it needs node,
+and takes about a second): declaring a version with `AuroraPostgresEngineVersion_Of` gives the same
+template as the `VER_*` constant the old switch chose, for each of the four.
 
-**A test here cannot mean "the stack is unchanged", and that is why there is only one.** What
+**A test here cannot mean "the stack is unchanged", and that is why there are so few.** What
 decides the deployed stack is the synthesised template, and reaching it means running the whole app
 with the full environment exported. The A/B synth that established the claim above — stash the
 change, synthesise, compare — lives in the pull request that added it rather than in a test, because
@@ -76,7 +79,10 @@ gets built and what goes into every container and Lambda environment. Consequenc
   that request is limited to 60 an hour per IP address. On 2026-11-22 a deployment on a CI runner got an answer
   with no `git` key, most likely that limit's 403 for the runner's egress address, and the synth died on a type assertion. Since then a non-200 answer stops the synth with GitHub's message and when
   the limit resets (`fetchGithubGitCidrs`), a 5xx is tried three times, and `GITHUB_TOKEN`, when set,
-  authenticates the request.
+  authenticates the request. **It also reads the database cluster**: `LookupDbEngineVersion`
+  (`stack/db_version.go`) calls `rds:DescribeDBClusters` so the stack never declares an engine version
+  below the one Aurora's own upgrades have reached; without credentials or that permission it warns
+  and declares `JETS_DB_VERSION`.
 - **`JETS_GIT_ACCESS` is synth-time only, and reads as though it were not.** Its one consumer is
   `NewGitAccessSecurityGroup` (`jetstore_github.go`); it is in no task definition's environment
   map, so no container can read it. It decides whether a git operation *could* reach a provider, not
