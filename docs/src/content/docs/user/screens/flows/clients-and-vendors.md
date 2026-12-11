@@ -14,7 +14,7 @@ Reading needs `jetstore_read`; adding, purging and saving a global configuration
 
 ## Step 1: select a client
 
-![The client list: Any, CI (Clinical Intel) and JetsA, with the + Add and Delete Client buttons, and Close and Next below.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/select-client.png)
+![The client list: Any, CI (Clinical Intel) and JetsA, with the + Add and Purge Client buttons, and Close and Next below.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/select-client.png)
 
 | Column | What it shows |
 |---|---|
@@ -83,6 +83,8 @@ dates, below each vendor's, the pipeline configuration, the schema event and the
 What it may hold, and which level wins, are in
 [Global configuration settings](/docs/user/concepts/global-configuration/).
 
+![The client's global configuration step: the client CI, read-only, an empty Schema Provider JSON box, and Previous and Next.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/client-global-config.png)
+
 | Field | Rule |
 |---|---|
 | **Client Name** | The client, read-only. |
@@ -126,6 +128,8 @@ settings for every pipeline run of the client's files from that vendor. They ove
 and the workspace's, and each configuration of the run itself overrides them; see
 [Global configuration settings](/docs/user/concepts/global-configuration/). **Save** stores it, and
 an empty box sets nothing; **Cancel** closes the dialog. Saving needs `client_config`.
+
+![The Organization Global Configuration dialog: an empty Schema Provider JSON box, with Save and Cancel.](../../../../../assets/screenshots/user/screens/flows/clients-and-vendors/vendor-global-config-dialog.png)
 
 ### Purging a vendor
 

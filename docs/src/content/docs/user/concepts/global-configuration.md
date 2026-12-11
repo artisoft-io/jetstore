@@ -85,6 +85,9 @@ button; the client's step shows its configuration to anyone who can open the flo
   *Global Configuration*. A dialog opens over the screen you are on, with the workspace's name and a
   *Schema Provider JSON* box; *Save* stores it. The workspace must be registered, which the
   installation does when it starts; if it is not, the dialog says so and cannot save.
+
+  ![The Workspace Global Configuration dialog: the workspace jets_ws, an empty Schema Provider JSON box, and Save and Cancel.](../../../../assets/screenshots/user/concepts/global-configuration/workspace-global-config-dialog.png)
+
 - **A client's**: in *Clients & Vendors*, select the client and press *Next*. The step shows the
   client's *Schema Provider JSON*; *Next* saves it when you changed it, and goes on to the vendors.
 - **A vendor's**: on the vendors step, press *Show/Hide Select Row*, select the vendor and press
