@@ -53,6 +53,7 @@ ReteMetaStoreFactory::create_binary_expr(int key, ExprBasePtr lhs, std::string c
   if(op == "-")                 return create_expr_binary_operator<SubsVisitor>(key, lhs, rhs);
   if(op == "/")                 return create_expr_binary_operator<DivVisitor>(key, lhs, rhs);
   if(op == "*")                 return create_expr_binary_operator<MultVisitor>(key, lhs, rhs);
+  if(op == "pow")               return create_expr_binary_operator<PowVisitor>(key, lhs, rhs);
   if(op == "max_of")            return create_expr_binary_operator<MaxOfVisitor>(key, lhs, rhs);  // AGGREGATE: listed in consequentAggregateOps
   if(op == "min_of")            return create_expr_binary_operator<MinOfVisitor>(key, lhs, rhs);  // AGGREGATE: listed in consequentAggregateOps
   if(op == "sorted_head")       return create_expr_binary_operator<SortedHeadVisitor>(key, lhs, rhs);  // AGGREGATE: listed in consequentAggregateOps
@@ -112,6 +113,8 @@ ReteMetaStoreFactory::create_unary_expr(int key, std::string const& op, ExprBase
   // ------------------------------------------------------------------------------------
   // Arithmetic operators
   if(op == "abs")               return create_expr_unary_operator<AbsVisitor>(key, arg);
+  if(op == "exp")               return create_expr_unary_operator<ExpVisitor>(key, arg);
+  if(op == "ln")                return create_expr_unary_operator<LnVisitor>(key, arg);
   if(op == "to_int")            return create_expr_unary_operator<ToIntVisitor>(key, arg);
   if(op == "to_double")         return create_expr_unary_operator<ToDoubleVisitor>(key, arg);
   if(op == "to_text")           return create_expr_unary_operator<ToTextVisitor>(key, arg);

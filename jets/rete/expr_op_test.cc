@@ -2241,5 +2241,68 @@ TEST(LogicalOperators, AndAndOrShortCircuit) {
 }
 
 
+// exp, ln and pow (2026-12-10): a number of any type is read as a double and the result
+// is a double; a result that is not a finite double is null, and so is an operand that
+// is not a number, with a row or without.
+TEST(ArithmeticTypes, ExpLnAndPow) {
+  SessionRow sr;
+  ExpVisitor exp_op(nullptr, sr.row.get());
+  LnVisitor ln_op(nullptr, sr.row.get());
+  PowVisitor pow_op(nullptr, sr.row.get());
+  auto D = [](double v) { return RDFTTYPE(rdf::LDouble(v)); };
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto dbl = [](RDFTTYPE r) { auto const* d = boost::get<rdf::LDouble>(&r); return d ? d->data : -12345.0; };
+  double const inf = std::numeric_limits<double>::infinity();
+  double const nan = std::numeric_limits<double>::quiet_NaN();
+
+  // every number type is read as a double, and the result is a double
+  std::vector<RDFTTYPE> const twos = {rdf::LInt32(2), rdf::LUInt32(2), rdf::LInt64(2), rdf::LUInt64(2), rdf::LDouble(2)};
+  for(auto const& two: twos) {
+    EXPECT_EQ(or_threw(exp_op, two), D(std::exp(2.0))) << "exp " << two;
+    EXPECT_EQ(or_threw(ln_op, two), D(std::log(2.0))) << "ln " << two;
+    EXPECT_EQ(or_threw(pow_op, two, RDFTTYPE(rdf::LInt32(3))), D(8)) << two << " pow 3";
+    EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LDouble(1.5)), two), D(2.25)) << "1.5 pow " << two;
+  }
+  // values
+  EXPECT_EQ(or_threw(exp_op, RDFTTYPE(rdf::LInt32(0))), D(1));
+  EXPECT_EQ(or_threw(ln_op, RDFTTYPE(rdf::LInt32(1))), D(0));
+  EXPECT_DOUBLE_EQ(dbl(or_threw(ln_op, or_threw(exp_op, RDFTTYPE(rdf::LDouble(1.25))))), 1.25);
+  EXPECT_DOUBLE_EQ(dbl(or_threw(exp_op, RDFTTYPE(rdf::LInt32(1)))), 2.718281828459045);
+  EXPECT_DOUBLE_EQ(dbl(or_threw(ln_op, RDFTTYPE(rdf::LInt32(10)))), 2.302585092994046);
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(2)), RDFTTYPE(rdf::LInt32(-1))), D(0.5));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(4)), RDFTTYPE(rdf::LDouble(0.5))), D(2));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(0)), RDFTTYPE(rdf::LInt32(0))), D(1));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LInt32(-2)), RDFTTYPE(rdf::LInt32(3))), D(-8));
+  EXPECT_EQ(or_threw(pow_op, RDFTTYPE(rdf::LDouble(-2)), RDFTTYPE(rdf::LDouble(2))), D(4));
+  EXPECT_DOUBLE_EQ(dbl(or_threw(pow_op, RDFTTYPE(rdf::LDouble(1.25)), RDFTTYPE(rdf::LDouble(0.4)))), std::pow(1.25, 0.4));
+  EXPECT_EQ(or_threw(exp_op, RDFTTYPE(rdf::LDouble(-inf))), D(0));   // finite
+
+  // a result that is not a finite double is null
+  for(auto const& x: {RDFTTYPE(rdf::LInt32(0)), RDFTTYPE(rdf::LDouble(0)), RDFTTYPE(rdf::LInt32(-1)),
+      RDFTTYPE(rdf::LDouble(-0.5)), RDFTTYPE(rdf::LDouble(inf)), RDFTTYPE(rdf::LDouble(nan))}) {
+    EXPECT_TRUE(null(or_threw(ln_op, x))) << "ln " << x;
+  }
+  for(auto const& x: {RDFTTYPE(rdf::LInt32(1000)), RDFTTYPE(rdf::LDouble(inf)), RDFTTYPE(rdf::LDouble(nan))}) {
+    EXPECT_TRUE(null(or_threw(exp_op, x))) << "exp " << x;
+  }
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(-8)), RDFTTYPE(rdf::LDouble(1.0 / 3)))));
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(0)), RDFTTYPE(rdf::LInt32(-1)))));
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(10)), RDFTTYPE(rdf::LInt32(400)))));
+  EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LDouble(nan)), RDFTTYPE(rdf::LInt32(2)))));
+
+  // an operand that is not a number is null, either operand of pow, with a row or without
+  std::vector<RDFTTYPE> const others = {rdf::Null(), rdf::LString("2"), rdf::LString(""), rdf::NamedResource("r"),
+    rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)), rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00"))};
+  ExpVisitor exp_no_row(nullptr, nullptr);
+  for(auto const& x: others) {
+    EXPECT_TRUE(null(or_threw(exp_op, x))) << "exp " << x;
+    EXPECT_TRUE(null(or_threw(exp_no_row, x))) << "exp " << x << " with no row";
+    EXPECT_TRUE(null(or_threw(ln_op, x))) << "ln " << x;
+    EXPECT_TRUE(null(or_threw(pow_op, x, RDFTTYPE(rdf::LInt32(2))))) << x << " pow 2";
+    EXPECT_TRUE(null(or_threw(pow_op, RDFTTYPE(rdf::LInt32(2)), x))) << "2 pow " << x;
+  }
+}
+
+
 }   // namespace
 }   // namespace jets::rdf

@@ -1,6 +1,6 @@
 ---
 title: "Values and operators"
-description: "What the rule engine computes for dates read from text, date casts, sums, doubles, text and its characters, substrings, regular expressions, arithmetic, comparisons, ties, lookups and text read as a bool."
+description: "What the rule engine computes for dates read from text, date casts, sums, doubles, text and its characters, substrings, regular expressions, arithmetic, exp, ln and pow, comparisons, ties, lookups and text read as a bool."
 kind: reference
 sidebar:
   order: 2
@@ -57,6 +57,44 @@ does not fire, `is_literal` of the value is false, and `to_text` of it is not th
 the value: `(?row ex:MODIFIER ?v).[?v == null]` for a row with no modifier, and
 `[?v != null]` for one with a modifier. `==` and `!=` take null on either side, and null equals
 only null (`EqVisitor` and `NeVisitor` in `jets/rete/expr_op_logics.h`).
+
+## `exp`, `ln` and `pow` — 2026-12-10
+
+**Three arithmetic operators for factors computed by a formula**, such as a rate raised to a
+fractional power or a growth factor `e^(r·t)`:
+
+| Form | Result |
+|---|---|
+| `(exp ?x)` | e to the power `?x` |
+| `(ln ?x)` | the natural logarithm of `?x` |
+| `(?x pow ?y)` | `?x` to the power `?y` |
+
+```
+[R01]:
+  (?item ex:rate ?r).
+  (?item ex:years ?t)
+  ->
+  (?item ex:growth_factor (((1.0 + ?r) pow ?t) - 1.0))
+;
+```
+
+- **A number of any type is read as a double, and the result is a double**, two integers
+  included: `(2 pow 3)` is the double 8; `to_int` makes an integer of it. A `long` or a `ulong`
+  past 2^53 is read to the nearest double.
+- **A result that is not a finite double is null**: `ln` of zero or of a negative number, a
+  negative number to a power that is not an integer (`-8 pow 0.333…`), zero to a negative power,
+  a result past a double's range (`exp 1000`), and a NaN or an infinity operand where the result
+  is one. `exp` of minus infinity is 0. This differs from `/` on doubles, which follows IEEE
+  (`+inf`, `-inf`, NaN): a factor is meant to be multiplied into a stored value, where an infinity
+  or a NaN would pass unseen.
+- **An operand that is not a number is null** (null, text, a resource, a blank node, a date), with
+  a row or without, as a type mismatch is in `+ - * /`. Text is not read as a number: `to_double`
+  does that.
+- **There is no `log`.** It is the natural logarithm in C, Go and Python and the base-10 one in a
+  spreadsheet, so `ln` names the one given. A base-10 logarithm is `((ln ?x) / (ln 10))`.
+- The rows are `ArithmeticTypes.ExpLnAndPow` in `expr_op_test.cc` and
+  `OperatorFactoryTest.ExpLnAndPow` in `expr_operator_factory_test.cc`; the visitors are
+  `ExpVisitor`, `LnVisitor` and `PowVisitor` in `expr_op_arithmetics.h`.
 
 ## The string operators of null, and an `and` its left operand decides — 2026-12-10
 

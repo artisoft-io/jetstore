@@ -68,5 +68,17 @@ TEST_F(OperatorFactoryTest, UnknownOperatorNameRaises) {
     << "an unknown unary operator must raise";
 }
 
+// exp, ln and pow are registered under their arity and compute through the factory
+TEST_F(OperatorFactoryTest, ExpLnAndPow) {
+  auto cst = [](rdf::RdfAstType v) { return create_expr_cst(v); };
+  auto two = cst(rdf::RdfAstType(rdf::LInt32(2)));
+  auto pow_expr = this->factory.create_binary_expr(0, two, "pow", cst(rdf::RdfAstType(rdf::LInt32(10))));
+  EXPECT_EQ(pow_expr->eval(nullptr, nullptr), rdf::RdfAstType(rdf::LDouble(1024)));
+  auto ln_of_exp = this->factory.create_unary_expr(0, "ln", this->factory.create_unary_expr(0, "exp", two));
+  EXPECT_EQ(ln_of_exp->eval(nullptr, nullptr), rdf::RdfAstType(rdf::LDouble(2)));
+  // log is not an operator: ln names the natural logarithm unambiguously
+  EXPECT_THROW(this->factory.create_unary_expr(0, "log", two), jets::rete_exception);
+}
+
 }   // namespace
 }   // namespace jets::rete
