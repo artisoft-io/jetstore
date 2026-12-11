@@ -8,8 +8,11 @@ sidebar:
 
 This guide is written from the code it describes, `NewJetstoreOneStack` and `main` in
 `cdk/jetstore_one/jetstore_one.go` and `ResolveDbVersion` and `LookupDbEngineVersion` in
-`cdk/jetstore_one/stack/db_version.go`, and from AWS's Aurora documentation as read on 2026-12-11.
-It has not been run in an account.
+`cdk/jetstore_one/stack/db_version.go`, from the script `cdk/jetstore_one/scripts/upgrade_db_platform.sh`,
+and from AWS's Aurora documentation as read on 2026-12-11. On 2026-12-11 a stack's synth read a cluster
+on 15.17 and declared 15.17, and the same cluster was moved from platform version 2 to 4 with the
+commands in *The platform version* below; the script itself has been tested only against a stand-in
+for the `aws` CLI.
 
 The database is an Aurora PostgreSQL Serverless v2 cluster with one writer instance. Two things about
 it change over time, and they are managed differently:
@@ -95,10 +98,11 @@ in that form stops the synth.
 ## The platform version
 
 Aurora serverless runs on numbered platform versions. AWS documents platform version 4 as allowing up
-to 384 ACU (from Aurora PostgreSQL 15.18 on) and as faster than version 3. A new cluster starts on the
+to 384 ACU (from Aurora PostgreSQL 15.18 on) and as faster than version 3. The upgrade itself does not
+wait for 15.18: on 2026-12-11 a cluster on 15.17 was offered version 4, and moved to it. A new cluster starts on the
 latest. An existing cluster moves only in one of three ways, none of which the stack does:
 
-1. **Apply the pending maintenance action** `serverless-platform-version-update`, now or at the next
+1. **Apply the pending maintenance action**, with the script below or by hand `serverless-platform-version-update`, now or at the next
    maintenance window:
 
    ```bash
@@ -116,6 +120,39 @@ The stack has one writer and no reader, so AWS's rolling upgrade, readers first,
 way restarts the writer. Do it when no pipeline is running, then check that the apiserver serves
 requests ([Verify a deployment](/docs/install/how-to/verify-a-deployment/)). A platform upgrade
 cannot be undone, and it changes nothing in the stack's template, so the next deploy does not see it.
+
+### With the script
+
+`cdk/jetstore_one/scripts/upgrade_db_platform.sh` applies that action to one stack's cluster and waits
+for it. It needs the `aws` CLI and credentials for the stack's account, so it runs from AWS CloudShell
+as well as from a workstation. In order, it:
+
+1. finds the cluster, `jetstoreDb` with `JETS_STACK_SUFFIX` appended, and prints its status, engine
+   version, platform version and every pending maintenance action, on the cluster and its writer. With
+   no platform update on offer it stops there;
+2. lists the running executions of the stack's state machines (`cpipesSM`, `cpipesNativeSM`,
+   `reportsSM`, with the same suffix), and stops if there are any, since the writer restarts;
+3. asks for a `y`, applies the action, and waits until the cluster is `available` on the new platform
+   version, then prints how long it took and the cluster's events.
+
+```bash
+cdk/jetstore_one/scripts/upgrade_db_platform.sh --region us-east-1 --dry-run   # steps 1 and 2 only
+cdk/jetstore_one/scripts/upgrade_db_platform.sh --region us-east-1             # the upgrade
+```
+
+| Option | Effect |
+|---|---|
+| `--suffix SUFFIX` | the stack's `JETS_STACK_SUFFIX`, when it has one (default: the variable, or none) |
+| `--cluster ID` | the cluster's identifier, instead of the stack's name for it |
+| `--dry-run` | print what is pending and whether a pipeline runs, and change nothing |
+| `--next-maintenance` | apply in the cluster's next maintenance window, and do not wait; a running pipeline does not stop it |
+| `--include-os-patches` | also apply the operating system patches pending on the cluster and its writer |
+| `--force` | apply even while a pipeline runs; the pipeline loses its database while the writer restarts |
+| `--yes` | do not ask; without it, the script needs a terminal |
+| `--timeout MINUTES` | how long to wait (default 60); when it runs out the script exits 2 and the upgrade carries on |
+
+It exits 0 when the cluster is upgraded or nothing is pending, 1 when it refuses or meets an error, and
+2 when the wait runs out.
 
 When AWS announces that it will upgrade clusters left on an older platform version, it schedules the
 action into each cluster's maintenance window; applying it earlier only chooses when the restart

@@ -57,6 +57,17 @@ variables, listing every one it found wrong, before CDK is even reached.
 (`Entry: "lambdas/status_update"`, `StatusUpdateLambda` in `BuildLambdas`, `build_lambdas.go`), so `awslambdago` resolves them against the
 process working directory. From anywhere else, bundling fails at synth.
 
+### Scripts run against a deployed stack
+
+`scripts/` holds shell scripts an operator runs against a stack that is already deployed, outside
+any synth. `scripts/upgrade_db_platform.sh` (2026-12-11) applies Aurora's pending
+`serverless-platform-version-update` to the stack's cluster, after checking that none of the
+state machines has a running execution, and waits for it; the platform version is not a
+CloudFormation property, so the stack cannot do it. It finds the cluster and the state machines by
+the names `MkId` gives them, so **renaming `jetstoreDb`, `cpipesSM`, `cpipesNativeSM` or
+`reportsSM` means changing the script too**. Its paths were tested against a stand-in `aws`, not
+in an account. The Installation Guide's *Upgrade the database* documents it.
+
 ## Configuration is environment variables, read at synth
 
 There is no CDK context or config file driving composition — `os.Getenv` at synth time decides what
