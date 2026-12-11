@@ -61,12 +61,26 @@ process working directory. From anywhere else, bundling fails at synth.
 
 `scripts/` holds shell scripts an operator runs against a stack that is already deployed, outside
 any synth. `scripts/upgrade_db_platform.sh` (2026-12-11) applies Aurora's pending
-`serverless-platform-version-update` to the stack's cluster, after checking that none of the
-state machines has a running execution, and waits for it; the platform version is not a
-CloudFormation property, so the stack cannot do it. It finds the cluster and the state machines by
-the names `MkId` gives them, so **renaming `jetstoreDb`, `cpipesSM`, `cpipesNativeSM` or
-`reportsSM` means changing the script too**. Its paths were tested against a stand-in `aws`, not
-in an account. The Installation Guide's *Upgrade the database* documents it.
+`serverless-platform-version-update` to the stack's cluster and waits for it; the platform version
+is not a CloudFormation property, so the stack cannot do it. Since 2026-12-11 it first puts the
+stack's pipeline starts on hold and waits for the running executions to finish, and releases the
+hold when the upgrade is done (see *The pipeline hold* below). It finds the cluster, the state
+machines and the hold by the names `MkId` gives them, so **renaming `jetstoreDb`, `cpipesSM`,
+`cpipesNativeSM`, `reportsSM` or `pipelineHold` means changing the script too**
+(`TestPipelineHoldParameterName` pins the last). Its paths were tested against a stand-in `aws`,
+not in an account. The Installation Guide's *Upgrade the database* documents it.
+
+### The pipeline hold
+
+`jets/pipelinehold` holds every pipeline start while the Systems Manager parameter
+`PipelineHoldParameterName()` (`/jetstore/pipelineHold` + suffix, `stack/stack_model.go`) exists.
+**The stack does not create the parameter**; it names it to the components that start pipelines, in
+`JETS_PIPELINE_HOLD_PARAMETER` (the UI service, `StatusUpdateLambda`, `registerKeyV2` and
+`SqsRegisterKeyLambda`), and grants them `ssm:GetParameter` on it, the UI service's task role also
+`PutParameter` and `DeleteParameter` (`jetstore_one.go`). The variable is derived, not a deployer
+setting, so it is not in the env-variable list. A component missing the variable or the permission
+is not held: a failed read is logged and lets the start through. A new component that starts
+pipelines needs the variable and the grant, or it will start them during a hold.
 
 ## Configuration is environment variables, read at synth
 

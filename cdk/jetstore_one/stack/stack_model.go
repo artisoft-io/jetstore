@@ -43,6 +43,23 @@ type JetstoreOneStackProps struct {
 	MaxConcurrency               float64
 }
 
+// PipelineHoldParameterName is the Systems Manager parameter that holds the
+// stack's pipeline starts while it exists (jets/pipelinehold), one per stack:
+// /jetstore/pipelineHold with JETS_STACK_SUFFIX appended. The stack does not
+// create it: the apiserver and scripts/upgrade_db_platform.sh create and
+// delete it. The components that start pipelines read it, named by
+// JETS_PIPELINE_HOLD_PARAMETER. **The script builds the same name**, so a
+// change here is a change there too.
+func (props *JetstoreOneStackProps) PipelineHoldParameterName() string {
+	return "/jetstore/" + *props.MkId("pipelineHold")
+}
+
+// PipelineHoldParameterArn is that parameter's ARN, for the IAM grants.
+func (props *JetstoreOneStackProps) PipelineHoldParameterArn() string {
+	return fmt.Sprintf("arn:aws:ssm:%s:%s:parameter%s",
+		os.Getenv("AWS_REGION"), os.Getenv("AWS_ACCOUNT"), props.PipelineHoldParameterName())
+}
+
 func (props *JetstoreOneStackProps) MkId(name string) *string {
 	if props.StackSuffix == "" {
 		return &name

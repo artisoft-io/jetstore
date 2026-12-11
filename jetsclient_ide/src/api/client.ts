@@ -192,6 +192,56 @@ interface LoginResponse {
   };
 }
 
+/** The pipeline hold's endpoint (`ApiClient.pipelineHoldStatus`, `setPipelineHold`). */
+export const PIPELINE_HOLD_ENDPOINT = "/pipelineHold";
+
+/**
+ * The pipeline hold, as `/pipelineHold` answers both of its actions. While it is
+ * on, no pipeline starts: a start request waits as `pending`, and starts when
+ * the hold is released.
+ */
+export interface PipelineHoldStatus {
+  /** False when the deployment has no hold configured (a workstation, say). */
+  available: boolean;
+  held: boolean;
+  /** Who set the hold; empty when it is not held. */
+  heldBy: string;
+  /** When the hold was set, RFC 3339; empty when it is not held. */
+  since: string;
+  reason: string;
+  /** The start requests waiting for the hold to be released. */
+  pendingCount: number;
+  /** Whether this user may change it: the `pipeline_hold` capability, which the admin passes. */
+  canChange: boolean;
+}
+
+export interface PipelineHoldChange {
+  held: boolean;
+  reason: string;
+  /** Only when releasing: start the pending tasks now. */
+  startPending: boolean;
+}
+
+/**
+ * Reads the server's answer, defensively: a field it does not send reads as its
+ * empty value, so an answer with no `available` at all is a deployment with no
+ * hold rather than a crash in the top bar.
+ */
+function pipelineHoldStatusOf(body: unknown): PipelineHoldStatus {
+  const record = body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const text = (key: string) => (typeof record[key] === "string" ? (record[key] as string) : "");
+  const pending = record["pending_count"];
+  return {
+    available: record["available"] === true,
+    held: record["held"] === true,
+    heldBy: text("held_by"),
+    since: text("since"),
+    reason: text("reason"),
+    pendingCount: typeof pending === "number" && Number.isFinite(pending) ? pending : 0,
+    canChange: record["can_change"] === true,
+  };
+}
+
 type Listener = (user: User | null) => void;
 
 export class ApiClient {
@@ -387,6 +437,34 @@ export class ApiClient {
    */
   async openDocsSession(): Promise<void> {
     await this.post("/docsSession", {});
+  }
+
+  /**
+   * POST `{"action": "status"}` to /pipelineHold: whether pipeline starts are
+   * held, by whom, since when, and how many start requests wait as `pending`.
+   * Any signed-in user may ask. Read by the top bar's indicator
+   * (`shell/pipelineHold.tsx`).
+   */
+  async pipelineHoldStatus(): Promise<PipelineHoldStatus> {
+    return pipelineHoldStatusOf(await this.post(PIPELINE_HOLD_ENDPOINT, { action: "status" }));
+  }
+
+  /**
+   * POST `{"action": "set", ...}` to /pipelineHold, and return the status after
+   * the change. The server requires the `pipeline_hold` capability and answers
+   * 403 without it, which throws `PermissionDeniedError` as every refusal does.
+   * `startPending` means something only when `held` is false: the server then
+   * starts the pending tasks now rather than at its next periodic check.
+   */
+  async setPipelineHold(change: PipelineHoldChange): Promise<PipelineHoldStatus> {
+    return pipelineHoldStatusOf(
+      await this.post(PIPELINE_HOLD_ENDPOINT, {
+        action: "set",
+        held: change.held,
+        reason: change.reason,
+        start_pending: change.startPending,
+      }),
+    );
   }
 
   private async post<T>(path: string, payload: Record<string, unknown>): Promise<T> {

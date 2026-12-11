@@ -315,7 +315,8 @@ func (f *uaFixture) capabilities(t *testing.T, role string) []string {
 }
 
 // The seeded designated_admin holds knowledge_engineer's nine capabilities plus
-// delete_session and user_admin, eleven in all, and knowledge_engineer holds neither.
+// delete_session, user_admin and pipeline_hold (2026-12-11), twelve in all, and
+// knowledge_engineer holds none of the three.
 func TestUserAdminDBSeededRoles(t *testing.T) {
 	f := newUAFixture(t)
 	var n int
@@ -330,15 +331,15 @@ func TestUserAdminDBSeededRoles(t *testing.T) {
 	if len(ke) != 9 {
 		t.Errorf("knowledge_engineer holds %d capabilities, want 9: %v", len(ke), ke)
 	}
-	want := append(append([]string{}, ke...), "delete_session", "user_admin")
+	want := append(append([]string{}, ke...), "delete_session", "user_admin", "pipeline_hold")
 	sort.Strings(want)
 	if strings.Join(da, ",") != strings.Join(want, ",") {
 		t.Errorf("designated_admin holds %v, want %v", da, want)
 	}
-	if len(da) != 11 {
-		t.Errorf("designated_admin holds %d capabilities, want 11", len(da))
+	if len(da) != 12 {
+		t.Errorf("designated_admin holds %d capabilities, want 12", len(da))
 	}
-	for _, c := range []string{"delete_session", "user_admin"} {
+	for _, c := range []string{"delete_session", "user_admin", "pipeline_hold"} {
 		if contains(ke, c) {
 			t.Errorf("knowledge_engineer holds %s", c)
 		}

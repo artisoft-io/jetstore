@@ -212,6 +212,33 @@ button.flowmenu-item {
 .flowmenu-item.is-disabled:hover { background: none; color: var(--ink-2); }
 .spacer { flex: 1 1 auto; }
 
+/* The pipeline hold's dot, left of *Home* (`shell/pipelineHold.tsx`). Green when
+   pipelines start, amber when they are held, grey when the status could not be
+   read: the theme's `--good` and `--warn`, so it follows the theme. **Held is
+   also a ring and not only a colour**, since green and amber are the pair a
+   red-green colour deficiency confuses; the accessible name says it in words. */
+.pipeline-hold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.pipeline-hold:hover { background: var(--rule); }
+.pipeline-hold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pipeline-hold__dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); }
+.pipeline-hold[data-state="running"] .pipeline-hold__dot { background: var(--good); }
+.pipeline-hold[data-state="held"] .pipeline-hold__dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--warn);
+}
+
 /* Screen navigation. One row for the application, a second for the screen —
    the shell owns what is true everywhere, the screen owns the rest. */
 .mainnav { display: flex; gap: 2px; margin-left: 8px; }
@@ -815,6 +842,12 @@ button.flowmenu-item {
   animation: purge-preview-spin 0.8s linear infinite;
 }
 @keyframes purge-preview-spin { to { transform: rotate(360deg); } }
+/* The pipeline hold's dialog (`shell/pipelineHold.tsx`). */
+.pipeline-hold__state { margin: 0 0 8px; }
+.pipeline-hold__check { display: flex; align-items: center; gap: 6px; margin: 8px 0 2px; font-size: 13px; }
+.pipeline-hold__check--nested { margin-left: 22px; }
+.pipeline-hold__hint { margin: 0 0 6px 44px; font-size: 12px; color: var(--ink-2); }
+.pipeline-hold__denied { margin: 10px 0 0; font-size: 12px; color: var(--ink-2); }
 /* The app's own `confirm` and `prompt` (`shell/prompts.tsx`). `pre-wrap` because a
    native prompt keeps the message's line breaks. */
 .prompt-dialog__message { margin: 0; white-space: pre-wrap; }
