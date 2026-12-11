@@ -853,6 +853,8 @@
       "enum": [
         "client_registry",
         "client_org_registry",
+        "update/client_global_config",
+        "update/org_global_config",
         "pipeline_config",
         "update/pipeline_config",
         "delete/pipeline_config",

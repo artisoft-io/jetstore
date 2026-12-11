@@ -42,6 +42,7 @@ import { INFER_SERVER_ADMIN } from "./screens/inferServer";
 import { ProcessErrors } from "./screens/ProcessErrors";
 import { RuleConfig } from "./screens/RuleConfig";
 import { USER_ADMIN, UserAdmin } from "./screens/UserAdmin";
+import { CLIENT_CONFIG, WorkspaceGlobalConfig } from "./screens/WorkspaceGlobalConfig";
 import { WorkspaceIde, WORKSPACE_IDE } from "./screens/WorkspaceIde";
 import { WorkspaceRegistry } from "./screens/WorkspaceRegistry";
 import { AppShell, type FlowMenuItem, type NavEntry } from "./shell/AppShell";
@@ -177,8 +178,15 @@ export const NAV: NavEntry[] = [
  * admin passes and a role can hold, so the entry is enabled for exactly the users
  * the server lets through, and shown disabled to everyone else rather than
  * offering a screen whose every write would be refused.
+ *
+ * ***Global Configuration* is first, and is the one entry that is not a page**
+ * (2026-12-10): it opens the workspace's global configuration in a dialog over
+ * the current screen (`screens/WorkspaceGlobalConfig.tsx`). It declares
+ * `client_config`, which its one write requires server-side, as *User
+ * Administration* declares `user_admin`.
  */
 export const FLOW_MENU: FlowMenuItem[] = [
+  { dialog: WorkspaceGlobalConfig, label: "Global Configuration", capability: CLIENT_CONFIG },
   { to: "/flow/clientRegistryUF", label: "Clients & Vendors" },
   { to: "/flow/sourceConfigUF", label: "Source Configuration" },
   { to: "/flow/fileMappingUF", label: "Source Mapping" },

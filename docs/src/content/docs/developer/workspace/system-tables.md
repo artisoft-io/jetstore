@@ -222,6 +222,15 @@ Is a utility table defining Client identifiers for relating configuration inform
 processing results by client. Clients are uniquely defined using a `client` text identifier
 of at most 25 characters.
 
+Its `schema_provider_json`, like `client_org_registry`'s and `workspace_registry`'s, is a **global
+configuration**: a schema provider merged below each configuration of a run when the run starts
+(`applyGlobalConfig`, `jets/compute_pipes/global_config.go`). It is saved through the update
+statements `update/client_global_config`, `update/org_global_config` and
+`update/workspace_global_config`, which check it first (`normaliseGlobalConfig`,
+`jets/datatable/global_config.go`), and the client's and organisations' columns are written by
+*Export Client Config* with the rest of their rows. See
+[Global configuration settings](/docs/user/concepts/global-configuration/).
+
 ## Table `mapping_function_registry`
 
 Is a utility table defining the available mapping function used to cleanse and transform

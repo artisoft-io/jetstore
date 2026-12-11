@@ -90,7 +90,17 @@ function stubServer(purgeBlockers: string[] = []) {
       });
     }
     const table = ((body["fromClauses"] as { table: string }[] | undefined) ?? [])[0]?.table;
-    const rows = (r: JetsRow[]) => ok({ rows: r, totalRowCount: r.length });
+    // A second client and vendor, each with a global configuration in the hidden
+    // fourth column, schema_provider_json (2026-12-10); the first have none.
+    const globalConfigRows: Record<string, JetsRow> = {
+      client_registry: ["GLOBEX", "the other client", "2026-09-30", '{"encoding": "UTF-8"}'],
+      client_org_registry: ["GLOBEX", "WESTVENDOR", "west details", '{"encoding": "ISO-8859-1"}'],
+    };
+    const rows = (r: JetsRow[]) => {
+      const extra = body["action"] === "read" && table !== undefined ? globalConfigRows[table] : undefined;
+      const all = extra === undefined ? r : [...r, extra];
+      return ok({ rows: all, totalRowCount: all.length });
+    };
     switch (body["action"]) {
       case "get_workspace_uri":
         return ok({ workspace_name: "jets_ws", workspace_uri: "git@example", workspace_branch: "jets_ai", workspace_file_key_label_re: "" });
@@ -356,8 +366,7 @@ describe("the other flow dialogs, on their own state", () => {
     const { posts } = await mount("clientRegistryUF");
     await screen.findByText("the client");
     tick("the client");
-    fireEvent.click(button("Next"));
-    await screen.findByText("EASTORG");
+    await toVendors();
     // The org table draws no checkboxes until asked.
     fireEvent.click(button("Show/Hide Select Row"));
     tick("EASTORG");
@@ -390,6 +399,96 @@ describe("the other flow dialogs, on their own state", () => {
     expect(loaded.row).toEqual({
       raw_rows: "client,object_type,data_property\nACME,claim,p1",
       user_email: "user@example.com",
+    });
+  });
+});
+
+/** From the client table, through the client's global configuration step, to the vendors. */
+async function toVendors() {
+  fireEvent.click(button("Next"));
+  await screen.findByLabelText("Schema Provider JSON");
+  fireEvent.click(button("Next"));
+  await screen.findByText("EASTORG");
+}
+
+describe("the global configuration of a client and of a vendor", () => {
+  const configWrites = (posts: Posted[]) =>
+    writes(posts).filter((w) => w.table.endsWith("_global_config"));
+
+  it("shows the client's stored configuration and posts nothing when it is not changed", async () => {
+    const { posts } = await mount("clientRegistryUF");
+    await screen.findByText("the other client");
+    tick("the other client");
+    fireEvent.click(button("Next"));
+    const field = (await screen.findByLabelText("Schema Provider JSON")) as HTMLTextAreaElement;
+    expect(field.value).toBe('{"encoding": "UTF-8"}');
+    fireEvent.click(button("Next"));
+    await screen.findByText("EASTORG");
+    expect(configWrites(posts)).toEqual([]);
+  });
+
+  it("posts nothing for a client with none, left empty", async () => {
+    const { posts } = await mount("clientRegistryUF");
+    await screen.findByText("the client");
+    tick("the client");
+    await toVendors();
+    expect(configWrites(posts)).toEqual([]);
+  });
+
+  it("saves an edited configuration on Next, to update/client_global_config, once", async () => {
+    const { posts } = await mount("clientRegistryUF");
+    await screen.findByText("the other client");
+    tick("the other client");
+    fireEvent.click(button("Next"));
+    const field = await screen.findByLabelText("Schema Provider JSON");
+    fireEvent.change(field, { target: { value: '{"encoding": "ISO-8859-1"}' } });
+    fireEvent.click(button("Next"));
+    await screen.findByText("EASTORG");
+    expect(configWrites(posts)).toEqual([
+      { table: "update/client_global_config", row: { client: "GLOBEX", schema_provider_json: '{"encoding": "ISO-8859-1"}' } },
+    ]);
+    // Back and forward again: saved already, so not posted again.
+    fireEvent.click(button("Previous"));
+    await screen.findByLabelText("Schema Provider JSON");
+    fireEvent.click(button("Next"));
+    await screen.findByText("EASTORG");
+    expect(configWrites(posts)).toHaveLength(1);
+  });
+
+  it("refuses to save a configuration that is not JSON, and stays on the step", async () => {
+    const { posts } = await mount("clientRegistryUF");
+    await screen.findByText("the client");
+    tick("the client");
+    fireEvent.click(button("Next"));
+    fireEvent.change(await screen.findByLabelText("Schema Provider JSON"), { target: { value: "{encoding" } });
+    fireEvent.click(button("Next"));
+    await screen.findByText(/Schema Provider JSON is not a valid json/);
+    expect(screen.queryByText("EASTORG")).toBeNull();
+    expect(configWrites(posts)).toEqual([]);
+  });
+
+  it("opens the vendor's from the org table, left of Purge Organization, and saves it to update/org_global_config", async () => {
+    const { posts } = await mount("clientRegistryUF");
+    await screen.findByText("the client");
+    tick("the client");
+    await toVendors();
+    // Shown with the checkboxes, as Purge Organization is, and enabled by a selection.
+    expect(screen.queryByRole("button", { name: "Global Configuration" })).toBeNull();
+    fireEvent.click(button("Show/Hide Select Row"));
+    expect(button("Global Configuration").disabled).toBe(true);
+    const labels = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(labels.indexOf("Global Configuration")).toBe(labels.indexOf("Purge Organization") - 1);
+    tick("WESTVENDOR");
+    expect(button("Global Configuration").disabled).toBe(false);
+    fireEvent.click(button("Global Configuration"));
+    const dialog = await screen.findByRole("dialog", { name: "Organization Global Configuration" });
+    const field = within(dialog).getByLabelText("Schema Provider JSON") as HTMLTextAreaElement;
+    expect(field.value).toBe('{"encoding": "ISO-8859-1"}');
+    fireEvent.change(field, { target: { value: "" } });
+    const saved = await saveDialog(dialog, "Save", posts);
+    expect(saved).toEqual({
+      table: "update/org_global_config",
+      row: { client: "GLOBEX", org: "WESTVENDOR", schema_provider_json: null },
     });
   });
 });

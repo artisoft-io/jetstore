@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "forms": {
+    "workspaceGlobalConfigDialog": {
+      "title": "Workspace Global Configuration",
+      "rows": [
+        [
+          {
+            "field": "label",
+            "text": "The workspace's global configuration: a schema provider, as JSON, for every pipeline run of the workspace. A client's and a vendor's global configuration override it, and so does each configuration of the run itself. Leave it empty to set nothing."
+          }
+        ],
+        [
+          {
+            "field": "text",
+            "key": "workspace_name",
+            "label": "Workspace",
+            "isReadOnly": true
+          }
+        ],
+        [
+          {
+            "field": "text",
+            "key": "schema_provider_json",
+            "label": "Schema Provider JSON",
+            "hint": "The workspace's Schema Provider JSON, for example {\"encoding\": \"ISO-8859-1\"}",
+            "maxLines": 20,
+            "maxLength": 102400,
+            "autofocus": true,
+            "rules": [{ "rule": "json", "message": "Schema Provider JSON is not a valid json" }]
+          }
+        ]
+      ],
+      "actions": [
+        {
+          "action": "workspaceGlobalConfig.save",
+          "label": "Save",
+          "style": "primary",
+          "capability": "client_config",
+          "enableOnlyWhenFormValid": true
+        },
+        { "action": "dialogCancel", "label": "Cancel", "style": "secondary" }
+      ]
+    }
+  }
+}

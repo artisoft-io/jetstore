@@ -44,7 +44,7 @@ An account can hold several roles, and has every capability any of them grants.
 |---|---|---|
 | `jetstore_read` | reading JetStore's data | every table on every screen: Home's tabs, the registries, a table's rows, a run's details and errors. Without it, the server refuses the reads behind them |
 | `run_pipelines` | loading files and running pipelines | *Start Pipeline*, *Put Schema Event* and *Check Pending* on Home's *Pipelines Status* tab; the *Start Pipeline* and *Load Files* flows; *Drop Staging Table* |
-| `client_config` | changing a client's configuration | saving in the *Clients & Vendors*, *Source Configuration*, *Source Mapping* and *Pipeline Configuration* flows, and on the *Rules Configuration* screen; *Purge Client*, *Purge Organization* and a source configuration's *Purge* |
+| `client_config` | changing a client's configuration | saving in the *Clients & Vendors*, *Source Configuration*, *Source Mapping* and *Pipeline Configuration* flows, and on the *Rules Configuration* screen; *Purge Client*, *Purge Organization* and a source configuration's *Purge*; the [global configuration](/docs/user/concepts/global-configuration/) of the workspace, a client and a vendor |
 | `user_profile` | changing your own git profile | the *Git Profile* screen |
 | `workspace_ide` | working on the workspace, and querying the database freely | the *Workspaces* and *Workspace IDE* screens: editing, compiling, committing, pulling, loading and exporting client configuration, rules unit tests; and the *Query Tool* |
 | `infer_server_admin` | starting and stopping the infer server, and managing its models | the *Infer Server Admin* screen. Starting the server starts paid GPU capacity |

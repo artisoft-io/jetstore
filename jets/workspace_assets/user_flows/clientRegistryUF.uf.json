@@ -4,9 +4,15 @@
   "startAtKey": "select_client",
   "states": {
     "select_client": {
-      "description": "Select a client to see its vendors, or add a client",
+      "description": "Select a client to see its global configuration and vendors, or add a client",
       "formConfig": "ufSelectClient",
       "stateAction": "crSelectClientUF",
+      "defaultNextState": "client_config"
+    },
+    "client_config": {
+      "description": "The selected client's global configuration, its schema provider, saved on Next",
+      "formConfig": "ufClientGlobalConfig",
+      "stateAction": "crSaveClientGlobalConfigUF",
       "defaultNextState": "show_org"
     },
     "show_org": {

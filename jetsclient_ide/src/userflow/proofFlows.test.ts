@@ -667,6 +667,9 @@ describe("client_registry, end to end", () => {
     const h = setup();
     h.formState.setValue(0, "client", ["ACME"]);
     expect(await h.press("ufNext")).toBeNull();
+    // The client's global configuration first (2026-12-10), then its vendors.
+    expect(h.at()).toBe("client_config");
+    expect(await h.press("ufNext")).toBeNull();
     expect(h.at()).toBe("show_org");
     // `org.tc.json`'s where clause reads `client` as a scalar.
     expect(h.formState.getValue(0, "client")).toBe("ACME");
@@ -682,10 +685,68 @@ describe("client_registry, end to end", () => {
     expect(h.formFor("show_org").actions.map((a) => a.action)).toEqual(["ufPrevious"]);
     h.formState.setValue(0, "client", ["ACME"]);
     expect(await h.press("ufNext")).toBeNull();
+    expect(await h.press("ufNext")).toBeNull();
     expect(h.at()).toBe("show_org");
+    expect(await h.press("ufPrevious")).toBeNull();
+    expect(h.at()).toBe("client_config");
     expect(await h.press("ufPrevious")).toBeNull();
     expect(h.at()).toBe("select_client");
     expect(h.events).not.toContain("exit");
+  });
+
+  /**
+   * The client's global configuration (2026-12-10): a step between the client
+   * table and the vendors. The `client` table binds its hidden
+   * `schema_provider_json` column twice, to the field and to
+   * `client_global_config_read`, so Next posts only a changed value, and a user
+   * without `client_config` who only reads it still reaches the vendors.
+   */
+  describe("the client's global configuration step", () => {
+    const configPosts = (h: ReturnType<typeof setup>) =>
+      h.posts.filter((p) => (p.body["fromClauses"] as { table: string }[] | undefined)?.[0]?.table === "update/client_global_config");
+    const atStep = async (stored: string | null) => {
+      const h = setup();
+      h.formState.setValue(0, "client", ["GLOBEX"]);
+      h.formState.setValue(0, "schema_provider_json", stored === null ? null : [stored]);
+      h.formState.setValue(0, "client_global_config_read", stored === null ? null : [stored]);
+      expect(await h.press("ufNext")).toBeNull();
+      expect(h.at()).toBe("client_config");
+      return h;
+    };
+
+    it("posts nothing when the stored value is not changed", async () => {
+      const h = await atStep('{"encoding": "UTF-8"}');
+      expect(await h.press("ufNext")).toBeNull();
+      expect(h.at()).toBe("show_org");
+      expect(configPosts(h)).toEqual([]);
+    });
+
+    it("posts nothing when there is none and the field is left empty", async () => {
+      const h = await atStep(null);
+      h.formState.setValue(0, "schema_provider_json", "");
+      expect(await h.press("ufNext")).toBeNull();
+      expect(configPosts(h)).toEqual([]);
+    });
+
+    it("posts the client and the edited value, then treats it as stored", async () => {
+      const h = await atStep('{"encoding": "UTF-8"}');
+      h.formState.setValue(0, "schema_provider_json", '{"encoding": "ISO-8859-1"}');
+      expect(await h.press("ufNext")).toBeNull();
+      expect(h.at()).toBe("show_org");
+      expect(configPosts(h).map((p) => p.body["data"])).toEqual([
+        [{ client: "GLOBEX", schema_provider_json: '{"encoding": "ISO-8859-1"}' }],
+      ]);
+      expect(await h.press("ufPrevious")).toBeNull();
+      expect(await h.press("ufNext")).toBeNull();
+      expect(configPosts(h)).toHaveLength(1);
+    });
+
+    it("posts a cleared value, which the server stores as NULL", async () => {
+      const h = await atStep('{"encoding": "UTF-8"}');
+      h.formState.setValue(0, "schema_provider_json", null);
+      expect(await h.press("ufNext")).toBeNull();
+      expect(configPosts(h).map((p) => p.body["data"])).toEqual([[{ client: "GLOBEX", schema_provider_json: null }]]);
+    });
   });
 
   it("purges the client it posted, with the sessions the preview listed, not the one it has just cleared", async () => {

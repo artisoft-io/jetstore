@@ -21,5 +21,6 @@ order, because each one uses the ideas of the pages before it.
 | [Pipelines and sessions](/docs/user/concepts/pipelines-and-sessions/) | process and pipeline configurations, a run and its statuses, and the session that tags everything a run writes |
 | [The rule engine](/docs/user/concepts/rule-engine/) | what a rule is, how rules see a patient's records, and what they write |
 | [Users, roles and capabilities](/docs/user/concepts/users-and-capabilities/) | how an account gets its rights, and what each capability opens in the screens |
+| [Global configuration settings](/docs/user/concepts/global-configuration/) | the settings a run reads its input with, set for the workspace, a client or a vendor, and which level wins |
 
 The examples on every page use the `jets_ws` workspace and its client `CI` (*Clinical Intel*).
