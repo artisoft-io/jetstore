@@ -523,8 +523,8 @@ specification:
 | Where | Empty | Not empty and not in the sets |
 |---|---|---|
 | Rule-file bool literal | null | compile error naming file and line (`checkBoolLiteral`, compilerv2); refused at load by the engine |
-| Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null | compile error naming lookup, CSV row, column and value |
-| Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null | compile error naming lookup, CSV row, column and value |
+| Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (`isNullCell`, since 2026-12-10) | compile error naming lookup, CSV row, column and value |
+| Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Rule configuration (`ParseRdfNodeValue`) | null | pipeline fails at start |
 | Text a rule tests for truth: filter, `and`, `or`, `not` | null; a filter does not pass; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
 | `map_record` bool cell | null (an empty cell is never cast) | record-level error under the operator's `on_error` |
@@ -536,6 +536,12 @@ wrote a numeric cell into its insert unquoted, so an empty one left a bare `,,`,
 any other text reached SQLite as written. It is now `NULL`, as an empty bool cell is, and a value that
 is not a number (a word, `NaN`, a hexadecimal or underscored form, `1e5` in an integer column) is a
 compile error naming where it is.
+
+**The text `NULL` is null in a number or bool column too, since 2026-12-10**, trimmed and in any
+case (`NULL`, `null`, ` Null `), as it always was in a text column and as an empty cell is. Until
+then it stopped the compile, in `lookup.db`'s packager and in the reference database's, so a public
+file writing `NULL` for a missing value had to declare its number columns as text and convert them
+in the rules. Any other word still stops the compile (`NULLS`, `NIL`, `N/A`).
 
 **Three things that were wrong on the way, and are fixed with it.** `bool x = "false";` kept its
 quotes, so both engines received `"false"` with the quote characters: true on C++, false on Go.

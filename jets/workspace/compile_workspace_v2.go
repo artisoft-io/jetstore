@@ -269,6 +269,14 @@ func compileWorkspaceV2(dbpool *pgxpool.Pool, workspaceControl *rete.WorkspaceCo
 		return buf.String(), err
 	}
 	buf.WriteString(referenceDbResult.String())
+	// The image build's list of the files only the reference database reads,
+	// which the compute-pipes images leave out (WriteReferenceSources).
+	if options.referenceSourcesPath != "" {
+		sources := referenceSources(lookupTables, fmt.Sprintf("%s/%s", workspaceHome, workspaceName), referenceDbResult)
+		if err := writeReferenceSources(options.referenceSourcesPath, sources); err != nil {
+			return buf.String(), err
+		}
+	}
 
 	// Archive reports: an empty archive when the workspace has no reports/
 	// (reportsArchivePaths).

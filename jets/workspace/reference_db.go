@@ -88,6 +88,73 @@ func BuildReferenceDb(path string) CompileOption {
 	}
 }
 
+// WriteReferenceSources makes the compile write, at path, the files whose rows
+// only the reference database it built holds, one workspace-relative path a
+// line, sorted (referenceSources). It is the image build's
+// (compile_workspace -reference_sources, dockerfiles/Dockerfile.compile_ws):
+// the compute-pipes images leave those files out (Dockerfile.cpipes_ws,
+// Dockerfile.cpipes_native_lambda_ws), since nothing there reads them once the
+// reference database is built. The file is written whenever the option is
+// given, empty when the compile built no reference database.
+func WriteReferenceSources(path string) CompileOption {
+	return func(o *compileOptions) {
+		o.referenceSourcesPath = path
+	}
+}
+
+// referenceSources returns the files, relative to wsDir, whose rows are in the
+// reference database res built, and that no table of lookup.db reads: those
+// only the image build's compile reads. Nothing when res built no file. A path
+// that is not inside wsDir, or that cannot be written as one line, is left
+// out, so that a list never names a file outside the workspace.
+func referenceSources(lookupTables []*rete.LookupTableNode, wsDir string, res ReferenceDbResult) []string {
+	if res.Path == "" {
+		return nil
+	}
+	rel := func(csvFile string) (string, bool) {
+		r, err := filepath.Rel(wsDir, filepath.Join(wsDir, csvFile))
+		if err != nil || r == "." || r == ".." || strings.HasPrefix(r, "../") || strings.ContainsAny(r, "\n\r") {
+			return "", false
+		}
+		return r, true
+	}
+	readByLookupDb := make(map[string]bool)
+	for _, tbl := range lookupDbTables(uniqueLookupTables(lookupTables)) {
+		if r, ok := rel(tbl.CsvFile); ok {
+			readByLookupDb[r] = true
+		}
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, t := range res.Tables {
+		r, ok := rel(t.CsvFile)
+		if !ok || readByLookupDb[r] || seen[r] {
+			continue
+		}
+		seen[r] = true
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// writeReferenceSources writes sources at path, one a line, creating its
+// directory.
+func writeReferenceSources(path string, sources []string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("while creating the directory of %s: %v", path, err)
+	}
+	var b strings.Builder
+	for _, s := range sources {
+		b.WriteString(s + "\n")
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		return fmt.Errorf("while writing the reference tables' source files list: %v", err)
+	}
+	log.Printf("Reference tables' source files listed in %s: %d", path, len(sources))
+	return nil
+}
+
 // lookupDbTables returns the tables whose rows go to lookup.db: all but the
 // reference tables.
 func lookupDbTables(tables []*rete.LookupTableNode) []*rete.LookupTableNode {
@@ -522,9 +589,9 @@ func prefixed(prefix string, names []string) []string {
 // referenceCell is a cell's value as lookup.db's packager writes it
 // (buildLookupDb), as a value to bind rather than as SQL text: text is NULL
 // when it reads NULL in any case and is otherwise as written; an integer or
-// double is NULL when empty and an error when it is not a number
-// (numericLookupCell); a bool is NULL when empty, 1 or 0, and an error outside
-// the accepted spellings (rdf.ParseBool).
+// double is NULL when empty or NULL in any case (isNullCell) and an error when
+// it is not a number (numericLookupCell); a bool is NULL when empty or NULL, 1
+// or 0, and an error outside the accepted spellings (rdf.ParseBool).
 func referenceCell(val, colType string) (any, error) {
 	switch colType {
 	case "int", "int32", "int64", "uint", "long", "ulong", "double":
@@ -542,7 +609,7 @@ func referenceCell(val, colType string) (any, error) {
 	case "bool":
 		b, err := rdf.ParseBool(val)
 		switch {
-		case errors.Is(err, rdf.ErrNullBool):
+		case isNullCell(val) || errors.Is(err, rdf.ErrNullBool):
 			return nil, nil
 		case err != nil:
 			return nil, err

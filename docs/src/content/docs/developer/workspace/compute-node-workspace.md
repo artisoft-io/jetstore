@@ -276,6 +276,14 @@ the failure would look exactly like the two that preceded it.
 image, because the UI service needs both — it compiles the workspace locally and
 syncs it with git. What changed is only what the lambda copies into `/tmp`.
 
+**With one exception, since 2026-12-10: a reference table's file is left out of the compute-pipes
+images** (`Dockerfile.cpipes_ws`, `Dockerfile.cpipes_native_lambda_ws`), since the reference database
+beside the workspace carries its rows and nothing on a node compiles. `Dockerfile.compile_ws` lists
+those files (`compile_workspace -reference_sources`), and the two images delete what the list names
+before they copy the workspace. The UI service's image keeps them, for the git reason above: the IDE
+stages with `git add -A`, so a tracked file missing from its checkout would be committed as deleted.
+See [the reference database](/docs/developer/workspace/reference-database/#the-file).
+
 Byte counts for both sides are logged, so a skip that stops paying says so:
 
 ```

@@ -93,7 +93,8 @@ func TestCompileWithReferenceTables(t *testing.T) {
 			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestCompileWithReferenceTables$", "-test.count=1", "-test.v")
 			cmd.Env = append(os.Environ(), "REFERENCE_DB_CHILD="+scenario, "WORKSPACES_HOME="+home, "WORKSPACE=test_ws",
-				"JETS_WORKSPACE_DB_SCHEMA_SCRIPT="+schema, "REFERENCE_DB_PATH="+filepath.Join(home, "jets_reference", "reference.db"))
+				"JETS_WORKSPACE_DB_SCHEMA_SCRIPT="+schema, "REFERENCE_DB_PATH="+filepath.Join(home, "jets_reference", "reference.db"),
+				"REFERENCE_SOURCES_PATH="+filepath.Join(home, "jets_build", "reference_sources.txt"))
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(out), "--- PASS: TestCompileWithReferenceTables") {
 				t.Fatalf("child compile: %v\n%s", err, out)
@@ -110,11 +111,31 @@ func referenceCompileChild(t *testing.T, scenario string) {
 	}
 	ctl.WorkspaceName = "test_ws"
 	dbPath := os.Getenv("REFERENCE_DB_PATH")
-	var opts []CompileOption
+	sourcesPath := os.Getenv("REFERENCE_SOURCES_PATH")
+	opts := []CompileOption{WriteReferenceSources(sourcesPath)}
 	if scenario != "recorded" {
 		opts = append(opts, BuildReferenceDb(dbPath))
 	}
 	out, err := compileWorkspaceV2(nil, ctl, "reference_db", opts...)
+	// The list of the files only the reference database reads: the pair edits'
+	// file when it is built, and not the providers' file, which lookup.db reads
+	// too; empty when no reference database is built; none when the build is
+	// refused.
+	sources, serr := os.ReadFile(sourcesPath)
+	switch scenario {
+	case "built":
+		if serr != nil || string(sources) != "lookups/pair_edits/pairs.csv\n" {
+			t.Errorf("reference sources %q, %v", sources, serr)
+		}
+	case "recorded":
+		if serr != nil || len(sources) != 0 {
+			t.Errorf("reference sources of a compile that built no reference database: %q, %v", sources, serr)
+		}
+	case "absent":
+		if !errors.Is(serr, os.ErrNotExist) {
+			t.Errorf("a refused build wrote its reference sources: %q, %v", sources, serr)
+		}
+	}
 	switch scenario {
 	case "absent":
 		var rerr *ReferenceDbError
