@@ -16,7 +16,10 @@ compiles of one workspace write the same `workspace.db`. For each main rule file
    without the carriage return of a CRLF line end, so a string literal written across lines keeps
    its spaces and tabs (see [String literals](#string-literals)).
 2. **Parse** (`JetRule.g4`, `parser/`). An ANTLR grammar; `parser/` is generated from it by
-   `compiler/build.sh`.
+   `compiler/build.sh`. Regenerate with that script rather than with ANTLR alone: it also moves
+   the `goto errorExit` ANTLR writes after each rule function's `return` to just before the label,
+   where it does the same thing, so that `go vet ./jets/compilerv2/...` has no unreachable code to
+   report in the generated parser.
 3. **Walk** (`jet_rule_listener*.go`). A listener over the parse tree builds the model: resources and
    literals, classes and their properties, lookup tables, rule sequences and the rules. The
    declarations, `resource`, `volatile_resource` and the typed literals, are read first, by a walk

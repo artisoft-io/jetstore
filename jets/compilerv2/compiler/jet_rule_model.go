@@ -128,7 +128,8 @@ func NewJetRuleListener(basePath string, mainRuleFileName string) *JetRuleListen
 // ResourceManager manages the resources in the model
 // during the model compilation process performed by the JetRuleListener
 // Resources are stored in a map with key as "type|value" to ensure uniqueness (does not applies to ?var)
-// ResourceById is a map of resources by their Id
+// ResourceById is a map of resources by their Id; a resource with no Id, an inline
+// literal, is not in it
 // ResourceByKey is a map of resources by their Key
 // see jet_rule_listener_utility.go for usage
 type ResourceManager struct {
