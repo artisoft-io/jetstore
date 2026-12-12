@@ -178,8 +178,18 @@ was, and reported as carried.
 the commit that wrote each one, and with `--apply` rewrites them in place. A line of prose names
 no identifier the carried line can be asked to hold, so the carry is the diff's alone: a line
 edited where it stands keeps its place, and one a diff deletes or moves inside a changed block is
-left for a reader. Prose is outside the review stamp, so carrying it re-approves nothing. The
-suite runs this too, in `test_every_citation_is_where_its_history_says`.
+left for a reader. The suite runs this too, in `test_every_citation_is_where_its_history_says`.
+
+**`notes` is outside the review stamp and `description` is inside it.** The columns the stamp
+leaves out are `harness`, `review`, `reviewed_hash` and `notes` (`_UNSTAMPED` in
+`cpipes_contract/matrix_schema.py`), so a reference carried in `notes` re-approves nothing, while
+one carried in the `description` of a reviewed `fields.csv` row makes that row read "changed since
+it was reviewed", as a moved `evidence_ref` does. `types.csv` carries no stamp, so a reference
+carried in its `description` is an ordinary edit. Until 2026-12-11 this page said that all prose
+was outside the stamp; `description` has been inside it since the stamp was introduced. The
+summary line `relocate` prints still says *prose is outside the review stamp*, and its count of
+carried citations on reviewed rows counts `evidence_ref` only, so after an `--apply` that carried a
+`description` reference, `check` is the count to trust.
 
 `relocate` never touches `review` or `reviewed_hash`, so a reviewed row whose citation moved reads
 "changed since it was reviewed" until it is re-approved with `stamp --restamp`.
