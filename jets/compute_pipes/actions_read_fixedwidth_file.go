@@ -136,6 +136,10 @@ func (cpCtx *ComputePipesContext) readFixedWidthFile(
 	if fwEncodingInfo == nil {
 		return 0, 0, fmt.Errorf("error: loading fixed_width file, no encodeding info available")
 	}
+	// The record's columns are the encoding's, which are the channel's, in its
+	// order: a reorder does not apply (reorder_columns_on_read.go).
+	logIgnoredReorderColumnsOnRead(reorderColumnsOnRead, "ReadFixedWidthFile",
+		"a fixed_width file's columns are its encoding's, in the channel's order")
 	if !mainInput {
 		// Another channel's file: its rows hold the columns of its encoding only
 		nbrColumns = fixedWidthRecordLength(fwEncodingInfo)
@@ -423,17 +427,6 @@ loop_record:
 			return inputRowCount, badRowCount, ErrKillSwitch
 		}
 
-		if len(reorderColumnsOnRead) > 0 {
-			m := min(len(reorderColumnsOnRead), len(record))
-			row := make([]any, len(record))
-			for i := range m {
-				row[i] = record[reorderColumnsOnRead[i]]
-			}
-			for i := m; i < len(record); i++ {
-				row[i] = record[i]
-			}
-			record = row
-		}
 		select {
 		case computePipesInputCh <- record:
 		case <-cpCtx.Done:

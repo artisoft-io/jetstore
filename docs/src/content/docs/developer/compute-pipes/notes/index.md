@@ -37,5 +37,6 @@ In the order they were recorded:
 - [Reading a stage folder: the latest session, and the columns it was written with](/docs/developer/compute-pipes/notes/stage-session-reads/)
 - [Sending to S3: what is retried, and what cannot be](/docs/developer/compute-pipes/notes/s3-sends/)
 - [Key pre-processing functions: format_date and remove_mi](/docs/developer/compute-pipes/notes/key-preprocessing-functions/)
+- [Reading a file whose columns are in another order: reorder_columns_on_read](/docs/developer/compute-pipes/notes/reorder-columns-on-read/)
 - The rule optimizer's statistics, 2026-10-24: a jetrules step can count, over its sessions, what
   the rule optimizer orders by; see [The rule optimizer's statistics](/docs/developer/compute-pipes/optimizer-statistics/).
