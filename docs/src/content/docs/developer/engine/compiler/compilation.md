@@ -154,7 +154,16 @@ a second time.
 **An empty literal is a value.** `""`, `text("")` and a `text` declaration of `""` are the empty
 text; `bool("")` is null, as an empty bool is everywhere; `date("")` and `datetime("")` are a date
 that does not parse, as any other unparsable date literal is. A `volatile_resource` declared with an
-empty value names nothing, and is a compile error at its line.
+empty value names nothing, and is a compile error at its line. So is a `resource` declared with an
+empty value, `resource x = "";` or `resource x = "_0:";`: `resource x has an empty value`, in the
+file and at the line it is written.
+
+**Changed 2026-12-11.** A `resource` declared with an empty value was dropped without a word: the
+declaration declared nothing, and a rule that used its name used a resource named by itself, with
+a warning only when the workspace does not set `auto_add_resources`. Both walks now agree: the
+declarations' walk does not record it (`declarations.go`), and the listener reports it
+(`ExitNamedResourceStmt`). No rule file of the workspaces measured on 2026-12-11 declares one, and
+each compiles to the same `workspace.db`.
 
 **Changed 2026-12-10.** `workspace.db` stored an empty literal's value as `NULL`, which the engine
 reads as a resource with no value, and it refused to load the workspace: every rule set failed with
