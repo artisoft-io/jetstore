@@ -2275,6 +2275,16 @@ TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
   { CreateEntityVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
   { NotVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, five), rdf::False()); }
   { NotVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
+
+  // range and create_uuid_resource (later on 2026-12-11): null, either operand of range;
+  // an operand of another type still throws
+  binary(RangeVisitor(nullptr, row), "range", RDFTTYPE(rdf::LInt32(1)), RDFTTYPE(rdf::LInt32(2)));
+  { RangeVisitor op(nullptr, row); EXPECT_TRUE(threw(or_threw(op, five, text))); }
+  { RangeVisitor op(nullptr, row); EXPECT_TRUE(threw(or_threw(op, RDFTTYPE(rdf::LInt64(1)), five))); }
+  unary(CreateUUIDResourceVisitor(nullptr, row), "create_uuid_resource", res);
+  { CreateUUIDResourceVisitor op(nullptr, row); EXPECT_TRUE(threw(or_threw(op, bn))); }
+  { CreateUUIDResourceVisitor op(nullptr, row);
+    EXPECT_EQ(or_threw(op, five).which(), rdf::rdf_named_resource_t); }
   { CreateResourceVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text), RDFTTYPE(rdf::NamedResource("abc"))); }
 
   // aggregates: a null operand is null; a subject that is neither a node nor null still

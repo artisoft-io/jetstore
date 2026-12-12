@@ -152,6 +152,9 @@ struct CreateUUIDResourceVisitor: public boost::static_visitor<RDFTTYPE>, public
   CreateUUIDResourceVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   CreateUUIDResourceVisitor(): rs(nullptr), br(nullptr) {}
   template<class T> RDFTTYPE operator()(T lhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for create_uuid_resource: ("<<lhs<<")");};
+  // null in, null out, since 2026-12-11: until then it threw in a session's rule, which
+  // failed the session; a resource, a blank node, a date and a datetime still throw
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}
 
   RDFTTYPE operator()(rdf::LInt32  lhs)const{return rdf::NamedResource(rdf::create_uuid());}
   RDFTTYPE operator()(rdf::LUInt32 lhs)const{return rdf::NamedResource(rdf::create_uuid());}

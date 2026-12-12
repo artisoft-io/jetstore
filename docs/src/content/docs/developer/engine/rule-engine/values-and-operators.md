@@ -77,7 +77,7 @@ now do too, so `(?row max_of AMOUNT)` is the largest `AMOUNT` of the row.
   in `expr_op_test.cc` and, through `multi_lookup` and the operator factory,
   `LookupReferenceDbTest.ExistAndExistNotTakeAServedRow` in `lookup_reference_db_test.cc`.
 
-## `exist`, `exist_not` and `size_of` of null — 2026-12-11
+## `exist`, `exist_not`, `size_of`, `range` and `create_uuid_resource` of null — 2026-12-11
 
 **Each gives null for a null operand**, in a session's rule as with no row, as the operators in
 *Null in, null out* (below) do since earlier the same day:
@@ -85,6 +85,8 @@ now do too, so `(?row max_of AMOUNT)` is the largest `AMOUNT` of the row.
 | Operator | Null now | Until then, in a session's rule |
 |---|---|---|
 | `exist`, `exist_not`, `size_of` | the subject null (a lookup that found no row), the property null, or both | threw `Invalid arguments for exist_not` (or its own name) |
+| `range` | either operand null, or both | threw `Invalid arguments for range` |
+| `create_uuid_resource` | the operand null | threw `Invalid arguments for create_uuid_resource` |
 
 - The throw failed the session's `ExecuteRules`; with no row they were null already. A run that
   failed on one now completes, and the expression is null: a filter on it does not pass, so the
@@ -95,13 +97,14 @@ now do too, so `(?row max_of AMOUNT)` is the largest `AMOUNT` of the row.
   subject. So false, true and 0 would be answers the graph can contradict, and null in, null out is
   the one that does not depend on what other rules asserted.
 - **An operand of another type still throws**: `exist` of text or a number, a property that is not
-  a resource.
+  a resource, `range` of anything but two `int`s, `create_uuid_resource` of a resource, a blank
+  node, a date or a datetime.
 - **Measured before the change against every rule file of the workspaces on 2026-12-11.** Of the 379
   distinct `exist`, `exist_not` and `size_of` expressions, none has a subject that can be null: none
   is a lookup expression, 327 have a constant subject or one bound as the subject of an antecedent, and the other 52
   are bound as the object of properties that rules assert only from an entity (`create_entity`) or
-  from a variable bound as a subject, never from a lookup or a lookup column. So no rule starts
-  producing rows.
+  from a variable bound as a subject, never from a lookup or a lookup column. `range` is used once,
+  on two constants, and `create_uuid_resource` not at all. So no rule starts producing rows.
 - The rows are `ExprOpTest.ExistExistNotAndSizeOfOfNull` (which inserts a triple with a null subject
   to show what makes null the answer) and `NullInNullOut.BinaryStringNotCreateAndAggregates` in
   `expr_op_test.cc`; the catch-alls test `any_null_v` (`expr.h`).
