@@ -37,10 +37,12 @@ set, and leaves the level below in force. Env entries are merged one by one: a c
 global levels are below all four, so adding a global configuration never changes a setting that the
 pipeline, the event, the process or the source configuration already makes.
 
-The run's own date and period variables (`$DATE_FILE_KEY`, `$YEAR`, `$MONTH`, `$DAY`,
-`${MONTH_PERIOD}`, `${WEEK_PERIOD}`, `${DAY_PERIOD}`) are set by the run over levels 1 to 5, and
-`$CLIENT` and `$OBJECT_TYPE` are the run's when no level sets them: set them in a global
-configuration only if you mean every run below it to use your value.
+**The run sets some env variables itself.** Its start sets the run's date and period variables
+(`$DATE_FILE_KEY`, `$YEAR`, `$MONTH`, `$DAY`, `${MONTH_PERIOD}`, `${WEEK_PERIOD}`, `${DAY_PERIOD}`)
+over levels 1 to 5, so only the process or the source configuration can replace them. It fills
+`$CLIENT` and `$OBJECT_TYPE` from the run's registration when no level sets them. A global
+configuration may set none of these, nor the run's other variables:
+[saving refuses them](#variables-the-run-sets-itself).
 
 After the seven levels, the pipeline configuration's `context` entries apply to the env: a `value`,
 `file_key_component` or `partfile_key_component` entry replaces whatever the levels set, and a
@@ -75,6 +77,25 @@ For example:
 its columns or its input channel, which belong to a source or a pipeline. It also refuses text that is
 not a JSON object, and a value of the wrong kind, such as a `delimiter` written as text: it is the
 character's code, `59` for `;`. Leave the box empty to set nothing at that level.
+
+### Variables the run sets itself
+
+**Saving also refuses an `env` entry for a variable the run's start sets**, naming each one and why.
+At a global level such a value would either change nothing or replace the run's own value in every run
+below it:
+
+| Variables | The run's start sets them | So a global value |
+|---|---|---|
+| `$DATE_FILE_KEY`, `$YEAR`, `$MONTH`, `$DAY`, `${MONTH_PERIOD}`, `${WEEK_PERIOD}`, `${DAY_PERIOD}`, `$INFER_BACKEND`, `${TABLE_NAME}`, `${SOURCE_TYPE}`, `$FILE_KEY`, `$SESSIONID`, `$PROCESS_NAME`, `$PATH_FILE_KEY`, `$NAME_FILE_KEY`, `$FULL_INPUT_FILE_KEY`, `$INPUT_BUCKET`, `$MAIN_SCHEMA_NAME`, `$SHARD_ID`, `$JETS_PARTITION_LABEL`, and the sizes of the input: `$MULTI_STEP_SHARDING`, `multi_step_sharding`, `${TOTAL_FILE_SIZE}`, `total_file_size_bytes`, `${TOTAL_FILE_SIZE_GB}`, `total_file_size_gb`, `$NBR_PARTITIONS`, `nbr_partitions`, `$MAIN_INPUT_ROW_COUNT`, `main_input_row_count` | on every run, after the global levels are merged | does nothing |
+| `$CLIENT`, `$OBJECT_TYPE` | from the run's registration, only when no level sets them | would replace every run's own |
+| `$ORG` (for a file input), `${REQUEST_ID}` (for a run that has one), `$DOMAIN_TABLE_SESSIONID` (for a domain table input) | for some runs only | would apply to every other run |
+
+Other env entries are the configuration's own, including names that only resemble these, such as
+`$CLIENT_NAME`.
+
+**A global configuration saved before saving refused these is not changed.** A run reads it as it did:
+a variable of the first row is still replaced by the run's, and one of the other two rows still
+applies. Its next save is refused until the entry is removed.
 
 ## Setting it
 

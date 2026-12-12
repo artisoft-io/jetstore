@@ -204,3 +204,66 @@ func TestValidateGlobalConfig(t *testing.T) {
 		}
 	}
 }
+
+// A global configuration's env may not set what a run's start sets: the keys
+// it overwrites on every run (a global value does nothing), the keys it fills
+// only when unset (a global value would replace every run's own), and the keys
+// it sets for some runs only (a global value would apply to the others). Each
+// is refused by name, with why; other env entries are still accepted.
+func TestValidateGlobalConfigRefusesWhatARunsStartSets(t *testing.T) {
+	for key, why := range map[string]string{
+		"$DATE_FILE_KEY":          "set by every run's start",
+		"$YEAR":                   "set by every run's start",
+		"$MONTH":                  "set by every run's start",
+		"$DAY":                    "set by every run's start",
+		"${MONTH_PERIOD}":         "set by every run's start",
+		"${WEEK_PERIOD}":          "set by every run's start",
+		"${DAY_PERIOD}":           "set by every run's start",
+		"$INFER_BACKEND":          "set by every run's start",
+		"${TABLE_NAME}":           "set by every run's start",
+		"${SOURCE_TYPE}":          "set by every run's start",
+		"$FILE_KEY":               "set by every run's start",
+		"$SESSIONID":              "set by every run's start",
+		"$PROCESS_NAME":           "set by every run's start",
+		"$PATH_FILE_KEY":          "set by every run's start",
+		"$NAME_FILE_KEY":          "set by every run's start",
+		"$FULL_INPUT_FILE_KEY":    "set by every run's start",
+		"$INPUT_BUCKET":           "set by every run's start",
+		"$MAIN_SCHEMA_NAME":       "set by every run's start",
+		"$SHARD_ID":               "set by every run's start",
+		"$JETS_PARTITION_LABEL":   "set by every run's start",
+		"$MULTI_STEP_SHARDING":    "set by every run's start",
+		"multi_step_sharding":     "set by every run's start",
+		"${TOTAL_FILE_SIZE}":      "set by every run's start",
+		"total_file_size_bytes":   "set by every run's start",
+		"${TOTAL_FILE_SIZE_GB}":   "set by every run's start",
+		"total_file_size_gb":      "set by every run's start",
+		"$NBR_PARTITIONS":         "set by every run's start",
+		"nbr_partitions":          "set by every run's start",
+		"$MAIN_INPUT_ROW_COUNT":   "set by every run's start",
+		"main_input_row_count":    "set by every run's start",
+		"$CLIENT":                 "filled by the run's start only when no configuration sets it",
+		"$OBJECT_TYPE":            "filled by the run's start only when no configuration sets it",
+		"$ORG":                    "set by the run's start for some runs only",
+		"${REQUEST_ID}":           "set by the run's start for some runs only",
+		"$DOMAIN_TABLE_SESSIONID": "set by the run's start for some runs only",
+	} {
+		text := fmt.Sprintf(`{"encoding": "latin1", "env": {"$X": "x", %q: "v"}}`, key)
+		err := ValidateGlobalConfig(text)
+		if err == nil || !strings.Contains(err.Error(), key+" ("+why) {
+			t.Errorf("%s: %v, want an error naming %s and saying %q", text, err, key, why)
+		}
+	}
+	// Every such key is named, in order, in one error.
+	err := ValidateGlobalConfig(`{"env": {"$ORG": "o", "$CLIENT": "c", "$X": "x"}}`)
+	if err == nil || !strings.Contains(err.Error(), ": $CLIENT (") || !strings.Contains(err.Error(), "; $ORG (") ||
+		strings.Contains(err.Error(), "$X") {
+		t.Errorf("$CLIENT and $ORG: %v", err)
+	}
+	// A key that only resembles one is the configuration's own.
+	for _, ok := range []string{`{"env": {"$CLIENT_NAME": "c", "$DATE": "d", "${PERIOD}": 1}}`, `{"env": {}}`} {
+		if err := ValidateGlobalConfig(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}
