@@ -255,7 +255,15 @@ func (s *JetRuleListener) addDeclaration(r *rete.ResourceNode) {
 // -------------------------------------------------------------------------------------
 // exitNamedResourceStmt is called when production namedResourceStmt is exited.
 func (s *JetRuleListener) ExitNamedResourceStmt(ctx *parser.NamedResourceStmtContext) {
-	s.addDeclaration(namedResourceDeclaration(ctx))
+	r := namedResourceDeclaration(ctx)
+	// A resource is named by its value, as a volatile resource is. Until 2026-12
+	// one declared with an empty value, "" or "_0:", was dropped without a word,
+	// and its name then became a resource named by itself wherever a rule used it.
+	if r != nil && len(r.Value) == 0 {
+		s.LogErrorAt(ctx.GetStart().GetLine(), fmt.Sprintf("resource %s has an empty value", r.Id))
+		return
+	}
+	s.addDeclaration(r)
 }
 
 // exitVolatileResourceStmt is called when production volatileResourceStmt is exited.

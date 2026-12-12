@@ -154,7 +154,16 @@ a second time.
 **An empty literal is a value.** `""`, `text("")` and a `text` declaration of `""` are the empty
 text; `bool("")` is null, as an empty bool is everywhere; `date("")` and `datetime("")` are a date
 that does not parse, as any other unparsable date literal is. A `volatile_resource` declared with an
-empty value names nothing, and is a compile error at its line.
+empty value names nothing, and is a compile error at its line. So is a `resource` declared with an
+empty value, `resource x = "";` or `resource x = "_0:";`: `resource x has an empty value`, in the
+file and at the line it is written.
+
+**Changed 2026-12-11.** A `resource` declared with an empty value was dropped without a word: the
+declaration declared nothing, and a rule that used its name used a resource named by itself, with
+a warning only when the workspace does not set `auto_add_resources`. Both walks now agree: the
+declarations' walk does not record it (`declarations.go`), and the listener reports it
+(`ExitNamedResourceStmt`). No rule file of the workspaces measured on 2026-12-11 declares one, and
+each compiles to the same `workspace.db`.
 
 **Changed 2026-12-10.** `workspace.db` stored an empty literal's value as `NULL`, which the engine
 reads as a resource with no value, and it refused to load the workspace: every rule set failed with
@@ -183,6 +192,28 @@ before `int limit = 10;`, the declaration raised no error, and a rule that had u
 it compared with a resource named `limit` rather than with 10, without a word. Every main rule file
 of the workspaces measured on 2026-12-10 compiles to the same `workspace.db` before and after the
 change: none uses a name before its declaration.
+
+**A literal written before its declaration is the declared literal.** `10` in a triple or a rule,
+and `int limit = 10;` after it, give one resource, `limit`, as the declaration written first does;
+it keeps the key of its first use. The terms before the declaration and those after it are the same
+resource, and a rule that writes `10` and one that writes `limit` read the same value either way. A
+declaration that names such a literal is checked against the other declarations of its name like
+any other, so `int limit = 5;`, then `10`, then `int limit = 10;` is a `resource Id conflict`. Two
+names of one value, `int a = 10;` and `int b = 10;`, are still two resources of that value.
+
+**Changed 2026-12-11.** The declaration named the literal and added a second resource of the same
+type, name and value, so the compiled model (`.jr.json`, and `build/*.rete.json` in a workspace
+compile) held both, the terms before the declaration using the first and those after it the second,
+and each resource after it had a model key one higher. `workspace.db` held one row for the two,
+because `SaveResources` writes a resource of the same type, name and value once, so the engines read
+the same rules. The declaration was also not checked against an earlier one of its name, so
+`int limit = 5;`, `10`, `int limit = 10;` compiled, and the rules after the second declaration read
+`limit` as 10. A name used before two declarations of its value, `b` before `int a = 10;` and
+`int b = 10;`, likewise became two resources `b`; it is one. A workspace with a literal written
+before its declaration, or a name used before two declarations of its value, compiles to the same
+`workspace.db` as before, and only the model's keys change; one with two declarations of a name that
+disagree no longer compiles. None of the workspaces measured on 2026-12-11 has any of them: each
+compiles to the same `workspace.db` and the same `.jr.json`, byte for byte.
 
 ## Rule properties
 

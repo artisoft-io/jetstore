@@ -101,9 +101,11 @@ func (s *JetRuleListener) AddVariable(name string) *rete.ResourceNode {
 // (filters, consequent obj expressions).
 // If The resource Type is "volatile_resource" then it adds the prefix "_0:" to the value
 // to ensure it's unique and not conflicting with any other resources.
-// If a resource with the same Type and Value already exists, it returns the existing resource.
-// If a resource with the same Id already exists but with different Type or Value, it logs an error
-// and keeps the existing resource.
+// If a resource with the same Type and Value already exists, it returns the existing resource:
+// the same one when it has the same Id, and an inline literal with no Id is given r's Id,
+// so that a literal used before its declaration is one resource (2026-12).
+// If a resource with the same Id already exists, it returns it when it has the same Type and
+// Value, and when it has a different Type or Value, it logs an error and keeps the existing resource.
 // If the resource is new, it assigns a new key, sets the SourceFileName, and adds it to the model.
 // It performs validation and ensures uniqueness based on type and value.
 // It also validate that two resources with the same Id are identical.
@@ -119,32 +121,44 @@ func (s *JetRuleListener) AddResource(r *rete.ResourceNode) *rete.ResourceNode {
 	}
 	// Check if resource already exists
 	skey := r.SKey()
-	if res, exists := s.resourceManager.Resources[skey]; exists {
-		// Resource already exists - see if we need to make any changes
-		// Set Id if was not set
-		if len(res.Id) == 0 && len(r.Id) > 0 {
-			res.Id = r.Id
-		} else {
-			// Check if it's a duplicate resource
-			if res.Id == r.Id {
-				return res
+	res, exists := s.resourceManager.Resources[skey]
+	if exists && res.Id == r.Id {
+		// The same resource
+		return res
+	}
+	// Check if Id already exists, with the same type and value (a declaration
+	// repeated after another name was given the same value) or with different ones
+	if len(r.Id) > 0 {
+		if resById, existsById := s.resourceManager.ResourceById[r.Id]; existsById {
+			if resById.Type == r.Type && resById.Value == r.Value {
+				return resById
+			}
+			if resById.Type != r.Type || resById.Value != r.Value {
+				// Conflict - same Id with different type/value
+				s.logErrorf("error: resource Id conflict for Id '%s': existing (%s|%s), new (%s|%s), keeping the existing resource\n",
+					r.Id, resById.Type, resById.Value, r.Type, r.Value)
+				fmt.Fprintf(s.parseLog, "error: resource Id conflict for Id '%s': existing (%s|%s), new (%s|%s), keeping the existing resource\n",
+					r.Id, resById.Type, resById.Value, r.Type, r.Value)
+				// Keep the existing resource
+				return resById
 			}
 		}
-	} else {
-		// Check if Id already exists with different type/value
-		if len(r.Id) > 0 {
-			if resById, existsById := s.resourceManager.ResourceById[r.Id]; existsById {
-				if resById.Type != r.Type || resById.Value != r.Value {
-					// Conflict - same Id with different type/value
-					s.logErrorf("error: resource Id conflict for Id '%s': existing (%s|%s), new (%s|%s), keeping the existing resource\n",
-						r.Id, resById.Type, resById.Value, r.Type, r.Value)
-					fmt.Fprintf(s.parseLog, "error: resource Id conflict for Id '%s': existing (%s|%s), new (%s|%s), keeping the existing resource\n",
-						r.Id, resById.Type, resById.Value, r.Type, r.Value)
-					// Keep the existing resource
-					return resById
-				}
-			}
-		}
+	}
+	// A literal written before its declaration, `10` before `int limit = 10;`:
+	// the declaration names the literal already there and adds nothing, as it
+	// would have had it come first. The resource keeps the key of its first use.
+	// Until 2026-12 the declaration named the literal and added a second resource,
+	// the same int under the same name, which the terms before the declaration
+	// used and those after it did not (workspace.db wrote the two as one row, so
+	// the engines were not affected); and the name was not checked, so a
+	// declaration that disagreed with an earlier one of the same name was taken
+	// without a word.
+	if exists && len(res.Id) == 0 && len(r.Id) > 0 {
+		res.Id = r.Id
+		res.Inline = false
+		res.SourceFileName = s.currentRuleFileName
+		s.resourceManager.ResourceById[r.Id] = res
+		return res
 	}
 	// It's a new Resource (or Id is different)
 	if len(r.Id) == 0 {
