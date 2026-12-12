@@ -123,7 +123,7 @@ Markdown; other files, such as a lookup's CSV, show as plain text. A tab with un
 
 The status bar shows the file's path, its language, *Read only* when it cannot be edited, its size and
 whether it is saved. **Files JetStore installs into every workspace are marked**, since release
-4.1.25: the data model, pipeline configurations, user flows and table documents JetStore owns carry a
+4.1.25: the data model, pipeline definitions, user flows and table documents JetStore owns carry a
 *JetStore* badge in the tree, and opening one says what saving it does, as does *Installed by
 JetStore* in the status bar. They can be edited and saved, and the save is a **local override**:
 every build of the workspace replaces the installed file, and the override is applied over it again

@@ -79,7 +79,7 @@ session needs `client_config` alone, as *Delete Client* did; the same holds for 
 
 The client's **global configuration**: a schema provider, as JSON, for every pipeline run of the
 client's files. It sets what is true of all of them, such as their encoding or the layout of their
-dates, below each vendor's, the pipeline configuration, the schema event and the source configuration.
+dates, below each vendor's, the pipeline definition, the schema event and the source configuration.
 What it may hold, and which level wins, are in
 [Global configuration settings](/docs/user/concepts/global-configuration/).
 

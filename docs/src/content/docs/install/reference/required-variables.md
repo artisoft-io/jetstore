@@ -65,7 +65,7 @@ together, and **nothing checks that they agree**:
    rather than `Dockerfile.infer_service`. A mismatch is a task that starts and cannot exec its
    server — visible only in the container log.
 2. `JETS_INFER_MODEL` naming what vLLM serves. `JETS_INFER_SERVED_MODEL_NAME` is the alias a
-   pipeline configuration's `model` property may use instead of the full repository id; the four
+   pipeline definition's `model` property may use instead of the full repository id; the four
    `JETS_VLLM_*` variables are optional tuning and are left to vLLM's own defaults when unset.
 
 Both arms use the same service, ASG, capacity provider, target group, port and `JETS_INFER_URL`,

@@ -20,7 +20,7 @@ The workspace is a separate git repository holding everything that is specific t
 | The data model: the classes and tables the rules and pipelines read and write | `data_model/` |
 | The rules | `jet_rules/` |
 | Lookup tables | `lookups/` |
-| Pipeline configurations (`.pc.json`) | `pipes_config/` |
+| Pipeline definitions (`.pc.json`) | `pipes_config/` |
 | The scripts that load its configuration rows into the system tables when the database is initialised | `process_config/` |
 | Reports | `reports/` |
 | The UI's table configurations and user flows | `table_configs/`, `user_flows/` |
