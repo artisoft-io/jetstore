@@ -22,6 +22,12 @@ The process is defined once, in the workspace, by the Knowledge Engineer, in
 `process_config/base__workspace_init_db.sql`. Each client then has its own pipeline configurations
 for it, made in the *Pipeline Configuration* flow, and each pipeline configuration can run many times.
 
+A process may also set env variables for every one of its runs, in its `env_json` (see
+[the process configuration](/docs/developer/workspace/system-tables/#table-process_config)). Where that
+sits among the other places a run's settings come from, the workspace's, a client's and a vendor's
+global configuration, the pipeline definition, the schema event and the source configuration, is
+in [Global configuration settings](/docs/user/concepts/global-configuration/).
+
 **A word on names.** *Pipeline configuration* means the client's row described above, which is what
 the *Pipeline Configuration* flow edits. The `.pc.json` file in the workspace's `pipes_config/` is the
 process's **pipeline definition**: the steps a run goes through. Developers call it the compute pipes

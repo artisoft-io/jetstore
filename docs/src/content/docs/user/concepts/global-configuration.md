@@ -26,7 +26,7 @@ files are all `ISO-8859-1`, so that it is set once rather than in each source co
 | 3. The vendor (client organisation) | *Global Configuration* on the vendors table of the same flow | the same |
 | 4. The pipeline configuration | the schema provider of the main input in the pipeline's `.pc.json` (`schema_providers`) | any schema provider setting |
 | 5. The schema event | the event that registered the run's input: *Put Schema Event* on [Home](/docs/user/screens/home/), or a file in the schema triggers folder | any schema provider setting |
-| 6. The process configuration | its `env_json` | env only |
+| 6. The process configuration | its `env_json`, in the process's row (see [the process configuration](/docs/developer/workspace/system-tables/#table-process_config)) | env only |
 | 7. The source configuration | the *Schema Provider JSON* page of the [Source Configuration](/docs/user/screens/flows/source-configuration/) flow; read for a run whose input is a file | the settings below, and env |
 
 **A setting is taken from the highest level that sets it.** A setting left empty, `false` or `0` is not
