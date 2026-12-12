@@ -335,17 +335,22 @@ loop_record:
 						// writes a value shorter than its field: until 2026-12-10
 						// it read as null. Under enforce_row_min_length the line
 						// is a bad row, as it was.
+						// The value is cast by its own channel column, at the record
+						// type's offset: until 2026-12-11 it was cast by the column at
+						// i, the first record type's, so every later record type was
+						// cast by the first one's columns.
 						s := strings.TrimSpace(line[columnInfo.Start:min(columnInfo.End, ll)])
+						pos := recordTypeOffset + i
 						switch {
 						case len(s) == 0:
-							record[recordTypeOffset+i] = nil
-						case castToRdfTxtTypeFncs != nil && castToRdfTxtTypeFncs[i] != nil:
-							record[recordTypeOffset+i], errCol = castToRdfTxtTypeFncs[i].Cast(s)
+							record[pos] = nil
+						case pos < len(castToRdfTxtTypeFncs) && castToRdfTxtTypeFncs[pos] != nil:
+							record[pos], errCol = castToRdfTxtTypeFncs[pos].Cast(s)
 							if errCol != nil {
 								err = errCol
 							}
 						default:
-							record[recordTypeOffset+i] = s
+							record[pos] = s
 						}
 					case enforceRowMinLength:
 						// Input line is too short - got a bad row
