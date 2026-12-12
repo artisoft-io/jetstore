@@ -109,14 +109,23 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 			}
 		}
 	}
-	// Make the list of column idx to read
+	// Make the list of column idx to read, and the field info of each column
+	// read, in the channel's order: the column at channel position j is the
+	// file's field at columnIndices[j], and is converted with that field's info.
+	// Until 2026-12-11 it was converted with the file's field at position j, so
+	// a file whose columns were in another order than the channel's had a
+	// decimal written with another field's scale, and an error name another
+	// column.
 	var columnIndices []int
+	fieldsRead := parquetSchemaInfo.Fields
 	if nbrColumns > 0 {
 		columnIndices = make([]int, 0, nbrColumns)
+		fieldsRead = make([]*FieldInfo, 0, nbrColumns)
 		for _, c := range inputColumns {
 			idx := schema.FieldIndices(c)
 			if len(idx) > 0 {
 				columnIndices = append(columnIndices, idx[0])
+				fieldsRead = append(fieldsRead, parquetSchemaInfo.Fields[idx[0]])
 			} else {
 				si, _ := json.Marshal(parquetSchemaInfo)
 				log.Printf("error: column %s is not found in parquet schema of part file (ReadParquetFileV2), schema of part file:\n %s", c, string(si))
@@ -167,7 +176,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	for !done && recordReader.Next() {
 		// read and put the rows into computePipesInputCh
 		currentRow, inputRowCount, done, err = cpCtx.processRecord(computePipesInputCh,
-			recordReader.Record(), parquetSchemaInfo,
+			recordReader.Record(), fieldsRead,
 			nbrColumns, extColumns, nbrAddedColumns, trimColumns, castToRdfTxtTypeFncs,
 			firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, &samplingCount, currentRow, inputRowCount)
 		if err != nil {
@@ -181,7 +190,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 }
 
 func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any, arrowRecord arrow.Record,
-	parquetSchemaInfo *ParquetSchemaInfo, nbrColumns int, extColumns []string, nbrAddedColumns int,
+	fieldsRead []*FieldInfo, nbrColumns int, extColumns []string, nbrAddedColumns int,
 	trimColumns bool, castToRdfTxtTypeFncs []*CastToRdfTxtFnc,
 	firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount int64, samplingCount *int64,
 	currentRow, inputRowCount int64) (int64, int64, bool, error) {
@@ -231,11 +240,11 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 				if castToRdfTxtTypeFncs != nil {
 					castFnc = castToRdfTxtTypeFncs[jcol]
 				}
-				record[jcol], errCol = ConvertWithSchemaV1(irow, col, trimColumns, parquetSchemaInfo.Fields[jcol], castFnc)
+				record[jcol], errCol = ConvertWithSchemaV1(irow, col, trimColumns, fieldsRead[jcol], castFnc)
 				if errCol != nil {
 					return currentRow, inputRowCount, false, fmt.Errorf(
 						"while reading input records (ReadParquetFile) for column %d (%s) with value %v: %v",
-						jcol, parquetSchemaInfo.Columns()[jcol], col.ValueStr(irow), errCol)
+						jcol, fieldsRead[jcol].Name, col.ValueStr(irow), errCol)
 				}
 			}
 		}

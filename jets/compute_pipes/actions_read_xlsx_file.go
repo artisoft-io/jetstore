@@ -12,9 +12,12 @@ import (
 	"github.com/thedatashed/xlsxreader"
 )
 
-// ReadXlsxFile reads an xlsx file and sends the records to computePipesInputCh
-// EnforceRowMinLength and EnforceRowMaxLength does not apply to xlsx files, values
-// past the last expected field are ignored. As a result badRowChannel is not used.
+// ReadXlsxFile reads an xlsx file and sends the records to computePipesInputCh.
+// EnforceRowMinLength and EnforceRowMaxLength do not apply to xlsx files, so
+// badRowChannel is not used. With no reorder_columns_on_read, the cells past the
+// channel's last file column are ignored. With one, the channel's column i takes
+// the cell at reorder[i], at any position, and a cell no position names is
+// ignored (reorder_columns_on_read.go).
 func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo map[string]any,
 	castToRdfTxtTypeFncs []*CastToRdfTxtFnc, reorderColumnsOnRead []int,
 	computePipesInputCh chan<- []any, badRowChannel *BadRowsChannel) (int64, int64, error) {

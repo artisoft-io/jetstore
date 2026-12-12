@@ -62,8 +62,8 @@ func (r *ArrayRecord) Release() {
 func NewParquetSchemaInfo(schema *arrow.Schema) *ParquetSchemaInfo {
 	fields := schema.Fields()
 	fieldsInfo := make([]*FieldInfo, 0, len(fields))
-	var precision, scale int32
 	for _, field := range fields {
+		var precision, scale int32 // its own: until 2026-12-11 the last decimal's
 		switch vv := field.Type.(type) {
 		case *arrow.Decimal128Type:
 			precision = vv.Precision
