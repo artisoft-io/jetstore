@@ -39,6 +39,17 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	var enforceRowMinLength, enforceRowMaxLength bool
 	var expectedNbrColumnsInFile int
 	var dropExcedentHeaders bool
+	// A stage file checked against its channel's columns (stage_columns_check.go)
+	// is read as a record of exactly those columns, whatever its header carries:
+	// the file's missing trailing columns are null and its extra trailing ones are
+	// dropped. A stage file read through file_key is read by a reducing step,
+	// where no partfile key component nor added input column is appended, so the
+	// record is the channel's record. Until 2026-12-11 the record had the file's
+	// length: a file missing trailing columns gave records too short for the
+	// channel (a column read past the record failed, or a strict filter dropped
+	// the row), and one with extra columns gave records too long, which a strict
+	// filter dropped too.
+	stageNbrColumns := len(filePath.StageColumns)
 	// Get the encoding and csv delimiter (from the schema provider), if delimiter is not specified assume it's ',' for reducing
 	encoding := inputChannelConfig.Encoding
 	noQuote := inputChannelConfig.NoQuotes
@@ -361,6 +372,10 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		nCol := rowLen
 		if dropExcedentHeaders || nCol < expectedNbrColumnsInFile {
 			nCol = expectedNbrColumnsInFile
+		}
+		if stageNbrColumns > 0 {
+			// The channel's columns, padded with null or cut, as described above
+			nCol = stageNbrColumns
 		}
 		record = make([]any, 0, nCol+len(extColumns)+len(cpCtx.AddionalInputHeaders))
 		for i := range nCol {

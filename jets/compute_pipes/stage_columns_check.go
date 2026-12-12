@@ -19,7 +19,10 @@ import (
 // channel spec, position by position, and refuses the file at the first column
 // whose name differs, naming the file and the column. A file that only lacks
 // trailing columns (a property appended to the class), or carries extra trailing
-// ones, reads every shared column at its place: it is logged and read, as before.
+// ones, reads every shared column at its place: it is logged and read, as before,
+// and each of its records carries the channel's columns, the missing ones null
+// and the extra ones dropped (ReadCsvFile). Until 2026-12-11 the log said so and
+// the record had the file's length instead.
 //
 // The check applies to a csv channel of type stage with a file_key, main input or
 // merge channel, whose channel spec lists its columns (not same_columns_as_input
@@ -53,7 +56,7 @@ func checkStageFileColumns(key, channel string, header, expected []string) error
 	}
 	if len(header) != len(expected) {
 		log.Printf("Stage file %s has %d columns and channel %s reads %d; the first %d agree, so the file is read "+
-			"(missing trailing columns are empty, extra ones are ignored)", key, len(header), channel, len(expected), n)
+			"(missing trailing columns are null, extra ones are dropped)", key, len(header), channel, len(expected), n)
 	}
 	return nil
 }
