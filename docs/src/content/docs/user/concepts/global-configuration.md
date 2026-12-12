@@ -52,6 +52,15 @@ The client and vendor whose levels apply are those of the run's main input: its 
 when the pipeline configuration or the schema event sets them, otherwise the client and organisation
 the input was registered under. The workspace is the installation's own.
 
+**Which levels are read is decided before any of them is merged.** The start takes `$CLIENT` and
+`$ORG` as levels 4 and 5 leave them, reads the client's and the vendor's levels, and only then merges
+levels 1 to 3. So a `$CLIENT` or `$ORG` written at a global level never changes which client's or
+vendor's levels a run reads, and since 2026-12-11 saving refuses both. Levels 6 and 7 are merged after
+the global levels, so a `$CLIENT` or `$ORG` set in the process configuration's `env_json`, or the
+source configuration's client and organisation that a file input's run puts in its env, change the
+run's env from that point and not which global levels it read. The code is `applyGlobalConfig`, called
+from the sharding start `shardingInitializeCpipes`, in `jets/compute_pipes/`.
+
 ## What a global configuration may hold
 
 The same settings as a source configuration's schema provider:
