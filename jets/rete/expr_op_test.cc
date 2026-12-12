@@ -2181,9 +2181,10 @@ TEST(StringOperators, NullInNullOut) {
 
 // Null in, null out for the operators that still threw on a null operand in a session's
 // rule, which failed the session (2026-12-11): the binary string operators, not,
-// create_entity, create_literal, create_resource, and the aggregates, which also give
-// null for a blank-node subject. An operand that is neither null nor of a type the
-// operator takes still throws in a session's rule.
+// create_entity, create_literal, create_resource, and the aggregates. An operand that is
+// neither null nor of a type the operator takes still throws in a session's rule. (The
+// aggregates gave null for a blank-node subject too until later that day, when they
+// came to aggregate a held blank node's values: AggregatesOverABlankNodeSubject.)
 TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
   SessionRow sr;
   auto const* row = sr.row.get();
@@ -2232,12 +2233,11 @@ TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
   { NotVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
   { CreateResourceVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text), RDFTTYPE(rdf::NamedResource("abc"))); }
 
-  // aggregates: a null operand, or a blank-node subject, is null; a subject that is
-  // neither a node nor null still throws
+  // aggregates: a null operand is null; a subject that is neither a node nor null still
+  // throws
   auto aggregate = [&](auto op, char const* name) {
     EXPECT_TRUE(null(or_threw(op, nil, res))) << "null " << name << ": " << or_threw(op, nil, res);
     EXPECT_TRUE(null(or_threw(op, res, nil))) << name << " null: " << or_threw(op, res, nil);
-    EXPECT_TRUE(null(or_threw(op, bn, res))) << "a blank node " << name << ": " << or_threw(op, bn, res);
     EXPECT_TRUE(threw(or_threw(op, five, res))) << "5 " << name;
     EXPECT_TRUE(threw(or_threw(op, text, res))) << "\"abc\" " << name;
   };
@@ -2246,6 +2246,84 @@ TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
   aggregate(SortedHeadVisitor(nullptr, row), "sorted_head");
   aggregate(SumValuesVisitor(nullptr, row), "sum_values");
   aggregate(JoinValuesVisitor(nullptr, row), "join_values");
+}
+
+
+// The aggregates take a blank node as their subject (2026-12-11), as exist, exist_not
+// and size_of do since 2026-12-10: the subject of a row multi_lookup serves is one. A
+// blank node the session holds is aggregated over its values as a named resource is,
+// since the operators read (subject, property, ?v) whatever the subject is. One it does
+// not hold, or one with no value of the property, is an aggregate over no values: null.
+// Earlier on 2026-12-11 every blank-node subject was null; before that it threw "Invalid
+// arguments for max_of" (or its own name) in a session's rule and failed the session.
+TEST_F(ExprOpTest, AggregatesOverABlankNodeSubject) {
+  SessionRow sr;
+  auto * sess = this->rete_session->rdf_session();
+  auto rmgr = sess->rmgr();
+  auto const* jr = rmgr->jets();
+  auto amount = rmgr->create_resource("amount");
+  auto name = rmgr->create_resource("name");
+  auto has = rmgr->create_resource("has");
+  auto weight = rmgr->create_resource("weight");
+  rmgr->create_resource("absent");
+  auto cfg = rmgr->create_resource("cfg");
+  sess->insert(cfg, jr->jets__entity_property, has);
+  sess->insert(cfg, jr->jets__value_property, weight);
+  sess->insert(cfg, jr->jets__operator, rmgr->create_literal(std::string("<")));
+  auto light = rmgr->create_resource("light");
+  auto heavy = rmgr->create_resource("heavy");
+  sess->insert(light, weight, rmgr->create_literal(int32_t(1)));
+  sess->insert(heavy, weight, rmgr->create_literal(int32_t(9)));
+  // the same values on a blank node and on a named resource
+  auto row = rmgr->create_bnode();
+  auto named = rmgr->create_resource("named");
+  for(auto s: {row, named}) {
+    sess->insert(s, amount, rmgr->create_literal(int32_t(3)));
+    sess->insert(s, amount, rmgr->create_literal(int32_t(5)));
+    sess->insert(s, name, rmgr->create_literal(std::string("a")));
+    sess->insert(s, name, rmgr->create_literal(std::string("b")));
+    sess->insert(s, has, light);
+    sess->insert(s, has, heavy);
+  }
+  MaxOfVisitor max_of(this->rete_session.get(), sr.row.get());
+  MinOfVisitor min_of(this->rete_session.get(), sr.row.get());
+  SortedHeadVisitor sorted_head(this->rete_session.get(), sr.row.get());
+  SumValuesVisitor sum_values(this->rete_session.get(), sr.row.get());
+  JoinValuesVisitor join_values(this->rete_session.get(), sr.row.get());
+  RDFTTYPE const bn = *row;
+  RDFTTYPE const nr = rdf::NamedResource("named");
+  RDFTTYPE const unheld = rdf::BlankNode(987654);
+  auto R = [](char const* n) { return RDFTTYPE(rdf::NamedResource(n)); };
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+
+  // a held blank node: as the named resource with the same values
+  EXPECT_EQ(or_threw(max_of, bn, R("amount")), RDFTTYPE(rdf::LInt32(5)));
+  EXPECT_EQ(or_threw(min_of, bn, R("amount")), RDFTTYPE(rdf::LInt32(3)));
+  EXPECT_EQ(or_threw(sum_values, bn, R("amount")), RDFTTYPE(rdf::LInt32(8)));
+  EXPECT_EQ(or_threw(sorted_head, bn, R("cfg")), R("light"));
+  EXPECT_FALSE(null(or_threw(join_values, bn, R("name"))));
+  EXPECT_EQ(or_threw(join_values, bn, R("name")), or_threw(join_values, nr, R("name")));
+  EXPECT_EQ(or_threw(max_of, bn, R("amount")), or_threw(max_of, nr, R("amount")));
+  EXPECT_EQ(or_threw(min_of, bn, R("amount")), or_threw(min_of, nr, R("amount")));
+  EXPECT_EQ(or_threw(sum_values, bn, R("amount")), or_threw(sum_values, nr, R("amount")));
+  EXPECT_EQ(or_threw(sorted_head, bn, R("cfg")), or_threw(sorted_head, nr, R("cfg")));
+
+  // no values: a held blank node without the property, and a blank node not held
+  for(auto const& s: {bn, unheld}) {
+    RDFTTYPE const p = s == bn ? R("absent") : R("amount");
+    EXPECT_TRUE(null(or_threw(max_of, s, p))) << s << " max_of " << p;
+    EXPECT_TRUE(null(or_threw(min_of, s, p))) << s << " min_of " << p;
+    EXPECT_TRUE(null(or_threw(sum_values, s, p))) << s << " sum_values " << p;
+    EXPECT_TRUE(null(or_threw(join_values, s, p))) << s << " join_values " << p;
+  }
+  EXPECT_TRUE(null(or_threw(sorted_head, unheld, R("cfg"))));
+
+  // a property or configuration the session does not hold still throws, as for a named
+  // subject, and so does a property that is not a resource
+  EXPECT_TRUE(threw(or_threw(max_of, bn, R("nowhere"))));
+  EXPECT_TRUE(threw(or_threw(sum_values, unheld, R("nowhere"))));
+  EXPECT_TRUE(threw(or_threw(min_of, bn, RDFTTYPE(rdf::LString("amount")))));
 }
 
 

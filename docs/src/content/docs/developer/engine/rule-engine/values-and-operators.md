@@ -50,6 +50,33 @@ Before that day `and` and `or` gave 0 for any such pair too.
   with), `LogicalOperators.AndAndOrFollowTheTruthSpecification` in `expr_op_test.cc`, and
   `OperatorFactoryTest.AndAndOrReadEachOperandsTruth`.
 
+## The aggregates over a lookup row — 2026-12-11
+
+**`max_of`, `min_of`, `sorted_head`, `sum_values` and `join_values` take a blank node as their
+subject and aggregate its values as they do a named resource's.** A row that `multi_lookup` or
+`multi_lookup_rand` serves is a blank node, and `exist`, `exist_not` and `size_of` read its values
+since 2026-12-10 (see *`exist`, `exist_not` and `size_of` of a lookup row*, below); the aggregates
+now do too, so `(?row max_of AMOUNT)` is the largest `AMOUNT` of the row.
+
+- **A blank node with no value of the property, or one the session does not hold, is an aggregate
+  over no values: null**, as for a named resource with no values. A property or configuration the
+  session does not hold still throws, as for a named subject.
+- **What it was until then.** Earlier the same day an aggregate over any blank-node subject was null
+  (see *Null in, null out*, below), and before that it threw `Invalid arguments for max_of` (or
+  its own name) in a session's rule, which failed the session's `ExecuteRules`.
+- **Measured before the change against every rule file of the workspaces on 2026-12-11**: of the
+  209 distinct aggregate expressions, none has a subject that can be a blank node. A variable can
+  be one when it is bound as the object of `jets:lookup_multi_rows`, as the subject of a lookup
+  column, `jets:row_id` or `jets:range_value`, or through a property a rule asserts from one of
+  those, followed to a fixed point over each workspace; every aggregate's subject is bound
+  otherwise. A run that completed cannot have reached such an aggregate, which threw before
+  2026-12-11, so no result changes.
+- Each visitor has an overload for a blank-node subject beside the named one, and both call one
+  `aggregate` body; `get_aggregate_operands` (`expr_op_arithmetics.h`) gives the session's node for
+  the blank node, or none, which is null. The rows are `ExprOpTest.AggregatesOverABlankNodeSubject`
+  in `expr_op_test.cc` and, through `multi_lookup` and the operator factory,
+  `LookupReferenceDbTest.ExistAndExistNotTakeAServedRow` in `lookup_reference_db_test.cc`.
+
 ## Null in, null out for the operators that still threw on null — 2026-12-11
 
 **The binary string operators, `not`, `create_entity`, `create_literal`, `create_resource` and
@@ -60,7 +87,7 @@ string operators have since 2026-12-10:
 |---|---|---|
 | `literal_regex`, `contains`, `starts_with`, `ends_with`, `apply_format`, `substring_of`, `char_at`, `replace_char_of` | either operand null, or both | threw `Invalid arguments for contains` (or its own name; `literal_regex` said `REGEX`) |
 | `not`, `create_entity`, `create_literal`, `create_resource` | the operand null | threw `Invalid arguments for not` (or its own name) |
-| `max_of`, `min_of`, `sorted_head`, `sum_values`, `join_values` | either operand null, or the subject a blank node | threw `Invalid arguments for max_of` (or its own name) |
+| `max_of`, `min_of`, `sorted_head`, `sum_values`, `join_values` | either operand null, or the subject a blank node (until later the same day: see *The aggregates over a lookup row*, above) | threw `Invalid arguments for max_of` (or its own name) |
 
 - The throw failed the session's `ExecuteRules`. With no row (at compile time, or an expression
   evaluated alone) these were null already.
@@ -69,10 +96,11 @@ string operators have since 2026-12-10:
   an aggregate of a literal subject. `literal_regex`'s message now names it.
 - **`create_entity` of null makes no entity.** `create_entity` of 0 or of empty text still makes
   one keyed by a new uuid.
-- **An aggregate over a blank-node subject is null**, as an aggregate over no values is (see *Null
-  where a rule expects nothing*, below). A blank node is the subject of a row `multi_lookup` serves;
-  `exist`, `exist_not` and `size_of` read such a row's values (2026-12-10), and the aggregates do
-  not.
+- *Superseded later the same day: the aggregates read a blank node's values (see* The aggregates
+  over a lookup row*, above).* **An aggregate over a blank-node subject is null**, as an aggregate
+  over no values is (see *Null where a rule expects nothing*, below). A blank node is the subject of
+  a row `multi_lookup` serves; `exist`, `exist_not` and `size_of` read such a row's values
+  (2026-12-10), and the aggregates did not.
 - The rows are `NullInNullOut.BinaryStringNotCreateAndAggregates` and `CharAt.TheEdges` in
   `expr_op_test.cc`; the catch-alls test `any_null_v` (`expr.h`) and, for the aggregates,
   `aggregate_is_null_v` (`expr_op_arithmetics.h`).
