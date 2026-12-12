@@ -91,6 +91,14 @@ TEST_F(OperatorFactoryTest, AndAndOrReadEachOperandsTruth) {
   EXPECT_EQ(eval(this->factory.create_binary_expr(0, text("yes"), "and", one)), rdf::True());
   EXPECT_EQ(eval(this->factory.create_binary_expr(0, one, "or", cst(rdf::Null()))), rdf::True());
   EXPECT_EQ(eval(this->factory.create_binary_expr(0, text("no"), "or", text("x"))), rdf::Null());
+  // and, later the same day, a resource and a date are true, as a filter reads them, and
+  // not of one is 0: the and was 0, and the not null with no row and a throw with one
+  auto res = cst(rdf::RdfAstType(rdf::NamedResource("r")));
+  auto day = cst(rdf::RdfAstType(rdf::LDate(rdf::date(2025, 1, 1))));
+  EXPECT_EQ(eval(this->factory.create_binary_expr(0, one, "and", res)), rdf::True());
+  EXPECT_EQ(eval(this->factory.create_binary_expr(0, day, "and", one)), rdf::True());
+  EXPECT_EQ(eval(this->factory.create_unary_expr(0, "not", res)), rdf::False());
+  EXPECT_EQ(eval(this->factory.create_unary_expr(0, "not", day)), rdf::False());
 }
 
 }   // namespace

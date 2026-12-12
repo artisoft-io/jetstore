@@ -2141,6 +2141,50 @@ TEST_F(ExprOpTest, ExistExistNotAndSizeOfTakeABlankNodeSubject) {
 }
 
 
+// exist, exist_not and size_of of a null operand, either side, are null in, null out
+// (2026-12-11), in a session's rule as with no row: a lookup that found no row is null.
+// Until then a null subject fell to the catch-all, which threw "Invalid arguments for
+// exist_not" and failed the session. Not false, true and 0, because a null subject can
+// hold triples: the graph refuses only a missing node, and null is a node, so a
+// consequent whose subject is null asserts one, and an answer read from the graph would
+// depend on whether a rule had. A subject that is text or a number still throws.
+TEST_F(ExprOpTest, ExistExistNotAndSizeOfOfNull) {
+  SessionRow sr;
+  auto sess = this->rete_session->rdf_session();
+  auto rmgr = sess->rmgr();
+  auto column = rmgr->create_resource("column");
+  ExistVisitor exist(this->rete_session.get(), sr.row.get());
+  ExistNotVisitor exist_not(this->rete_session.get(), sr.row.get());
+  SizeOfVisitor size_of(this->rete_session.get(), sr.row.get());
+  RDFTTYPE const nil = rdf::Null();
+  RDFTTYPE const has = rdf::NamedResource("column");
+  RDFTTYPE const subject = rdf::NamedResource("column");
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  for(int with_a_null_subject_triple: {0, 1}) {
+    if(with_a_null_subject_triple) {
+      // what makes null rather than false the answer: the graph holds this triple
+      sess->insert(rmgr->get_null(), column, rmgr->create_literal("a"));
+      ASSERT_NE(sess->get_object(rmgr->get_null(), column), nullptr);
+    }
+    EXPECT_TRUE(null(or_threw(exist, nil, has))) << or_threw(exist, nil, has);
+    EXPECT_TRUE(null(or_threw(exist_not, nil, has))) << or_threw(exist_not, nil, has);
+    EXPECT_TRUE(null(or_threw(size_of, nil, has))) << or_threw(size_of, nil, has);
+  }
+  // a null property, and both, are null too
+  EXPECT_TRUE(null(or_threw(exist, subject, nil)));
+  EXPECT_TRUE(null(or_threw(exist_not, subject, nil)));
+  EXPECT_TRUE(null(or_threw(size_of, nil, nil)));
+  // a subject that is not a node, and a property that is not a resource, still throw
+  EXPECT_TRUE(threw(or_threw(exist_not, RDFTTYPE(rdf::LString("x")), has)));
+  EXPECT_TRUE(threw(or_threw(exist, RDFTTYPE(rdf::LInt32(1)), has)));
+  EXPECT_TRUE(threw(or_threw(size_of, subject, RDFTTYPE(rdf::LString("column")))));
+  // a filter on one does not pass, and raises nothing
+  auto filter = create_expr_binary_operator<ExistNotVisitor>(0, create_expr_cst(nil), create_expr_cst(has));
+  EXPECT_FALSE(filter->eval_filter(this->rete_session.get(), sr.row.get()));
+}
+
+
 // The unary string operators give null for a null argument, in a session's rule as with
 // no row: to_upper, to_lower, trim, length_of, parse_usd_currency, uuid_md5 and
 // uuid_sha1. Each threw "Invalid arguments for ..." in a session's rule and failed the
@@ -2181,9 +2225,10 @@ TEST(StringOperators, NullInNullOut) {
 
 // Null in, null out for the operators that still threw on a null operand in a session's
 // rule, which failed the session (2026-12-11): the binary string operators, not,
-// create_entity, create_literal, create_resource, and the aggregates, which also give
-// null for a blank-node subject. An operand that is neither null nor of a type the
-// operator takes still throws in a session's rule.
+// create_entity, create_literal, create_resource, and the aggregates. An operand that is
+// neither null nor of a type the operator takes still throws in a session's rule. (The
+// aggregates gave null for a blank-node subject too until later that day, when they
+// came to aggregate a held blank node's values: AggregatesOverABlankNodeSubject.)
 TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
   SessionRow sr;
   auto const* row = sr.row.get();
@@ -2224,20 +2269,29 @@ TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
     EXPECT_TRUE(null(or_threw(op, nil))) << name << " of null: " << or_threw(op, nil);
     EXPECT_TRUE(threw(or_threw(op, wrong))) << name << " of " << wrong;
   };
-  unary(NotVisitor(nullptr, row), "not", res);
   unary(CreateLiteralVisitor(nullptr, row), "create_literal", res);
   unary(CreateResourceVisitor(nullptr, row), "create_resource", RDFTTYPE(rdf::LDouble(1.5)));
   // create_entity of null makes no entity, so it needs no session here
   { CreateEntityVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
   { NotVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, five), rdf::False()); }
+  { NotVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
+
+  // range and create_uuid_resource (later on 2026-12-11): null, either operand of range;
+  // an operand of another type still throws
+  binary(RangeVisitor(nullptr, row), "range", RDFTTYPE(rdf::LInt32(1)), RDFTTYPE(rdf::LInt32(2)));
+  { RangeVisitor op(nullptr, row); EXPECT_TRUE(threw(or_threw(op, five, text))); }
+  { RangeVisitor op(nullptr, row); EXPECT_TRUE(threw(or_threw(op, RDFTTYPE(rdf::LInt64(1)), five))); }
+  unary(CreateUUIDResourceVisitor(nullptr, row), "create_uuid_resource", res);
+  { CreateUUIDResourceVisitor op(nullptr, row); EXPECT_TRUE(threw(or_threw(op, bn))); }
+  { CreateUUIDResourceVisitor op(nullptr, row);
+    EXPECT_EQ(or_threw(op, five).which(), rdf::rdf_named_resource_t); }
   { CreateResourceVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text), RDFTTYPE(rdf::NamedResource("abc"))); }
 
-  // aggregates: a null operand, or a blank-node subject, is null; a subject that is
-  // neither a node nor null still throws
+  // aggregates: a null operand is null; a subject that is neither a node nor null still
+  // throws
   auto aggregate = [&](auto op, char const* name) {
     EXPECT_TRUE(null(or_threw(op, nil, res))) << "null " << name << ": " << or_threw(op, nil, res);
     EXPECT_TRUE(null(or_threw(op, res, nil))) << name << " null: " << or_threw(op, res, nil);
-    EXPECT_TRUE(null(or_threw(op, bn, res))) << "a blank node " << name << ": " << or_threw(op, bn, res);
     EXPECT_TRUE(threw(or_threw(op, five, res))) << "5 " << name;
     EXPECT_TRUE(threw(or_threw(op, text, res))) << "\"abc\" " << name;
   };
@@ -2249,12 +2303,91 @@ TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
 }
 
 
-// `and` and `or` read each operand as `not` and a filter read text (2026-12-11): a number
-// is true when it is not zero; text by rdf::parse_bool, empty text not true, and text
-// outside the spellings of a bool an exception and a null result; null, a resource, a
-// blank node, a date and a datetime not true. The result is 1, 0 or null. Until
-// 2026-12-11 any text that was not empty was true and any pair that was not two numbers
-// or two texts was 0, so "false" and "false" was 1, and 1 or null was 0.
+// The aggregates take a blank node as their subject (2026-12-11), as exist, exist_not
+// and size_of do since 2026-12-10: the subject of a row multi_lookup serves is one. A
+// blank node the session holds is aggregated over its values as a named resource is,
+// since the operators read (subject, property, ?v) whatever the subject is. One it does
+// not hold, or one with no value of the property, is an aggregate over no values: null.
+// Earlier on 2026-12-11 every blank-node subject was null; before that it threw "Invalid
+// arguments for max_of" (or its own name) in a session's rule and failed the session.
+TEST_F(ExprOpTest, AggregatesOverABlankNodeSubject) {
+  SessionRow sr;
+  auto * sess = this->rete_session->rdf_session();
+  auto rmgr = sess->rmgr();
+  auto const* jr = rmgr->jets();
+  auto amount = rmgr->create_resource("amount");
+  auto name = rmgr->create_resource("name");
+  auto has = rmgr->create_resource("has");
+  auto weight = rmgr->create_resource("weight");
+  rmgr->create_resource("absent");
+  auto cfg = rmgr->create_resource("cfg");
+  sess->insert(cfg, jr->jets__entity_property, has);
+  sess->insert(cfg, jr->jets__value_property, weight);
+  sess->insert(cfg, jr->jets__operator, rmgr->create_literal(std::string("<")));
+  auto light = rmgr->create_resource("light");
+  auto heavy = rmgr->create_resource("heavy");
+  sess->insert(light, weight, rmgr->create_literal(int32_t(1)));
+  sess->insert(heavy, weight, rmgr->create_literal(int32_t(9)));
+  // the same values on a blank node and on a named resource
+  auto row = rmgr->create_bnode();
+  auto named = rmgr->create_resource("named");
+  for(auto s: {row, named}) {
+    sess->insert(s, amount, rmgr->create_literal(int32_t(3)));
+    sess->insert(s, amount, rmgr->create_literal(int32_t(5)));
+    sess->insert(s, name, rmgr->create_literal(std::string("a")));
+    sess->insert(s, name, rmgr->create_literal(std::string("b")));
+    sess->insert(s, has, light);
+    sess->insert(s, has, heavy);
+  }
+  MaxOfVisitor max_of(this->rete_session.get(), sr.row.get());
+  MinOfVisitor min_of(this->rete_session.get(), sr.row.get());
+  SortedHeadVisitor sorted_head(this->rete_session.get(), sr.row.get());
+  SumValuesVisitor sum_values(this->rete_session.get(), sr.row.get());
+  JoinValuesVisitor join_values(this->rete_session.get(), sr.row.get());
+  RDFTTYPE const bn = *row;
+  RDFTTYPE const nr = rdf::NamedResource("named");
+  RDFTTYPE const unheld = rdf::BlankNode(987654);
+  auto R = [](char const* n) { return RDFTTYPE(rdf::NamedResource(n)); };
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+
+  // a held blank node: as the named resource with the same values
+  EXPECT_EQ(or_threw(max_of, bn, R("amount")), RDFTTYPE(rdf::LInt32(5)));
+  EXPECT_EQ(or_threw(min_of, bn, R("amount")), RDFTTYPE(rdf::LInt32(3)));
+  EXPECT_EQ(or_threw(sum_values, bn, R("amount")), RDFTTYPE(rdf::LInt32(8)));
+  EXPECT_EQ(or_threw(sorted_head, bn, R("cfg")), R("light"));
+  EXPECT_FALSE(null(or_threw(join_values, bn, R("name"))));
+  EXPECT_EQ(or_threw(join_values, bn, R("name")), or_threw(join_values, nr, R("name")));
+  EXPECT_EQ(or_threw(max_of, bn, R("amount")), or_threw(max_of, nr, R("amount")));
+  EXPECT_EQ(or_threw(min_of, bn, R("amount")), or_threw(min_of, nr, R("amount")));
+  EXPECT_EQ(or_threw(sum_values, bn, R("amount")), or_threw(sum_values, nr, R("amount")));
+  EXPECT_EQ(or_threw(sorted_head, bn, R("cfg")), or_threw(sorted_head, nr, R("cfg")));
+
+  // no values: a held blank node without the property, and a blank node not held
+  for(auto const& s: {bn, unheld}) {
+    RDFTTYPE const p = s == bn ? R("absent") : R("amount");
+    EXPECT_TRUE(null(or_threw(max_of, s, p))) << s << " max_of " << p;
+    EXPECT_TRUE(null(or_threw(min_of, s, p))) << s << " min_of " << p;
+    EXPECT_TRUE(null(or_threw(sum_values, s, p))) << s << " sum_values " << p;
+    EXPECT_TRUE(null(or_threw(join_values, s, p))) << s << " join_values " << p;
+  }
+  EXPECT_TRUE(null(or_threw(sorted_head, unheld, R("cfg"))));
+
+  // a property or configuration the session does not hold still throws, as for a named
+  // subject, and so does a property that is not a resource
+  EXPECT_TRUE(threw(or_threw(max_of, bn, R("nowhere"))));
+  EXPECT_TRUE(threw(or_threw(sum_values, unheld, R("nowhere"))));
+  EXPECT_TRUE(threw(or_threw(min_of, bn, RDFTTYPE(rdf::LString("amount")))));
+}
+
+
+// `and` and `or` read each operand as a filter does (2026-12-11): a number is true when
+// it is not zero; text by rdf::parse_bool, empty text not true, and text outside the
+// spellings of a bool an exception and a null result; a resource, a blank node, a date
+// and a datetime true; null not true. The result is 1, 0 or null. Earlier on 2026-12-11
+// (jetstore#2829) a resource, a blank node, a date and a datetime were not true; before
+// that any text that was not empty was true and any pair that was not two numbers or two
+// texts was 0, so "false" and "false" was 1, and 1 or null was 0.
 //
 // The right operand is not evaluated when the left one decides: for `and` a left operand
 // that is not true, for `or` one that is true, and for both one that raised an exception.
@@ -2276,12 +2409,13 @@ TEST(LogicalOperators, AndAndOrFollowTheTruthSpecification) {
   auto S = [](char const* t) { return RDFTTYPE(rdf::LString(t)); };
 
   std::vector<RDFTTYPE> const not_true = {
-    rdf::Null(), rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
-    rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
+    rdf::Null(),
     rdf::LInt32(0), rdf::LUInt32(0), rdf::LInt64(0), rdf::LUInt64(0), rdf::LDouble(0),
     S(""), S("  "), S("false"), S("F"), S(" no "), S("0"),
   };
   std::vector<RDFTTYPE> const is_true = {
+    rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
+    rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
     rdf::LInt32(1), rdf::LUInt32(2), rdf::LInt64(-3), rdf::LUInt64(4), rdf::LDouble(0.5),
     rdf::LDouble(std::numeric_limits<double>::quiet_NaN()),
     S("true"), S("T"), S(" Yes "), S("y"), S("1"),
@@ -2330,9 +2464,13 @@ TEST(LogicalOperators, AndAndOrFollowTheTruthSpecification) {
   EXPECT_EQ(or_of(rdf::LInt32(1), cst(S("x"))), T);     // was 0; "x" is not evaluated
   EXPECT_EQ(and_of(rdf::LInt32(1), cst(S("x"))), N);    // was 0; "x" is not a bool
   EXPECT_EQ(or_of(S("no"), cst(S(""))), F);             // was 1: text not empty
+  // and later the same day, a resource, a blank node, a date and a datetime: true, as a
+  // filter reads them
+  EXPECT_EQ(or_of(rdf::LInt32(0), cst(rdf::NamedResource("r"))), T);  // was 0
+  EXPECT_EQ(and_of(rdf::LDate(rdf::date(2025, 1, 1)), cst(rdf::LInt32(1))), T);  // was 0
+  EXPECT_EQ(and_of(rdf::BlankNode(3), cst(rdf::Null())), F);  // null is not true
   // and a result that did not
   EXPECT_EQ(and_of(rdf::LInt32(2), cst(rdf::LDouble(0.5))), T);
-  EXPECT_EQ(or_of(rdf::LInt32(0), cst(rdf::NamedResource("r"))), F);
 
   // the guard of the report: (is_literal ?x) and ((trim ?x) == "") with ?x not a literal
   for(auto const& x: {RDFTTYPE(rdf::NamedResource("r")), RDFTTYPE(rdf::BlankNode(3))}) {

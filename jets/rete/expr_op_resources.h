@@ -44,6 +44,14 @@ using RDFTTYPE = rdf::RdfAstType;
 // which threw "Invalid arguments for exist_not" in a session's rule and failed the
 // session. nullptr when the session holds no such node: exist is then false,
 // exist_not true and size_of 0, as for a named resource it does not hold.
+//
+// A null subject, a lookup that found no row say, or a null operand on either side, is
+// null in, null out (2026-12-11): until then it fell to the catch-all, which threw
+// "Invalid arguments for exist_not" in a session's rule and failed the session. Not
+// false, true and 0: the graph refuses only a missing node (rdf_graph::insert), and null
+// is a node, so a consequent whose subject evaluates to null, a variable bound to a
+// lookup row's NULL cell say, asserts a triple with a null subject, and an answer read
+// from the graph would depend on whether some rule had done so.
 inline rdf::r_index
 subject_node(ReteSession * rs, rdf::NamedResource const& s)
 {
@@ -144,6 +152,9 @@ struct CreateUUIDResourceVisitor: public boost::static_visitor<RDFTTYPE>, public
   CreateUUIDResourceVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   CreateUUIDResourceVisitor(): rs(nullptr), br(nullptr) {}
   template<class T> RDFTTYPE operator()(T lhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for create_uuid_resource: ("<<lhs<<")");};
+  // null in, null out, since 2026-12-11: until then it threw in a session's rule, which
+  // failed the session; a resource, a blank node, a date and a datetime still throw
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}
 
   RDFTTYPE operator()(rdf::LInt32  lhs)const{return rdf::NamedResource(rdf::create_uuid());}
   RDFTTYPE operator()(rdf::LUInt32 lhs)const{return rdf::NamedResource(rdf::create_uuid());}
@@ -161,7 +172,12 @@ struct CreateUUIDResourceVisitor: public boost::static_visitor<RDFTTYPE>, public
 struct ExistVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   ExistVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for exist: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out: see subject_node
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for exist: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->exist(subject_node(this->rs, lhs), rhs);}
   RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->exist(subject_node(this->rs, lhs), rhs);}
@@ -191,7 +207,12 @@ struct ExistVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 struct ExistNotVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   ExistNotVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for exist_not: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out: see subject_node
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for exist_not: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->exist_not(subject_node(this->rs, lhs), rhs);}
   RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->exist_not(subject_node(this->rs, lhs), rhs);}
@@ -221,7 +242,12 @@ struct ExistNotVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGrap
 struct SizeOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   SizeOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for size_of: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out: see subject_node
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for size_of: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->size_of(subject_node(this->rs, lhs), rhs);}
   RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->size_of(subject_node(this->rs, lhs), rhs);}

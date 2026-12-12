@@ -309,6 +309,13 @@ TEST(LookupReferenceDbTest, ExistAndExistNotTakeAServedRow)
   EXPECT_EQ(eval("exist", "ref:name"), rdf::RdfAstType(rdf::LInt32(0)));
   EXPECT_EQ(eval("exist_not", "ref:name"), rdf::RdfAstType(rdf::LInt32(1)));
   EXPECT_EQ(eval("size_of", "NAME"), rdf::RdfAstType(rdf::LInt32(1)));
+  // and the aggregates read its values (2026-12-11): earlier that day max_of and min_of
+  // of a served row were null, and before that they threw and the session failed
+  auto const name = rdf_session->get_object(itor.get_object(), rmgr->create_resource("NAME"));
+  ASSERT_NE(name, nullptr);
+  EXPECT_EQ(eval("max_of", "NAME"), *name);
+  EXPECT_EQ(eval("min_of", "NAME"), *name);
+  EXPECT_EQ(eval("max_of", "ref:name").which(), rdf::rdf_null_t);   // no value: null
 }
 
 }   // namespace
