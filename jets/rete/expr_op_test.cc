@@ -2224,12 +2224,12 @@ TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
     EXPECT_TRUE(null(or_threw(op, nil))) << name << " of null: " << or_threw(op, nil);
     EXPECT_TRUE(threw(or_threw(op, wrong))) << name << " of " << wrong;
   };
-  unary(NotVisitor(nullptr, row), "not", res);
   unary(CreateLiteralVisitor(nullptr, row), "create_literal", res);
   unary(CreateResourceVisitor(nullptr, row), "create_resource", RDFTTYPE(rdf::LDouble(1.5)));
   // create_entity of null makes no entity, so it needs no session here
   { CreateEntityVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
   { NotVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, five), rdf::False()); }
+  { NotVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
   { CreateResourceVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text), RDFTTYPE(rdf::NamedResource("abc"))); }
 
   // aggregates: a null operand, or a blank-node subject, is null; a subject that is
@@ -2249,12 +2249,13 @@ TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
 }
 
 
-// `and` and `or` read each operand as `not` and a filter read text (2026-12-11): a number
-// is true when it is not zero; text by rdf::parse_bool, empty text not true, and text
-// outside the spellings of a bool an exception and a null result; null, a resource, a
-// blank node, a date and a datetime not true. The result is 1, 0 or null. Until
-// 2026-12-11 any text that was not empty was true and any pair that was not two numbers
-// or two texts was 0, so "false" and "false" was 1, and 1 or null was 0.
+// `and` and `or` read each operand as a filter does (2026-12-11): a number is true when
+// it is not zero; text by rdf::parse_bool, empty text not true, and text outside the
+// spellings of a bool an exception and a null result; a resource, a blank node, a date
+// and a datetime true; null not true. The result is 1, 0 or null. Earlier on 2026-12-11
+// (jetstore#2829) a resource, a blank node, a date and a datetime were not true; before
+// that any text that was not empty was true and any pair that was not two numbers or two
+// texts was 0, so "false" and "false" was 1, and 1 or null was 0.
 //
 // The right operand is not evaluated when the left one decides: for `and` a left operand
 // that is not true, for `or` one that is true, and for both one that raised an exception.
@@ -2276,12 +2277,13 @@ TEST(LogicalOperators, AndAndOrFollowTheTruthSpecification) {
   auto S = [](char const* t) { return RDFTTYPE(rdf::LString(t)); };
 
   std::vector<RDFTTYPE> const not_true = {
-    rdf::Null(), rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
-    rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
+    rdf::Null(),
     rdf::LInt32(0), rdf::LUInt32(0), rdf::LInt64(0), rdf::LUInt64(0), rdf::LDouble(0),
     S(""), S("  "), S("false"), S("F"), S(" no "), S("0"),
   };
   std::vector<RDFTTYPE> const is_true = {
+    rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
+    rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
     rdf::LInt32(1), rdf::LUInt32(2), rdf::LInt64(-3), rdf::LUInt64(4), rdf::LDouble(0.5),
     rdf::LDouble(std::numeric_limits<double>::quiet_NaN()),
     S("true"), S("T"), S(" Yes "), S("y"), S("1"),
@@ -2330,9 +2332,13 @@ TEST(LogicalOperators, AndAndOrFollowTheTruthSpecification) {
   EXPECT_EQ(or_of(rdf::LInt32(1), cst(S("x"))), T);     // was 0; "x" is not evaluated
   EXPECT_EQ(and_of(rdf::LInt32(1), cst(S("x"))), N);    // was 0; "x" is not a bool
   EXPECT_EQ(or_of(S("no"), cst(S(""))), F);             // was 1: text not empty
+  // and later the same day, a resource, a blank node, a date and a datetime: true, as a
+  // filter reads them
+  EXPECT_EQ(or_of(rdf::LInt32(0), cst(rdf::NamedResource("r"))), T);  // was 0
+  EXPECT_EQ(and_of(rdf::LDate(rdf::date(2025, 1, 1)), cst(rdf::LInt32(1))), T);  // was 0
+  EXPECT_EQ(and_of(rdf::BlankNode(3), cst(rdf::Null())), F);  // null is not true
   // and a result that did not
   EXPECT_EQ(and_of(rdf::LInt32(2), cst(rdf::LDouble(0.5))), T);
-  EXPECT_EQ(or_of(rdf::LInt32(0), cst(rdf::NamedResource("r"))), F);
 
   // the guard of the report: (is_literal ?x) and ((trim ?x) == "") with ?x not a literal
   for(auto const& x: {RDFTTYPE(rdf::NamedResource("r")), RDFTTYPE(rdf::BlankNode(3))}) {

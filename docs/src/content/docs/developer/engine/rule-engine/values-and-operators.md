@@ -12,6 +12,44 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## A filter, `and`, `or` and `not` read every value alike — 2026-12-11
+
+**`and` and `or` read a resource, a blank node, a date and a datetime as true, as a filter does,
+and `not` of one is 0.** So a filter means the same alone and joined to another: the compiler joins
+the filters it places on one antecedent with `and` (`jet_rule_listener_optimization.go`), and
+`[?x]` on a resource passed alone and failed once joined. One table now reads every operand:
+
+| Value | A filter, `and`, `or` | `not` |
+|---|---|---|
+| a number | true when it is not zero (a NaN included) | 0 or 1 |
+| text, a spelling of true or of false | true or not true | 0 or 1 |
+| empty or blank text | not true | null |
+| any other text | a `jets:exception` naming it; the expression is null | the same |
+| a resource, a blank node, a date, a datetime | **true** | **0** |
+| null | not true | null |
+
+**What it was until then.** Earlier the same day (the section below) `and` and `or` read a
+resource, a blank node, a date and a datetime as not true, while a filter read them as true
+(`rdf::to_bool`, `truth_of` in `rete_session.cc`); and `not` of one threw `Invalid arguments for
+not` in a session's rule, which failed the session's `ExecuteRules`, and was null with no row.
+Before that day `and` and `or` gave 0 for any such pair too.
+
+- **Measured before the change against every rule file of the workspaces on 2026-12-11**: every
+  file compiled with the compiler, filters joined, and each operand of every `and`, `or` and `not`
+  classified by the value it can have at run time, a variable by the antecedent that binds it and
+  the declared type of the property. None of the 585 distinct `and` and `or` expressions nor of
+  the 30 `not` has an operand that can be a resource, a blank node, a date or a datetime: the
+  operands are comparisons, `exist`, `exist_not`, `starts_with`, `is_literal`, `not` and `and` or
+  `or` of those, and one `not` of a configuration value declared as a bool. No joined filter is a
+  bare variable. So no result in those workspaces changes.
+- `LogicalTruthOf` (`expr_op_logics.h`) reads every type but text with `rdf::to_bool_visitor`, the
+  reading a filter uses, and text with `rdf::parse_bool`, as `truth_of` does; `NotVisitor` has an
+  overload for every type and no catch-all, so no operand of `not` throws.
+- The rows are `TruthTest.JoiningFiltersChangesNoneOfThem` in `truth_test.cc` (each value alone, and
+  joined either side by `and` and by `or`, and `not` of it, through the session a filter is evaluated
+  with), `LogicalOperators.AndAndOrFollowTheTruthSpecification` in `expr_op_test.cc`, and
+  `OperatorFactoryTest.AndAndOrReadEachOperandsTruth`.
+
 ## Null in, null out for the operators that still threw on null — 2026-12-11
 
 **The binary string operators, `not`, `create_entity`, `create_literal`, `create_resource` and
@@ -27,7 +65,7 @@ string operators have since 2026-12-10:
 - The throw failed the session's `ExecuteRules`. With no row (at compile time, or an expression
   evaluated alone) these were null already.
 - **An operand that is neither null nor of a type the operator takes still throws**: `contains`
-  of a number, `not` of a resource, `create_literal` of a resource, `create_resource` of a double,
+  of a number, `create_literal` of a resource, `create_resource` of a double,
   an aggregate of a literal subject. `literal_regex`'s message now names it.
 - **`create_entity` of null makes no entity.** `create_entity` of 0 or of empty text still makes
   one keyed by a new uuid.
@@ -51,7 +89,7 @@ the result is 1, 0 or null:
 | text that is a spelling of true (`true`, `t`, `yes`, `y`, `1`, trimmed, in any case) | true |
 | text that is a spelling of false (`false`, `f`, `no`, `n`, `0`), and empty or blank text | not true |
 | any other text (`"x"`, `"maybe"`, `"2"`) | a `jets:exception` naming the text; the expression is null |
-| null, a resource, a blank node, a date or a datetime | not true |
+| null, a resource, a blank node, a date or a datetime | not true; *a resource, a blank node, a date and a datetime are true since later the same day (see the section above)* |
 
 `and` is 1 when both operands are true and `or` when either is; otherwise 0, or null when an
 operand it read raised an exception. So a filter on such an expression does not pass, and the
@@ -77,7 +115,8 @@ evaluated, the left operand having decided). Pairs of numbers give what they gav
   `exist`, `exist_not`, `starts_with`, `is_literal`, `not` of one of those, or another `and` or
   `or`, each of which gives 1 or 0. None has an operand that can be text, null or a value other
   than a number, so no result in those workspaces changes.
-- **A filter on a bare value is not the same as `and`**: a filter reads a resource, a blank node, a
+- *Superseded later on 2026-12-11 (see the section above), and kept as what it was:*
+  **A filter on a bare value is not the same as `and`**: a filter reads a resource, a blank node, a
   date and a datetime as true (`rdf::to_bool`, `truth_of` in `rete_session.cc`), and `and` and `or`
   read them as not true, as they always did. `not` of one of them throws in a session's rule.
   **The compiler joins the filters it places on one antecedent with `and`**
@@ -767,7 +806,7 @@ specification:
 | Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (`isNullCell`, since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Rule configuration (`ParseRdfNodeValue`) | null | pipeline fails at start |
-| Text a rule tests for truth: filter, `and`, `or`, `not` (`and` and `or` since 2026-12-11; until then they read any text that was not empty as true and raised nothing) | null (`not` gives null); a filter does not pass, and `and` and `or` read it as not true; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
+| Text a rule tests for truth: filter, `and`, `or`, `not` (`and` and `or` since 2026-12-11; until then they read any text that was not empty as true and raised nothing. Since 2026-12-11 the four read every other value alike too: a resource, a blank node, a date and a datetime are true, and `not` of one is 0; see *A filter, `and`, `or` and `not` read every value alike*) | null (`not` gives null); a filter does not pass, and `and` and `or` read it as not true; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
 | `map_record` bool cell | null (an empty cell is never cast) | record-level error under the operator's `on_error` |
 | Typed file read (`castToRdfTypeFromTxt`) | null | the read fails, as for a bad date or int: JetStore wrote the file |
 | Rules unit test expected bool | null | the check errors |

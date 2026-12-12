@@ -440,27 +440,29 @@ struct GtVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeede
   BetaRow const* br;
 };
 
-// The truth of an operand of `and` and `or` (2026-12-11), as `not` and a filter read text:
+// The truth of an operand of `and` and `or`, which is a filter's truth (truth_of,
+// rete_session.cc), so that the compiler joining an antecedent's filters with `and`
+// (jet_rule_listener_optimization.go) never changes what one of them means:
 //  - a number is true when it is not zero, a NaN included;
 //  - text is read with rdf::parse_bool: the spellings of true are true, those of false
 //    are false, and empty text (parse_bool's Null) is not true. Text outside the
 //    spellings raises a jets:exception naming it, as NotVisitor does, and the
 //    expression is null (LogicalTruth::Error);
-//  - null, a named resource, a blank node, a date and a datetime are not true.
-// Until 2026-12-11 `and` and `or` read any text that was not empty as true, so
-// "false" and "false" was true, and gave false for any pair that was not two numbers or
-// two texts, so 1 or null, and 1 or "x", were false.
+//  - a named resource, a blank node, a date and a datetime are true (2026-12-11);
+//  - null is not true.
+// Every type but text is read by rdf::to_bool_visitor, as a filter reads it.
+// Earlier on 2026-12-11 (jetstore#2829) `and` and `or` read a resource, a blank node,
+// a date and a datetime as not true, so a bare filter [?x] on one passed alone and
+// failed once the compiler joined it to another filter. Before jetstore#2829 they read
+// any text that was not empty as true, so "false" and "false" was true, and gave false
+// for any pair that was not two numbers or two texts, so 1 or null, and 1 or "x", were
+// false; a resource with a resource, and a date with a date, were false too.
 enum class LogicalTruth { False, True, Error };
 
 struct LogicalTruthOf: public boost::static_visitor<LogicalTruth>
 {
   explicit LogicalTruthOf(ReteSession * rs): rs(rs) {}
-  template<class T> LogicalTruth operator()(T const&)const{return LogicalTruth::False;}
-  LogicalTruth operator()(rdf::LInt32  const& v)const{return of(v.data != 0);}
-  LogicalTruth operator()(rdf::LUInt32 const& v)const{return of(v.data != 0);}
-  LogicalTruth operator()(rdf::LInt64  const& v)const{return of(v.data != 0);}
-  LogicalTruth operator()(rdf::LUInt64 const& v)const{return of(v.data != 0);}
-  LogicalTruth operator()(rdf::LDouble const& v)const{return of(v.data != 0);}
+  template<class T> LogicalTruth operator()(T const& v)const{return of(rdf::to_bool_visitor()(v));}
   LogicalTruth operator()(rdf::LString const& v)const
   {
     switch(rdf::parse_bool(v.data)) {
@@ -566,14 +568,22 @@ struct OrVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeede
 
 // NotVisitor
 // --------------------------------------------------------------------------------------
+// not is 0 for an operand a filter reads as true and 1 for one it reads as not true
+// (LogicalTruthOf), and null for null and for text that is empty or not a bool. So not
+// of a named resource, a blank node, a date or a datetime is 0 (2026-12-11): until then
+// it threw "Invalid arguments for not" in a session's rule, which failed the session,
+// and was null with no row. Every type has an overload, so there is no catch-all.
 struct NotVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
   NotVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   NotVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T> RDFTTYPE operator()(T lhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for not: ("<<lhs<<")");};
   // null in, null out (2026-12-11): until then not of null threw "Invalid arguments
   // for not" in a session's rule, which failed the session
   RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}
+  RDFTTYPE operator()(rdf::NamedResource)const{return rdf::False();}
+  RDFTTYPE operator()(rdf::BlankNode)const{return rdf::False();}
+  RDFTTYPE operator()(rdf::LDate)const{return rdf::False();}
+  RDFTTYPE operator()(rdf::LDatetime)const{return rdf::False();}
 
   RDFTTYPE operator()(rdf::LInt32  lhs)const{return rdf::LInt32{boost::numeric_cast<int32_t>(not lhs.data)};}
   RDFTTYPE operator()(rdf::LUInt32 lhs)const{return rdf::LInt32{boost::numeric_cast<int32_t>(not lhs.data)};}

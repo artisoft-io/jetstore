@@ -6,6 +6,7 @@
 // (jets:iState jets:exception "...") to the session and makes the expression
 // null, and empty text is null with no exception.
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -144,6 +145,52 @@ TEST_F(TruthTest, AndAndOrReadTextAsABool) {
   ASSERT_EQ(ex.size(), 2u);
   EXPECT_EQ(std::count_if(ex.begin(), ex.end(),
     [](auto const& m) { return m.find("\"nope\" is not a bool") != std::string::npos; }), 1);
+}
+
+// A filter, `and`, `or` and `not` read every value alike (2026-12-11), so the compiler,
+// which joins the filters it places on one antecedent with `and`
+// (jet_rule_listener_optimization.go), changes the meaning of none of them: [?x] passes
+// alone exactly when [?x] joined to a filter that passes does, either side, and `not`
+// is the opposite of the filter, except null and empty text, for which it is null. A
+// resource, a blank node, a date and a datetime are true. Earlier on 2026-12-11 `and`
+// and `or` read them as not true, so a bare filter on one passed alone and failed once
+// joined, and `not` of one threw "Invalid arguments for not" in a session's rule.
+TEST_F(TruthTest, JoiningFiltersChangesNoneOfThem) {
+  NodeVertexPtr vertex = create_node_vertex(nullptr, 0, 0, false, 10, {}, "", {});
+  BetaRowPtr row = create_beta_row(vertex.get(), 0);
+  auto cst = [](rdf::RdfAstType v) { return create_expr_cst(v); };
+  auto and_of = [](ExprBasePtr l, ExprBasePtr r) { return create_expr_binary_operator<AndVisitor>(0, l, r); };
+  auto or_of = [](ExprBasePtr l, ExprBasePtr r) { return create_expr_binary_operator<OrVisitor>(0, l, r); };
+  auto not_of = [](ExprBasePtr e) { return create_expr_unary_operator<NotVisitor>(0, e); };
+  auto* rs = rete_session.get();
+  rdf::RdfAstType const T = rdf::True();
+  rdf::RdfAstType const F = rdf::False();
+
+  std::vector<rdf::RdfAstType> const values = {
+    rdf::Null(), rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
+    rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
+    rdf::LInt32(0), rdf::LInt32(1), rdf::LUInt64(0), rdf::LInt64(-2), rdf::LDouble(0), rdf::LDouble(0.5),
+    rdf::LDouble(std::numeric_limits<double>::quiet_NaN()),
+    rdf::LString("yes"), rdf::LString("no"), rdf::LString(""),
+  };
+  for(auto const& v: values) {
+    bool const alone = cst(v)->eval_filter(rs, row.get());
+    EXPECT_EQ(and_of(cst(v), cst(T))->eval_filter(rs, row.get()), alone) << "[" << v << "].[1]";
+    EXPECT_EQ(and_of(cst(T), cst(v))->eval_filter(rs, row.get()), alone) << "[1].[" << v << "]";
+    EXPECT_EQ(or_of(cst(v), cst(F))->eval_filter(rs, row.get()), alone) << v << " or 0";
+    EXPECT_EQ(or_of(cst(F), cst(v))->eval_filter(rs, row.get()), alone) << "0 or " << v;
+    auto const n = not_of(cst(v))->eval(rs, row.get());
+    bool const is_null = v.which() == rdf::rdf_null_t or v == rdf::RdfAstType(rdf::LString(""));
+    if(is_null) EXPECT_EQ(n.which(), rdf::rdf_null_t) << "not " << v;
+    else EXPECT_EQ(n, alone ? F : T) << "not " << v;
+  }
+  // the four that differed
+  for(auto const& v: {values[1], values[2], values[3], values[4]}) {
+    EXPECT_TRUE(cst(v)->eval_filter(rs, row.get())) << v;
+    EXPECT_TRUE(and_of(cst(v), cst(T))->eval_filter(rs, row.get())) << v;
+    EXPECT_EQ(not_of(cst(v))->eval(rs, row.get()), F) << v;
+  }
+  EXPECT_TRUE(exceptions().empty());
 }
 
 // The error path writes to the graph under the iterators of the rule being visited:
