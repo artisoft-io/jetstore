@@ -193,6 +193,28 @@ it compared with a resource named `limit` rather than with 10, without a word. E
 of the workspaces measured on 2026-12-10 compiles to the same `workspace.db` before and after the
 change: none uses a name before its declaration.
 
+**A literal written before its declaration is the declared literal.** `10` in a triple or a rule,
+and `int limit = 10;` after it, give one resource, `limit`, as the declaration written first does;
+it keeps the key of its first use. The terms before the declaration and those after it are the same
+resource, and a rule that writes `10` and one that writes `limit` read the same value either way. A
+declaration that names such a literal is checked against the other declarations of its name like
+any other, so `int limit = 5;`, then `10`, then `int limit = 10;` is a `resource Id conflict`. Two
+names of one value, `int a = 10;` and `int b = 10;`, are still two resources of that value.
+
+**Changed 2026-12-11.** The declaration named the literal and added a second resource of the same
+type, name and value, so the compiled model (`.jr.json`, and `build/*.rete.json` in a workspace
+compile) held both, the terms before the declaration using the first and those after it the second,
+and each resource after it had a model key one higher. `workspace.db` held one row for the two,
+because `SaveResources` writes a resource of the same type, name and value once, so the engines read
+the same rules. The declaration was also not checked against an earlier one of its name, so
+`int limit = 5;`, `10`, `int limit = 10;` compiled, and the rules after the second declaration read
+`limit` as 10. A name used before two declarations of its value, `b` before `int a = 10;` and
+`int b = 10;`, likewise became two resources `b`; it is one. A workspace with a literal written
+before its declaration, or a name used before two declarations of its value, compiles to the same
+`workspace.db` as before, and only the model's keys change; one with two declarations of a name that
+disagree no longer compiles. None of the workspaces measured on 2026-12-11 has any of them: each
+compiles to the same `workspace.db` and the same `.jr.json`, byte for byte.
+
 ## Rule properties
 
 A rule's properties are written in its header, `[R1, o=false, s=10, description="..."]`, each a
