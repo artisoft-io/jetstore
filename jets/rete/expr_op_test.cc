@@ -2141,6 +2141,50 @@ TEST_F(ExprOpTest, ExistExistNotAndSizeOfTakeABlankNodeSubject) {
 }
 
 
+// exist, exist_not and size_of of a null operand, either side, are null in, null out
+// (2026-12-11), in a session's rule as with no row: a lookup that found no row is null.
+// Until then a null subject fell to the catch-all, which threw "Invalid arguments for
+// exist_not" and failed the session. Not false, true and 0, because a null subject can
+// hold triples: the graph refuses only a missing node, and null is a node, so a
+// consequent whose subject is null asserts one, and an answer read from the graph would
+// depend on whether a rule had. A subject that is text or a number still throws.
+TEST_F(ExprOpTest, ExistExistNotAndSizeOfOfNull) {
+  SessionRow sr;
+  auto sess = this->rete_session->rdf_session();
+  auto rmgr = sess->rmgr();
+  auto column = rmgr->create_resource("column");
+  ExistVisitor exist(this->rete_session.get(), sr.row.get());
+  ExistNotVisitor exist_not(this->rete_session.get(), sr.row.get());
+  SizeOfVisitor size_of(this->rete_session.get(), sr.row.get());
+  RDFTTYPE const nil = rdf::Null();
+  RDFTTYPE const has = rdf::NamedResource("column");
+  RDFTTYPE const subject = rdf::NamedResource("column");
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  for(int with_a_null_subject_triple: {0, 1}) {
+    if(with_a_null_subject_triple) {
+      // what makes null rather than false the answer: the graph holds this triple
+      sess->insert(rmgr->get_null(), column, rmgr->create_literal("a"));
+      ASSERT_NE(sess->get_object(rmgr->get_null(), column), nullptr);
+    }
+    EXPECT_TRUE(null(or_threw(exist, nil, has))) << or_threw(exist, nil, has);
+    EXPECT_TRUE(null(or_threw(exist_not, nil, has))) << or_threw(exist_not, nil, has);
+    EXPECT_TRUE(null(or_threw(size_of, nil, has))) << or_threw(size_of, nil, has);
+  }
+  // a null property, and both, are null too
+  EXPECT_TRUE(null(or_threw(exist, subject, nil)));
+  EXPECT_TRUE(null(or_threw(exist_not, subject, nil)));
+  EXPECT_TRUE(null(or_threw(size_of, nil, nil)));
+  // a subject that is not a node, and a property that is not a resource, still throw
+  EXPECT_TRUE(threw(or_threw(exist_not, RDFTTYPE(rdf::LString("x")), has)));
+  EXPECT_TRUE(threw(or_threw(exist, RDFTTYPE(rdf::LInt32(1)), has)));
+  EXPECT_TRUE(threw(or_threw(size_of, subject, RDFTTYPE(rdf::LString("column")))));
+  // a filter on one does not pass, and raises nothing
+  auto filter = create_expr_binary_operator<ExistNotVisitor>(0, create_expr_cst(nil), create_expr_cst(has));
+  EXPECT_FALSE(filter->eval_filter(this->rete_session.get(), sr.row.get()));
+}
+
+
 // The unary string operators give null for a null argument, in a session's rule as with
 // no row: to_upper, to_lower, trim, length_of, parse_usd_currency, uuid_md5 and
 // uuid_sha1. Each threw "Invalid arguments for ..." in a session's rule and failed the

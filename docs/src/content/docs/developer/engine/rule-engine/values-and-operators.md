@@ -77,6 +77,35 @@ now do too, so `(?row max_of AMOUNT)` is the largest `AMOUNT` of the row.
   in `expr_op_test.cc` and, through `multi_lookup` and the operator factory,
   `LookupReferenceDbTest.ExistAndExistNotTakeAServedRow` in `lookup_reference_db_test.cc`.
 
+## `exist`, `exist_not` and `size_of` of null — 2026-12-11
+
+**Each gives null for a null operand**, in a session's rule as with no row, as the operators in
+*Null in, null out* (below) do since earlier the same day:
+
+| Operator | Null now | Until then, in a session's rule |
+|---|---|---|
+| `exist`, `exist_not`, `size_of` | the subject null (a lookup that found no row), the property null, or both | threw `Invalid arguments for exist_not` (or its own name) |
+
+- The throw failed the session's `ExecuteRules`; with no row they were null already. A run that
+  failed on one now completes, and the expression is null: a filter on it does not pass, so the
+  rule does not fire for that row, and a consequent asserts the null.
+- **Why `exist` of null is null and not false.** No triple should have a null subject, but the graph
+  refuses only a missing node (`rdf_graph::insert`), and null is a node: a consequent whose subject
+  evaluates to null, a variable bound to a lookup row's NULL cell say, asserts a triple with a null
+  subject. So false, true and 0 would be answers the graph can contradict, and null in, null out is
+  the one that does not depend on what other rules asserted.
+- **An operand of another type still throws**: `exist` of text or a number, a property that is not
+  a resource.
+- **Measured before the change against every rule file of the workspaces on 2026-12-11.** Of the 379
+  distinct `exist`, `exist_not` and `size_of` expressions, none has a subject that can be null: none
+  is a lookup expression, 327 have a constant subject or one bound as the subject of an antecedent, and the other 52
+  are bound as the object of properties that rules assert only from an entity (`create_entity`) or
+  from a variable bound as a subject, never from a lookup or a lookup column. So no rule starts
+  producing rows.
+- The rows are `ExprOpTest.ExistExistNotAndSizeOfOfNull` (which inserts a triple with a null subject
+  to show what makes null the answer) and `NullInNullOut.BinaryStringNotCreateAndAggregates` in
+  `expr_op_test.cc`; the catch-alls test `any_null_v` (`expr.h`).
+
 ## Null in, null out for the operators that still threw on null — 2026-12-11
 
 **The binary string operators, `not`, `create_entity`, `create_literal`, `create_resource` and
@@ -312,7 +341,8 @@ a column, or how many values it has:
 - Until 2026-12-10 the three took a named resource only. A blank node fell to their catch-all,
   which threw `Invalid arguments for exist_not` in a session's rule and failed the session, so a
   rule could only test a served row's columns by matching them in its antecedent.
-- Any other subject (text, a number, null) and a property that is not a resource still throw.
+- Any other subject (text, a number) and a property that is not a resource still throw. *A null
+  subject threw too until 2026-12-11; it is null since (see the section of that day, above).*
 - So what *Null where a rule expects nothing* says of a found row's NULL cell, that
   `(?row exist_not ex:MODIFIER)` is false, holds for a row `multi_lookup` serves too; until
   2026-12-10 that test threw on such a row.
