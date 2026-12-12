@@ -80,5 +80,18 @@ TEST_F(OperatorFactoryTest, ExpLnAndPow) {
   EXPECT_THROW(this->factory.create_unary_expr(0, "log", two), jets::rete_exception);
 }
 
+// and and or, built by name, read text as a bool and a number with a value of another
+// type by each operand's truth (2026-12-11): "false" and "false" was 1, 1 or null was 0
+TEST_F(OperatorFactoryTest, AndAndOrReadEachOperandsTruth) {
+  auto cst = [](rdf::RdfAstType v) { return create_expr_cst(v); };
+  auto text = [&](char const* t) { return cst(rdf::RdfAstType(rdf::LString(t))); };
+  auto one = this->operand();
+  auto eval = [](ExprBasePtr e) { return e->eval(nullptr, nullptr); };
+  EXPECT_EQ(eval(this->factory.create_binary_expr(0, text("false"), "and", text("false"))), rdf::False());
+  EXPECT_EQ(eval(this->factory.create_binary_expr(0, text("yes"), "and", one)), rdf::True());
+  EXPECT_EQ(eval(this->factory.create_binary_expr(0, one, "or", cst(rdf::Null()))), rdf::True());
+  EXPECT_EQ(eval(this->factory.create_binary_expr(0, text("no"), "or", text("x"))), rdf::Null());
+}
+
 }   // namespace
 }   // namespace jets::rete

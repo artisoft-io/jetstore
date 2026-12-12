@@ -12,6 +12,60 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## `and` and `or` read each operand as `not` and a filter do — 2026-12-11
+
+**`and` and `or` now read text as a bool**, with `rdf::parse_bool`, as `not` and a filter have
+since 2026-10-11 (see *Text read as a bool*, below). Each operand is true or not by this table, and
+the result is 1, 0 or null:
+
+| Operand | Read as |
+|---|---|
+| a number | true when it is not zero (a NaN included) |
+| text that is a spelling of true (`true`, `t`, `yes`, `y`, `1`, trimmed, in any case) | true |
+| text that is a spelling of false (`false`, `f`, `no`, `n`, `0`), and empty or blank text | not true |
+| any other text (`"x"`, `"maybe"`, `"2"`) | a `jets:exception` naming the text; the expression is null |
+| null, a resource, a blank node, a date or a datetime | not true |
+
+`and` is 1 when both operands are true and `or` when either is; otherwise 0, or null when an
+operand it read raised an exception. So a filter on such an expression does not pass, and the
+rule set carries on, as with `not "maybe"`.
+
+**The left operand decides when it can, and the right one is then not evaluated**, nor read:
+
+| Left operand | `and` | `or` |
+|---|---|---|
+| true | the right operand is evaluated, and decides | 1; the right operand is not evaluated |
+| not true | 0; the right operand is not evaluated | the right operand is evaluated, and decides |
+| text that is not a bool | null, its exception raised; the right operand is not evaluated | null, its exception raised; the right operand is not evaluated |
+
+**What it was until 2026-12-11.** Two numbers were read by whether they were zero and two texts by
+whether they were empty, and any other pair was 0. So `"false" and "false"` was 1, `"no" or ""`
+was 1, `"yes" and 1` was 0, `1 or null` was 0, and `1 or "x"` was 0; text never raised an
+exception. Each of these is now what the table above gives: 0, 0, 1, 1 and 1 (`"x"` is not
+evaluated, the left operand having decided). Pairs of numbers give what they gave.
+
+- **Measured before the change against every rule file of the workspaces on 2026-12-11**: each
+  main rule file compiled, and every operand of each `and` and `or` in the compiled rules
+  classified. All 585 distinct expressions (342 `and`, 243 `or`) join two comparisons,
+  `exist`, `exist_not`, `starts_with`, `is_literal`, `not` of one of those, or another `and` or
+  `or`, each of which gives 1 or 0. None has an operand that can be text, null or a value other
+  than a number, so no result in those workspaces changes.
+- **A filter on a bare value is not the same as `and`**: a filter reads a resource, a blank node, a
+  date and a datetime as true (`rdf::to_bool`, `truth_of` in `rete_session.cc`), and `and` and `or`
+  read them as not true, as they always did. `not` of one of them throws in a session's rule.
+  **The compiler joins the filters it places on one antecedent with `and`**
+  (`jet_rule_listener_optimization.go`), so a filter on a bare resource or date that shares an
+  antecedent with another filter is read as not true. Text, which the two read alike since
+  2026-12-11, no longer differs that way: until then a text filter joined to another read
+  `"false"` as true.
+- The rows are `LogicalOperators.AndAndOrFollowTheTruthSpecification` in `expr_op_test.cc`, which
+  compares each expression and each visitor with the table over a grid of 31 by 31 operands,
+  `TruthTest.AndAndOrReadTextAsABool` in `truth_test.cc` (the exceptions, through the session a
+  filter is evaluated with), and `OperatorFactoryTest.AndAndOrReadEachOperandsTruth`. The reading
+  is `LogicalTruthOf`, and the short circuit `left_decides` (`expr_op_logics.h`), which takes the
+  session since 2026-12-11 so that a left operand can raise its exception (`ShortCircuits`,
+  `expr.h`).
+
 ## Null where a rule expects nothing: lookups and aggregates — 2026-12-10
 
 A consequent asserts the value its object evaluates to, null included: `(?x ex:p null)` is a triple
@@ -108,6 +162,10 @@ of null are null**, in a session's rule as with no row: null in, null out.
 - The binary string operators (`contains`, `starts_with`, `ends_with`, `literal_regex`,
   `apply_format`, `substring_of`, `char_at`, `replace_char_of`) are unchanged: a null operand
   still throws in a session's rule.
+
+*Superseded on 2026-12-11: `and` and `or` now read each operand as `not` and a filter do, and the
+table and short circuit below are what they were from 2026-12-10 to 2026-12-11. See the section of
+2026-12-11, above.*
 
 **`and` and `or` do not evaluate their right operand when the left one decides the result.** The
 two operators read their operands by a table: two numbers by whether they are zero, two texts by
@@ -681,7 +739,7 @@ specification:
 | Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (`isNullCell`, since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Rule configuration (`ParseRdfNodeValue`) | null | pipeline fails at start |
-| Text a rule tests for truth: filter, `and`, `or`, `not` | null; a filter does not pass; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
+| Text a rule tests for truth: filter, `and`, `or`, `not` (`and` and `or` since 2026-12-11; until then they read any text that was not empty as true and raised nothing) | null (`not` gives null); a filter does not pass, and `and` and `or` read it as not true; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
 | `map_record` bool cell | null (an empty cell is never cast) | record-level error under the operator's `on_error` |
 | Typed file read (`castToRdfTypeFromTxt`) | null | the read fails, as for a bad date or int: JetStore wrote the file |
 | Rules unit test expected bool | null | the check errors |

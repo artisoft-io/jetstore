@@ -108,6 +108,44 @@ TEST_F(TruthTest, NotAndConjunctionOnText) {
   EXPECT_EQ(exceptions().size(), 2u);  // one exception per string, and interned
 }
 
+// `and` and `or` read text as not and a filter do (2026-12-11), through the session a
+// rule's filter is evaluated with: text outside the spellings of a bool adds one
+// (jets:iState jets:exception "...") naming it and the expression is null, so the filter
+// does not pass. A left operand that decides is the only one read: "maybe" and ... raises
+// for "maybe" alone, and "yes" or "maybe" raises nothing. Until 2026-12-11 text that was
+// not empty was true, "false" included, and nothing was raised.
+TEST_F(TruthTest, AndAndOrReadTextAsABool) {
+  NodeVertexPtr vertex = create_node_vertex(nullptr, 0, 0, false, 10, {}, "", {});
+  BetaRowPtr row = create_beta_row(vertex.get(), 0);
+  auto text = [](char const* t) { return create_expr_cst(rdf::LString(t)); };
+  auto and_of = [](ExprBasePtr l, ExprBasePtr r) { return create_expr_binary_operator<AndVisitor>(0, l, r); };
+  auto or_of = [](ExprBasePtr l, ExprBasePtr r) { return create_expr_binary_operator<OrVisitor>(0, l, r); };
+  auto* rs = rete_session.get();
+
+  EXPECT_FALSE(and_of(text("false"), text("false"))->eval_filter(rs, row.get()));
+  EXPECT_TRUE(and_of(text("Yes"), text(" t "))->eval_filter(rs, row.get()));
+  EXPECT_FALSE(and_of(text("Yes"), text(""))->eval_filter(rs, row.get()));
+  EXPECT_TRUE(or_of(text("no"), text("1"))->eval_filter(rs, row.get()));
+  EXPECT_FALSE(or_of(text("no"), text("0"))->eval_filter(rs, row.get()));
+  EXPECT_TRUE(or_of(text("yes"), text("maybe"))->eval_filter(rs, row.get()));
+  EXPECT_FALSE(and_of(text("no"), text("maybe"))->eval_filter(rs, row.get()));
+  EXPECT_TRUE(exceptions().empty());
+
+  auto left = and_of(text("maybe"), text("tomato"));
+  EXPECT_EQ(left->eval(rs, row.get()).which(), rdf::rdf_null_t);
+  EXPECT_FALSE(left->eval_filter(rs, row.get()));
+  auto ex = exceptions();
+  ASSERT_EQ(ex.size(), 1u);
+  EXPECT_NE(ex[0].find("\"maybe\" is not a bool"), std::string::npos) << ex[0];
+
+  auto right = or_of(text("n"), text("nope"));
+  EXPECT_EQ(right->eval(rs, row.get()).which(), rdf::rdf_null_t);
+  ex = exceptions();
+  ASSERT_EQ(ex.size(), 2u);
+  EXPECT_EQ(std::count_if(ex.begin(), ex.end(),
+    [](auto const& m) { return m.find("\"nope\" is not a bool") != std::string::npos; }), 1);
+}
+
 // The error path writes to the graph under the iterators of the rule being visited:
 // each distinct text raises a distinct (jets:iState jets:exception "...") while
 // visit_rete_graph iterates (jets:iState ?p ?v), and the exceptions grow the very

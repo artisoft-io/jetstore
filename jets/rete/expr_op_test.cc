@@ -2174,12 +2174,16 @@ TEST(StringOperators, NullInNullOut) {
   EXPECT_EQ(or_threw(uuid_sha1, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for uuid_sha1: (5)")));
 }
 
-// `and` does not evaluate its right operand when the left one decides, which is when the
-// table gives false whatever the right one is; `or` likewise, which is when the left one
-// is neither a number nor text. Until 2026-12-10 both operands were evaluated, so
-// (is_literal ?x) and ((trim ?x) == "") threw on a null ?x. The result is the table's
-// in every case: the grid below compares each expression with its visitor.
-TEST(LogicalOperators, AndAndOrShortCircuit) {
+// `and` and `or` read each operand as `not` and a filter read text (2026-12-11): a number
+// is true when it is not zero; text by rdf::parse_bool, empty text not true, and text
+// outside the spellings of a bool an exception and a null result; null, a resource, a
+// blank node, a date and a datetime not true. The result is 1, 0 or null. Until
+// 2026-12-11 any text that was not empty was true and any pair that was not two numbers
+// or two texts was 0, so "false" and "false" was 1, and 1 or null was 0.
+//
+// The right operand is not evaluated when the left one decides: for `and` a left operand
+// that is not true, for `or` one that is true, and for both one that raised an exception.
+TEST(LogicalOperators, AndAndOrFollowTheTruthSpecification) {
   SessionRow sr;
   auto cst = [](RDFTTYPE v) { return create_expr_cst(v); };
   // a right operand that throws whenever it is evaluated in a session's rule
@@ -2191,31 +2195,69 @@ TEST(LogicalOperators, AndAndOrShortCircuit) {
   auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
   auto and_of = [&](RDFTTYPE l, ExprBasePtr r) { return eval(create_expr_binary_operator<AndVisitor>(0, cst(l), r)); };
   auto or_of = [&](RDFTTYPE l, ExprBasePtr r) { return eval(create_expr_binary_operator<OrVisitor>(0, cst(l), r)); };
+  RDFTTYPE const T = rdf::True();
   RDFTTYPE const F = rdf::False();
+  RDFTTYPE const N = rdf::Null();
+  auto S = [](char const* t) { return RDFTTYPE(rdf::LString(t)); };
 
-  std::vector<RDFTTYPE> const neither_number_nor_text = {
+  std::vector<RDFTTYPE> const not_true = {
     rdf::Null(), rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
     rdf::LDatetime(rdf::parse_datetime("2025-01-01T10:00:00")),
+    rdf::LInt32(0), rdf::LUInt32(0), rdf::LInt64(0), rdf::LUInt64(0), rdf::LDouble(0),
+    S(""), S("  "), S("false"), S("F"), S(" no "), S("0"),
   };
-  std::vector<RDFTTYPE> const false_numbers_and_text = {
-    rdf::LInt32(0), rdf::LUInt32(0), rdf::LInt64(0), rdf::LUInt64(0), rdf::LDouble(0), rdf::LString(""),
-  };
-  std::vector<RDFTTYPE> const true_numbers_and_text = {
+  std::vector<RDFTTYPE> const is_true = {
     rdf::LInt32(1), rdf::LUInt32(2), rdf::LInt64(-3), rdf::LUInt64(4), rdf::LDouble(0.5),
-    rdf::LDouble(std::numeric_limits<double>::quiet_NaN()), rdf::LString("x"),
+    rdf::LDouble(std::numeric_limits<double>::quiet_NaN()),
+    S("true"), S("T"), S(" Yes "), S("y"), S("1"),
   };
-  for(auto const& l: neither_number_nor_text) {
-    EXPECT_EQ(and_of(l, boom), F) << l << " and ...";
-    EXPECT_EQ(or_of(l, boom), F) << l << " or ...";
-  }
-  for(auto const& l: false_numbers_and_text) {
-    EXPECT_EQ(and_of(l, boom), F) << l << " and ...";
+  std::vector<RDFTTYPE> const not_a_bool = {S("x"), S("maybe"), S("2"), S("-1")};
+
+  // the short circuit, operand by operand
+  for(auto const& l: not_true) {
+    EXPECT_EQ(and_of(l, boom), F) << l << " and ... is not evaluated";
     EXPECT_TRUE(threw(or_of(l, boom))) << l << " or ... is evaluated";
   }
-  for(auto const& l: true_numbers_and_text) {
+  for(auto const& l: is_true) {
     EXPECT_TRUE(threw(and_of(l, boom))) << l << " and ... is evaluated";
-    EXPECT_TRUE(threw(or_of(l, boom))) << l << " or ... is evaluated";
+    EXPECT_EQ(or_of(l, boom), T) << l << " or ... is not evaluated";
   }
+  for(auto const& l: not_a_bool) {
+    EXPECT_EQ(and_of(l, boom), N) << l << " and ... is null, not evaluated";
+    EXPECT_EQ(or_of(l, boom), N) << l << " or ... is null, not evaluated";
+  }
+
+  // the table, row by row: the expected result from each operand's truth, and the
+  // expression against it and against the visitor applied to both operands
+  enum Kind { kFalse, kTrue, kError };
+  std::vector<std::pair<RDFTTYPE, Kind>> grid;
+  for(auto const& v: not_true) grid.emplace_back(v, kFalse);
+  for(auto const& v: is_true) grid.emplace_back(v, kTrue);
+  for(auto const& v: not_a_bool) grid.emplace_back(v, kError);
+  auto result = [&](Kind k) { return k == kTrue ? T : k == kFalse ? F : N; };
+  AndVisitor and_table(nullptr, sr.row.get());
+  OrVisitor or_table(nullptr, sr.row.get());
+  for(auto const& [l, lk]: grid) {
+    for(auto const& [r, rk]: grid) {
+      RDFTTYPE const and_expected = lk == kError ? N : lk == kFalse ? F : result(rk);
+      RDFTTYPE const or_expected = lk == kError ? N : lk == kTrue ? T : result(rk);
+      EXPECT_EQ(and_of(l, cst(r)), and_expected) << l << " and " << r;
+      EXPECT_EQ(or_of(l, cst(r)), or_expected) << l << " or " << r;
+      EXPECT_EQ(boost::apply_visitor(and_table, l, r), and_expected) << l << " and " << r << ", the visitor";
+      EXPECT_EQ(boost::apply_visitor(or_table, l, r), or_expected) << l << " or " << r << ", the visitor";
+    }
+  }
+
+  // the cases whose result changed on 2026-12-11
+  EXPECT_EQ(and_of(S("false"), cst(S("false"))), F);   // was 1: text not empty
+  EXPECT_EQ(and_of(S("yes"), cst(rdf::LInt32(1))), T);  // was 0: text with a number
+  EXPECT_EQ(or_of(rdf::LInt32(1), cst(rdf::Null())), T); // was 0: a number with null
+  EXPECT_EQ(or_of(rdf::LInt32(1), cst(S("x"))), T);     // was 0; "x" is not evaluated
+  EXPECT_EQ(and_of(rdf::LInt32(1), cst(S("x"))), N);    // was 0; "x" is not a bool
+  EXPECT_EQ(or_of(S("no"), cst(S(""))), F);             // was 1: text not empty
+  // and a result that did not
+  EXPECT_EQ(and_of(rdf::LInt32(2), cst(rdf::LDouble(0.5))), T);
+  EXPECT_EQ(or_of(rdf::LInt32(0), cst(rdf::NamedResource("r"))), F);
 
   // the guard of the report: (is_literal ?x) and ((trim ?x) == "") with ?x not a literal
   for(auto const& x: {RDFTTYPE(rdf::NamedResource("r")), RDFTTYPE(rdf::BlankNode(3))}) {
@@ -2224,19 +2266,6 @@ TEST(LogicalOperators, AndAndOrShortCircuit) {
     auto guarded = create_expr_binary_operator<AndVisitor>(0,
       create_expr_unary_operator<IsLiteralVisitor>(0, cst(x)), trimmed_is_empty);
     EXPECT_EQ(eval(guarded), F) << x;
-  }
-
-  // every result is the table's: the expression against the visitor, over a grid
-  std::vector<RDFTTYPE> grid = neither_number_nor_text;
-  grid.insert(grid.end(), false_numbers_and_text.begin(), false_numbers_and_text.end());
-  grid.insert(grid.end(), true_numbers_and_text.begin(), true_numbers_and_text.end());
-  AndVisitor and_table(nullptr, sr.row.get());
-  OrVisitor or_table(nullptr, sr.row.get());
-  for(auto const& l: grid) {
-    for(auto const& r: grid) {
-      EXPECT_EQ(and_of(l, cst(r)), boost::apply_visitor(and_table, l, r)) << l << " and " << r;
-      EXPECT_EQ(or_of(l, cst(r)), boost::apply_visitor(or_table, l, r)) << l << " or " << r;
-    }
   }
 }
 

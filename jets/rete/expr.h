@@ -158,12 +158,14 @@ inline constexpr bool op_reads_graph = std::is_base_of_v<ReadsGraph, Op>;
 
 // Marker base for a binary operator visitor whose left operand may decide its result:
 // `and` and `or`. Such a visitor has a static member
-//     std::optional<rdf::RdfAstType> left_decides(rdf::RdfAstType const& lhs)
+//     std::optional<rdf::RdfAstType> left_decides(ReteSession * rs, rdf::RdfAstType const& lhs)
 // that returns the result when the left operand decides it, whatever the right operand
 // is, and nullopt otherwise. ExprBinaryOp then does not evaluate the right operand
 // (expr_impl.h), so a right operand that would throw, or record a jets:exception, is
 // guarded by a left operand that decides. It must return exactly what the visitor gives
-// for that left operand and any right one: skipping the right operand changes no result.
+// for that left operand and any right one, and record what the visitor records for the
+// left operand: skipping the right operand changes no result. rs is where a left operand
+// that is text outside the spellings of a bool records its jets:exception (2026-12-11).
 struct ShortCircuits {};
 
 template<class Op>
