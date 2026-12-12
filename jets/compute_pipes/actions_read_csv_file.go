@@ -93,6 +93,19 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		// Bad Rows are identified during the sharding phase only
 		badRowChannel = nil
 	}
+	// The reorder gives a position in the file to each of the channel's file
+	// columns (reorder_columns_on_read.go): the main input's columns less the
+	// partfile key components and the added input columns, or a stage file's
+	// channel columns. A reorder of another length is refused.
+	if len(reorderColumnsOnRead) > 0 {
+		nbrFileColumns := expectedNbrColumnsInFile
+		if stageNbrColumns > 0 {
+			nbrFileColumns = stageNbrColumns
+		}
+		if err = checkReorderColumnsOnRead(reorderColumnsOnRead, nbrFileColumns, "ReadCsvFile"); err != nil {
+			return 0, 0, err
+		}
+	}
 	// log.Printf("*** ReadCsvFile: read file from %d to %d of file size %d\n", filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end, filePath.InFileKeyInfo.size)
 
 	// decode wraps the bytes read from source position base with the encoding's
@@ -195,7 +208,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		// Keeps the raw records, this is used when having a bad row
 		csvReader.KeepRawRecord = true
 	}
-	//TODO apply DropExcedentHeaders logic
 	var headers []string
 	if inputFormat == "csv" && filePath.InFileKeyInfo.start == 0 {
 		// skip header row (first row)
@@ -223,6 +235,7 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	var inputRowCount, badRowCount, singleColumnCount int64
 	var value any
 	var record []any
+	var reordered []string // the fields in the channel's order, with a reorder
 
 	// Determine if trim the columns
 	trimColumns := false
@@ -368,6 +381,15 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		samplingCount = 0
 		var errCol error
+		if len(reorderColumnsOnRead) > 0 {
+			// The file's fields in the channel's order, before the cut and the
+			// casts, which are by channel column (reorder_columns_on_read.go). The
+			// raw record of a bad row, above, is the file's.
+			reordered = reorderFields(reordered, fields, reorderColumnsOnRead)
+			fields = reordered
+		}
+		// The channel's file columns: the row's fields, cut to the layout's with
+		// drop_excedent_headers, padded with null when the row is short.
 		rowLen := len(fields)
 		nCol := rowLen
 		if dropExcedentHeaders || nCol < expectedNbrColumnsInFile {
@@ -419,18 +441,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		// Kill Switch - prevent lambda timeout
 		if cpCtx.killSwitch.reached(time.Now()) {
 			return inputRowCount, badRowCount, ErrKillSwitch
-		}
-
-		if len(reorderColumnsOnRead) > 0 {
-			m := min(len(reorderColumnsOnRead), len(record))
-			row := make([]any, len(record))
-			for i := range m {
-				row[i] = record[reorderColumnsOnRead[i]]
-			}
-			for i := m; i < len(record); i++ {
-				row[i] = record[i]
-			}
-			record = row
 		}
 
 		// // Remove invalid utf-8 sequence from input record

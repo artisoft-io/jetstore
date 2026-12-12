@@ -47,6 +47,10 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 		// Read specified columns
 		inputColumns = cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns[:nbrColumns]
 	}
+	// The file's columns are read by name, in the channel's order: a reorder of
+	// their positions in the file does not apply (reorder_columns_on_read.go).
+	logIgnoredReorderColumnsOnRead(reorderColumnsOnRead, "ReadParquetFileV2",
+		"a parquet file's columns are read by name, in the channel's order")
 
 	// Setup the parquet reader and get the arrow schema
 	pqFileReader, err := file.NewParquetReader(fileReader)
@@ -164,7 +168,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 		// read and put the rows into computePipesInputCh
 		currentRow, inputRowCount, done, err = cpCtx.processRecord(computePipesInputCh,
 			recordReader.Record(), parquetSchemaInfo,
-			nbrColumns, extColumns, nbrAddedColumns, trimColumns, castToRdfTxtTypeFncs, reorderColumnsOnRead,
+			nbrColumns, extColumns, nbrAddedColumns, trimColumns, castToRdfTxtTypeFncs,
 			firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount, &samplingCount, currentRow, inputRowCount)
 		if err != nil {
 			return inputRowCount, err
@@ -178,7 +182,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any, arrowRecord arrow.Record,
 	parquetSchemaInfo *ParquetSchemaInfo, nbrColumns int, extColumns []string, nbrAddedColumns int,
-	trimColumns bool, castToRdfTxtTypeFncs []*CastToRdfTxtFnc, reorderColumnsOnRead []int,
+	trimColumns bool, castToRdfTxtTypeFncs []*CastToRdfTxtFnc,
 	firstRowToRead, nbrRowsToRead, samplingRate, samplingMaxCount int64, samplingCount *int64,
 	currentRow, inputRowCount int64) (int64, int64, bool, error) {
 	defer arrowRecord.Release()
@@ -250,18 +254,6 @@ func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any
 		// Kill Switch - prevent lambda timeout
 		if cpCtx.killSwitch.reached(time.Now()) {
 			return currentRow, inputRowCount, false, ErrKillSwitch
-		}
-
-		if len(reorderColumnsOnRead) > 0 {
-			m := min(len(reorderColumnsOnRead), len(record))
-			row := make([]any, len(record))
-			for i := range m {
-				row[i] = record[reorderColumnsOnRead[i]]
-			}
-			for i := m; i < len(record); i++ {
-				row[i] = record[i]
-			}
-			record = row
 		}
 
 		// Send out the record

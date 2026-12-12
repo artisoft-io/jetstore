@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,16 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 	case "reducing":
 		// Bad Rows are identified during the sharding phase only
 		badRowChannel = nil
+	}
+	// The reorder gives a position in the file to each of the channel's file
+	// columns (reorder_columns_on_read.go)
+	if err = checkReorderColumnsOnRead(reorderColumnsOnRead, expectedNbrColumnsInFile, "ReadXlsxFile"); err != nil {
+		return 0, 0, err
+	}
+	// With a reorder, a row's cells by position, up to the highest position read
+	var cellsByPos, reordered []string
+	if len(reorderColumnsOnRead) > 0 {
+		cellsByPos = make([]string, slices.Max(reorderColumnsOnRead)+1)
 	}
 	// log.Printf("*** ReadXlsxFile: read file from %d to %d of file size %d\n", filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end, filePath.InFileKeyInfo.size)
 
@@ -153,33 +164,64 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 
 		record = make([]any, recordLength)
 		var errCol error
-		for i := range row.Cells {
-			cpos := row.Cells[i].ColumnIndex()
-			if cpos >= expectedNbrColumnsInFile {
-				// Ignore extra columns == DropExcedentHeaders is always true for xlsx files
-				continue
-			}
-			// log.Printf("*** ReadXlsxFile: processing row %d, column %d value '%s'\n", inputRowCount, cpos, row.Cells[i].Value)
-			if trimColumns {
-				txtValue = strings.TrimSpace(row.Cells[i].Value)
-			} else {
-				txtValue = row.Cells[i].Value
-			}
-			if len(txtValue) == 0 {
-				value = nil
-			} else {
-				if castToRdfTxtTypeFncs != nil && castToRdfTxtTypeFncs[cpos] != nil {
-					value, errCol = castToRdfTxtTypeFncs[cpos].Cast(txtValue)
-					if errCol != nil {
-						// Got a bad conversion, make it a bad row? - need to capture the error message...
-						// This is not expected since the cast function are based on the expected data type
-						return 0, 0, fmt.Errorf("error while applying castToRdfTxtTypeFncs (ReadXlsxFile): %v", errCol)
-					}
-				} else {
-					value = txtValue
+		if len(reorderColumnsOnRead) > 0 {
+			// The row's cells in the channel's order, each cast by its channel
+			// column (reorder_columns_on_read.go). A position past the layout's
+			// columns is read: the reorder decides which of the file's columns are
+			// the channel's.
+			clear(cellsByPos)
+			for i := range row.Cells {
+				if cpos := row.Cells[i].ColumnIndex(); cpos < len(cellsByPos) {
+					cellsByPos[cpos] = row.Cells[i].Value
 				}
 			}
-			record[cpos] = value
+			reordered = reorderFields(reordered, cellsByPos, reorderColumnsOnRead)
+			for j, txtValue := range reordered {
+				if trimColumns {
+					txtValue = strings.TrimSpace(txtValue)
+				}
+				switch {
+				case len(txtValue) == 0:
+					value = nil
+				case castToRdfTxtTypeFncs != nil && castToRdfTxtTypeFncs[j] != nil:
+					value, errCol = castToRdfTxtTypeFncs[j].Cast(txtValue)
+					if errCol != nil {
+						return 0, 0, fmt.Errorf("error while applying castToRdfTxtTypeFncs (ReadXlsxFile): %v", errCol)
+					}
+				default:
+					value = txtValue
+				}
+				record[j] = value
+			}
+		} else {
+			for i := range row.Cells {
+				cpos := row.Cells[i].ColumnIndex()
+				if cpos >= expectedNbrColumnsInFile {
+					// Ignore extra columns == DropExcedentHeaders is always true for xlsx files
+					continue
+				}
+				// log.Printf("*** ReadXlsxFile: processing row %d, column %d value '%s'\n", inputRowCount, cpos, row.Cells[i].Value)
+				if trimColumns {
+					txtValue = strings.TrimSpace(row.Cells[i].Value)
+				} else {
+					txtValue = row.Cells[i].Value
+				}
+				if len(txtValue) == 0 {
+					value = nil
+				} else {
+					if castToRdfTxtTypeFncs != nil && castToRdfTxtTypeFncs[cpos] != nil {
+						value, errCol = castToRdfTxtTypeFncs[cpos].Cast(txtValue)
+						if errCol != nil {
+							// Got a bad conversion, make it a bad row? - need to capture the error message...
+							// This is not expected since the cast function are based on the expected data type
+							return 0, 0, fmt.Errorf("error while applying castToRdfTxtTypeFncs (ReadXlsxFile): %v", errCol)
+						}
+					} else {
+						value = txtValue
+					}
+				}
+				record[cpos] = value
+			}
 		}
 		// Add the columns from the partfile_key_component
 		if len(extColumns) > 0 {
@@ -194,18 +236,6 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 		// Kill Switch - prevent lambda timeout
 		if cpCtx.killSwitch.reached(time.Now()) {
 			return inputRowCount, badRowCount, ErrKillSwitch
-		}
-
-		if len(reorderColumnsOnRead) > 0 {
-			m := min(len(reorderColumnsOnRead), len(record))
-			row := make([]any, len(record))
-			for i := range m {
-				row[i] = record[reorderColumnsOnRead[i]]
-			}
-			for i := m; i < len(record); i++ {
-				row[i] = record[i]
-			}
-			record = row
 		}
 
 		// // Remove invalid utf-8 sequence from input record

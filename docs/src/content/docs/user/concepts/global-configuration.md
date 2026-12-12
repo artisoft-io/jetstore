@@ -62,6 +62,13 @@ The same settings as a source configuration's schema provider:
 `quote_all_records`, `read_date_layout`, `reorder_columns_on_read`, `trim_columns`, `use_lazy_quotes`,
 `use_lazy_quotes_special`, `variable_fields_per_record` and `write_date_layout`, and a `comment`.
 
+`reorder_columns_on_read` gives each of the main input's file columns its position in the file, and
+may come with `drop_excedent_headers` when the file has more columns than the layout. Since 2026-12-11
+the csv and xlsx readers take the file's fields in that order before they cut and cast them, and refuse
+a reorder that does not give one position to each file column; the parquet and fixed-width readers do
+not apply it. See
+[Reading a file whose columns are in another order](/docs/developer/compute-pipes/notes/reorder-columns-on-read/).
+
 For example:
 
 ```json
