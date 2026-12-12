@@ -772,6 +772,15 @@ struct ApplyMinMaxVisitor
   bool ret_obj;
 };
 
+// The operands for which an aggregate (min_of, max_of, sorted_head, sum_values,
+// join_values) is null rather than an error: a null operand, either side, null in, null
+// out; and a blank-node subject, as an aggregate over no values is null (2026-12-11).
+// Until then each fell to the visitor's catch-all, which threw "Invalid arguments for
+// max_of" (or its own name) in a session's rule and failed the session. A subject that
+// is a literal still throws.
+template<class T, class U>
+inline constexpr bool aggregate_is_null_v = any_null_v<T, U> or std::is_same_v<T, rdf::BlankNode>;
+
 // MaxOfVisitor * Add truth maintenance
 // --------------------------------------------------------------------------------------
 inline RDFTTYPE
@@ -817,7 +826,12 @@ registerCallback4MinMaxOf(ReteSession * rs, int vertex, rdf::r_index lhs, rdf::r
 struct MaxOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   MaxOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for max_of: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for max_of: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
   {
@@ -847,7 +861,12 @@ struct MaxOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 struct MinOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   MinOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for min_of: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for min_of: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
   {
@@ -877,7 +896,12 @@ struct MinOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 struct SortedHeadVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   SortedHeadVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for sorted_head: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for sorted_head: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
   {
@@ -1062,7 +1086,12 @@ struct ApplySumValuesVisitor
 struct SumValuesVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   SumValuesVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for sum_values: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for sum_values: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
   {
@@ -1233,7 +1262,12 @@ struct ApplyJoinValuesVisitor
 struct JoinValuesVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   JoinValuesVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for join_values: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for join_values: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
   {

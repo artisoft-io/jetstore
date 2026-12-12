@@ -171,6 +171,12 @@ struct ShortCircuits {};
 template<class Op>
 inline constexpr bool op_short_circuits = std::is_base_of_v<ShortCircuits, Op>;
 
+// Whether any of the types is rdf::RDFNull. The catch-all of an operator that gives null
+// for a null operand, null in, null out, tests it before throwing on a type it does not
+// take (2026-12-11, for the binary string operators and the aggregates).
+template<class... T>
+inline constexpr bool any_null_v = (std::is_same_v<T, rdf::RDFNull> or ...);
+
 // Utility class for operator visitor that don't need to register callbacks
 // for truth maintenance
 struct NoCallbackNeeded

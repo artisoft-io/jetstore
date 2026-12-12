@@ -62,6 +62,7 @@ struct CreateEntityVisitor: public boost::static_visitor<RDFTTYPE>, public NoCal
   CreateEntityVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   CreateEntityVisitor(): rs(nullptr), br(nullptr) {}
   template<class T> RDFTTYPE operator()(T lhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for create_entity: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out, since 2026-12-11
 
   RDFTTYPE operator()(rdf::LInt32  lhs)const{return rdf::NamedResource{ this->create_entity(lhs.data==0 ? "":std::to_string(lhs.data)) };}
   RDFTTYPE operator()(rdf::LUInt32 lhs)const{return rdf::NamedResource{ this->create_entity(lhs.data==0 ? "":std::to_string(lhs.data)) };}
@@ -96,6 +97,7 @@ struct CreateLiteralVisitor: public boost::static_visitor<RDFTTYPE>, public NoCa
   CreateLiteralVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   CreateLiteralVisitor(): rs(nullptr), br(nullptr) {}
   template<class T> RDFTTYPE operator()(T lhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for create_literal: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out, since 2026-12-11
 
   RDFTTYPE operator()(rdf::LInt32  lhs)const{return lhs;}
   RDFTTYPE operator()(rdf::LUInt32 lhs)const{return lhs;}
@@ -123,6 +125,7 @@ struct CreateResourceVisitor: public boost::static_visitor<RDFTTYPE>, public NoC
   CreateResourceVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   CreateResourceVisitor(): rs(nullptr), br(nullptr) {}
   template<class T> RDFTTYPE operator()(T lhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for create_resource: ("<<lhs<<")");};
+  RDFTTYPE operator()(rdf::RDFNull)const{return rdf::Null();}   // null in, null out, since 2026-12-11
 
   RDFTTYPE operator()(rdf::LInt32 lhs)const{return rdf::NamedResource(std::to_string(lhs.data));}
   RDFTTYPE operator()(rdf::LString lhs)const{return rdf::NamedResource(lhs.data);}

@@ -12,6 +12,33 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## Null in, null out for the operators that still threw on null — 2026-12-11
+
+**The binary string operators, `not`, `create_entity`, `create_literal`, `create_resource` and
+the aggregates give null for a null operand**, in a session's rule as with no row, as the unary
+string operators have since 2026-12-10:
+
+| Operators | Null now | Until 2026-12-11, in a session's rule |
+|---|---|---|
+| `literal_regex`, `contains`, `starts_with`, `ends_with`, `apply_format`, `substring_of`, `char_at`, `replace_char_of` | either operand null, or both | threw `Invalid arguments for contains` (or its own name; `literal_regex` said `REGEX`) |
+| `not`, `create_entity`, `create_literal`, `create_resource` | the operand null | threw `Invalid arguments for not` (or its own name) |
+| `max_of`, `min_of`, `sorted_head`, `sum_values`, `join_values` | either operand null, or the subject a blank node | threw `Invalid arguments for max_of` (or its own name) |
+
+- The throw failed the session's `ExecuteRules`. With no row (at compile time, or an expression
+  evaluated alone) these were null already.
+- **An operand that is neither null nor of a type the operator takes still throws**: `contains`
+  of a number, `not` of a resource, `create_literal` of a resource, `create_resource` of a double,
+  an aggregate of a literal subject. `literal_regex`'s message now names it.
+- **`create_entity` of null makes no entity.** `create_entity` of 0 or of empty text still makes
+  one keyed by a new uuid.
+- **An aggregate over a blank-node subject is null**, as an aggregate over no values is (see *Null
+  where a rule expects nothing*, below). A blank node is the subject of a row `multi_lookup` serves;
+  `exist`, `exist_not` and `size_of` read such a row's values (2026-12-10), and the aggregates do
+  not.
+- The rows are `NullInNullOut.BinaryStringNotCreateAndAggregates` and `CharAt.TheEdges` in
+  `expr_op_test.cc`; the catch-alls test `any_null_v` (`expr.h`) and, for the aggregates,
+  `aggregate_is_null_v` (`expr_op_arithmetics.h`).
+
 ## `and` and `or` read each operand as `not` and a filter do — 2026-12-11
 
 **`and` and `or` now read text as a bool**, with `rdf::parse_bool`, as `not` and a filter have
@@ -93,10 +120,10 @@ miss this way compute.
 **An aggregate over no values is null.** `max_of`, `min_of`, `sum_values`, `join_values` and
 `sorted_head` over an entity with no values give null (see *Aggregate configurations*, below), and
 a consequent asserts it. A rule that then passes the value to another operator gets what that
-operator does with null, which differs by operator: some give null, and on 2026-12-10
-`literal_regex` throws `Invalid arguments for REGEX: (null, …)`, which fails the session's
-`ExecuteRules` (`RegexVisitor` in `jets/rete/expr_op_strings.h`). Either way the rule sees no
-value, so test it first:
+operator does with null, which differs by operator: most give null, and on 2026-12-10
+`literal_regex` threw `Invalid arguments for REGEX: (null, …)`, which failed the session's
+`ExecuteRules` (`RegexVisitor` in `jets/rete/expr_op_strings.h`); since 2026-12-11 it gives null
+(see *Null in, null out*, above). Either way the rule sees no value, so test it first:
 
 ```
 [Highest]: (?m ex:member ?x) -> (?x ex:highestCode (?x max_of ex:code));
@@ -160,8 +187,9 @@ of null are null**, in a session's rule as with no row: null in, null out.
 - The messages name the operator: `to_lower` said `TOLOWER`, `parse_usd_currency` said `TRIM`,
   and `uuid_sha1` said `uuid_md5`.
 - The binary string operators (`contains`, `starts_with`, `ends_with`, `literal_regex`,
-  `apply_format`, `substring_of`, `char_at`, `replace_char_of`) are unchanged: a null operand
-  still throws in a session's rule.
+  `apply_format`, `substring_of`, `char_at`, `replace_char_of`) were unchanged on 2026-12-10: a
+  null operand still threw in a session's rule. Since 2026-12-11 it gives null (see *Null in, null
+  out*, above).
 
 *Superseded on 2026-12-11: `and` and `or` now read each operand as `not` and a filter do, and the
 table and short circuit below are what they were from 2026-12-10 to 2026-12-11. See the section of
@@ -392,7 +420,7 @@ it gave null for a negative `jets:from`). The rows are `ExprOpTest.SubstringOfVi
 `(?text char_at ?index)` is the character of `?text` at `?index`, counted from 0, as a text of one
 character (see the characters above). The index must be an `int` value (32-bit) and `?text` a text;
 anything else, such as a `long` index, throws `Invalid arguments for char_at` and fails the session's
-`ExecuteRules`.
+`ExecuteRules`, except null, either operand, which is null since 2026-12-11.
 
 | Case | Result | Example: text `"abc"` |
 |---|---|---|

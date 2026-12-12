@@ -1595,9 +1595,14 @@ TEST(CharAt, TheEdges) {
   CharAtVisitor no_row(nullptr, nullptr);
   std::vector<std::pair<RDFTTYPE, RDFTTYPE>> const not_taken = {
     {T("abc"), RDFTTYPE(rdf::LInt64(1))}, {T("abc"), RDFTTYPE(rdf::LUInt32(1))},
-    {T("abc"), RDFTTYPE(rdf::LDouble(1.0))}, {T("abc"), T("1")}, {T("abc"), null},
-    {I(123), I(1)}, {null, I(0)},
+    {T("abc"), RDFTTYPE(rdf::LDouble(1.0))}, {T("abc"), T("1")}, {I(123), I(1)},
   };
+  // except a null operand, which is null in a session's rule too, null in, null out; it
+  // threw until 2026-12-11
+  for(auto const& [a, b]: std::vector<std::pair<RDFTTYPE, RDFTTYPE>>{{T("abc"), null}, {null, I(0)}}) {
+    EXPECT_EQ(or_threw(op, a, b), null) << a << " char_at " << b;
+    EXPECT_EQ(boost::apply_visitor(no_row, a, b), null) << a << " char_at " << b;
+  }
   for(auto const& [a, b]: not_taken) {
     auto res = or_threw(op, a, b);
     EXPECT_TRUE(res.which() == rdf::rdf_literal_string_t and
@@ -2173,6 +2178,76 @@ TEST(StringOperators, NullInNullOut) {
   EXPECT_EQ(or_threw(parse_usd_currency, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for parse_usd_currency: (5)")));
   EXPECT_EQ(or_threw(uuid_sha1, five), RDFTTYPE(rdf::LString("threw: Invalid arguments for uuid_sha1: (5)")));
 }
+
+// Null in, null out for the operators that still threw on a null operand in a session's
+// rule, which failed the session (2026-12-11): the binary string operators, not,
+// create_entity, create_literal, create_resource, and the aggregates, which also give
+// null for a blank-node subject. An operand that is neither null nor of a type the
+// operator takes still throws in a session's rule.
+TEST(NullInNullOut, BinaryStringNotCreateAndAggregates) {
+  SessionRow sr;
+  auto const* row = sr.row.get();
+  auto null = [](RDFTTYPE r) { return r.which() == rdf::rdf_null_t; };
+  auto threw = [](RDFTTYPE r) { auto const* t = boost::get<rdf::LString>(&r); return t and t->data.rfind("threw:", 0) == 0; };
+  RDFTTYPE const nil = rdf::Null();
+  RDFTTYPE const five = rdf::LInt32(5);
+  RDFTTYPE const text = rdf::LString("abc");
+  RDFTTYPE const res = rdf::NamedResource("r");
+  RDFTTYPE const bn = rdf::BlankNode(3);
+
+  // binary: null on either side, or both, is null; a wrong type still throws
+  auto binary = [&](auto op, char const* name, RDFTTYPE l, RDFTTYPE r) {
+    EXPECT_TRUE(null(or_threw(op, nil, r))) << "null " << name << " " << r << ": " << or_threw(op, nil, r);
+    EXPECT_TRUE(null(or_threw(op, l, nil))) << l << " " << name << " null: " << or_threw(op, l, nil);
+    EXPECT_TRUE(null(or_threw(op, nil, nil))) << "null " << name << " null";
+    EXPECT_TRUE(threw(or_threw(op, bn, r))) << "a blank node " << name << " " << r;
+  };
+  binary(RegexVisitor(nullptr, row), "literal_regex", text, RDFTTYPE(rdf::LString("(b)")));
+  binary(ContainsVisitor(nullptr, row), "contains", text, text);
+  binary(StartsWithVisitor(nullptr, row), "starts_with", text, text);
+  binary(EndsWithVisitor(nullptr, row), "ends_with", text, text);
+  binary(ApplyFormatVisitor(nullptr, row), "apply_format", text, RDFTTYPE(rdf::LString("%s")));
+  binary(SubstringOfVisitor(nullptr, row), "substring_of", res, text);
+  binary(CharAtVisitor(nullptr, row), "char_at", text, RDFTTYPE(rdf::LInt32(1)));
+  binary(ReplaceCharOfVisitor(nullptr, row), "replace_char_of", res, text);
+  // and what they did compute, they still do
+  { RegexVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text, RDFTTYPE(rdf::LString("(b)"))), RDFTTYPE(rdf::LString("b"))); }
+  { ContainsVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text, RDFTTYPE(rdf::LString("bc"))), rdf::True()); }
+  { CharAtVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text, RDFTTYPE(rdf::LInt32(1))), RDFTTYPE(rdf::LString("b"))); }
+  { ApplyFormatVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, five, RDFTTYPE(rdf::LString("<%s>"))), RDFTTYPE(rdf::LString("<5>"))); }
+  // the messages name the operator: literal_regex said REGEX
+  { RegexVisitor op(nullptr, row);
+    EXPECT_EQ(or_threw(op, five, text), RDFTTYPE(rdf::LString("threw: Invalid arguments for literal_regex: (5, abc)"))); }
+
+  // unary: null is null; a type the operator does not take still throws
+  auto unary = [&](auto op, char const* name, RDFTTYPE wrong) {
+    EXPECT_TRUE(null(or_threw(op, nil))) << name << " of null: " << or_threw(op, nil);
+    EXPECT_TRUE(threw(or_threw(op, wrong))) << name << " of " << wrong;
+  };
+  unary(NotVisitor(nullptr, row), "not", res);
+  unary(CreateLiteralVisitor(nullptr, row), "create_literal", res);
+  unary(CreateResourceVisitor(nullptr, row), "create_resource", RDFTTYPE(rdf::LDouble(1.5)));
+  // create_entity of null makes no entity, so it needs no session here
+  { CreateEntityVisitor op(nullptr, row); EXPECT_TRUE(null(or_threw(op, nil))); }
+  { NotVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, five), rdf::False()); }
+  { CreateResourceVisitor op(nullptr, row); EXPECT_EQ(or_threw(op, text), RDFTTYPE(rdf::NamedResource("abc"))); }
+
+  // aggregates: a null operand, or a blank-node subject, is null; a subject that is
+  // neither a node nor null still throws
+  auto aggregate = [&](auto op, char const* name) {
+    EXPECT_TRUE(null(or_threw(op, nil, res))) << "null " << name << ": " << or_threw(op, nil, res);
+    EXPECT_TRUE(null(or_threw(op, res, nil))) << name << " null: " << or_threw(op, res, nil);
+    EXPECT_TRUE(null(or_threw(op, bn, res))) << "a blank node " << name << ": " << or_threw(op, bn, res);
+    EXPECT_TRUE(threw(or_threw(op, five, res))) << "5 " << name;
+    EXPECT_TRUE(threw(or_threw(op, text, res))) << "\"abc\" " << name;
+  };
+  aggregate(MaxOfVisitor(nullptr, row), "max_of");
+  aggregate(MinOfVisitor(nullptr, row), "min_of");
+  aggregate(SortedHeadVisitor(nullptr, row), "sorted_head");
+  aggregate(SumValuesVisitor(nullptr, row), "sum_values");
+  aggregate(JoinValuesVisitor(nullptr, row), "join_values");
+}
+
 
 // `and` and `or` read each operand as `not` and a filter read text (2026-12-11): a number
 // is true when it is not zero; text by rdf::parse_bool, empty text not true, and text

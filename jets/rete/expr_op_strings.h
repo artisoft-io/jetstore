@@ -55,13 +55,26 @@ thread_regex_cache()
   return cache;
 }
 
+// The binary string operators: literal_regex, contains, starts_with, ends_with,
+// apply_format, substring_of, char_at and replace_char_of. Each gives null when either
+// operand is null, in a session's rule as with no row: null in, null out (2026-12-11, as
+// the unary ones on 2026-12-10). Until then a null fell to the catch-all, which threw
+// "Invalid arguments for contains" (or its own name; literal_regex said REGEX) in a
+// session's rule and failed the session. An operand that is neither null nor of a type
+// the operator takes still throws in a session's rule.
+
 // RegexVisitor
 // --------------------------------------------------------------------------------------
 struct RegexVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
   RegexVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   RegexVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for REGEX: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for literal_regex: ("<<lhs<<", "<<rhs<<")");
+  }
   RDFTTYPE operator()(rdf::LString lhs, rdf::LString rhs)const
   {
     std::regex const& expr_regex = thread_regex_cache().get(rhs.data);
@@ -141,7 +154,12 @@ struct ContainsVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbac
 {
   ContainsVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   ContainsVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for contains: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for contains: ("<<lhs<<", "<<rhs<<")");
+  }
   RDFTTYPE operator()(rdf::LString       lhs, rdf::LString       rhs)const
   {
     return rdf::LInt32{ lhs.data.find(rhs.data) != std::string::npos };
@@ -292,7 +310,12 @@ struct ApplyFormatVisitor: public boost::static_visitor<RDFTTYPE>, public NoCall
 {
   ApplyFormatVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   ApplyFormatVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for apply_format: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for apply_format: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::LString       rhs)const{boost::format fmt(rhs.data); fmt.exceptions(boost::io::no_error_bits); fmt % lhs.name;	return rdf::LString(fmt.str());};
   RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LString       rhs)const{boost::format fmt(rhs.data); fmt.exceptions(boost::io::no_error_bits); fmt % lhs.data;	return rdf::LString(fmt.str());};
@@ -314,7 +337,12 @@ struct StartsWithVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallb
 {
   StartsWithVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   StartsWithVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for starts_with: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for starts_with: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::LString       lhs, rdf::LString       rhs)const
   {
@@ -331,7 +359,12 @@ struct EndsWithVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbac
 {
   EndsWithVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   EndsWithVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for ends_with: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for ends_with: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::LString       lhs, rdf::LString       rhs)const
   {
@@ -348,7 +381,12 @@ struct SubstringOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCall
 {
   SubstringOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   SubstringOfVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for substring_of: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for substring_of: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::LString rhs)const
   {
@@ -421,7 +459,12 @@ struct ReplaceCharOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCa
 {
   ReplaceCharOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   ReplaceCharOfVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for replace_char_of: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for replace_char_of: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::NamedResource lhs, rdf::LString rhs)const
   {
@@ -483,7 +526,12 @@ struct CharAtVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackN
 {
   CharAtVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   CharAtVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const{if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for char_at: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs)const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for char_at: ("<<lhs<<", "<<rhs<<")");
+  }
 
   RDFTTYPE operator()(rdf::LString       lhs, rdf::LInt32       rhs)const
   {
