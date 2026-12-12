@@ -185,13 +185,17 @@ func (s *JetRuleListener) AddV(name string) *rete.ResourceNode {
 
 // Add resource to Resource Manager, assign a new key, set source file name and add to model
 // Case of var, add a temp resource (ie, do not add to ResourceById and Resources maps)
+// A resource with no Id, an inline literal, is not added to ResourceById: until 2026-12
+// it was, under the key "", which then named whichever inline literal came last.
 func (s *JetRuleListener) newResource(r *rete.ResourceNode) {
 	s.resourceManager.NextKey++
 	r.Key = s.resourceManager.NextKey
 	r.SourceFileName = s.currentRuleFileName
 	s.resourceManager.ResourceByKey[r.Key] = r
 	if r.Type != "var" {
-		s.resourceManager.ResourceById[r.Id] = r
+		if len(r.Id) > 0 {
+			s.resourceManager.ResourceById[r.Id] = r
+		}
 		s.resourceManager.Resources[fmt.Sprintf("%s|%s", r.Type, r.Value)] = r
 	} else {
 		// Collect temp var nodes
