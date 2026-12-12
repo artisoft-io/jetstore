@@ -416,6 +416,17 @@ workstation a start whose process holds any other value, `run_server_only` and
 process and the value; before, a code of the server path failed the run after it was written, and
 any other value marked the run completed having run nothing.
 
+Column `env_json` sets env variables for every run of the process: a JSON object such as
+`{"$REPORT_RECIPIENT": "ops@example.com"}`, written in the process's row of the workspace's
+`process_config/base__workspace_init_db.sql`. A run's start adds each entry to the run's env, so it
+replaces a value the global configuration, the pipeline configuration's main input schema provider or
+the schema event set, and the run's date and period variables and `$INFER_BACKEND`. The source
+configuration's env entries replace it in turn, and so do the variables the start sets after it, such
+as `${TABLE_NAME}` and `$FILE_KEY`. Text that is not a JSON object stops every run of the process at
+its start (`while unmarshaling env_json`). It is one of the seven levels a run's settings come from;
+[Global configuration settings](/docs/user/concepts/global-configuration/) lists them and which one
+wins.
+
 ## Table `rule_config`
 
 This table contains the rule configuration settings that are provided at runtime.

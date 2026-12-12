@@ -35,3 +35,13 @@ test('prose leaves a marker that is not at the start, and text that starts other
 	assert.equal(prose('`# code` first'), '`# code` first');
 	assert.equal(prose('a line\n# then a heading'), 'a line # then a heading');
 });
+
+test('prose keeps a link to a page of this site, and escapes any other bracket', () => {
+	assert.equal(
+		prose('See [Global configuration settings](/docs/user/concepts/global-configuration/) for more.'),
+		'See [Global configuration settings](/docs/user/concepts/global-configuration/) for more.',
+	);
+	assert.equal(prose('[a|b](/docs/x/)'), '[a\\|b](/docs/x/)');
+	assert.equal(prose('[elsewhere](https://example.com/)'), '\\[elsewhere\\](https://example.com/)');
+	assert.equal(prose('an index [0] and [x](y)'), 'an index \\[0\\] and \\[x\\](y)');
+});

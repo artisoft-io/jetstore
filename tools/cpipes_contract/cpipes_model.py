@@ -1138,13 +1138,13 @@ class SchemaColumnSpec(_Base):
 
 
 class SchemaProviderSpecBase(_Base):
-    """SchemaProviderSpec: Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines."""
+    """SchemaProviderSpec: Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines. The main input's schema provider is one of the levels a run's settings come from, with the global configuration of the workspace, the client and the vendor below it, and the schema event, the process configuration's `env_json` and the source configuration above it: see [Global configuration settings](/docs/user/concepts/global-configuration/)."""
     comment: str | None = Field(default=None, description="Free text for the reader; ignored by JetStore.")
     request_id: str | None = Field(default=None, description="RequestID is used for logging and tracking purpose. Contains properties to register FileKey with input_registry table:")
 
 
 class SchemaProviderSpecDefault(SchemaProviderSpecBase):
-    """Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines."""
+    """Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines. The main input's schema provider is one of the levels a run's settings come from, with the global configuration of the workspace, the client and the vendor below it, and the schema event, the process configuration's `env_json` and the source configuration above it: see [Global configuration settings](/docs/user/concepts/global-configuration/)."""
     type: Literal["default"] = Field(description="Type: pipeline_coordinator_map. RequestId: request_id for the pipeline coordinator map.")
     blank_field_markers: BlankFieldMarkersSpec | None = Field(default=None, description="BlankFieldMarkers: specify markers for blank fields (any format, typically for csv format) GetPartitionsSize: when true, get the size of the partitions from s3")
     bucket: str | None = Field(default=None, description="S3 bucket holding the file.")
