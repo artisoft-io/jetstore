@@ -142,7 +142,7 @@ Three pages of text, each optional:
 | Schema provider | **Schema Provider JSON**: the schema of a file that carries none, for the formats that use one. |
 
 The source configuration's schema provider is the highest of the levels a run's settings come from,
-above the workspace's, the client's and the vendor's global configuration, the pipeline configuration
+above the workspace's, the client's and the vendor's global configuration, the pipeline definition
 and the schema event. See [Global configuration settings](/docs/user/concepts/global-configuration/)
 for the levels and every place a schema provider can be written.
 

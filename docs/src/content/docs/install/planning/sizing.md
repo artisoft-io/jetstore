@@ -65,7 +65,7 @@ All the ECS tasks run on Fargate, x86-64 (`stack/build_ui_service.go`, `stack/bu
 | Run-reports task | 1024 | 3072 | 100 GiB | fixed |
 | Agentic detection task, when built | 512 | 1024 | Fargate's default | fixed |
 
-The compute-pipes task is the one to size. It runs a reducing step when the pipeline configuration
+The compute-pipes task is the one to size. It runs a reducing step when the pipeline definition
 asks for an ECS task (`use_ecs_tasks`, or `use_ecs_tasks_when`) rather than a Lambda, so it is the
 choice for a step that needs more memory, disk or time than a Lambda has. The two values must be a
 CPU and memory pair Fargate accepts; an invalid value for either is logged at synth and replaced by
@@ -106,7 +106,7 @@ start, they mark as `timed_out` any pipeline still `submitted` ten minutes after
 ## The compute-pipes cluster
 
 How many nodes a pipeline runs on, and how many at once, is decided when it starts, from the
-`cluster_config` section of its pipeline configuration (`ClusterSpec`, `jets/compute_pipes/pipes_model.go`;
+`cluster_config` section of its pipeline definition, the `.pc.json` (`ClusterSpec`, `jets/compute_pipes/pipes_model.go`;
 every field is in the [pipeline configuration reference](/docs/developer/reference/generated/pipeline-configuration/#clusterspec)).
 None of its fields has a default in the code: a field left out is zero, and the fallbacks are the
 ones below.

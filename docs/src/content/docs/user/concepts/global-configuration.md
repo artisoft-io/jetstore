@@ -8,7 +8,7 @@ sidebar:
 
 A pipeline run reads its input with a set of settings: the file's encoding and delimiter, how it
 quotes, the layout of its dates, and the run's **env**, the named values such as `$CLIENT` or
-`$DATE_FILE_KEY` that a pipeline configuration refers to. JetStore assembles these settings, the run's
+`$DATE_FILE_KEY` that a pipeline definition refers to. JetStore assembles these settings, the run's
 **schema provider**, when the run starts. Each piece comes from a level, and a higher level overrides a
 lower one.
 
@@ -24,10 +24,15 @@ files are all `ISO-8859-1`, so that it is set once rather than in each source co
 | 1. The workspace | *Global Configuration*, in the *JetStore Workspace* menu | the settings below, and env |
 | 2. The client | the *Global Configuration* step of the [Clients & Vendors](/docs/user/screens/flows/clients-and-vendors/) flow | the same |
 | 3. The vendor (client organisation) | *Global Configuration* on the vendors table of the same flow | the same |
-| 4. The pipeline configuration | the schema provider of the main input in the pipeline's `.pc.json` (`schema_providers`) | any schema provider setting |
+| 4. The pipeline definition | the schema provider of the main input in the process's `.pc.json` (`schema_providers`) | any schema provider setting |
 | 5. The schema event | the event that registered the run's input: *Put Schema Event* on [Home](/docs/user/screens/home/), or a file in the schema triggers folder | any schema provider setting |
 | 6. The process configuration | its `env_json`, in the process's row (see [the process configuration](/docs/developer/workspace/system-tables/#table-process_config)) | env only |
 | 7. The source configuration | the *Schema Provider JSON* page of the [Source Configuration](/docs/user/screens/flows/source-configuration/) flow; read for a run whose input is a file | the settings below, and env |
+
+Level 4 is the process's **pipeline definition**, the `.pc.json` file, and not the client's
+*pipeline configuration*, which sets no schema provider; see
+[a word on names](/docs/user/concepts/pipelines-and-sessions/#process-pipeline-configuration-run).
+Until 2026-12-11 this page called level 4 the pipeline configuration.
 
 **A setting is taken from the highest level that sets it.** A setting left empty, `false` or `0` is not
 set, and leaves the level below in force. Env entries are merged one by one: a client's
@@ -35,7 +40,7 @@ set, and leaves the level below in force. Env entries are merged one by one: a c
 
 **Levels 4 to 7 are the order a run has always applied**, the source configuration highest. The three
 global levels are below all four, so adding a global configuration never changes a setting that the
-pipeline, the event, the process or the source configuration already makes.
+pipeline definition, the event, the process or the source configuration already makes.
 
 **The run sets some env variables itself.** Its start sets the run's date and period variables
 (`$DATE_FILE_KEY`, `$YEAR`, `$MONTH`, `$DAY`, `${MONTH_PERIOD}`, `${WEEK_PERIOD}`, `${DAY_PERIOD}`)
@@ -44,13 +49,22 @@ over levels 1 to 5, so only the process or the source configuration can replace 
 configuration may set none of these, nor the run's other variables:
 [saving refuses them](#variables-the-run-sets-itself).
 
-After the seven levels, the pipeline configuration's `context` entries apply to the env: a `value`,
+After the seven levels, the pipeline definition's `context` entries apply to the env: a `value`,
 `file_key_component` or `partfile_key_component` entry replaces whatever the levels set, and a
 `default_value` entry fills a variable only when no level set it.
 
 The client and vendor whose levels apply are those of the run's main input: its `$CLIENT` and `$ORG`
-when the pipeline configuration or the schema event sets them, otherwise the client and organisation
+when the pipeline definition or the schema event sets them, otherwise the client and organisation
 the input was registered under. The workspace is the installation's own.
+
+**Which levels are read is decided before any of them is merged.** The start takes `$CLIENT` and
+`$ORG` as levels 4 and 5 leave them, reads the client's and the vendor's levels, and only then merges
+levels 1 to 3. So a `$CLIENT` or `$ORG` written at a global level never changes which client's or
+vendor's levels a run reads, and since 2026-12-11 saving refuses both. Levels 6 and 7 are merged after
+the global levels, so a `$CLIENT` or `$ORG` set in the process configuration's `env_json`, or the
+source configuration's client and organisation that a file input's run puts in its env, change the
+run's env from that point and not which global levels it read. The code is `applyGlobalConfig`, called
+from the sharding start `shardingInitializeCpipes`, in `jets/compute_pipes/`.
 
 ## What a global configuration may hold
 

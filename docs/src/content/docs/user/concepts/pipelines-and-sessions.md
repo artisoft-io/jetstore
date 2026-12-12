@@ -33,6 +33,9 @@ the *Pipeline Configuration* flow edits. The `.pc.json` file in the workspace's 
 process's **pipeline definition**: the steps a run goes through. Developers call it the compute pipes
 configuration, and its every field is in the
 [pipeline configuration reference](/docs/developer/reference/generated/pipeline-configuration/).
+The User Guide and the Installation Guide keep to these two names; the Developer's Guide, and that
+reference, mostly call the `.pc.json` a pipeline configuration, so there the term usually means the
+file.
 
 ## Inputs: main, merged and lookback
 
