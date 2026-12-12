@@ -801,6 +801,7 @@ func (p *JetRuleParser) Jetrule() (localctx IJetruleContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -811,7 +812,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IStatementContext is an interface to support dynamic dispatch.
@@ -1126,6 +1126,7 @@ func (p *JetRuleParser) Statement() (localctx IStatementContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -1136,7 +1137,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IJetCompilerDirectiveStmtContext is an interface to support dynamic dispatch.
@@ -1310,6 +1310,7 @@ func (p *JetRuleParser) JetCompilerDirectiveStmt() (localctx IJetCompilerDirecti
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -1320,7 +1321,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDefineJetStoreConfigStmtContext is an interface to support dynamic dispatch.
@@ -1524,6 +1524,7 @@ func (p *JetRuleParser) DefineJetStoreConfigStmt() (localctx IDefineJetStoreConf
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -1534,7 +1535,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IJetstoreConfigContext is an interface to support dynamic dispatch.
@@ -1630,6 +1630,7 @@ func (p *JetRuleParser) JetstoreConfig() (localctx IJetstoreConfigContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -1640,7 +1641,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IJetstoreConfigSeqContext is an interface to support dynamic dispatch.
@@ -1824,6 +1824,7 @@ func (p *JetRuleParser) JetstoreConfigSeq() (localctx IJetstoreConfigSeqContext)
 		_la = p.GetTokenStream().LA(1)
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -1834,7 +1835,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IJetstoreConfigItemContext is an interface to support dynamic dispatch.
@@ -2265,6 +2265,7 @@ func (p *JetRuleParser) JetstoreConfigItem() (localctx IJetstoreConfigItemContex
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -2275,7 +2276,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDefineClassStmtContext is an interface to support dynamic dispatch.
@@ -2584,6 +2584,7 @@ func (p *JetRuleParser) DefineClassStmt() (localctx IDefineClassStmtContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -2594,7 +2595,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IClassStmtContext is an interface to support dynamic dispatch.
@@ -3466,6 +3466,7 @@ func (p *JetRuleParser) ClassStmt() (localctx IClassStmtContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -3476,7 +3477,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // ISubClassOfStmtContext is an interface to support dynamic dispatch.
@@ -3584,6 +3584,7 @@ func (p *JetRuleParser) SubClassOfStmt() (localctx ISubClassOfStmtContext) {
 		localctx.(*SubClassOfStmtContext).baseClassName = _x
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -3594,7 +3595,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDataPropertyDefinitionsContext is an interface to support dynamic dispatch.
@@ -3821,6 +3821,7 @@ func (p *JetRuleParser) DataPropertyDefinitions() (localctx IDataPropertyDefinit
 
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -3831,7 +3832,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IObjectPropertyDefinitionsContext is an interface to support dynamic dispatch.
@@ -4040,6 +4040,7 @@ func (p *JetRuleParser) ObjectPropertyDefinitions() (localctx IObjectPropertyDef
 
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -4050,7 +4051,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDataPropertyTypeContext is an interface to support dynamic dispatch.
@@ -4186,6 +4186,7 @@ func (p *JetRuleParser) DataPropertyType() (localctx IDataPropertyTypeContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -4196,7 +4197,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IGroupingPropertyStmtContext is an interface to support dynamic dispatch.
@@ -4308,6 +4308,7 @@ func (p *JetRuleParser) GroupingPropertyStmt() (localctx IGroupingPropertyStmtCo
 		localctx.(*GroupingPropertyStmtContext).groupingPropertyName = _x
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -4318,7 +4319,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IAsTableStmtContext is an interface to support dynamic dispatch.
@@ -4452,6 +4452,7 @@ func (p *JetRuleParser) AsTableStmt() (localctx IAsTableStmtContext) {
 		localctx.(*AsTableStmtContext).asTable = _x
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -4462,7 +4463,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IAsTableFlagContext is an interface to support dynamic dispatch.
@@ -4558,6 +4558,7 @@ func (p *JetRuleParser) AsTableFlag() (localctx IAsTableFlagContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -4568,7 +4569,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDefineRuleSeqStmtContext is an interface to support dynamic dispatch.
@@ -4899,6 +4899,7 @@ func (p *JetRuleParser) DefineRuleSeqStmt() (localctx IDefineRuleSeqStmtContext)
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -4909,7 +4910,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IRuleSetSeqContext is an interface to support dynamic dispatch.
@@ -5093,6 +5093,7 @@ func (p *JetRuleParser) RuleSetSeq() (localctx IRuleSetSeqContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -5103,7 +5104,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IRuleSetDefinitionsContext is an interface to support dynamic dispatch.
@@ -5203,6 +5203,7 @@ func (p *JetRuleParser) RuleSetDefinitions() (localctx IRuleSetDefinitionsContex
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -5213,7 +5214,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDefineLiteralStmtContext is an interface to support dynamic dispatch.
@@ -5512,6 +5512,7 @@ func (p *JetRuleParser) DefineLiteralStmt() (localctx IDefineLiteralStmtContext)
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -5522,7 +5523,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IInt32LiteralStmtContext is an interface to support dynamic dispatch.
@@ -5718,6 +5718,7 @@ func (p *JetRuleParser) Int32LiteralStmt() (localctx IInt32LiteralStmtContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -5728,7 +5729,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IUInt32LiteralStmtContext is an interface to support dynamic dispatch.
@@ -5924,6 +5924,7 @@ func (p *JetRuleParser) UInt32LiteralStmt() (localctx IUInt32LiteralStmtContext)
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -5934,7 +5935,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IInt64LiteralStmtContext is an interface to support dynamic dispatch.
@@ -6130,6 +6130,7 @@ func (p *JetRuleParser) Int64LiteralStmt() (localctx IInt64LiteralStmtContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -6140,7 +6141,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IUInt64LiteralStmtContext is an interface to support dynamic dispatch.
@@ -6336,6 +6336,7 @@ func (p *JetRuleParser) UInt64LiteralStmt() (localctx IUInt64LiteralStmtContext)
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -6346,7 +6347,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDoubleLiteralStmtContext is an interface to support dynamic dispatch.
@@ -6542,6 +6542,7 @@ func (p *JetRuleParser) DoubleLiteralStmt() (localctx IDoubleLiteralStmtContext)
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -6552,7 +6553,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IStringLiteralStmtContext is an interface to support dynamic dispatch.
@@ -6740,6 +6740,7 @@ func (p *JetRuleParser) StringLiteralStmt() (localctx IStringLiteralStmtContext)
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -6750,7 +6751,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDateLiteralStmtContext is an interface to support dynamic dispatch.
@@ -6938,6 +6938,7 @@ func (p *JetRuleParser) DateLiteralStmt() (localctx IDateLiteralStmtContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -6948,7 +6949,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDatetimeLiteralStmtContext is an interface to support dynamic dispatch.
@@ -7136,6 +7136,7 @@ func (p *JetRuleParser) DatetimeLiteralStmt() (localctx IDatetimeLiteralStmtCont
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -7146,7 +7147,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IBooleanLiteralStmtContext is an interface to support dynamic dispatch.
@@ -7334,6 +7334,7 @@ func (p *JetRuleParser) BooleanLiteralStmt() (localctx IBooleanLiteralStmtContex
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -7344,7 +7345,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IIntExprContext is an interface to support dynamic dispatch.
@@ -7500,6 +7500,7 @@ func (p *JetRuleParser) IntExpr() (localctx IIntExprContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -7510,7 +7511,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IUintExprContext is an interface to support dynamic dispatch.
@@ -7646,6 +7646,7 @@ func (p *JetRuleParser) UintExpr() (localctx IUintExprContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -7656,7 +7657,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDoubleExprContext is an interface to support dynamic dispatch.
@@ -7841,6 +7841,7 @@ func (p *JetRuleParser) DoubleExpr() (localctx IDoubleExprContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -7851,7 +7852,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDeclIdentifierContext is an interface to support dynamic dispatch.
@@ -8013,6 +8013,7 @@ func (p *JetRuleParser) DeclIdentifier() (localctx IDeclIdentifierContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -8023,7 +8024,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IDefineResourceStmtContext is an interface to support dynamic dispatch.
@@ -8154,6 +8154,7 @@ func (p *JetRuleParser) DefineResourceStmt() (localctx IDefineResourceStmtContex
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -8164,7 +8165,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // INamedResourceStmtContext is an interface to support dynamic dispatch.
@@ -8346,6 +8346,7 @@ func (p *JetRuleParser) NamedResourceStmt() (localctx INamedResourceStmtContext)
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -8356,7 +8357,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IVolatileResourceStmtContext is an interface to support dynamic dispatch.
@@ -8544,6 +8544,7 @@ func (p *JetRuleParser) VolatileResourceStmt() (localctx IVolatileResourceStmtCo
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -8554,7 +8555,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IResourceValueContext is an interface to support dynamic dispatch.
@@ -8724,6 +8724,7 @@ func (p *JetRuleParser) ResourceValue() (localctx IResourceValueContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -8734,7 +8735,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // ILookupTableStmtContext is an interface to support dynamic dispatch.
@@ -9321,6 +9321,7 @@ func (p *JetRuleParser) LookupTableStmt() (localctx ILookupTableStmtContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -9331,7 +9332,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // ICsvLocationContext is an interface to support dynamic dispatch.
@@ -9545,6 +9545,7 @@ func (p *JetRuleParser) CsvLocation() (localctx ICsvLocationContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -9555,7 +9556,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IClientSuppliedContext is an interface to support dynamic dispatch.
@@ -9689,6 +9689,7 @@ func (p *JetRuleParser) ClientSupplied() (localctx IClientSuppliedContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -9699,7 +9700,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // ILookupDatabaseContext is an interface to support dynamic dispatch.
@@ -9833,6 +9833,7 @@ func (p *JetRuleParser) LookupDatabase() (localctx ILookupDatabaseContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -9843,7 +9844,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IStringListContext is an interface to support dynamic dispatch.
@@ -9979,6 +9979,7 @@ func (p *JetRuleParser) StringList() (localctx IStringListContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -9989,7 +9990,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IStringSeqContext is an interface to support dynamic dispatch.
@@ -10144,6 +10144,7 @@ func (p *JetRuleParser) StringSeq() (localctx IStringSeqContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -10154,7 +10155,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IColumnDefSeqContext is an interface to support dynamic dispatch.
@@ -10338,6 +10338,7 @@ func (p *JetRuleParser) ColumnDefSeq() (localctx IColumnDefSeqContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -10348,7 +10349,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IColumnDefinitionsContext is an interface to support dynamic dispatch.
@@ -10530,6 +10530,7 @@ func (p *JetRuleParser) ColumnDefinitions() (localctx IColumnDefinitionsContext)
 		localctx.(*ColumnDefinitionsContext).columnType = _x
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -10540,7 +10541,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IJetRuleStmtContext is an interface to support dynamic dispatch.
@@ -10982,6 +10982,7 @@ func (p *JetRuleParser) JetRuleStmt() (localctx IJetRuleStmtContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -10992,7 +10993,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IRulePropertiesContext is an interface to support dynamic dispatch.
@@ -11148,6 +11148,7 @@ func (p *JetRuleParser) RuleProperties() (localctx IRulePropertiesContext) {
 		localctx.(*RulePropertiesContext).valCtx = _x
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -11158,7 +11159,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IPropertyValueContext is an interface to support dynamic dispatch.
@@ -11344,6 +11344,7 @@ func (p *JetRuleParser) PropertyValue() (localctx IPropertyValueContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -11354,7 +11355,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IAntecedentContext is an interface to support dynamic dispatch.
@@ -11725,6 +11725,7 @@ func (p *JetRuleParser) Antecedent() (localctx IAntecedentContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -11735,7 +11736,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IConsequentContext is an interface to support dynamic dispatch.
@@ -11958,6 +11958,7 @@ func (p *JetRuleParser) Consequent() (localctx IConsequentContext) {
 
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -11968,7 +11969,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IAtomContext is an interface to support dynamic dispatch.
@@ -12099,6 +12099,7 @@ func (p *JetRuleParser) Atom() (localctx IAtomContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -12109,7 +12110,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IObjectAtomContext is an interface to support dynamic dispatch.
@@ -12668,6 +12668,7 @@ func (p *JetRuleParser) ObjectAtom() (localctx IObjectAtomContext) {
 		goto errorExit
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -12678,7 +12679,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IKeywordsContext is an interface to support dynamic dispatch.
@@ -12779,6 +12779,7 @@ func (p *JetRuleParser) Keywords() (localctx IKeywordsContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -12789,7 +12790,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IExprTermContext is an interface to support dynamic dispatch.
@@ -13619,6 +13619,7 @@ func (p *JetRuleParser) exprTerm(_p int) (localctx IExprTermContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -13629,7 +13630,6 @@ errorExit:
 	}
 	p.UnrollRecursionContexts(_parentctx)
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IBinaryOpContext is an interface to support dynamic dispatch.
@@ -13780,6 +13780,7 @@ func (p *JetRuleParser) BinaryOp() (localctx IBinaryOpContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -13790,7 +13791,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // IUnaryOpContext is an interface to support dynamic dispatch.
@@ -13886,6 +13886,7 @@ func (p *JetRuleParser) UnaryOp() (localctx IUnaryOpContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -13896,7 +13897,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 // ITripleStmtContext is an interface to support dynamic dispatch.
@@ -14141,6 +14141,7 @@ func (p *JetRuleParser) TripleStmt() (localctx ITripleStmtContext) {
 		}
 	}
 
+	goto errorExit // Trick to prevent compiler error if the label is not used
 errorExit:
 	if p.HasError() {
 		v := p.GetError()
@@ -14151,7 +14152,6 @@ errorExit:
 	}
 	p.ExitRule()
 	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
 func (p *JetRuleParser) Sempred(localctx antlr.RuleContext, ruleIndex, predIndex int) bool {
