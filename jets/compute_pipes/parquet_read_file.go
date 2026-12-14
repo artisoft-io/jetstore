@@ -24,36 +24,34 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 	var inputColumns []string
 	var err error
-	// The main input's file is read with the main input channel's settings, a
-	// merge channel's with its own (FileName.ReadChannel), as the csv reader
-	// reads them. Until 2026-11-29 every file was read with the main input
-	// channel's.
+	// The main input's file, read with the main input channel's settings. A
+	// merge channel's file is read by the csv reader only (loadMergeInput), and
+	// a merge channel in another format is refused at the start
+	// (validateMergeChannelFormats): until 2026-12-13 this reader carried a
+	// merge channel's branch that nothing reached.
 	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
-	mainInput := filePath.ReadChannel == nil
-	if !mainInput {
-		inputChannelConfig = filePath.ReadChannel
+	if filePath.ReadChannel != nil {
+		return 0, fmt.Errorf("error: merge channel '%s' reads '%s' as parquet: a merge channel is read as csv only",
+			filePath.ReadChannel.Name, filePath.InFileKeyInfo.key)
 	}
 	samplingRate := int64(inputChannelConfig.SamplingRate)
 	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 
 	// Here nbrColumns is the nbr of columns in the parquet file (excluding the extra columns added by the process).
-	// Another channel's file is read whole, with no column added, as the csv reader reads it.
 	// With no columns declared, the main input's first file is read whole, and
 	// the columns are taken from its schema (parquetInputColumns). Until
 	// 2026-12-13 the count was then the negative number of the added columns,
 	// and the read panicked on its first row.
-	var nbrColumns, nbrAddedColumns int
-	if mainInput {
-		if n := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns); n > 0 {
-			nbrColumns = n - len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
-			if nbrColumns < 0 {
-				// Fewer than the columns added to the file's: a panic until 2026-12-13
-				return 0, fmt.Errorf("error: the main input has %d columns, fewer than its %d partfile_key_component "+
-					"and input_row columns, reading the parquet file '%s'", n,
-					len(cpCtx.PartFileKeyComponents)+len(cpCtx.AddionalInputHeaders), filePath.InFileKeyInfo.key)
-			}
+	var nbrColumns int
+	nbrAddedColumns := len(cpCtx.AddionalInputHeaders)
+	if n := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns); n > 0 {
+		nbrColumns = n - len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
+		if nbrColumns < 0 {
+			// Fewer than the columns added to the file's: a panic until 2026-12-13
+			return 0, fmt.Errorf("error: the main input has %d columns, fewer than its %d partfile_key_component "+
+				"and input_row columns, reading the parquet file '%s'", n,
+				len(cpCtx.PartFileKeyComponents)+len(cpCtx.AddionalInputHeaders), filePath.InFileKeyInfo.key)
 		}
-		nbrAddedColumns = len(cpCtx.AddionalInputHeaders)
 	}
 	if nbrColumns > 0 {
 		// Read specified columns
@@ -177,7 +175,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 	// Prepare the extended columns from partfile_key_component
 	var extColumns []string
-	if mainInput && len(cpCtx.PartFileKeyComponents) > 0 {
+	if len(cpCtx.PartFileKeyComponents) > 0 {
 		extColumns = make([]string, len(cpCtx.PartFileKeyComponents))
 		for i := range cpCtx.PartFileKeyComponents {
 			result := cpCtx.PartFileKeyComponents[i].Regex.FindStringSubmatch(filePath.InFileKeyInfo.key)
