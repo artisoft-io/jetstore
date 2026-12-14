@@ -54,7 +54,7 @@ func TestTheParquetReaderReadsTheMainInputOnly(t *testing.T) {
 		defer f.Close()
 		ch := make(chan []any, 20)
 		_, err = cpCtx.ReadParquetFileV2(&FileName{LocalFileName: path, ReadChannel: readChannel,
-			InFileKeyInfo: FileKeyInfo{key: "stage/part=p7/part0001"}}, f, 4, nil, nil, nil, ch)
+			InFileKeyInfo: FileKeyInfo{key: "stage/part=p7/part0001"}}, f, 4, nil, nil, ch)
 		close(ch)
 		var rows [][]any
 		for row := range ch {

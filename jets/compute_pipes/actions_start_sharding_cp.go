@@ -147,7 +147,7 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 		if len(inputChannelConfig.Encoding) == 0 && inputChannelConfig.DetectEncoding {
 			detectEncoding = true
 		}
-		if (format == "csv" || format == "xlsx") && len(cpipesStartup.InputColumns) == 0 {
+		if (format == "csv" || format == "xlsx") && cpipesStartup.needsFileHeader() {
 			fetchHeaders = true
 		}
 		if strings.HasSuffix(format, "csv") {
@@ -168,7 +168,7 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 				return result, mainInputSchemaProvider, err
 			}
 			if len(fileInfo.Headers) > 0 {
-				cpipesStartup.InputColumns = fileInfo.Headers
+				cpipesStartup.takeFileHeader(fileInfo.Headers, shardResult.firstKey)
 			}
 			if fileInfo.SepFlag != 0 {
 				sp.Delimiter = rune(fileInfo.SepFlag)
@@ -198,8 +198,10 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 		if mainInputSchemaProvider.OutputEncodingSameAsInput {
 			mainInputSchemaProvider.OutputEncoding = mainInputSchemaProvider.Encoding
 		}
-		// log.Printf("*** cpipesStartup.MainInputDomainKeysSpec: %v, cpipesStartup.MainInputDomainClass: %v\n",
-		// 	cpipesStartup.MainInputDomainKeysSpec, cpipesStartup.MainInputDomainClass)
+		// input_columns on csv or xlsx: each column's position in the file (input_columns.go)
+		if err = cpipesStartup.selectInputColumnsByName(mainInputSchemaProvider, inputChannelConfig); err != nil {
+			return result, mainInputSchemaProvider, err
+		}
 
 		// NOTE: At this point we should have the headers of the input file (except potentially for parquet file)
 		if len(cpipesStartup.InputColumns) == 0 && len(mainInputSchemaProvider.Headers) > 0 {
@@ -218,7 +220,6 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 			}
 			cpipesStartup.InputColumns = headersUniquefied.UniqueHeaders
 
-			// log.Printf("*** Input Columns: %v\n", cpipesStartup.InputColumns)
 			// Add the headers from the partfile_key_component
 			for i := range cpipesStartup.CpConfig.Context {
 				if cpipesStartup.CpConfig.Context[i].Type == "partfile_key_component" {
@@ -267,7 +268,6 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 			return result, mainInputSchemaProvider, fmt.Errorf("while preparing output table: %s", err)
 		}
 	}
-	// log.Println("Compute Pipes output tables schema ready")
 
 	inputRowColumnsJson, err := json.Marshal(InputRowColumns{
 		OriginalHeaders: cpipesStartup.InputColumnsOriginal,

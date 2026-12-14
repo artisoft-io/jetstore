@@ -1,7 +1,10 @@
 package compute_pipes
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -14,7 +17,10 @@ import (
 // format"), and with the default format it read the parquet bytes as snappy
 // compressed csv and failed ("snappy: corrupt input"), or, uncompressed, sent
 // a row of binary before failing. Refused at the start and on save since
-// 2026-12-13, by validateMergeChannelFormats.
+// 2026-12-13, by validateMergeChannelFormats; what the document does not show
+// (a format a schema provider supplies only at run time, a stage written by
+// another run) is refused by the merge read, before a row of the file is
+// parsed (loadMergeInput, refuseParquetMergeFile).
 
 // mergeChannelFormats are the formats a node reads a merge channel's files in.
 var mergeChannelFormats = []string{"csv", "headerless_csv"}
@@ -118,4 +124,57 @@ func parquetStageWriters(cpConfig *ComputePipesConfig) map[string]string {
 		}
 	}
 	return writers
+}
+
+// parquetMagic opens and closes every parquet file.
+var parquetMagic = []byte("PAR1")
+
+// refuseParquetMergeFile refuses a merge channel's file that is a parquet file,
+// before any of it is parsed, naming the channel, the file and the format the
+// channel reads it in. The start refuses a merge channel reading a stage that
+// the document writes as parquet (validateMergeChannelFormats); a stage whose
+// parquet format comes only from a schema provider supplied at run time, or
+// one written by another run (file_key, read_session_id), reaches the read.
+// Until 2026-12-13 the csv reader then read its bytes: with the stage default,
+// snappy, it failed with "snappy: corrupt input"; uncompressed, it sent a row of
+// binary before failing.
+//
+// A file is taken as parquet when it opens and closes with the parquet magic
+// bytes and the footer length before the closing magic fits the file, so a csv
+// file whose first value starts with PAR1 is not refused. A compressed csv file
+// opens with its compression's header, never the parquet magic.
+func refuseParquetMergeFile(f *os.File, file *FileName, mc *InputChannelConfig) error {
+	if !isParquetFile(f) {
+		return nil
+	}
+	return fmt.Errorf("error: merge channel '%s' reads '%s', a parquet file, as %s (compression '%s'): a merge "+
+		"channel is read as %s only, and the stage it reads was written as parquet (its format perhaps given at "+
+		"run time by a schema provider, or written by another run); write that stage as headerless_csv (the stage "+
+		"default), or read it as the step's input_channel", mc.Name, file.InFileKeyInfo.key, mc.Format,
+		mc.Compression, strings.Join(mergeChannelFormats, " or "))
+}
+
+// isParquetFile reports whether f, read whole, is a parquet file: its first and
+// last four bytes are the parquet magic, and the footer length written before
+// the last four fits in the file. It reads with ReadAt, so the file's position
+// is left where it is.
+func isParquetFile(f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || info.Size() < 12 {
+		return false
+	}
+	size := info.Size()
+	head := make([]byte, 4)
+	tail := make([]byte, 8)
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return false
+	}
+	if _, err := f.ReadAt(tail, size-8); err != nil {
+		return false
+	}
+	if !bytes.Equal(head, parquetMagic) || !bytes.Equal(tail[4:], parquetMagic) {
+		return false
+	}
+	footerLength := int64(binary.LittleEndian.Uint32(tail[:4]))
+	return footerLength > 0 && footerLength <= size-12
 }

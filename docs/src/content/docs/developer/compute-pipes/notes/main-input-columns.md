@@ -1,6 +1,6 @@
 ---
 title: "The main input's columns: input_columns, parquet selection, and merge channels"
-description: "Where the sharding start takes the main input's columns from, the input channel's input_columns and the formats it applies to, how a parquet read selects columns by name, and why a merge channel is read as csv only."
+description: "Where the sharding start takes the main input's columns from, the input channel's input_columns and the formats it applies to, how a parquet read and a csv or xlsx read select columns by name, and why a merge channel is read as csv only."
 kind: explanation
 sidebar:
   order: 20
@@ -37,34 +37,66 @@ Each element accepts env vars, substituted at the start with the run's env (`uti
 and the substituted names are checked again. A name the file does not have fails the read with the
 error `input_columns_json` gives: `column <name> is not found in the parquet schema`.
 
-**It applies to `parquet` and `parquet_select` only**, and the start refuses it, naming the format, for
-any other. The reason is what `input_columns_json` already means in each format:
+**It applies to `parquet`, `parquet_select`, `csv` and `xlsx`**, and the start refuses it, naming the
+format, for any other. What it means follows what `input_columns_json` already means in each format:
 
 | Format | How the reader takes the declared columns | `input_columns` |
 |---|---|---|
-| `parquet`, `parquet_select` | by name: each column is selected from the file's schema, in the order given, so a subset is a selection | accepted |
-| `csv`, `headerless_csv` | by position: the first declared name is the file's first field, whatever its header says; `drop_excedent_headers` cuts the rest | refused |
-| `xlsx`, `headerless_xlsx` | by position, the excess always dropped | refused |
+| `parquet`, `parquet_select` | by name: each column is selected from the file's schema, in the order given, so a subset is a selection | accepted: the reader selects each name |
+| `csv`, `xlsx` | by position: the first declared name is the file's first field, whatever its header says | accepted since 2026-12-13: the start resolves each name to its position in the file (below) |
+| `headerless_csv`, `headerless_xlsx` | by position, with no header | refused |
 | `fixed_width` | the whole layout, by its positions | refused |
 
-A list of columns to retain, read by position, would be read as the file's first columns, each under
-another column's name. Nothing would fail; the values would be wrong. So the field is refused where no
-read by name exists rather than given that meaning. A selection by name for the text formats would be
-a reader change (map the header to the declared names, as `reorder_columns_on_read` maps positions),
-not a configuration one.
+Read by position, a list of columns to retain would be read as the file's first columns, each under
+another column's name: nothing would fail and the values would be wrong. So for `csv` and `xlsx` the
+start does not hand the list to the reader as the file's columns. It resolves it.
+
+### Selecting `csv` and `xlsx` columns by name
+
+**`input_columns` selects by name from the columns the main input would have without it**: sources 3
+to 5 above, `input_columns_json`, else the schema provider's columns, else the first file's header
+(read at the start as it is without `input_columns`), made unique as the run makes them. The start
+resolves each name to its position among those columns and then to its position in the file, through
+the schema provider's `reorder_columns_on_read` when one is set, and gives the positions to the reader
+as the main input's `reorder_columns_on_read` (`selectInputColumnsByName`, `filePositions`), on the
+schema provider the nodes read and on the input channel. The reader then takes each listed column's
+field and nothing else, and the main input's columns are the listed names.
+
+**The guarantee: a column `input_columns` retains holds the values the same run without
+`input_columns` gives that name**, row for row, and the tests read both ways and compare. Each setting
+keeps its meaning:
+
+| Setting or case | With `input_columns` |
+|---|---|
+| `discard_file_headers` (the layout's names stand, not the header's) | names resolve against the layout, which is what the run's columns are |
+| `reorder_columns_on_read` | applied first: a name's position in the file is the reorder's position for it; a reorder whose length is not the number of columns is refused |
+| `drop_excedent_headers` | no effect on what is read: the record is the selection, the rest dropped |
+| `variable_fields_per_record` | a short row gives an empty value to a retained column it lacks, as without `input_columns` |
+| `enforce_row_min_length`, `enforce_row_max_length` | **refused** with `input_columns`: they compare a row's length to the number of columns the read keeps, which `input_columns` changes |
+| a repeated header name | the names made unique: `a_2` is the second `a`; a name that two columns carry once made unique (a header `a, a, a_2`) is refused as ambiguous |
+| case and surrounding spaces | names match exactly; a name not found is refused, the refusal naming a column that differs only in case or spaces |
+| a byte order mark before the first header name | not part of the name |
+| sharding (the header is on a file's first byte range only) | positions are resolved once, at the start, and every range is read at them |
+| several files | every file is read at the positions of the first file's header, as without `input_columns`, which takes every file's columns from the first; nothing checks a later file's header |
+| the domain class cast | by name, from the main input's columns, which are the listed names |
+
+A name the columns lack is refused at the start, naming it and where the columns came from.
 
 ### How it fits the rest of the main input
 
 - **The schema provider** still supplies the format, the compression and the other read settings;
-  `input_columns` replaces only the column list, as `input_columns_json` does.
+  `input_columns` replaces only the column list.
 - **The domain class cast** is built from the main input's columns by name, whatever their source
   (`BuildCastToRdfTxtFunctions`, `jets/compute_pipes/actions_load_main_input.go`), so a column
   `input_columns` retains is cast as one `input_columns_json` names would be.
 - **`drop_excedent_headers`** and **`reorder_columns_on_read`** are settings of the positional readers
-  (csv, xlsx) and are not read by the parquet reader, so they meet `input_columns` nowhere.
+  (csv, xlsx) and are not read by the parquet reader, so on parquet they meet `input_columns` nowhere.
 - **The precedence** puts the pipeline's choice before `source_config`'s: a pipeline that needs a
-  column says so once, rather than in every client's `source_config` row. A row's
-  `input_columns_json` is then ignored, which the start's log line says.
+  column says so once, rather than in every `source_config` row. On parquet a row's
+  `input_columns_json` is then ignored, which the start's log line says; on csv and xlsx it is what
+  `input_columns` selects from.
+- **A run that does not set `input_columns` reads as before**: the start reads no other header, and
+  sets no reorder.
 
 ## Selecting parquet columns by name
 
@@ -86,9 +118,31 @@ the second would have been read one place to the left. The csv readers are posit
 value in place under a repeated name; a stage channel's column map resolves a name to its last
 position. Neither is refused.
 
+**A file whose schema repeats a field name** is read under the main input's unique names: the run's
+columns are made unique (a second `a` is `a_2`), and each file's field is found by its own name or,
+failing that, by the name it is given when the file's names are made unique the same way
+(`parquetFieldOf`). So `a_2` reads the second field named `a` in every file of the run, and a file with
+only one `a` fails the read naming `a_2`. A field whose own name is `a_2` is still read as itself.
+Until 2026-12-13 only the file's own names were looked up: a run whose first file repeated a name
+failed at its second file with `column a_2 is not found`.
+
 **A parquet main input with no columns declared** is read whole: its columns are the first file's,
 then the partfile key components, then the added columns (`parquetInputColumns`). Until 2026-12-13 a
 read with no declared columns and an added column computed a negative column count and panicked.
+
+**On a node, the read resolves the columns once, before it reads a row.** The main input read and
+`StartComputePipes` run on two goroutines. The read takes the schema of the node's first file, sets the
+main input's columns from it when none are declared, makes them unique, and only then hands the schema
+to `StartComputePipes`, which reads the columns and writes nothing (`resolveParquetMainInput`,
+`jets/compute_pipes/parquet_main_input.go`). Until 2026-12-13 `StartComputePipes` wrote the columns
+from the schema while the read went on to the node's next file and read them there: a data race, which
+`go test -race` reported.
+
+**The domain class casts are built once the columns are known.** With a domain class, the read builds
+the casts from the main input's columns by name; with none declared, it builds them after resolving the
+columns from the first file, before reading that file's rows. Until 2026-12-13 they were built before
+the first file was read, from no columns, and the read indexed the empty list on its first value: a
+panic.
 
 ## A merge channel is read as csv only
 
@@ -109,3 +163,13 @@ its schema provider's, or a `parquet_writer`, an override included). A stage rea
 `read_session_id` is written by another run and is left to the read. The parquet and fixed-width
 readers' merge channel branches, which nothing reached, were removed; both refuse a merge channel's
 file.
+
+**What the document does not show is refused by the read.** A stage whose parquet format comes only from
+a schema provider supplied at run time (a schema event), or one written by another run, reaches the
+node. Since 2026-12-13 the merge read refuses, naming the channel and the format, a merge channel whose
+format as resolved for the run is not `csv` or `headerless_csv`, before it reads any file; and a file
+that is parquet, before it parses a row of it (`refuseParquetMergeFile`). A file is taken as parquet
+when it opens and closes with the parquet magic bytes `PAR1` and the footer length before the closing
+magic fits the file, so a csv file whose first value starts with `PAR1` is still read; a compressed
+csv file opens with its compression's header. The file has been downloaded by then: a node downloads a
+channel's files as it reads them, so the first parquet file is downloaded before the node stops.

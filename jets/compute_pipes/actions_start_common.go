@@ -58,6 +58,7 @@ type CpipesStartup struct {
 	SourcePeriodKey               int                        `json:"source_period_key,omitempty"`
 	OperatorEmail                 string                     `json:"operator_email,omitempty"`
 	IsMergeFileOnly               bool                       `json:"is_merge_file_only,omitempty"`
+	inputColumnsSelection         *inputColumnsSelection     // input_columns on csv or xlsx (input_columns.go)
 }
 
 func (args *StartComputePipesArgs) reducingInitializeCpipes(ctx context.Context, dbpool *pgxpool.Pool) (*CpipesStartup, error) {
@@ -71,7 +72,6 @@ func (args *StartComputePipesArgs) reducingInitializeCpipes(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("error while getting cpipes startup info: %v", err)
 	}
-
 	// Unmarshal the cpipesStartupJson
 	err = json.Unmarshal([]byte(cpipesStartupJson), &cpipesStartup)
 	if err != nil {
@@ -512,7 +512,7 @@ wrapUp:
 	//	- the main input channel's input_columns: the columns the pipeline
 	//	  retains, by name, so that a column added to a client's files needs one
 	//	  pipeline configuration change rather than every client's source_config.
-	//	  parquet and parquet_select only: refused for another format.
+	//	  parquet, parquet_select, csv and xlsx (csv, xlsx: from the columns below).
 	//	- source_config.input_columns_json: by name for parquet (a subset of the
 	//	  file's columns), by position for csv, headerless_csv and xlsx (the
 	//	  file's first columns, whatever its header says).

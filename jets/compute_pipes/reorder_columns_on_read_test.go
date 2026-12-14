@@ -322,7 +322,7 @@ func TestParquetReadIgnoresTheReorder(t *testing.T) {
 	defer fh.Close()
 	ch := make(chan []any, 10)
 	if _, err := cpCtx.ReadParquetFileV2(&FileName{LocalFileName: path,
-		InFileKeyInfo: FileKeyInfo{key: "main/part0001.parquet"}}, fh, 4, nil, nil, []int{1, 0}, ch); err != nil {
+		InFileKeyInfo: FileKeyInfo{key: "main/part0001.parquet"}}, fh, 4, nil, []int{1, 0}, ch); err != nil {
 		t.Fatal(err)
 	}
 	close(ch)
