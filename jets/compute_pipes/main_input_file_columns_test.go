@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/schema"
 )
 
 // A main input file's header against the run's first file's header
@@ -169,5 +171,24 @@ func TestTheShardingStartKeepsTheFirstFilesHeader(t *testing.T) {
 	cpss.takeFileHeader([]string{"x", "y"}, "in/g.csv")
 	if ff := cpss.firstFile; ff == nil || !slices.Equal(ff.header, []string{"x", "y"}) || ff.key != "in/g.csv" {
 		t.Errorf("with input_columns, the header kept is %+v", ff)
+	}
+}
+
+// A repeated name among a parquet main input's declared columns is refused at
+// the start; a csv main input keeps it, its original names recorded.
+func TestTheStartRefusesRepeatedParquetColumns(t *testing.T) {
+	cpss := &CpipesStartup{}
+	if err := cpss.takeUniquefiedColumns("parquet", schema.NewHeadersUniquefied([]string{"a", "b", "a", "b", "c"})); err == nil ||
+		!strings.Contains(err.Error(), "'a', 'b' more than once") {
+		t.Errorf("parquet with a and b twice: %v", err)
+	}
+	if err := cpss.takeUniquefiedColumns("parquet_select", schema.NewHeadersUniquefied([]string{"a", "b"})); err != nil {
+		t.Errorf("parquet with unique columns: %v", err)
+	}
+	if err := cpss.takeUniquefiedColumns("headerless_csv", schema.NewHeadersUniquefied([]string{"Filler", "x", "Filler"})); err != nil {
+		t.Errorf("headerless csv with Filler twice: %v", err)
+	}
+	if !slices.Equal(cpss.InputColumnsOriginal, []string{"Filler", "x", "Filler"}) {
+		t.Errorf("the original names kept are %v", cpss.InputColumnsOriginal)
 	}
 }

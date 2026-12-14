@@ -168,14 +168,34 @@ func TestNewCheckViolations(t *testing.T) {
 			t.Error("the failed update added a column")
 		}
 	}
-	// Corrected, it migrates, and the constraint it carries is not counted.
-	if _, err := pool.Exec(ctx, "DELETE FROM jetsapi."+table+" WHERE client = ''"); err != nil {
-		t.Fatal(err)
-	}
+	// Marked NOT VALID, the update adds it over the violating rows; a new row
+	// is checked, and the old ones are left for ValidateChecks.
+	updated.MarkCheckNotValid(table + "_client_not_empty")
 	if err := updated.UpdateTableSchema(pool, false); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, "INSERT INTO jetsapi."+table+" (client) VALUES ('')"); err == nil {
+		t.Error("a new empty client was written under a NOT VALID constraint")
+	}
 	if v, err := updated.NewCheckViolations(pool); err != nil || len(v) != 0 {
 		t.Errorf("a constraint the table carries: %v, %v", v, err)
+	}
+	if v, err := updated.ValidateChecks(pool); err != nil || len(v) != 1 || v[0].Rows != 2 || v[0].Expression != "client <> ''" {
+		t.Errorf("ValidateChecks with two violating rows: %+v, %v", v, err)
+	}
+	// Corrected, ValidateChecks validates it, and then has nothing to do.
+	if _, err := pool.Exec(ctx, "DELETE FROM jetsapi."+table+" WHERE client = ''"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := updated.ValidateChecks(pool); err != nil || len(v) != 0 {
+		t.Errorf("ValidateChecks with no violating row: %+v, %v", v, err)
+	}
+	var validated bool
+	if err := pool.QueryRow(ctx, "SELECT convalidated FROM pg_catalog.pg_constraint WHERE conname = $1",
+		table+"_client_not_empty").Scan(&validated); err != nil || !validated {
+		t.Errorf("the constraint is not validated: %v, %v", validated, err)
+	}
+	if v, err := updated.ValidateChecks(pool); err != nil || len(v) != 0 {
+		t.Errorf("ValidateChecks on a valid constraint: %+v, %v", v, err)
 	}
 }

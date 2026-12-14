@@ -5,7 +5,10 @@ package migratedb
 // otherwise (jets/sessionpurge/purgetest).
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,17 +17,17 @@ import (
 )
 
 // A database of the release before the constraints, which holds an empty
-// client in input_registry, is not migrated at all: the error names the table,
-// the constraint and the count, and a table migrated before input_registry is
-// left as it was. Corrected, it migrates, and an empty client is then refused.
-func TestMigrationStopsBeforeChangingAnyTableOnAViolatingRow(t *testing.T) {
+// client in input_registry, is migrated: the constraint is added NOT VALID and
+// a warning names the table, the constraint, the count and the query that
+// finds the rows. A new empty client is refused, the old row stays. Once it
+// is deleted, the next migration validates the constraint.
+func TestMigrationAddsAViolatedConstraintNotValid(t *testing.T) {
 	pool := purgetest.DB(t, "migratedb_check_test")
 	ctx := context.Background()
 	t.Setenv("JETS_SCHEMA_FILE", filepath.Join(purgetest.JetsDir(), "jets_schema.json"))
 
-	// The release before: no client constraint, and workspace_registry (which
-	// jets_schema.json lists before input_registry) without a column the
-	// migration adds.
+	// The release before: no client constraint, and workspace_registry without
+	// a column the migration adds.
 	for _, table := range []string{"client_registry", "client_org_registry", "source_config", "input_registry",
 		"pipeline_config", "process_input", "rule_config", "rule_configv2"} {
 		purgetest.Exec(t, pool, `ALTER TABLE jetsapi.`+table+` DROP CONSTRAINT `+table+`_client_not_empty`)
@@ -34,43 +37,65 @@ func TestMigrationStopsBeforeChangingAnyTableOnAViolatingRow(t *testing.T) {
 		(client, object_type, file_key, source_period_key, table_name, source_type, session_id, user_email)
 		VALUES ('', 'ObjectA', 'k', 1, 't', 'file', '1', 'system')`)
 
-	err := MigrateSystemTables(ctx, pool)
-	if err == nil {
-		t.Fatal("a database with an empty client in input_registry was migrated")
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	if err := MigrateSystemTables(ctx, pool); err != nil {
+		t.Fatalf("a database with an empty client in input_registry was not migrated: %v", err)
 	}
-	for _, want := range []string{"before changing any table", "1 row(s) of jetsapi.input_registry",
-		"input_registry_client_not_empty", "CHECK (client <> '')"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the error does not say %q: %v", want, err)
+	for _, want := range []string{"WARNING: 1 row(s) of jetsapi.input_registry violate constraint input_registry_client_not_empty",
+		"adds the constraint NOT VALID", `SELECT * FROM jetsapi.input_registry WHERE NOT (client <> '')`} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("the log does not say %q", want)
 		}
 	}
-	hasColumn := func() bool {
-		var n int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-			WHERE table_schema = 'jetsapi' AND table_name = 'workspace_registry' AND column_name = 'schema_provider_json'`).Scan(&n); err != nil {
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'jetsapi' AND table_name = 'workspace_registry' AND column_name = 'schema_provider_json'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("workspace_registry was not migrated: %d, %v", n, err)
+	}
+	validated := func(name string) bool {
+		var v bool
+		if err := pool.QueryRow(ctx, `SELECT convalidated FROM pg_catalog.pg_constraint WHERE conname = $1`, name).Scan(&v); err != nil {
 			t.Fatal(err)
 		}
-		return n == 1
+		return v
 	}
-	if hasColumn() {
-		t.Error("workspace_registry was migrated by a migration that stopped")
+	if validated("input_registry_client_not_empty") {
+		t.Error("the constraint is validated over a violating row")
 	}
-
-	purgetest.Exec(t, pool, `DELETE FROM jetsapi.input_registry WHERE client = ''`)
-	if err = MigrateSystemTables(ctx, pool); err != nil {
-		t.Fatal(err)
+	if !validated("source_config_client_not_empty") {
+		t.Error("a constraint no row violates was not added valid")
 	}
-	if !hasColumn() {
-		t.Error("workspace_registry was not migrated")
-	}
-	_, err = pool.Exec(ctx, `INSERT INTO jetsapi.input_registry
+	_, err := pool.Exec(ctx, `INSERT INTO jetsapi.input_registry
 		(client, object_type, file_key, source_period_key, table_name, source_type, session_id, user_email)
 		VALUES ('', 'ObjectA', 'k', 1, 't', 'file', '2', 'system')`)
 	if err == nil || !strings.Contains(err.Error(), "input_registry_client_not_empty") {
 		t.Errorf("an empty client was written after the migration: %v", err)
 	}
-	// And a second migration is a no-op, the constraints already there.
+
+	// A second migration with the row still there warns again and validates nothing.
+	logged.Reset()
 	if err = MigrateSystemTables(ctx, pool); err != nil {
-		t.Errorf("a second migration: %v", err)
+		t.Fatal(err)
+	}
+	if !strings.Contains(logged.String(), "WARNING: constraint input_registry_client_not_empty of jetsapi.input_registry is NOT VALID: 1 row(s)") {
+		t.Errorf("the second migration does not warn: %s", logged.String())
+	}
+	if validated("input_registry_client_not_empty") {
+		t.Error("the constraint is validated over a violating row")
+	}
+
+	// The row deleted, the next migration validates it.
+	purgetest.Exec(t, pool, `DELETE FROM jetsapi.input_registry WHERE client = ''`)
+	logged.Reset()
+	if err = MigrateSystemTables(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if !validated("input_registry_client_not_empty") {
+		t.Error("the constraint was not validated once no row violated it")
+	}
+	if strings.Contains(logged.String(), "WARNING") {
+		t.Errorf("a warning with no violating row: %s", logged.String())
 	}
 }

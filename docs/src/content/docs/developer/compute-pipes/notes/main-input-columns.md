@@ -25,6 +25,12 @@ it used, with the format and the count:
 The sharding start then makes the names unique (a repeated `a` becomes `a_2`, the originals kept) and
 appends the partfile key components and the input channel's added columns.
 
+**A parquet main input's declared columns must be unique**, and the start refuses one that names a column
+twice. The parquet read resolves the columns again on the first node, where they are already unique, and
+records them without their original names, so a later step with `use_original_headers` would write `a_2`
+where the original was `a` (refused since 2026-12-14). A header read from a file, and a declared list for any
+other format (a headerless csv that declares `Filler` several times, say), keep their repeated names.
+
 ## `input_columns`
 
 `input_columns` is a list of strings on the input channel, read only on the **main input channel**: the

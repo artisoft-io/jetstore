@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
 	"github.com/artisoft-io/jetstore/jets/schema"
@@ -90,6 +89,9 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 			return fmt.Errorf("error while migrating jetstore schema: %v", err)
 		}
 	}
+	if err = validateChecks(dbpool, schemaDef); err != nil {
+		return err
+	}
 	if err = syncColumnDefaults(ctx, dbpool, schemaDef); err != nil {
 		return err
 	}
@@ -102,30 +104,50 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 	return nil
 }
 
-// checkNewConstraints refuses a migration that would add a CHECK constraint to
-// a table holding rows that violate it, before any table is changed: each
-// table's ALTER TABLE is one statement and would fail on its own, but the
-// tables migrated before it would already be at the new release and the ones
-// after it not. The error names every such constraint and its count of rows.
+// checkNewConstraints counts, before any table is changed, the rows that each
+// CHECK constraint the migration adds would refuse. A constraint that some rows
+// violate is added NOT VALID (MarkCheckNotValid), so that the migration goes on
+// and the apiserver starts: rows written from then on are checked, and the
+// rows already there are not. A warning names the table, the constraint, the
+// count of rows and the query that finds them; validateChecks validates the
+// constraint at a later migration, once no row violates it.
 //
-// The first CHECK constraints, which keep an empty client out of the tables
-// whose client names a client, came on 2026-12-13; rows with an empty client
-// were counted at the deployments before then, and there were none.
+// Until 2026-12-14 such a row stopped the migration before it changed any
+// table, and the apiserver, which migrates at its first start of a release,
+// did not start; the error was seen only in its log. The first CHECK
+// constraints, which keep an empty client out of the tables whose client names
+// a client, came on 2026-12-13.
 func checkNewConstraints(dbpool *pgxpool.Pool, schemaDef []schema.TableDefinition) error {
-	var found []string
 	for i := range schemaDef {
 		violations, err := schemaDef[i].NewCheckViolations(dbpool)
 		if err != nil {
 			return fmt.Errorf("while checking the constraints the migration adds: %v", err)
 		}
 		for _, v := range violations {
-			found = append(found, v.String())
+			schemaDef[i].MarkCheckNotValid(v.Constraint.Name)
+			log.Printf("WARNING: %s; the migration adds the constraint NOT VALID: rows written from now on are "+
+				"checked, these are not. Find them with SELECT * FROM %s WHERE NOT (%s), then correct or delete "+
+				"them; a later migration validates the constraint once none is left", v, v.Table, v.Expression)
 		}
 	}
-	if len(found) > 0 {
-		return fmt.Errorf("error: the migration adds constraints that rows of the database violate, so it stopped "+
-			"before changing any table: %s. Correct or delete those rows, then run the migration again",
-			strings.Join(found, "; "))
+	return nil
+}
+
+// validateChecks validates each CHECK constraint a table carries NOT VALID
+// that no row violates any more (ValidateChecks), and warns of each that some
+// rows still violate.
+func validateChecks(dbpool *pgxpool.Pool, schemaDef []schema.TableDefinition) error {
+	for i := range schemaDef {
+		remaining, err := schemaDef[i].ValidateChecks(dbpool)
+		if err != nil {
+			return err
+		}
+		for _, v := range remaining {
+			log.Printf("WARNING: constraint %s of %s is NOT VALID: %d row(s) violate it (%s). Find them with "+
+				"SELECT * FROM %s WHERE NOT (%s), then correct or delete them; a later migration validates the "+
+				"constraint once none is left", v.Constraint.Name, v.Table, v.Rows, v.Constraint.Definition,
+				v.Table, v.Expression)
+		}
 	}
 	return nil
 }
