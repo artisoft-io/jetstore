@@ -109,9 +109,8 @@ so is a pipeline-only field in `jetrules_config`.
 | `max_looping` | replaces `jetrules_config.max_looping`, which itself replaces every rule set's `$max_looping` when not 0 |
 | `output_classes` | classes to extract after the rules, as a pipeline's jetrules output channels are. The columns are the class's domain properties (`GetDomainProperties`), then `columns`, which is the channel spec's own list. None means no extraction |
 
-**Refused**: a `legacy` switch set `true` and a `rule_config` setting `_0:no_truth_main_on_exist`
-(but to an integer `0`), both asking for what the `LEGACY` retraction mode's deletion removed (every
-result's `legacy_mode` is `fixed`); and a request for the retired Go engine: `"engines": ["go"]`,
+**Refused**: a `legacy` switch set `true`, asking for what the `LEGACY` retraction mode's deletion
+removed (every result's `legacy_mode` is `fixed`); and a request for the retired Go engine: `"engines": ["go"]`,
 `"compare_engines": true` or `"use_jet_rules_go": true`.
 
 **The input is read and cast before any engine is built.** A pipeline casts its input when it reads

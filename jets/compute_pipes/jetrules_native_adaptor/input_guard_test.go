@@ -13,7 +13,7 @@ package jetrules_native_adaptor
 // across 257 fills against a 182,280-row lookup. So the case that occurs in
 // production is the case that population excludes, and this file supplies it.
 //
-// Run as the sibling tests are run, with the cgo environment of engine_mode_test.go:
+// Run as the sibling tests are run, with the cgo environment of compiled_test_ws_test.go:
 //
 //	WORKSPACES_HOME=<...>/workspaces WORKSPACE=jets_ws \
 //	  go test -count=1 ./jets/compute_pipes/jetrules_native_adaptor/

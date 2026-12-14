@@ -9,7 +9,7 @@ package jetrules_native_adaptor
 // jets/compilerv2/compiler/jet_rule_listener_optimization_pinned_test.go pins the order
 // itself; this pins what the C++ engine computes from it.
 //
-// Needs the cgo environment, as engine_mode_test.go does, and runs in a child process
+// Needs the cgo environment, as compiled_test_ws_test.go does, and runs in a child process
 // over a compiled copy of jets/jetrules/test_ws (runInCompiledTestWs). Run with -count=1.
 
 import (

@@ -1,6 +1,6 @@
 ---
 title: "Retraction and truth maintenance"
-description: "How the rule engine retracts what a withdrawn row inferred, how a row keeps its supports, and the retraction defects and switch it once kept."
+description: "How the rule engine retracts what a withdrawn row inferred, how a row keeps its supports, and the retraction defects it once kept."
 kind: explanation
 sidebar:
   order: 1
@@ -8,6 +8,15 @@ sidebar:
 
 How the rule engine withdraws what a row inferred when the row loses its support, newest first. The
 older sections are the history of how the engine reached its one retraction behaviour, and say so.
+
+## A stale `_0:no_truth_main_on_exist` is ignored — 2026-12-13
+
+`_0:no_truth_main_on_exist`, a rule-configuration switch that, set to 1, stopped `exist` and
+`exist_not` filters registering their truth-maintenance callbacks, was deleted in 2026-10 with the
+`LEGACY` retraction mode (the section of 2026-10-24); a rule configuration, rules unit test or
+`rules_bench` spec still setting it was refused until 2026-12-13, when the refusal was removed, and
+since then the key is ignored, as is any `rule_config` resource no rule reads, and the session runs
+with truth maintenance on those filters.
 
 ## A deleted triple that is both a row's and its join is withdrawn — found and fixed 2026-11-18
 
@@ -101,12 +110,11 @@ four of their antecedent vertices. A run's results change only where a supportin
 withdrawn during it while another derivation of the same row remains: an erase, an inferred triple
 retracted, or a negation or filter that changes.
 
-## One retraction behaviour; `_0:no_truth_main_on_exist` deleted — 2026-10-24
+## One retraction behaviour — 2026-10-24
 
 Decided on 2026-10-24. **The engine has one retraction behaviour, the one the `LEGACY` mode
 called `fixed`**, and the mode is deleted, as the Go engine was. This closes the section of
-2026-10-08 below and the `_0:no_truth_main_on_exist` entry of 2026-09-09, which are kept as the
-history of how the engine got here.
+2026-10-08 below, which is kept as the history of how the engine got here.
 
 - **A consequent that reads the graph records and is replayed**, as a minting one always was: an
   aggregate, `exist`, `exist_not`, `size_of`, `lookup`. `ReteMetaStore::initialize` sets
@@ -117,8 +125,9 @@ history of how the engine got here.
   (`BetaRelation::erase_retracted_beta_row`, from `compute_consequent_triples`), so an equal row
   arriving later fires again. *(This was `LEGACY` defect 2.)*
 - **An `exist` or `exist_not` filter always registers its callback**, so it is re-evaluated when
-  the graph moves under it. `_0:no_truth_main_on_exist` set to 1 turned that off; the switch is
-  deleted (the member, its accessors and the two early returns in `expr_op_resources.h`).
+  the graph moves under it. The rule-configuration switch that turned that off is deleted (the
+  member, its accessors and the two early returns in `expr_op_resources.h`; see the section of
+  2026-12-13).
 
 **Why now.** A comparison ran the fixed mode against legacy on the rules benchmark's nine inputs, a
 client workspace's rules and the workspaces' unit tests, and found them
@@ -130,8 +139,8 @@ deployment, and no other client was known to rely on either.
 **What was deleted**, C++: `RetractionMode` (`rete_meta_store.h`) and the mode parameter of
 `ReteMetaStore::initialize` and `ReteMetaStoreFactory::load_database`; the C entry point
 `create_jetstore_hdl_with_mode` (`create_jetstore_hdl` is unchanged in signature, and is now the
-only way to build the networks); the `remove_beta_row` branch of retraction; `no_truth_main_on_exist_`
-and `set_`/`get_no_truth_main_on_exist`. Go: `rete.RetractionMode` (`jets/jetrules/rete/retraction_mode.go`),
+only way to build the networks); the `remove_beta_row` branch of retraction; the switch's member and its
+accessors. Go: `rete.RetractionMode` (`jets/jetrules/rete/retraction_mode.go`),
 `compute_pipes.RetractionMode`, `EngineOption`, `WithRetractionMode` and `ApplyEngineOptions`
 (`NewJetRuleEngine` has its signature from before the mode), `bridge.LoadJetRulesWithMode`, the native
 adaptor's `RetractionMode()`, `harness.RetractionModeOf`, and `rulesbench.RetractionModeOf`.
@@ -139,16 +148,6 @@ adaptor's `RetractionMode()`, `harness.RetractionModeOf`, and `rulesbench.Retrac
 **What is refused, naming the change**, so that a configuration that asked for the deleted
 behaviour is told rather than run on the one that remains:
 
-- **`_0:no_truth_main_on_exist` in a rule configuration**, by `ReteSession::initialize`, where
-  every session starts, so every caller gets it: the session does not start, and its error says
-  `the rule configuration sets _0:no_truth_main_on_exist to 1 (int): that switch was deleted with the
-  LEGACY retraction mode (2026-10), and exist and exist_not filters always take part in truth
-  maintenance; remove it`. An integer 0 asks for what remains and is accepted; any other value,
-  text `"1"` included, is refused. The message reaches Go: `create_rete_session` keeps the handle
-  of a session whose `initialize` failed, the new C entry point `get_rete_session_err_msg` reads
-  its error, and `bridge.NewReteSession` returns it and releases the session (it returned a bare
-  return code, and leaked the session, before). A rules unit test or a bench spec that sets it is
-  refused earlier, by validation, in the words of the next item.
 - **A `legacy` switch set `true`** in a rules unit test (`.tst.json`) or a `rules_bench` spec,
   and **`rules_bench -legacy`** with any value, with `the LEGACY retraction mode was deleted in
   October 2026; the C++ engine has one retraction behaviour, the one the mode called fixed`
@@ -161,6 +160,12 @@ behaviour is told rather than run on the one that remains:
   written before carry `legacy`, `fixed-1` or `fixed-2`; dropping it would lose what those rows
   say ran.
 
+**A session whose start fails says why**, kept from the refusal of the switch (2026-10-24 to
+2026-12-13), which needed it: `create_rete_session` keeps the handle of a session whose `initialize`
+failed, the C entry point `get_rete_session_err_msg` reads its error, and `bridge.NewReteSession`
+returns it and releases the session (it returned a bare return code, and leaked the session,
+before).
+
 **The tests.** The `LEGACY` cases of `retract_recorded_consequents_test.cc` ran in four modes; they
 run once, asserting the fixed behaviour, and the four whose names stated a defect were renamed:
 `AggregateConsequentDoesNotRecord` is `AggregateConsequentRecords`,
@@ -171,8 +176,9 @@ the guard that the five-term loop shape terminated, is
 `LoopThroughNegationTest.LoopThroughNegationReachesTheVertexLimit`: **an odd loop through negation
 has no fixed point, and the vertex visit limit is what stops it now**, as the 2026-10-08 section
 measured with both defects off. A rule set written in that shape fails its session rather than
-ending on what the defects left. `NoTruthMainOnExistTest` keeps its truth-maintenance cases and
-pins the refusal. `jets_ws`'s `retraction_defect1`, `retraction_defect2` and `looping_test1` are their
+ending on what the defects left. The switch's test kept its truth-maintenance cases and pinned
+the refusal; since 2026-12-13 the cases are `ExistTruthMaintenanceTest`
+(`jets/rete/exist_truth_maintenance_test.cc`) and the refusal is gone. `jets_ws`'s `retraction_defect1`, `retraction_defect2` and `looping_test1` are their
 former `_fixed` twins under the plain names, and the variant of `looping_test1` that set the switch
 is deleted.
 
@@ -201,9 +207,9 @@ session has rows, so its notice changes nothing.
 ## A minting consequent is retracted by replay; two retraction defects are kept — 2026-10-08, revised 2026-10-09
 
 **Closed 2026-10-24: the two defects and the mode that kept them are deleted, and the fixed
-behaviour is the engine's only one** (the first section). What follows is the history. Its test
+behaviour is the engine's only one** (the section of 2026-10-24). What follows is the history. Its test
 names are as they were before the deletion; the tests it names as pinning a defect now assert the
-fixed behaviour, under the names the first section gives.
+fixed behaviour, under the names the section of 2026-10-24 gives.
 
 Both engines. **Retraction recomputes a beta row's consequents** — it evaluates them again
 against the withdrawn row and retracts whatever comes out (`ReteSession::compute_consequent_triples`, `jets/rete/rete_session.cc`; Go's
@@ -237,7 +243,7 @@ recorded and still outlive the row.
 
 **The 2026-10-08 version of this entry fixed two more things, and both were reverted on 2026-10-09,
 in favour of the narrow fix**, because with them a client workspace's rules never
-terminate with `_0:no_truth_main_on_exist` off. *(That reason is gone since 2026-10-11: see the
+terminate with the switch of the section of 2026-12-13 off. *(That reason is gone since 2026-10-11: see the
 correction of 2026-10-23 at the end of this entry. The defects are still what production runs.)* They are kept as **known defects**, pinned by the
 `LEGACY` cases in `jets/rete/retract_recorded_consequents_test.cc` (and, until the retirement, in Go's
 `retract_recorded_consequents_test.go` at `go-engine-final`):
@@ -314,7 +320,7 @@ asserted. On the five-term loop shape they reproduced the measurement above on b
 corrections to what is above, from the work that reduced these shapes to rules unit tests:
 
 - **What held the shapes up in production was the switch, not the defects.** The measurements
-  above were taken with `_0:no_truth_main_on_exist` off. With it on, as the client ran until 2026-10-11, an `exist` filter
+  above were taken with that switch off. With it on, as the client ran until 2026-10-11, an `exist` filter
   is evaluated once, when its row is made, and the compiler puts the loop rule's filter on the
   loop-0 `jets:State` row. So the guard never moved. With the switch on, the workspace at the time passed
   with both defects off as well. The defects held the shape up only with the switch off, which is
@@ -350,7 +356,7 @@ tests' expectations. So no workspace depends on the defects or on the switch. **
 runs the legacy mode**: no pipeline can select another, and `create_jetstore_hdl` builds legacy.
 Whether production moves to the fixed mode is measured first, legacy against fixed on the
 benchmark's inputs and the workspaces' unit tests, and decided after that (it was, on 2026-10-24:
-see the first section).
+see the section of 2026-10-24).
 
 **Two divergences found on the way, neither fixed here.** C++ `RDFGraph::erase` notified no graph
 callback (`erase_internal`, `jets/rdf/rdf_graph.h`), where Go's `RdfGraph.erase_internal` did —
@@ -362,22 +368,3 @@ erases the triple from its `pos` and `osp` indexes even when the `spo` reference
 above zero, so a triple with two supports that loses one should stay `Contains`-true and stop
 being found by predicate or object, read from the code, not measured.~~ **Fixed 2026-10-21**: Go's `RdfGraph.Retract` retracted all three indexes from then on, as C++
 does, and `TestRetractKeepsATripleWithASupportLeftInEveryIndex` (`rdf_graph_test.go` at `go-engine-final`) held it.
-
-## `_0:no_truth_main_on_exist` — a production flag, and where its test is — 2026-09-09
-
-**Closed 2026-10-24: the flag is deleted, and a rule configuration that still turns it on is
-refused at session start** (the first section). What follows is what it did.
-
-C++ only; the Go engine had no counterpart, so a rule set that needed it could not run on the Go engine at all.
-A client workspace set it in its pipeline configuration (until 2026-10-11; see the section above. Its
-deployed rules no longer use it either, tested at deployment, as the first section says) because its rules predate
-rule filters participating in truth maintenance, and it makes `ExistVisitor::register_callback` and
-`ExistNotVisitor::register_callback` (`jets/rete/expr_op_resources.h`) register nothing.
-
-**The two directions fail differently, which is worth knowing before reading a wrong result.** With
-the flag on, an `exist` filter that becomes true is never noticed, and an `exist_not` filter that
-becomes false keeps whatever it inferred — the second is a triple that should have been retracted and
-was not. `NoTruthMainOnExistTest` (`jets/rete/no_truth_main_on_exist_test.cc`) pins both, and the
-default: **absent means truth maintenance ON**, and so does a value that is present and is not an
-int32, which is how a workspace writing `"1"` as text gets the opposite of what it asked for with
-nothing logged.

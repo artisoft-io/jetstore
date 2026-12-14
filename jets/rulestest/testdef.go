@@ -76,9 +76,7 @@ const LegacyModeFixed = "fixed"
 
 // LegacyRetractionDeleted names the deletion of the LEGACY retraction mode, in the
 // message a request for it fails with: a legacy switch set true in a test or a
-// rules_bench spec, -legacy on the command line, and _0:no_truth_main_on_exist in
-// a rule_config. The C++ engine refuses _0:no_truth_main_on_exist at session start
-// in its own words.
+// rules_bench spec, and -legacy on the command line.
 const LegacyRetractionDeleted = "the LEGACY retraction mode was deleted in October 2026; " +
 	"the C++ engine has one retraction behaviour, the one the mode called fixed"
 

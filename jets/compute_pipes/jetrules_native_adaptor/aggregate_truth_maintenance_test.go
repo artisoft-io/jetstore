@@ -24,7 +24,7 @@ package jetrules_native_adaptor
 // the Go engine at that date too.
 //
 // Run them the way the sibling completeness tests are run, with the cgo
-// environment of engine_mode_test.go:
+// environment of compiled_test_ws_test.go:
 //
 //	WORKSPACES_HOME=<...>/workspaces WORKSPACE=jets_ws \
 //	  go test -count=1 ./jets/compute_pipes/jetrules_native_adaptor/

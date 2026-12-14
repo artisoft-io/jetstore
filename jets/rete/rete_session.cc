@@ -48,19 +48,6 @@ matches(rdf::SearchTriple const& pattern, rdf::Triple const& t3)
   return at(pattern.subject, t3.subject) and at(pattern.predicate, t3.predicate) and at(pattern.object, t3.object);
 }
 
-// An integer literal of any width equal to 0
-bool
-is_integer_zero(rdf::r_index v)
-{
-  switch(v->which()) {
-    case rdf::rdf_literal_int32_t:  return boost::get<rdf::LInt32>(v)->data == 0;
-    case rdf::rdf_literal_uint32_t: return boost::get<rdf::LUInt32>(v)->data == 0;
-    case rdf::rdf_literal_int64_t:  return boost::get<rdf::LInt64>(v)->data == 0;
-    case rdf::rdf_literal_uint64_t: return boost::get<rdf::LUInt64>(v)->data == 0;
-    default: return false;
-  }
-}
-
 }   // namespace
 
 
@@ -75,26 +62,6 @@ is_integer_zero(rdf::r_index v)
     VLOG(20) << "Initialize ReteSession";
     try {
       auto rmgr = rdf_session_->rmgr();
-
-      // _0:no_truth_main_on_exist, deleted in 2026-10 with the LEGACY retraction mode:
-      // set to 1, it stopped exist and exist_not filters registering their callbacks.
-      // A rule configuration that still turns it on is refused here, where every
-      // session starts, rather than run with a behaviour it no longer gets. An integer
-      // 0 asks for what remains and is accepted (docs/src/content/docs/developer/engine/rule-engine/).
-      auto p = rmgr->get_resource("_0:no_truth_main_on_exist");
-      if(p != nullptr) {
-        auto v = this->rdf_session_->get_object(rmgr->jets()->jets__istate, p);
-        if(v != nullptr and not is_integer_zero(v)) {
-          std::ostringstream msg;
-          auto const* type = rdf::which2type_name(v->which());
-          msg << "the rule configuration sets _0:no_truth_main_on_exist to " << v
-              << " (" << (type ? type : "?") << "): that switch was deleted with the LEGACY retraction mode (2026-10), and "
-                 "exist and exist_not filters always take part in truth maintenance; remove it";
-          LOG(ERROR) << "ReteSession::initialize: " << msg.str();
-          this->err_msg_ = msg.str();
-          return -1;
-        }
-      }
 
       // Initialize BetaRelationVector beta_relations_
       beta_relations_.reserve(this->rule_ms_->node_vertexes_.size());

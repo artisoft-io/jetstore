@@ -27,7 +27,7 @@ const validDefinition = `{
     "current_source_period": 1,
     "current_source_period_type": "month_period",
     "rule_config": [
-      {"jets:key": "jets:iState", "jets:max_vertex_visits": {"value": "50", "type": "int"}, "_0:no_truth_main_on_exist": {"value": "0", "type": "int"}}
+      {"jets:key": "jets:iState", "jets:max_vertex_visits": {"value": "50", "type": "int"}}
     ]
   },
   "input_sessions": [
@@ -527,39 +527,6 @@ func TestLegacySwitches(t *testing.T) {
 		`"legacy": {"recompute_on_retraction": false, "withdrawn_row_stays": false}`, 1))
 	if len(findings) != 0 {
 		t.Errorf("every switch false: %+v", findings)
-	}
-}
-
-// _0:no_truth_main_on_exist was deleted with the LEGACY retraction mode: a
-// rule_config that still turns it on is refused; an integer 0 asks for what remains.
-func TestNoTruthMainOnExistIsRefused(t *testing.T) {
-	withRuleConfig := func(value string) string {
-		var d map[string]any
-		if err := json.Unmarshal([]byte(validDefinition), &d); err != nil {
-			t.Fatal(err)
-		}
-		var v any
-		if err := json.Unmarshal([]byte(value), &v); err != nil {
-			t.Fatal(err)
-		}
-		d["jetrules_config"].(map[string]any)["rule_config"] = []any{
-			map[string]any{"jets:key": "jets:iState", NoTruthMainOnExist: v}}
-		b, err := json.Marshal(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	ptr := "/jetrules_config/rule_config/0/" + NoTruthMainOnExist
-	for _, value := range []string{`{"value": "1", "type": "int"}`, `{"value": "1", "type": "long"}`,
-		`"1"`, `{"value": "1", "type": "text"}`, `{"value": "0", "type": "text"}`} {
-		_, findings := parse(t, withRuleConfig(value))
-		requireFinding(t, findings, CodeRefused, ptr, LegacyRetractionDeleted)
-	}
-	for _, value := range []string{`{"value": "0", "type": "int"}`, `{"value": "0", "type": "ulong"}`} {
-		if _, findings := parse(t, withRuleConfig(value)); len(findings) != 0 {
-			t.Errorf("%s: %+v", value, findings)
-		}
 	}
 }
 
