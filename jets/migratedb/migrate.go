@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
 	"github.com/artisoft-io/jetstore/jets/schema"
@@ -74,6 +75,9 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 	if err := dec.Decode(&schemaDef); err != nil {
 		return fmt.Errorf("error while decoding jstore schema: %v", err)
 	}
+	if err = checkNewConstraints(dbpool, schemaDef); err != nil {
+		return err
+	}
 	for i := range schemaDef {
 		log.Println("Got schema for", schemaDef[i].SchemaName, ".", schemaDef[i].TableName)
 		if schemaDef[i].Deleted {
@@ -94,6 +98,34 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 	log.Println("Installing jetsapi.agent_audit (agentic audit store)")
 	if err = audit.InstallSchema(ctx, dbpool); err != nil {
 		return err
+	}
+	return nil
+}
+
+// checkNewConstraints refuses a migration that would add a CHECK constraint to
+// a table holding rows that violate it, before any table is changed: each
+// table's ALTER TABLE is one statement and would fail on its own, but the
+// tables migrated before it would already be at the new release and the ones
+// after it not. The error names every such constraint and its count of rows.
+//
+// The first CHECK constraints, which keep an empty client out of the tables
+// whose client names a client, came on 2026-12-13; rows with an empty client
+// were counted at the deployments before then, and there were none.
+func checkNewConstraints(dbpool *pgxpool.Pool, schemaDef []schema.TableDefinition) error {
+	var found []string
+	for i := range schemaDef {
+		violations, err := schemaDef[i].NewCheckViolations(dbpool)
+		if err != nil {
+			return fmt.Errorf("while checking the constraints the migration adds: %v", err)
+		}
+		for _, v := range violations {
+			found = append(found, v.String())
+		}
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("error: the migration adds constraints that rows of the database violate, so it stopped "+
+			"before changing any table: %s. Correct or delete those rows, then run the migration again",
+			strings.Join(found, "; "))
 	}
 	return nil
 }

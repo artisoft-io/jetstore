@@ -106,7 +106,7 @@ func applyGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, or
 //     registration's is used. A run whose resolved client is still empty is
 //     refused at its start (applyGlobalConfig). From 2026-12-13 nothing
 //     upstream can give it one: input_registry, source_config and
-//     pipeline_config refuse an empty client (CHECK client <> '' in
+//     pipeline_config refuse an empty client (a CHECK constraint in
 //     jets_schema.json). Until then the run was only reported, with a warning,
 //     because input_registry.client was NOT NULL with no check against "".
 func runClientOrg(sp *SchemaProviderSpec, client, org string) (string, string) {

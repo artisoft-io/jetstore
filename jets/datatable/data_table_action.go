@@ -1492,6 +1492,9 @@ func (ctx *DataTableContext) InsertRows(dataTableAction *DataTableAction, token 
 					httpStatus = http.StatusConflict
 					err = errors.New("duplicate key value")
 					return
+				} else if refusal := checkViolation(dataTableAction.FromClauses[0].Table, err); refusal != nil {
+					httpStatus, err = http.StatusBadRequest, refusal
+					return
 				} else {
 					httpStatus = http.StatusInternalServerError
 					err = fmt.Errorf("while inserting in table %s: %v", dataTableAction.FromClauses[0].Table, err)

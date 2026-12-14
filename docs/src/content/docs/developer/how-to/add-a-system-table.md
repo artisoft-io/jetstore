@@ -56,9 +56,14 @@ What the fields mean, from `CreateTable`, `UpdateTable` and `ToPgType`:
   follows `INDEX`, so a definition that carries its own `IF NOT EXISTS` creates the table and then
   breaks the next migration. Until 2026-11-14 the alteration did not know `UNIQUE`, and a unique
   index broke the second migration the same way.
-- **`tableConstraints`** carry a `name` and a full `definition`
-  (`CONSTRAINT <name> UNIQUE (...)`). The migration adds a constraint whose name is new and drops one
-  whose name has gone.
+- **`tableConstraints`** carry a `name` and a full `definition`, `CONSTRAINT <name> UNIQUE (...)`
+  or `CONSTRAINT <name> CHECK (...)`. The migration adds a constraint whose name is new. It drops a
+  UNIQUE constraint whose name has gone, and leaves a CHECK constraint whose name has gone in place, so
+  removing one takes a statement of its own. **Before a migration changes any table, it counts the rows
+  that each CHECK constraint it is about to add would refuse**, and stops naming the table, the
+  constraint and the count when there are any: correct those rows and migrate again. CHECK
+  constraints are supported since 2026-12-13; before, the migration read only the UNIQUE ones, so a
+  declared CHECK constraint would have been added again by the second migration, and failed it.
 - **`deleted: true`** on a table, a column or an index is a tombstone: the migration drops it. Leave
   the tombstone in the file, because the migration only drops what it is told about.
 

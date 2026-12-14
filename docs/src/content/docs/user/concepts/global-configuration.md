@@ -62,7 +62,8 @@ empty, so an empty `$CLIENT` names none and the registered client is used. **A r
 client is refused at its start** (since 2026-12-13), with an error naming its workspace and the two
 places the client was looked for, which reaches the run's failure notification like any other start
 error. Until then the start logged a warning and went on, because nothing that registered a run's
-input refused an empty client.
+input refused an empty client; since the same date the database does (see
+[the system tables](/docs/developer/workspace/system-tables/#a-client-is-never-empty)).
 
 **Which levels are read is decided before any of them is merged.** The start takes `$CLIENT` and
 `$ORG` as levels 4 and 5 leave them, reads the client's and the vendor's levels, and only then merges
