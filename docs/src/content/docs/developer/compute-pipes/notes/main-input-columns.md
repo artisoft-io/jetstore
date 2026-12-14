@@ -131,3 +131,13 @@ its schema provider's, or a `parquet_writer`, an override included). A stage rea
 `read_session_id` is written by another run and is left to the read. The parquet and fixed-width
 readers' merge channel branches, which nothing reached, were removed; both refuse a merge channel's
 file.
+
+**What the document does not show is refused by the read.** A stage whose parquet format comes only from
+a schema provider supplied at run time (a schema event), or one written by another run, reaches the
+node. Since 2026-12-13 the merge read refuses, naming the channel and the format, a merge channel whose
+format as resolved for the run is not `csv` or `headerless_csv`, before it reads any file; and a file
+that is parquet, before it parses a row of it (`refuseParquetMergeFile`). A file is taken as parquet
+when it opens and closes with the parquet magic bytes `PAR1` and the footer length before the closing
+magic fits the file, so a csv file whose first value starts with `PAR1` is still read; a compressed
+csv file opens with its compression's header. The file has been downloaded by then: a node downloads a
+channel's files as it reads them, so the first parquet file is downloaded before the node stops.
