@@ -11,7 +11,7 @@ package jetrules_native_adaptor
 // nothing.
 //
 // Runs in a child process over a compiled copy of jets/jetrules/test_ws, as
-// engine_mode_test.go does. Needs the cgo environment of
+// compiled_test_ws_test.go does. Needs the cgo environment of
 // docs/src/content/docs/developer/testing/go-and-cpp.md; run it with -count=1.
 
 import (

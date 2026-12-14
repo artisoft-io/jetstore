@@ -109,7 +109,6 @@ would hide a wrong amount of the same size, so these stay unclassified.
 
 **The rule engine readme's other differences have no entry**, because nothing in a dump identifies
 them by its shape: `jets:value_property` alone, `jets:entity_property` not watched in Go, the
-callbacks of C++ `erase`, Go `Retract` and its indexes (until that was fixed), and
-`_0:no_truth_main_on_exist` (deleted in October 2026, and refused since). Each shows as a different
+callbacks of C++ `erase`, and Go `Retract` and its indexes (until that was fixed). Each shows as a different
 value or a missing triple, unclassified. When one appears, an entry is written for the predicates it
 reaches.

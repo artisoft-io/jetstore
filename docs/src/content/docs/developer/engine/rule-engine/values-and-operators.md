@@ -12,6 +12,27 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## `sorted_head` checks its configuration before its subject — 2026-12-13
+
+**`sorted_head` reads and checks its configuration first, so a broken configuration throws its
+configuration error whatever the subject.** Until then a subject the session does not hold made it
+null before the configuration was read (see *An aggregate over a resource the session does not
+hold*, below), so a configuration with no `jets:operator`, say, went unreported for such a subject.
+
+- **With a valid configuration nothing changes**: a subject the session does not hold is null, and
+  one it holds is aggregated as before. Only a broken configuration with such a subject changes,
+  from null to the configuration error, which fails the session's `ExecuteRules`.
+- **Measured before the change against every rule file of the workspaces on 2026-12-13**: six
+  `sorted_head` expressions, counted once per rule. Every subject is a variable bound by an
+  antecedent, so a node of a triple the session holds; every configuration is a constant whose
+  `jets:operator` (`"<"`), `jets:entity_property` and `jets:value_property` (resources) are triples
+  of the rule set itself, and no rule writes a triple on it. No completing run can reach a broken
+  configuration with a subject the session does not hold, so no result changes.
+- The order is in `SortedHeadVisitor::aggregate` (`expr_op_arithmetics.h`). The rows are
+  `ExprOpSpecialtyTest.AggregateOfAnUnknownResource` in `expr_op_specialty_test.cc`: with a
+  subject the session does not hold, `sorted_head` is null for a valid configuration and throws
+  for the others.
+
 ## One truth function for a filter, `and`, `or` and `not` — 2026-12-13
 
 **A filter, `and`, `or` and `not` read a value's truth with one function, `TruthOf`
@@ -53,7 +74,9 @@ session does not hold; a resource a rule names, and a variable, always name one 
 - **A subject the session does not hold is null before the configuration is read**, as a blank
   node it does not hold was since 2026-12-11: so `sorted_head` of such a subject is null whatever
   the configuration. A subject it holds with a faulty configuration still throws the
-  configuration error.
+  configuration error. *Changed later on 2026-12-13: `sorted_head` checks its configuration
+  first, so a faulty one throws whatever the subject (see* `sorted_head` checks its configuration
+  before its subject*, above).*
 - **Why `sorted_head` keeps an error.** Its right operand must be a configuration, since it needs
   `jets:operator`; a resource the session holds and no triple holds already throws the
   configuration error, so one it does not hold throws the same. The other four read a right

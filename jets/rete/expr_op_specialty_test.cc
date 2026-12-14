@@ -273,7 +273,10 @@ TEST_F(ExprOpSpecialtyTest, MinMaxOfConfigMissingTheEntityProperty) {
 // can hold. It reads as a resource with no triple: a subject with no values, a property
 // naming none, so the aggregate is null, and sorted_head, whose right operand must be a
 // configuration, throws its configuration error, as for a configuration with none of
-// its properties. Until 2026-12-13 all five threw "Invalid argument for <op>, lhs and rhs
+// its properties. sorted_head checks its configuration before its subject: with a
+// subject the session does not hold, it is null only when the configuration is valid
+// (shValid below), and throws the configuration error otherwise (2026-12-13; until then
+// it was null whatever the configuration). Until 2026-12-13 all five threw "Invalid argument for <op>, lhs and rhs
 // must be existing resources", which failed the session, while a blank-node subject the
 // session does not hold was null; min_of and max_of gave null until 2026-11-14.
 template<class Visitor>
@@ -292,12 +295,23 @@ std::string operand_error(ReteSession * rs, rdf::RdfAstType lhs, char const* rhs
 }
 
 TEST_F(ExprOpSpecialtyTest, AggregateOfAnUnknownResource) {
+  {
+    // a valid sorted_head configuration
+    auto rmgr = this->rdf_session->rmgr();
+    auto const* jets = rmgr->jets();
+    auto sh = rmgr->create_resource("shValid");
+    this->rdf_session->insert(sh, jets->jets__entity_property, rmgr->create_resource("hasSupport"));
+    this->rdf_session->insert(sh, jets->jets__value_property, rmgr->create_resource("value"));
+    this->rdf_session->insert(sh, jets->jets__operator, std::string("<"));
+  }
   struct Operands { rdf::RdfAstType lhs; char const* rhs; bool sorted_head_null; };
   for(auto const& o: {Operands{rdf::NamedResource("main1"), "noSuchProperty", false},
-                      Operands{rdf::NamedResource("noSuchEntity"), "values", true},
-                      Operands{rdf::NamedResource("noSuchEntity"), "config1", true},
-                      Operands{rdf::NamedResource("noSuchEntity"), "noSuchProperty", true},
-                      Operands{rdf::BlankNode(987654), "noSuchProperty", true}}) {
+                      Operands{rdf::NamedResource("noSuchEntity"), "values", false},
+                      Operands{rdf::NamedResource("noSuchEntity"), "config1", false},
+                      Operands{rdf::NamedResource("noSuchEntity"), "noSuchProperty", false},
+                      Operands{rdf::BlankNode(987654), "noSuchProperty", false},
+                      Operands{rdf::NamedResource("noSuchEntity"), "shValid", true},
+                      Operands{rdf::BlankNode(987654), "shValid", true}}) {
     std::ostringstream what;
     what << o.lhs << ", " << o.rhs;
     auto rs = this->rete_session.get();

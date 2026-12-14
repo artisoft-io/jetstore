@@ -9,7 +9,7 @@ package jetrules_native_adaptor
 //
 // Needs libjets.so with get_ulong_literal: set CGO_CFLAGS, CGO_LDFLAGS and
 // LD_LIBRARY_PATH to a build of this commit. Runs in a child process over a compiled
-// copy of jets/jetrules/test_ws, as engine_mode_test.go does. Run it with -count=1.
+// copy of jets/jetrules/test_ws, as compiled_test_ws_test.go does. Run it with -count=1.
 
 import (
 	"os"

@@ -89,7 +89,7 @@ TEST_F(TruthTest, AFilterOnTextReadsItAsABool) {
   EXPECT_NE(ex[0].find("\"maybe\" is not a bool"), std::string::npos) << ex[0];
 }
 
-TEST_F(TruthTest, NotAndConjunctionOnText) {
+TEST_F(TruthTest, NotOnText) {
   NotVisitor not_op(rete_session.get(), nullptr);
   // not on text raised "Invalid arguments for not" until 2026-10-11, even for "false".
   EXPECT_TRUE(rdf::to_bool(boost::apply_visitor(not_op, rdf::RdfAstType(rdf::LString("false")))));
@@ -101,12 +101,6 @@ TEST_F(TruthTest, NotAndConjunctionOnText) {
   auto bad = boost::apply_visitor(not_op, rdf::RdfAstType(rdf::LString("nope")));
   EXPECT_EQ(bad.which(), rdf::rdf_null_t);
   EXPECT_EQ(exceptions().size(), 1u);
-
-  auto conj = create_expr_conjunction(ExprConjunction::data_type{
-      create_expr_cst(rdf::LString("yes")), create_expr_cst(rdf::LString("tomato"))});
-  EXPECT_EQ(conj->eval(rete_session.get(), nullptr).which(), rdf::rdf_null_t);
-  EXPECT_FALSE(conj->eval_filter(rete_session.get(), nullptr));
-  EXPECT_EQ(exceptions().size(), 2u);  // one exception per string, and interned
 }
 
 // `and` and `or` read text as not and a filter do (2026-12-11), through the session a

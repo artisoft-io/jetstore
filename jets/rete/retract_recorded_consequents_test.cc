@@ -43,7 +43,7 @@
 // CreateEntityKeyedCyclesRefire, ConsequentAggregateRetractionReplays and
 // PureConsequentRefires.
 //
-// The fixture follows the shape of no_truth_main_on_exist_test.cc: THE RETRACTION IS
+// The fixture follows the shape of exist_truth_maintenance_test.cc: THE RETRACTION IS
 // DRIVEN BY A RULE. Vertex 1 carries [(?s exist_not done) == 1], so when vertex 2 puts
 // (main1 done 1) in the graph during inference, the exist_not callback replays vertex 1
 // and retracts its row inside the same compute_consequent_triples drain. The repeated

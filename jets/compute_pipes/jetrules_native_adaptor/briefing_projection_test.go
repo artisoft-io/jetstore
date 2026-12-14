@@ -31,9 +31,9 @@ import (
 // **On the C++ engine since the Go engine's retirement** (2026-10-22).
 // The Go engine's rdf session needed no workspace; the C++ one is made
 // by an engine, so each test runs in a child process over a compiled copy of
-// jets/jetrules/test_ws (runInCompiledTestWs, engine_mode_test.go), whose rules it
+// jets/jetrules/test_ws (runInCompiledTestWs, compiled_test_ws_test.go), whose rules it
 // does not run: the session only holds the hand-built briefing. Needs the cgo
-// environment engine_mode_test.go names. Run it with -count=1.
+// environment compiled_test_ws_test.go names. Run it with -count=1.
 
 // inScratchTestWs runs the test in a child process over a compiled copy of
 // test_ws and reports true in the parent, which then has nothing left to do.

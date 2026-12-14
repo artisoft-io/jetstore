@@ -41,7 +41,7 @@ package jetrules_native_adaptor
 // disk. Package workspace reads those two from the environment in its `init`
 // (`WorkspaceDbPath`, `jets/workspace/compile_workspace_utils.go`), so they have to
 // be in the environment of the `go test` process and cannot be set by the test.
-// The C++ engine also needs the cgo environment of `engine_mode_test.go`:
+// The C++ engine also needs the cgo environment of `compiled_test_ws_test.go`:
 //
 //	compile_workspace -w jets_ws -v $(date +%s)
 //	WORKSPACES_HOME=<...>/workspaces WORKSPACE=jets_ws \

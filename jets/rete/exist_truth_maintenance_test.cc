@@ -9,29 +9,12 @@
 #include "../rete/expr_op_logics.h"
 #include "../rete/expr_op_resources.h"
 
-// _0:no_truth_main_on_exist -- DELETED IN 2026-10, AND REFUSED.
+// TRUTH MAINTENANCE ON exist AND exist_not FILTERS: a rule whose filter tests exist or
+// exist_not is replayed when the graph moves under it. ExistVisitor::register_callback
+// and ExistNotVisitor::register_callback (jets/rete/expr_op_resources.h) register the
+// callback that replays it.
 //
-// A client workspace once set it in its pipeline configuration, under
-// jetrules_config.rule_config as
-// {"_0:no_truth_main_on_exist": {"value": "1", "type": "int"}}, because that client's
-// rules predated rule filters participating in truth maintenance (jetstore, 2023-04-26,
-// "Fixes #699"). Set to 1, it made ExistVisitor::register_callback and
-// ExistNotVisitor::register_callback (jets/rete/expr_op_resources.h) return without
-// registering anything, so an exist or exist_not filter was evaluated once, when the row
-// was made, and never again. That workspace's deployed rules no longer set it, and it was
-// deleted with the LEGACY retraction mode (docs/src/content/docs/developer/engine/rule-engine/).
-//
-// WHAT REMAINS is that a configuration that still turns it on is refused by
-// ReteSession::initialize, where every session starts, with a message naming the change:
-// a session that asked for the old behaviour does not run with the new one in silence.
-// The rule_config triples land in the META graph -- InsertRuleConfig calls
-// insert_meta_graph (jets/bridge/bridge.go) -- which is why the fixture below puts them
-// there rather than asserting them. An integer 0 asks for what remains and is accepted;
-// any other value, text "1" included, is refused.
-//
-// THE BEHAVIOURAL CASES are kept from the switch's own tests: a rule whose filter tests
-// exist / exist_not is replayed when the graph moves under it. TWO PROPERTIES OF THE
-// FIXTURE ARE LOAD BEARING, and they are the same two that
+// TWO PROPERTIES OF THE FIXTURE ARE LOAD BEARING, and they are the same two that
 // AggregateTruthMaintenanceTest in expr_op_specialty_test.cc documents:
 //
 //   - THE OPERATOR IS IN A FILTER. ReteSession::set_graph_callbacks registers a node
@@ -45,13 +28,9 @@
 namespace jets::rete {
 namespace {
 
-// Absent means the resource is created but no (jets:iState, ...) triple is written,
-// which is the state of every workspace.
-enum FlagState { kFlagAbsent, kFlagOne, kFlagZero, kFlagNotAnInt, kFlagInt64One };
-
-class NoTruthMainOnExistTest : public ::testing::Test {
+class ExistTruthMaintenanceTest : public ::testing::Test {
  protected:
-  ~NoTruthMainOnExistTest() {
+  ~ExistTruthMaintenanceTest() {
     if(this->rete_session) this->rete_session->terminate();
   }
 
@@ -66,7 +45,7 @@ class NoTruthMainOnExistTest : public ::testing::Test {
   // consequent puts gotValue in the graph. What happens next is the whole question:
   // with truth maintenance the gotValue triple replays them, so existFlag is asserted
   // and existNotFlag is retracted. Returns what ReteSession::initialize returns.
-  int build(FlagState flag)
+  int build()
   {
     auto meta_graph = rdf::create_rdf_graph();
     auto * rmgr = meta_graph->rmgr();
@@ -79,19 +58,6 @@ class NoTruthMainOnExistTest : public ::testing::Test {
     auto exist_flag    = rmgr->create_resource("existFlag");
     auto exist_not_flag = rmgr->create_resource("existNotFlag");
     auto one           = rmgr->create_literal<int>(1);
-
-    // The flag itself. The resource is created in every arm because
-    // ReteSession::initialize calls get_resource, not create_resource: an arm that did
-    // not create it would be testing that the lookup misses rather than that the value
-    // is read.
-    auto no_tm = rmgr->create_resource("_0:no_truth_main_on_exist");
-    switch(flag) {
-      case kFlagAbsent:    break;
-      case kFlagOne:       meta_graph->insert(jets->jets__istate, no_tm, 1); break;
-      case kFlagZero:      meta_graph->insert(jets->jets__istate, no_tm, 0); break;
-      case kFlagNotAnInt:  meta_graph->insert(jets->jets__istate, no_tm, std::string("1")); break;
-      case kFlagInt64One:  meta_graph->insert(jets->jets__istate, no_tm, std::int64_t{1}); break;
-    }
 
     auto ri1 = []() {
       auto ri = create_row_initializer(1);
@@ -187,8 +153,8 @@ class NoTruthMainOnExistTest : public ::testing::Test {
 // filter is false and nothing is inferred at that point. The pending rule then gives it
 // one, the callback registered by ExistVisitor::register_callback replays vertex 1, and
 // the consequent fires.
-TEST_F(NoTruthMainOnExistTest, ExistIsMaintainedWhenTheFlagIsAbsent) {
-  ASSERT_EQ(this->build(kFlagAbsent), 0);
+TEST_F(ExistTruthMaintenanceTest, ExistIsMaintained) {
+  ASSERT_EQ(this->build(), 0);
   this->stage_pending_value();
 
   this->rete_session->execute_rules();
@@ -201,8 +167,8 @@ TEST_F(NoTruthMainOnExistTest, ExistIsMaintainedWhenTheFlagIsAbsent) {
 // exist_not fails in the other direction: the filter is TRUE at first, so the
 // consequent IS inferred, and truth maintenance is what takes it back when gotValue
 // arrives.
-TEST_F(NoTruthMainOnExistTest, ExistNotIsMaintainedWhenTheFlagIsAbsent) {
-  ASSERT_EQ(this->build(kFlagAbsent), 0);
+TEST_F(ExistTruthMaintenanceTest, ExistNotIsMaintained) {
+  ASSERT_EQ(this->build(), 0);
   this->stage_pending_value();
 
   this->rete_session->execute_rules();
@@ -215,44 +181,11 @@ TEST_F(NoTruthMainOnExistTest, ExistNotIsMaintainedWhenTheFlagIsAbsent) {
 // THE CONTROL. Without the pending rule the graph never moves: exist stays false and
 // exist_not true. If this case ever diverged, the two above would be measuring the
 // fixture rather than truth maintenance.
-TEST_F(NoTruthMainOnExistTest, WithNoChangeToTheGraphNothingIsReplayed) {
-  ASSERT_EQ(this->build(kFlagAbsent), 0);
+TEST_F(ExistTruthMaintenanceTest, WithNoChangeToTheGraphNothingIsReplayed) {
+  ASSERT_EQ(this->build(), 0);
   this->rete_session->execute_rules();
   EXPECT_FALSE(this->has_flag("existFlag"));
   EXPECT_TRUE(this->has_flag("existNotFlag"));
-}
-
-// THE REFUSAL. The flag set to 1, as that workspace once set it: the session does not
-// start, and its error names the change.
-TEST_F(NoTruthMainOnExistTest, TheFlagSetToOneIsRefused) {
-  EXPECT_EQ(this->build(kFlagOne), -1);
-  auto const& msg = this->rete_session->get_err_msg();
-  EXPECT_NE(msg.find("_0:no_truth_main_on_exist"), std::string::npos) << msg;
-  EXPECT_NE(msg.find("deleted with the LEGACY retraction mode"), std::string::npos) << msg;
-  EXPECT_NE(msg.find("remove it"), std::string::npos) << msg;
-}
-
-// Of any integer width: an int64 1 is refused as an int32 1 is.
-TEST_F(NoTruthMainOnExistTest, TheFlagSetToAnInt64OneIsRefused) {
-  EXPECT_EQ(this->build(kFlagInt64One), -1);
-  EXPECT_NE(this->rete_session->get_err_msg().find("_0:no_truth_main_on_exist"), std::string::npos);
-}
-
-// Text "1" fell back to 0 in silence while the switch existed; it asked for the switch,
-// and is refused now.
-TEST_F(NoTruthMainOnExistTest, TheFlagSetToTextIsRefused) {
-  EXPECT_EQ(this->build(kFlagNotAnInt), -1);
-  EXPECT_NE(this->rete_session->get_err_msg().find("_0:no_truth_main_on_exist"), std::string::npos);
-}
-
-// An integer 0 asks for what remains, truth maintenance on exist: accepted, and the
-// filter is maintained.
-TEST_F(NoTruthMainOnExistTest, TheFlagSetToZeroIsAccepted) {
-  ASSERT_EQ(this->build(kFlagZero), 0);
-  this->stage_pending_value();
-  this->rete_session->execute_rules();
-  EXPECT_TRUE(this->has_flag("existFlag"));
-  EXPECT_FALSE(this->has_flag("existNotFlag"));
 }
 
 }   // namespace
