@@ -99,17 +99,17 @@ func (cpCtx *ComputePipesContext) StartComputePipes(dbpool *pgxpool.Pool,
 			cpErr = fmt.Errorf("error: input_parquet_schema has no columns")
 			goto gotError
 		}
-		// Ensure the mainInput.InputColumns is properly initialized
+		// Ensure the mainInput.InputColumns is properly initialized: with none
+		// declared, the first file was read whole (ReadParquetFileV2), and its
+		// columns are the file's, then the partfile_key_component columns, then
+		// the columns added to input_row, the order the read gives a record its
+		// values in and the sharding start appends to declared columns. Until
+		// 2026-12-13 the input_row columns came first, which named each group's
+		// values with the other's columns (the read panicked on such a run then).
 		if len(mainInput.InputColumns) == 0 {
-			mainInput.InputColumns = parquetColumns
-			mainInput.InputColumns = append(mainInput.InputColumns, cpCtx.AddionalInputHeaders...)
-			// Add the headers from the partfile_key_component
-			for i := range cpCtx.CpConfig.Context {
-				if cpCtx.CpConfig.Context[i].Type == "partfile_key_component" {
-					mainInput.InputColumns = append(mainInput.InputColumns, cpCtx.CpConfig.Context[i].Key)
-				}
-			}
+			mainInput.InputColumns = parquetInputColumns(parquetColumns, cpCtx)
 		}
+
 		// Ensure the input columns are unique, if not make them unique and keep the original in InputColumnsOriginal
 		headersUniquefied := schema.NewHeadersUniquefied(mainInput.InputColumns)
 		mainInput.InputColumns = headersUniquefied.UniqueHeaders

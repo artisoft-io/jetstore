@@ -38,10 +38,21 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 	// Here nbrColumns is the nbr of columns in the parquet file (excluding the extra columns added by the process).
 	// Another channel's file is read whole, with no column added, as the csv reader reads it.
+	// With no columns declared, the main input's first file is read whole, and
+	// the columns are taken from its schema (parquetInputColumns). Until
+	// 2026-12-13 the count was then the negative number of the added columns,
+	// and the read panicked on its first row.
 	var nbrColumns, nbrAddedColumns int
 	if mainInput {
-		nbrColumns = len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -
-			len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
+		if n := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns); n > 0 {
+			nbrColumns = n - len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
+			if nbrColumns < 0 {
+				// Fewer than the columns added to the file's: a panic until 2026-12-13
+				return 0, fmt.Errorf("error: the main input has %d columns, fewer than its %d partfile_key_component "+
+					"and input_row columns, reading the parquet file '%s'", n,
+					len(cpCtx.PartFileKeyComponents)+len(cpCtx.AddionalInputHeaders), filePath.InFileKeyInfo.key)
+			}
+		}
 		nbrAddedColumns = len(cpCtx.AddionalInputHeaders)
 	}
 	if nbrColumns > 0 {
@@ -203,6 +214,19 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 		return inputRowCount, nil
 	}
 	return inputRowCount, recordReader.Err()
+}
+
+// parquetInputColumns returns the main input's columns when they are taken from
+// its first parquet file, whose columns are fileColumns: the file's columns, then
+// the partfile_key_component columns, then the columns added to input_row, which
+// is the order ReadParquetFileV2 gives each record its values in.
+func parquetInputColumns(fileColumns []string, cpCtx *ComputePipesContext) []string {
+	columns := make([]string, 0, len(fileColumns)+len(cpCtx.PartFileKeyComponents)+len(cpCtx.AddionalInputHeaders))
+	columns = append(columns, fileColumns...)
+	for i := range cpCtx.PartFileKeyComponents {
+		columns = append(columns, cpCtx.PartFileKeyComponents[i].ColumnName)
+	}
+	return append(columns, cpCtx.AddionalInputHeaders...)
 }
 
 // refuseColumnReadTwice refuses the columns of a parquet read of the file key
