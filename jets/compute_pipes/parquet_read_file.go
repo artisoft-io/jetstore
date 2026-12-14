@@ -15,6 +15,7 @@ import (
 	"github.com/apache/arrow/go/v17/parquet/pqarrow"
 	pqschema "github.com/apache/arrow/go/v17/parquet/schema"
 	"github.com/artisoft-io/jetstore/jets/awsi"
+	jschema "github.com/artisoft-io/jetstore/jets/schema"
 )
 
 func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
@@ -144,17 +145,18 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	fieldsRead := parquetSchemaInfo.Fields
 	if nbrColumns > 0 {
 		leavesOf := leafColumnsByField(reader.ParquetReader().MetaData().Schema)
+		uniqueNames := jschema.NewHeadersUniquefied(fieldNames(schema)).UniqueHeaders
 		columnIndices = make([]int, 0, nbrColumns)
 		fieldsRead = make([]*FieldInfo, 0, nbrColumns)
 		for _, c := range inputColumns {
-			idx := schema.FieldIndices(c)
-			if len(idx) > 0 {
-				columnIndices = append(columnIndices, leavesOf[idx[0]]...)
-				fieldsRead = append(fieldsRead, parquetSchemaInfo.Fields[idx[0]])
+			if field := parquetFieldOf(schema, uniqueNames, c); field >= 0 {
+				columnIndices = append(columnIndices, leavesOf[field]...)
+				fieldsRead = append(fieldsRead, parquetSchemaInfo.Fields[field])
 			} else {
 				si, _ := json.Marshal(parquetSchemaInfo)
 				log.Printf("error: column %s is not found in parquet schema of part file (ReadParquetFileV2), schema of part file:\n %s", c, string(si))
-				return 0, fmt.Errorf("error: column %s is not found in the parquet schema of '%s' (ReadParquetFileV2)", c, cpCtx.FileKey)
+				return 0, fmt.Errorf("error: column %s is not found in the parquet schema of '%s' (ReadParquetFileV2)", c,
+					filePath.InFileKeyInfo.key)
 			}
 		}
 	}
@@ -225,6 +227,36 @@ func parquetInputColumns(fileColumns []string, cpCtx *ComputePipesContext) []str
 		columns = append(columns, cpCtx.PartFileKeyComponents[i].ColumnName)
 	}
 	return append(columns, cpCtx.AddionalInputHeaders...)
+}
+
+// fieldNames returns the names of the schema's top-level fields, in order.
+func fieldNames(sc *arrow.Schema) []string {
+	names := make([]string, sc.NumFields())
+	for i, f := range sc.Fields() {
+		names[i] = f.Name
+	}
+	return names
+}
+
+// parquetFieldOf returns the position of the file's top-level field that the
+// main input's column name reads, or -1 when none: the field of that name, the
+// first when the file repeats it (arrow's FieldIndices); otherwise the field
+// given that name when the file's names are made unique as the main input's
+// columns are (uniqueNames, schema.NewHeadersUniquefied: the second field named
+// a is a_2). The run's columns are made unique, from the declared columns or the
+// first file's schema, so a file repeating a field name is read under the same
+// names as the first file. Until 2026-12-13 only the field's own name was
+// looked up, and every file after the first failed on a_2.
+func parquetFieldOf(sc *arrow.Schema, uniqueNames []string, name string) int {
+	if idx := sc.FieldIndices(name); len(idx) > 0 {
+		return idx[0]
+	}
+	for i, u := range uniqueNames {
+		if u == name {
+			return i
+		}
+	}
+	return -1
 }
 
 // refuseColumnReadTwice refuses the columns of a parquet read of the file key

@@ -86,6 +86,14 @@ the second would have been read one place to the left. The csv readers are posit
 value in place under a repeated name; a stage channel's column map resolves a name to its last
 position. Neither is refused.
 
+**A file whose schema repeats a field name** is read under the main input's unique names: the run's
+columns are made unique (a second `a` is `a_2`), and each file's field is found by its own name or,
+failing that, by the name it is given when the file's names are made unique the same way
+(`parquetFieldOf`). So `a_2` reads the second field named `a` in every file of the run, and a file with
+only one `a` fails the read naming `a_2`. A field whose own name is `a_2` is still read as itself.
+Until 2026-12-13 only the file's own names were looked up: a run whose first file repeated a name
+failed at its second file with `column a_2 is not found`.
+
 **A parquet main input with no columns declared** is read whole: its columns are the first file's,
 then the partfile key components, then the added columns (`parquetInputColumns`). Until 2026-12-13 a
 read with no declared columns and an added column computed a negative column count and panicked.
