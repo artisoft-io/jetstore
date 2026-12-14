@@ -334,8 +334,8 @@ type SchemaProviderSpec struct {
 	// Compression: none, snappy (parquet is always snappy).
 	// DetectEncoding: Detect file encoding (limited) for text file format.
 	// DetectCrAsEol: Detect if \r is used as eol (format: csv,headerless_csv).
-	// DiscardFileHeaders: when true, discard the headers from the input file (typically for csv format),
-	// this will force to use Headers or Columns from the configuration, or from the schema provider if Headers and Columns are not provided.
+	// DiscardFileHeaders: no reader reads it; whenever the main input's columns are declared, the declared names
+	// stand and the file's header is skipped, with or without it. Kept so that documents that set it decode.
 	// EolByte: Byte to use as eol (format: csv,headerless_csv).
 	// FailOnEmptyColumnName: when true, fail if a column name is empty (format: csv,headerless_csv) - this is to prevent using a data row as headers.
 	// MultiColumnsInput: Indicate that input file must have multiple columns,
@@ -852,7 +852,7 @@ type InputChannelConfig struct {
 	// Compression: none, snappy (parquet: always snappy)
 	// DetectEncoding: Detect file encoding (limited) for text file format
 	// DetectCrAsEol: Detect if \r is used as eol (format: csv,headerless_csv)
-	// DiscardFileHeaders: when true, discard the headers from the input file (typically for csv format).
+	// DiscardFileHeaders: no reader reads it; declared columns stand with or without it (see SchemaProviderSpec).
 	// EolByte: Byte to use as eol (format: csv,headerless_csv)
 	// MultiColumnsInput: Indicate that input file must have multiple columns,
 	// this is used to detect if the wrong delimiter is used (csv,headerless_csv)

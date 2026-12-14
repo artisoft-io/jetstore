@@ -59,6 +59,8 @@ func (cpCtx *ComputePipesContext) resolveParquetMainInput(filePath *FileName, fi
 	mainInput := cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput
 	if len(mainInput.InputColumns) == 0 {
 		mainInput.InputColumns = parquetInputColumns(fileColumns, cpCtx)
+		// The node's other files must have these columns (main_input_file_columns.go)
+		cpCtx.parquetFirstFile = &parquetFirstFile{key: filePath.InFileKeyInfo.key, columns: fileColumns}
 	}
 	unique := jschema.NewHeadersUniquefied(mainInput.InputColumns)
 	mainInput.InputColumns = unique.UniqueHeaders

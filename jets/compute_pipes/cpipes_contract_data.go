@@ -604,6 +604,8 @@ var CpipesContract = map[string]map[string]ContractField{
 	"InputSourceSpec/*": {
 		"domain_class":           {},
 		"domain_keys_spec":       {},
+		"file_header":            {},
+		"file_header_key":        {},
 		"input_columns":          {},
 		"original_input_columns": {},
 	},

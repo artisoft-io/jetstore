@@ -107,6 +107,12 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	// first file before it was read (resolveParquetMainInput), which handed its
 	// schema to StartComputePipes: this read reads them only.
 	parquetSchemaInfo := NewParquetSchemaInfo(schema)
+	// With no columns declared, a file with other columns than the node's
+	// first (main_input_file_columns.go)
+	if err = checkParquetFileColumns(filePath.InFileKeyInfo.key, parquetSchemaInfo.Columns(),
+		cpCtx.parquetFirstFile); err != nil {
+		return 0, err
+	}
 	// Make the list of column idx to read, and the field info of each column
 	// read, in the channel's order: the column at channel position j is the
 	// file's field at columnIndices[j], and is converted with that field's info.

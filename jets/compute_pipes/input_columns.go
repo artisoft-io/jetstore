@@ -205,9 +205,9 @@ func (cpss *CpipesStartup) needsFileHeader() bool {
 	return len(cpss.InputColumns) == 0 || (cpss.inputColumnsSelection != nil && cpss.inputColumnsSelection.base == nil)
 }
 
-// takeFileHeader takes the header the sharding start read from the first file,
-// fileKey: what input_columns selects from, or else the main input's columns.
+// takeFileHeader takes the first file's header: what input_columns selects from, or else the columns.
 func (cpss *CpipesStartup) takeFileHeader(headers []string, fileKey string) {
+	cpss.firstFile = &mainInputFirstFile{header: append([]string(nil), headers...), key: fileKey}
 	if sel := cpss.inputColumnsSelection; sel != nil && sel.base == nil {
 		sel.base = headers
 		sel.baseSource = fmt.Sprintf("the header of the first file, '%s'", fileKey)

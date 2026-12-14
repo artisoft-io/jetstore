@@ -103,6 +103,19 @@ func GetRawHeadersXlsx(failOnEmptyColumnName bool, fileName string, fileFormatDa
 			break
 		}
 	}
+	rawHeaders := xlsxHeaderOfRow(row)
+	// Make sure we don't have empty names in rawHeaders
+	err = AdjustFillers(failOnEmptyColumnName, &rawHeaders)
+	if err != nil {
+		return nil, err
+	}
+	log.Println("Got input columns (rawHeaders) from xls file:", rawHeaders)
+	return rawHeaders, nil
+}
+
+// xlsxHeaderOfRow is the header a row of cells gives, each cell at its column
+// and an empty name where the row has no cell.
+func xlsxHeaderOfRow(row xlsxreader.Row) []string {
 	ipos := 0
 	rawHeaders := make([]string, 0)
 	for i := range row.Cells {
@@ -113,11 +126,5 @@ func GetRawHeadersXlsx(failOnEmptyColumnName bool, fileName string, fileFormatDa
 		rawHeaders = append(rawHeaders, row.Cells[i].Value)
 		ipos += 1
 	}
-	// Make sure we don't have empty names in rawHeaders
-	err = AdjustFillers(failOnEmptyColumnName, &rawHeaders)
-	if err != nil {
-		return nil, err
-	}
-	log.Println("Got input columns (rawHeaders) from xls file:", rawHeaders)
-	return rawHeaders, nil
+	return rawHeaders
 }

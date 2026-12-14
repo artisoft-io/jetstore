@@ -117,6 +117,12 @@ type InputSourceSpec struct {
 	InputColumns         []string        `json:"input_columns,omitempty"`
 	DomainClass          string          `json:"domain_class,omitempty"`
 	DomainKeys           *DomainKeysSpec `json:"domain_keys_spec,omitempty"`
+	// FileHeader is the header of the run's first file, FileHeaderKey, when the
+	// sharding start took the main input's columns, or what input_columns
+	// selects from, from it (a csv or xlsx file): each node compares every
+	// other file's header with it (main_input_file_columns.go).
+	FileHeader    []string `json:"file_header,omitempty"`
+	FileHeaderKey string   `json:"file_header_key,omitempty"`
 }
 
 // FileKeyInfo contains the file key and the info about the file key such as size and the range to read for sharding step.
@@ -254,6 +260,10 @@ type ComputePipesContext struct {
 	// sharding step, written by the read before it hands the first file's schema
 	// to StartComputePipes, read by StartComputePipes after (parquet_main_input.go).
 	parquetInputRowColumns InputRowColumns
+	// parquetFirstFile is the node's first parquet file of the main input and
+	// its columns, when the main input declares none; the read checks every
+	// other file against it (main_input_file_columns.go).
+	parquetFirstFile *parquetFirstFile
 }
 
 func (cpCtx *ComputePipesContext) DoneAll(err error) {

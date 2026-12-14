@@ -412,6 +412,12 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 		SchemaProviders: cpipesStartup.CpConfig.SchemaProviders,
 		PipesConfig:     pipeConfig,
 	}
+	// Each node checks the main input's other files against the first file's
+	// header (main_input_file_columns.go).
+	if ff := cpipesStartup.firstFile; ff != nil {
+		cpShardingConfig.CommonRuntimeArgs.SourcesConfig.MainInput.FileHeader = ff.header
+		cpShardingConfig.CommonRuntimeArgs.SourcesConfig.MainInput.FileHeaderKey = ff.key
+	}
 	shardingConfigJson, err := json.Marshal(cpShardingConfig)
 	if err != nil {
 		return result, mainInputSchemaProvider, err

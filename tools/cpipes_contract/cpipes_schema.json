@@ -8710,6 +8710,35 @@
           "default": null,
           "description": "The domain-keys spec of the input: from source_config or the main schema provider for source_type file; from domain_keys_registry or the schema provider / input_source_spec for source_type domain_table."
         },
+        "file_header": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The header of the run's first file, set by the sharding start when it took the main input's columns from a csv or xlsx file. Each sharding node compares every other main input file's header with it and stops on columns in another order. Not authored.",
+          "title": "File Header"
+        },
+        "file_header_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The key of the file file_header was read from, which the nodes do not check against itself. Not authored.",
+          "title": "File Header Key"
+        },
         "input_columns": {
           "anyOf": [
             {

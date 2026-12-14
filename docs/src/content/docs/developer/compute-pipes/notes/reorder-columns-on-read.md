@@ -17,7 +17,7 @@ key components and the added input columns. Channel column `i` is the file's col
 A registration sends it in two cases:
 
 - **alone**, when a file has the layout's columns in another order, and the same number of them;
-- **with `drop_excedent_headers`** (and `discard_file_headers`), when the file has more columns than
+- **with `drop_excedent_headers`** (and `discard_file_headers`, which no reader reads), when the file has more columns than
   the layout and the layout's columns are in another order. A position can then be past the layout's
   column count: the file's extra columns are the ones no position names.
 
@@ -34,6 +34,13 @@ record in this order:
 4. the partfile key components, then the added input columns.
 
 A bad row's raw record, sent to the bad rows channel, is the file's line as read, not reordered.
+
+**`enforce_row_min_length` and `enforce_row_max_length` compare that line, before the reorder**: with a
+reorder, a row must reach the highest position it reads, and with `drop_excedent_headers` a row longer
+than the channel's file columns is not refused, since that is what the setting accepts. Until
+2026-12-14 both compared the line with the channel's file columns, so a file with more columns than
+the layout, read with a reorder and `drop_excedent_headers` as a registration sends them, had every row
+refused as too long, and a row that stopped short of a position read was let through with a null.
 
 **A reorder that does not give one position to each file column, or that gives a negative one, is
 refused** before any row is read (`checkReorderColumnsOnRead`,
