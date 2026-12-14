@@ -113,6 +113,11 @@ func (cpCtx *ComputePipesContext) ReadXlsxFile(filePath *FileName, xlsxSheetInfo
 					break
 				}
 			}
+			// Another file of the main input than the run's first, whose header
+			// gave the run its columns (main_input_file_columns.go)
+			if err = cpCtx.checkFileHeader(filePath, true, xlsxHeaderOfRow(row)); err != nil {
+				return 0, 0, err
+			}
 		}
 
 	default:

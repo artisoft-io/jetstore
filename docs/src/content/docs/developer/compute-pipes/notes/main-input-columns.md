@@ -68,7 +68,7 @@ keeps its meaning:
 
 | Setting or case | With `input_columns` |
 |---|---|
-| `discard_file_headers` (the layout's names stand, not the header's) | names resolve against the layout, which is what the run's columns are |
+| `discard_file_headers` | no effect: no reader reads it (see below); names resolve against the declared columns when there are any, which is what the run's columns are |
 | `reorder_columns_on_read` | applied first: a name's position in the file is the reorder's position for it; a reorder whose length is not the number of columns is refused |
 | `drop_excedent_headers` | no effect on what is read: the record is the selection, the rest dropped |
 | `variable_fields_per_record` | a short row gives an empty value to a retained column it lacks, as without `input_columns` |
@@ -77,7 +77,7 @@ keeps its meaning:
 | case and surrounding spaces | names match exactly; a name not found is refused, the refusal naming a column that differs only in case or spaces |
 | a byte order mark before the first header name | not part of the name |
 | sharding (the header is on a file's first byte range only) | positions are resolved once, at the start, and every range is read at them |
-| several files | every file is read at the positions of the first file's header, as without `input_columns`, which takes every file's columns from the first; nothing checks a later file's header |
+| several files | every file is read at the positions of the first file's header, as without `input_columns`, which takes every file's columns from the first; since 2026-12-14 a later file whose columns are in another order is refused (see *A main input of several files* below) |
 | the domain class cast | by name, from the main input's columns, which are the listed names |
 
 A name the columns lack is refused at the start, naming it and where the columns came from.
@@ -129,6 +129,8 @@ failed at its second file with `column a_2 is not found`.
 **A parquet main input with no columns declared** is read whole: its columns are the first file's,
 then the partfile key components, then the added columns (`parquetInputColumns`). Until 2026-12-13 a
 read with no declared columns and an added column computed a negative column count and panicked.
+Each node takes them from its own first file; see *A main input of several files* for what is checked
+of its other files.
 
 **On a node, the read resolves the columns once, before it reads a row.** The main input read and
 `StartComputePipes` run on two goroutines. The read takes the schema of the node's first file, sets the
@@ -143,6 +145,41 @@ the casts from the main input's columns by name; with none declared, it builds t
 columns from the first file, before reading that file's rows. Until 2026-12-13 they were built before
 the first file was read, from no columns, and the read indexed the empty list on its first value: a
 panic.
+
+## A main input of several files
+
+**Since 2026-12-14 a main input file whose columns are not the run's first file's is refused, where
+the run's columns come from that first file** (`jets/compute_pipes/main_input_file_columns.go`).
+
+**csv and xlsx, no columns declared** (or `input_columns` selecting from the first file's header). The
+sharding start reads the first file's header and hands it to the nodes with its key
+(`InputSourceSpec.FileHeader`, `FileHeaderKey`). Each node compares the header of every other file with
+it as it skips it (`checkMainInputFileHeader`), as the start reads a header (a byte order mark is not
+part of the first name, an empty name is `FILLER`):
+
+- **a name found at another position** in the other header (columns swapped, or one inserted or
+  removed before the end) **fails the read**, naming the file, the position and both names: every
+  value after it would be read under another column's name. Until 2026-12-14 the file was read so;
+- **a name changed in place**, or columns added or missing at the end, is logged and read as before:
+  each position still holds the same column.
+
+The first file itself is not compared with its own header, which the start and the node read with
+their own csv settings. A main input with declared columns (`input_columns_json`, the schema
+provider's columns, a fixed-width layout) is not checked: its columns are the configuration's, and a
+headerless format has no header.
+
+**parquet, no columns declared.** Each node takes the columns from its own first file's schema, and
+reads every column by name, so a column missing from a later file fails its read. A later file with a
+column the node's first file does not have **fails the read** too, naming the columns that differ
+(`checkParquetFileColumns`): until 2026-12-14 it was read without that column, and a node whose first
+file had it gave its records a column the other nodes' records did not. **Nodes are not compared
+with each other**: two nodes whose files each agree among themselves, and not with the other node's,
+still read different columns. Declare the main input's columns to give every node the same ones.
+
+**`discard_file_headers` has no effect.** No reader reads it: it is merged between the input channel
+and the schema provider and nothing after. Whenever the main input's columns are declared, the declared
+names stand and the file's header is skipped, with or without it. It is kept so that the documents and
+registrations that set it still decode.
 
 ## A merge channel is read as csv only
 

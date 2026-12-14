@@ -37,8 +37,7 @@ func WorkspacePrefix() string {
 // can be a subset of the columns in the main_input schema provider based on
 // source_config table.
 // InputColumns can be empty if needs to be read from the input file.
-// InputColumnsOriginal is the original input columns before uniquefying them.
-// It is empty if InputColumns is empty or already unique.
+// InputColumnsOriginal: the input columns before uniquefying, empty if InputColumns is empty or unique.
 // MainInputDomainKeysSpec contains the domain keys spec based on source_config
 // table, which can be overriden by value from the main schema provider.
 // MainInputDomainClass applies when input_registry.input_type = 'domain_table'
@@ -59,6 +58,7 @@ type CpipesStartup struct {
 	OperatorEmail                 string                     `json:"operator_email,omitempty"`
 	IsMergeFileOnly               bool                       `json:"is_merge_file_only,omitempty"`
 	inputColumnsSelection         *inputColumnsSelection     // input_columns on csv or xlsx (input_columns.go)
+	firstFile                     *mainInputFirstFile        // the first file's header (takeFileHeader)
 }
 
 func (args *StartComputePipesArgs) reducingInitializeCpipes(ctx context.Context, dbpool *pgxpool.Pool) (*CpipesStartup, error) {

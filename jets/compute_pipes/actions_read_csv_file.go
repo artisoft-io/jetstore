@@ -106,6 +106,20 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 			return 0, 0, err
 		}
 	}
+	// enforce_row_min_length and enforce_row_max_length compare the row as the
+	// file gives it, before a reorder, so with one a row must reach the highest
+	// position it reads; and with drop_excedent_headers a row longer than the
+	// channel's file columns is what the setting accepts, so it is not refused
+	// as too long. Until 2026-12-14 both compared the row with the channel's file
+	// columns, so a file with more columns than the layout, which a registration
+	// reads with a reorder and drop_excedent_headers, had every row refused.
+	minRowLength, maxRowLength := expectedNbrColumnsInFile, expectedNbrColumnsInFile
+	if len(reorderColumnsOnRead) > 0 && stageNbrColumns == 0 {
+		minRowLength = slices.Max(reorderColumnsOnRead) + 1
+	}
+	if dropExcedentHeaders {
+		enforceRowMaxLength = false
+	}
 	// log.Printf("*** ReadCsvFile: read file from %d to %d of file size %d\n", filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end, filePath.InFileKeyInfo.size)
 
 	// decode wraps the bytes read from source position base with the encoding's
@@ -230,6 +244,11 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				return 0, 0, err
 			}
 		}
+		// Another file of the main input than the run's first, whose header gave
+		// the run its columns (main_input_file_columns.go)
+		if err = cpCtx.checkFileHeader(filePath, mainInput, headers); err != nil {
+			return 0, 0, err
+		}
 	}
 
 	var inputRowCount, badRowCount, singleColumnCount int64
@@ -337,8 +356,8 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		switch {
 		case isBadRow(rowErr) ||
-			(enforceRowMinLength && len(fields) < expectedNbrColumnsInFile) ||
-			(enforceRowMaxLength && len(fields) > expectedNbrColumnsInFile):
+			(enforceRowMinLength && len(fields) < minRowLength) ||
+			(enforceRowMaxLength && len(fields) > maxRowLength):
 			// Got a bad row or row is not of expected length and length is enforced
 			if badRowChannel != nil {
 				select {
@@ -351,7 +370,13 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				continue
 			}
 			if rowErr == nil {
-				rowErr = fmt.Errorf("error: row length is %d, expected is %d, length is enforced", len(fields), expectedNbrColumnsInFile)
+				if len(fields) < minRowLength {
+					rowErr = fmt.Errorf("error: row length is %d, expected is at least %d, length is enforced",
+						len(fields), minRowLength)
+				} else {
+					rowErr = fmt.Errorf("error: row length is %d, expected is at most %d, length is enforced",
+						len(fields), maxRowLength)
+				}
 			}
 			return inputRowCount, badRowCount + 1,
 				fmt.Errorf("while reading input records (ReadCsvFile): %v", rowErr)
