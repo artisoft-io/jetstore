@@ -73,6 +73,18 @@ A sequence naming a file that is not a compiled main rule file fails the compile
 The workspace compile then builds `lookup.db` from the lookup tables and archives what the
 pipelines and reports fetch (`workspace.tgz`, `reports.tgz`).
 
+## Compiling a workspace on a workstation
+
+`compile_workspace` (`jets/cmds/compile_workspace`) runs the workspace compile from the command line,
+as the image build does: `WORKSPACES_HOME=<dir> WORKSPACE=<name> compile_workspace -w <name> -v <version>`.
+Before the rules, it validates the workspace's `user_flows/` and `table_configs/` with
+`jets_validate_workspace.mjs`, run by `node` (`jets/workspace/asset_validation.go`). The images carry
+the script beside the binary. On a workstation, build it with `npm run build:validator` in
+`jetsclient_ide` and set `JETS_WORKSPACE_VALIDATOR` to its path; without either, the compile stops
+with an error naming both, before it starts. For a compile check of the rules alone,
+`-skip_asset_validation` skips the validation, and the compile log says it was skipped. It is off by
+default, and the image build does not pass it.
+
 ## The config block, and `$max_rule_exec` refused
 
 A main rule file's `main { ... }` block sets the rule set's configuration, which the compiler
