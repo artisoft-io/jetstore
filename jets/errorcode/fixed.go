@@ -82,7 +82,7 @@ func Fixed() []Entry {
 		// The rule engine's exceptions, asserted as jets:exception and written
 		// after RuleExceptionPrefix (jets/rete)
 		fixedEntry(OperatorJetrules, "error: a rule tested text for truth", CodeTextTestedForTruth,
-			"jets/rete rete_session.cc truth_of",
+			"jets/rete expr.h TruthOf",
 			"A rule used a text value as a condition and the text is not a boolean."),
 		fixedEntry(OperatorJetrules, "error: invalid jets:from property for operator substring_of", CodeSubstringFrom,
 			"jets/rete expr_op_strings.h substring_of",

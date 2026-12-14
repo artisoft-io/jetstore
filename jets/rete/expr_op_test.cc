@@ -2373,10 +2373,10 @@ TEST_F(ExprOpTest, AggregatesOverABlankNodeSubject) {
   }
   EXPECT_TRUE(null(or_threw(sorted_head, unheld, R("cfg"))));
 
-  // a property or configuration the session does not hold still throws, as for a named
-  // subject, and so does a property that is not a resource
-  EXPECT_TRUE(threw(or_threw(max_of, bn, R("nowhere"))));
-  EXPECT_TRUE(threw(or_threw(sum_values, unheld, R("nowhere"))));
+  // a property the session does not hold names no value: null (2026-12-13; until then it
+  // threw, as for a named subject); a property that is not a resource still throws
+  EXPECT_TRUE(null(or_threw(max_of, bn, R("nowhere"))));
+  EXPECT_TRUE(null(or_threw(sum_values, unheld, R("nowhere"))));
   EXPECT_TRUE(threw(or_threw(min_of, bn, RDFTTYPE(rdf::LString("amount")))));
 }
 

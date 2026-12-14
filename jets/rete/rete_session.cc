@@ -34,24 +34,6 @@ raise_exception(ReteSession * rs, std::string const& msg)
   sess->insert(jr->jets__istate, jr->jets__exception, rmgr->create_literal(msg));
 }
 
-bool
-truth_of(ReteSession * rs, rdf::RdfAstType const& v, bool & ok)
-{
-  ok = true;
-  if(auto const* text = boost::get<rdf::LString>(&v)) {
-    switch(rdf::parse_bool(text->data)) {
-    case rdf::ParsedBool::True:  return true;
-    case rdf::ParsedBool::False: return false;
-    case rdf::ParsedBool::Null:  return false;
-    default:
-      ok = false;
-      raise_exception(rs, "error: a rule tested text for truth: " + rdf::not_a_bool_message(text->data));
-      return false;
-    }
-  }
-  return rdf::to_bool(&v);
-}
-
 namespace {
 
 // Whether `t3` is a triple the search `pattern` finds: each position a star, or the

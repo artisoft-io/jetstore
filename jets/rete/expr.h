@@ -33,13 +33,60 @@ class ReteSession;
 // raise_exception records a rule-time error in the session as
 // (jets:iState jets:exception "msg"), as substring_of does
 // (expr_op_strings.h); the rule set carries on and the pipeline reports the
-// exception under its on_error policy. truth_of is v's truth when a rule tests
-// it: text is read with rdf::parse_bool, and text outside the accepted
-// spellings raises an exception and sets ok to false, which the caller turns
-// into a null result. Empty text is null, false with no exception.
+// exception under its on_error policy.
 // Defined in rete_session.cc, where ReteSession is complete.
 void raise_exception(ReteSession * rs, std::string const& msg);
-bool truth_of(ReteSession * rs, rdf::RdfAstType const& v, bool & ok);
+
+// Truth is how a rule reads a value as a bool, and TruthOf is the one function that reads
+// it, for a filter (truth_of), for each operand of `and` and `or`, and for `not`
+// (expr_op_logics.h), so the four read every value alike (2026-12-13; until then a filter
+// and `and`/`or` each had their own copy of one table, and `not` a third):
+//  - a number is True when it is not zero, a NaN included, and False when it is zero;
+//  - a named resource, a blank node, a date and a datetime are True;
+//  - text is read with rdf::parse_bool: its spellings of true are True and of false
+//    False; empty or blank text is Null, as null is (2026-12-13); any other text raises
+//    a jets:exception naming it and is Error;
+//  - null is Null.
+// A filter passes on True only. `and` and `or` read Null as not true, as False, and give
+// null on Error; `not` gives 0 for True, 1 for False, and null for Null and Error.
+enum class Truth { False, True, Null, Error };
+
+struct TruthOf: public boost::static_visitor<Truth>
+{
+  explicit TruthOf(ReteSession * rs): rs(rs) {}
+  Truth operator()(rdf::RDFNull const&)const{return Truth::Null;}
+  Truth operator()(rdf::LString const& v)const
+  {
+    switch(rdf::parse_bool(v.data)) {
+    case rdf::ParsedBool::True:  return Truth::True;
+    case rdf::ParsedBool::False: return Truth::False;
+    case rdf::ParsedBool::Null:  return Truth::Null;
+    default:
+      raise_exception(rs, "error: a rule tested text for truth: " + rdf::not_a_bool_message(v.data));
+      return Truth::Error;
+    }
+  }
+  // every other type as rdf::to_bool_visitor reads it
+  template<class T> Truth operator()(T const& v)const{return rdf::to_bool_visitor()(v) ? Truth::True : Truth::False;}
+  ReteSession * rs;
+};
+
+inline Truth
+truth_value(ReteSession * rs, rdf::RdfAstType const& v)
+{
+  return boost::apply_visitor(TruthOf(rs), v);
+}
+
+// truth_of is v's truth when a rule's filter tests it: true for Truth::True only. ok is
+// false for Truth::Error, text outside the spellings of a bool, whose exception TruthOf
+// raised, and the caller turns that into a null result.
+inline bool
+truth_of(ReteSession * rs, rdf::RdfAstType const& v, bool & ok)
+{
+  auto const t = truth_value(rs, v);
+  ok = t != Truth::Error;
+  return t == Truth::True;
+}
 
 // Utility function for operators that need to get a graph rdf::r_index.
 // A name the session does not hold maps to nullptr: a resource built by
