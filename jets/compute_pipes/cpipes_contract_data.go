@@ -529,6 +529,7 @@ var CpipesContract = map[string]map[string]ContractField{
 		"fixed_width_columns_csv":    {},
 		"format":                     {},
 		"has_grouped_rows":           {},
+		"input_columns":              {},
 		"input_format_data_json":     {},
 		"is_part_files":              {},
 		"lookback_periods":           {},

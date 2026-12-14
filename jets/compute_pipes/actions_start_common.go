@@ -505,32 +505,32 @@ wrapUp:
 		return cpipesStartup, err
 	}
 
-	// InputColumns - the main input file domain columns, order of priority:
-	//	- Take the columns from source_config table if specified. (this has higher priority in case it's a subset of
-	//    of the columns from schema provider)
-	//	- Take the columns from schema provider if specified.
-	//  - Otherwise, leave it empty. They will be taken from the first input file.
-	// NOTE: case of fixed_width: take the columns from the icPosCsv (fixed width spec)
+	// InputColumns - the main input file domain columns, order of priority
+	// (resolveMainInputColumns, input_columns.go, which logs the source used):
+	//	- fixed_width: the column positions (icPosCsv, or the schema provider's
+	//	  columns), the whole layout; input_channel.input_columns is refused.
+	//	- the main input channel's input_columns: the columns the pipeline
+	//	  retains, by name, so that a column added to a client's files needs one
+	//	  pipeline configuration change rather than every client's source_config.
+	//	  parquet and parquet_select only: refused for another format.
+	//	- source_config.input_columns_json: by name for parquet (a subset of the
+	//	  file's columns), by position for csv, headerless_csv and xlsx (the
+	//	  file's first columns, whatever its header says).
+	//	- the schema provider's columns.
+	//	- otherwise, left empty: the sharding start reads them from the first
+	//	  file's header (csv, xlsx), or the parquet read from its schema.
+	// Each input_columns element accepts env vars, substituted with the run's env
+	// (cpipesStartup.EnvSettings, prepared above) and checked after: no empty
+	// name, none twice. Where the document puts input_columns, and its names as
+	// written, are checked with the document (validateInputColumns). A name the
+	// file lacks fails the parquet read as one of input_columns_json does.
 	//*TODO Read a subset of the fixed_width columns
-	// Need to initialize the schema provider to get the column info
-	sp := NewDefaultSchemaProvider()
-	err = sp.Initialize(dbpool, mainInputSchemaProvider, nil, cpipesStartup.CpConfig.ClusterConfig.IsDebugMode)
+	err = cpipesStartup.resolveMainInputColumns(dbpool, mainInputSchemaProvider, icJson.String)
 	if err != nil {
-		return cpipesStartup, fmt.Errorf("while initializing schema provider to get fixed_width headers: %s", err)
+		return cpipesStartup, err
 	}
-	switch {
-	case mainInputSchemaProvider.Format == "fixed_width":
-		cpipesStartup.InputColumns, _ = sp.FixedWidthFileHeaders()
-	case len(icJson.String) > 0:
-		// Get the input columns info
-		err = json.Unmarshal([]byte(icJson.String), &cpipesStartup.InputColumns)
-		if err != nil {
-			return cpipesStartup, fmt.Errorf("while unmarshaling input_columns_json: %s", err)
-		}
-	case len(mainInputSchemaProvider.Columns) > 0:
-		// Get the input columns from the schema provider
-		cpipesStartup.InputColumns = sp.ColumnNames()
-	}
+	// The columns are made unique, and the partfile_key_component and input_row
+	// columns appended, by the sharding start (actions_start_sharding_cp.go).
 
 	// Last, once the main input schema provider is resolved, so that a refusal reaches
 	// the starter's failure notification like any other start error.
@@ -965,7 +965,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 	if err := validateLatestSessionOnly(cpConfig); err != nil {
 		return err
 	}
-	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateMergeChannelFormats(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), validateSqliteLookups(cpConfig), validateFilterWhenLiterals(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
+	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateMergeChannelFormats(cpConfig), validateInputColumns(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), validateSqliteLookups(cpConfig), validateFilterWhenLiterals(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
 		return err
 	}
 	for i := range pipeConfig {

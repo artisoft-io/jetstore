@@ -7780,6 +7780,22 @@
           "description": "HasGroupedRows indicates that the channel contains grouped rows, most likely from the group_by or merge operator. A splitter may not read a channel of grouped rows, declared here or written by a group_by or merge operator of its step: the start refuses it.",
           "title": "Has Grouped Rows"
         },
+        "input_columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For the main input channel only (the input channel of type input of the first step's first pipe): the columns to retain from the input file, by name, in place of source_config.input_columns_json. Applies to the main input formats parquet and parquet_select, which select columns by name; the start refuses it for another format (csv, headerless_csv and xlsx read input_columns_json by position) and with fixed_width. Each element accepts env vars, substituted at the start and checked after: no empty name, no name twice. A name the file lacks fails the read as one of input_columns_json does.",
+          "title": "Input Columns"
+        },
         "input_format_data_json": {
           "anyOf": [
             {
