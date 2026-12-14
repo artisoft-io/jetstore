@@ -212,11 +212,11 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 				return result, mainInputSchemaProvider, fmt.Errorf("configuration error: no header information available for the input file(s)")
 			}
 		} else {
-			// Ensure the input columns are unique, if not make them unique and keep the original in InputColumnsOriginal
+			// Ensure the input columns are unique, if not make them unique and keep the original in InputColumnsOriginal;
+			// a parquet main input's declared columns must be unique (main_input_file_columns.go)
 			headersUniquefied := schema.NewHeadersUniquefied(cpipesStartup.InputColumns)
-			if headersUniquefied.Modified {
-				cpipesStartup.InputColumnsOriginal = headersUniquefied.OriginalHeaders
-				log.Printf("*** Uniquefied Input Columns: %v\n", headersUniquefied.UniqueHeaders)
+			if err = cpipesStartup.takeUniquefiedColumns(format, headersUniquefied); err != nil {
+				return result, mainInputSchemaProvider, err
 			}
 			cpipesStartup.InputColumns = headersUniquefied.UniqueHeaders
 

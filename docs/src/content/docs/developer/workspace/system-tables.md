@@ -259,8 +259,23 @@ run's client (`pipeline_execution_details`, `report_execution_status`, `session_
 `pipeline_execution_status_archive`) keep none either.
 
 **The migration that adds the constraints counts the rows they would refuse before it changes any
-table** (`checkNewConstraints`, `jets/migratedb/migrate.go`), and stops naming each table and its
-count when there are any. To find them beforehand:
+table** (`checkNewConstraints`, `jets/migratedb/migrate.go`). A constraint that some rows violate is
+added `NOT VALID`: rows written from then on are checked, the rows already there are not, and the
+apiserver starts. Its log carries a warning naming the table, the constraint, the count and the query
+that finds the rows:
+
+```text
+WARNING: 1 row(s) of jetsapi.input_registry violate constraint input_registry_client_not_empty
+(CONSTRAINT input_registry_client_not_empty CHECK (client <> '')); the migration adds the constraint
+NOT VALID: rows written from now on are checked, these are not. Find them with SELECT * FROM
+jetsapi.input_registry WHERE NOT (client <> ''), then correct or delete them; a later migration
+validates the constraint once none is left
+```
+
+Each later migration counts again: it validates the constraint once no row violates it
+(`ValidateChecks`, `jets/schema/schema.go`), and warns again otherwise. Until 2026-12-14 such a row
+stopped the migration before it changed any table, and the apiserver did not start. To find the rows
+beforehand:
 
 ```sql
 SELECT 'client_registry' AS t, count(*) FROM jetsapi.client_registry WHERE client = ''

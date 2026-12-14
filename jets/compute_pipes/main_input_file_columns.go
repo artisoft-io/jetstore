@@ -5,6 +5,8 @@ import (
 	"log"
 	"slices"
 	"strings"
+
+	"github.com/artisoft-io/jetstore/jets/schema"
 )
 
 // The columns of a main input of several files, checked file by file. Added
@@ -171,4 +173,34 @@ func quoteNames(names []string) string {
 		q[i] = "'" + n + "'"
 	}
 	return strings.Join(q, ", ")
+}
+
+// takeUniquefiedColumns keeps the original names of the main input's columns
+// when making them unique renamed one (a second a is a_2), so that a step with
+// use_original_headers writes a again. A parquet main input's columns are
+// declared when the start has any, and are refused if they name a column more
+// than once: node 0 resolves the parquet columns again, finds them already
+// unique, and records them without their original names, so a later step would
+// write a_2. A header read from a file, and a format other than parquet, keep
+// their repeated names.
+func (cpss *CpipesStartup) takeUniquefiedColumns(format string, unique *schema.HeadersUniquefied) error {
+	if !unique.Modified {
+		return nil
+	}
+	if strings.HasPrefix(format, "parquet") {
+		var repeated []string
+		seen := make(map[string]bool)
+		for _, name := range unique.OriginalHeaders {
+			if seen[name] && !slices.Contains(repeated, name) {
+				repeated = append(repeated, name)
+			}
+			seen[name] = true
+		}
+		return fmt.Errorf("error: the parquet main input's declared columns name %s more than once (the source "+
+			"configuration's input columns, or the schema provider's headers or columns): declare each column once",
+			quoteNames(repeated))
+	}
+	cpss.InputColumnsOriginal = unique.OriginalHeaders
+	log.Printf("*** Uniquefied Input Columns: %v\n", unique.UniqueHeaders)
+	return nil
 }
