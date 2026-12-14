@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/jetrules/rete"
 )
 
 // parquetLoadCase is a node of a parquet sharding step reading its main input
@@ -125,5 +127,30 @@ func TestTheParquetMainInputColumnsAreResolvedOnceBeforeTheSchemaIsHandedOver(t 
 	}
 	if want := []string{"a", "b", "a", "jets:key"}; !reflect.DeepEqual(res.irc.OriginalHeaders, want) {
 		t.Errorf("the original headers %v, want %v", res.irc.OriginalHeaders, want)
+	}
+}
+
+// A parquet main input with a domain class and no declared columns: the casts
+// to the class's property types are built once the columns are known, from the
+// first file's schema. Until 2026-12-13 they were built before the first file
+// was read, from no columns, and the read indexed the empty list of casts on its
+// first value: a panic.
+func TestAParquetMainInputCastsItsColumnsWhenTheyComeFromTheFirstFile(t *testing.T) {
+	withDataProperties(t, map[string]*rete.PropertyNode{
+		"b": {Type: "int"},
+	})
+	res := loadParquetMainInput(t, parquetLoadCase{
+		domainClass: "test:Class",
+		files: []string{
+			repeatedFieldParquetFile(t, "part0001.parquet", []string{"a", "b"}, []string{"A1", "12"}),
+			repeatedFieldParquetFile(t, "part0002.parquet", []string{"a", "b"}, []string{"A2", "34"}),
+		},
+	})
+	if res.loaderErr != nil || res.ircErr != nil {
+		t.Fatalf("the read: %v, the columns: %v", res.loaderErr, res.ircErr)
+	}
+	want := [][]any{{"A1", 12}, {"A2", 34}}
+	if !reflect.DeepEqual(res.rows, want) {
+		t.Errorf("rows %#v, want %#v", res.rows, want)
 	}
 }

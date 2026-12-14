@@ -106,6 +106,12 @@ to `StartComputePipes`, which reads the columns and writes nothing (`resolveParq
 from the schema while the read went on to the node's next file and read them there: a data race, which
 `go test -race` reported.
 
+**The domain class casts are built once the columns are known.** With a domain class, the read builds
+the casts from the main input's columns by name; with none declared, it builds them after resolving the
+columns from the first file, before reading that file's rows. Until 2026-12-13 they were built before
+the first file was read, from no columns, and the read indexed the empty list on its first value: a
+panic.
+
 ## A merge channel is read as csv only
 
 A node reads a merge channel's files with the csv reader (`loadMergeInput`), and a merge channel
