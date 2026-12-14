@@ -13,6 +13,7 @@ import (
 	"github.com/apache/arrow/go/v17/parquet"
 	"github.com/apache/arrow/go/v17/parquet/file"
 	"github.com/apache/arrow/go/v17/parquet/pqarrow"
+	pqschema "github.com/apache/arrow/go/v17/parquet/schema"
 	"github.com/artisoft-io/jetstore/jets/awsi"
 )
 
@@ -116,15 +117,24 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	// a file whose columns were in another order than the channel's had a
 	// decimal written with another field's scale, and an error name another
 	// column.
+	//
+	// The record reader selects by the file's leaf columns, not by its
+	// top-level fields: a struct or a list is one field holding a leaf per
+	// primitive inside it. So each column read is given as the leaves of its
+	// field, all of them for a nested one, which is then read whole, as a read
+	// of the whole file reads it. Until 2026-12-13 the field's position was
+	// given as a leaf's, and a nested column before a selected one shifted the
+	// read onto another column.
 	var columnIndices []int
 	fieldsRead := parquetSchemaInfo.Fields
 	if nbrColumns > 0 {
+		leavesOf := leafColumnsByField(reader.ParquetReader().MetaData().Schema)
 		columnIndices = make([]int, 0, nbrColumns)
 		fieldsRead = make([]*FieldInfo, 0, nbrColumns)
 		for _, c := range inputColumns {
 			idx := schema.FieldIndices(c)
 			if len(idx) > 0 {
-				columnIndices = append(columnIndices, idx[0])
+				columnIndices = append(columnIndices, leavesOf[idx[0]]...)
 				fieldsRead = append(fieldsRead, parquetSchemaInfo.Fields[idx[0]])
 			} else {
 				si, _ := json.Marshal(parquetSchemaInfo)
@@ -187,6 +197,20 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 		return inputRowCount, nil
 	}
 	return inputRowCount, recordReader.Err()
+}
+
+// leafColumnsByField returns the parquet leaf column indices of each of the
+// file's top-level fields, by field index: a primitive field's own, a struct's,
+// a list's or a map's members'. It is the mapping the record reader applies to
+// the leaves it is given (pqarrow's SchemaManifest.GetFieldIndices).
+func leafColumnsByField(sc *pqschema.Schema) map[int][]int {
+	leaves := make(map[int][]int)
+	for col := range sc.NumColumns() {
+		if field := sc.Root().FieldIndexByField(sc.ColumnRoot(col)); field >= 0 {
+			leaves[field] = append(leaves[field], col)
+		}
+	}
+	return leaves
 }
 
 func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any, arrowRecord arrow.Record,
