@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"reflect"
 	"sort"
 	"strings"
@@ -78,12 +77,12 @@ func queryGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, or
 
 // applyGlobalConfig reads the global configuration of the run and merges it
 // below what sp already holds (mergeGlobalConfig). The run's client and
-// organization are runClientOrg's.
+// organization are runClientOrg's, and a run whose client is empty is refused
+// (errNoClient) before anything is read.
 func applyGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, org string, sp *SchemaProviderSpec) error {
 	client, org = runClientOrg(sp, client, org)
 	if client == "" {
-		log.Printf("WARNING the run of workspace %q has no client: neither its schema provider's $CLIENT nor its input registration "+
-			"names one, so the client level read is that of client \"\"", workspace)
+		return errNoClient(workspace)
 	}
 	levels, err := queryGlobalConfig(ctx, db, workspace, client, org)
 	if err != nil {
@@ -104,14 +103,12 @@ func applyGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, or
 //     source_config.org default to it), so a $ORG of "" is taken as given and
 //     the client/organization level read is the client's row of org "".
 //   - A client cannot be empty, so an empty $CLIENT names no client and the
-//     registration's is used. A run whose resolved client is still empty is in
-//     error. It is reported (applyGlobalConfig logs it) rather than refused,
-//     because nothing upstream refuses it yet: input_registry.client is NOT NULL
-//     with no check against "", and a registration takes its client from the
-//     file key's client= component matched to a source_config row, or from the
-//     run's pipeline_execution_status, none of which refuses "". Only the UI's
-//     client form requires a name, and a configuration loaded by script or
-//     through the API does not pass it.
+//     registration's is used. A run whose resolved client is still empty is
+//     refused at its start (applyGlobalConfig). From 2026-12-13 nothing
+//     upstream can give it one: input_registry, source_config and
+//     pipeline_config refuse an empty client (CHECK client <> '' in
+//     jets_schema.json). Until then the run was only reported, with a warning,
+//     because input_registry.client was NOT NULL with no check against "".
 func runClientOrg(sp *SchemaProviderSpec, client, org string) (string, string) {
 	if v, ok := sp.Env["$CLIENT"].(string); ok && v != "" {
 		client = v
@@ -120,6 +117,14 @@ func runClientOrg(sp *SchemaProviderSpec, client, org string) (string, string) {
 		org = v
 	}
 	return client, org
+}
+
+// errNoClient is the refusal of a run of workspace whose client is empty, and
+// names where the client was looked for.
+func errNoClient(workspace string) error {
+	return fmt.Errorf("error: the run of workspace %q has no client: neither its main input schema provider's $CLIENT "+
+		"(the pipeline configuration's main_input schema provider or the schema event) nor its main input registration "+
+		"(input_registry.client) names one, and a run cannot start without a client", workspace)
 }
 
 // mergeGlobalConfig merges levels, lowest first, below what sp holds: a field

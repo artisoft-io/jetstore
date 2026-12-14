@@ -58,9 +58,11 @@ when the pipeline configuration or the schema event sets them, otherwise the cli
 the input was registered under. The workspace is the installation's own. The two are not read
 alike. An empty `$ORG` is an organisation, since some clients' organisations are the empty string,
 so it is taken as given and the client's level for organisation `""` is read. A client cannot be
-empty, so an empty `$CLIENT` names none and the registered client is used; a run that still has no
-client is in error, and the start logs a warning naming its workspace rather than refusing it,
-because nothing that registers a run's input refuses an empty client yet.
+empty, so an empty `$CLIENT` names none and the registered client is used. **A run that still has no
+client is refused at its start** (since 2026-12-13), with an error naming its workspace and the two
+places the client was looked for, which reaches the run's failure notification like any other start
+error. Until then the start logged a warning and went on, because nothing that registered a run's
+input refused an empty client.
 
 **Which levels are read is decided before any of them is merged.** The start takes `$CLIENT` and
 `$ORG` as levels 4 and 5 leave them, reads the client's and the vendor's levels, and only then merges
