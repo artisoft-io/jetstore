@@ -514,3 +514,71 @@ def test_relocate_leaves_a_citation_no_version_of_the_code_makes_right(repo: Pat
     _commit(repo, "a line added below", SPEC + "\nvar x = 1\n")
     [move] = relocate(matrix, repo, repo / "matrix", all_citations=True)
     assert move.new is None and "nor in any later version" in move.reason
+
+
+# --- what `relocate` says a carry costs the review stamp --------------------------
+
+THREE_FIELDS = (
+    "package m\n\n"
+    "type Spec struct {\n"
+    "\tSize int `json:\"size\"`\n"
+    "\tName string `json:\"name\"`\n"
+    "\tKind string `json:\"kind\"`\n"
+    "}\n\n"
+    "func build(s *Spec) int {\n"
+    "\tif s.Size == 0 {\n"
+    "\t\treturn 10\n"
+    "\t}\n"
+    "\treturn 1\n"
+    "}\n"
+)
+
+
+def test_relocate_counts_a_description_carry_as_lapsing_its_review(repo: Path, capsys):
+    """`description` is inside the review stamp and `notes` is not (`_UNSTAMPED`),
+    so a reference carried in a reviewed row's `description` lapses its review, and
+    one carried in `notes` does not. Until 2026-12-13 the summary counted carried
+    `evidence_ref`s only and said all prose was outside the stamp."""
+    from cpipes_contract.main import main
+    from cpipes_contract.matrix_schema import Review
+
+    base = next(r for r in REAL.fields_ if r.review is Review.REVIEWED)
+
+    def row(field_name: str, line: int, review: Review, description: str, notes: str) -> FieldRow:
+        return base.model_copy(
+            update={
+                "go_struct": "Spec",
+                "type_token": "*",
+                "field_name": field_name,
+                "json_key": field_name.lower(),
+                "declared_in": "Spec",
+                "evidence": Evidence.COMMENT,
+                "evidence_ref": f"model.go:{line}",
+                "review": review,
+                "description": description,
+                "notes": notes,
+            }
+        )
+
+    matrix = Matrix(
+        types=[],
+        fields_=[
+            # reviewed, the reference in description: lapses
+            row("Size", 4, Review.REVIEWED, "checked in build (model.go:10)", "-"),
+            # reviewed, the reference in notes: does not
+            row("Name", 5, Review.REVIEWED, "a name", "checked at model.go:10"),
+            # not reviewed: nothing to lapse
+            row("Kind", 6, Review.UNREVIEWED, "checked in build (model.go:10)", "-"),
+        ],
+        constraints=[],
+    )
+    _commit(repo, "the rows are written", THREE_FIELDS, matrix)
+    # Two lines above build and below the struct: the evidence_refs stay where
+    # they are, every prose reference moves.
+    _commit(repo, "two lines added above build", THREE_FIELDS.replace("func build", "// one\n// two\nfunc build", 1))
+
+    assert main(["relocate", "--matrix", str(repo / "matrix"), "--code", str(repo)]) == 1
+    out = capsys.readouterr().out
+    assert "3 line reference(s) in notes or description carried" in out
+    assert "1 reviewed row(s) change in a stamped column" in out
+    assert "prose is outside the review stamp" not in out

@@ -186,10 +186,11 @@ leaves out are `harness`, `review`, `reviewed_hash` and `notes` (`_UNSTAMPED` in
 one carried in the `description` of a reviewed `fields.csv` row makes that row read "changed since
 it was reviewed", as a moved `evidence_ref` does. `types.csv` carries no stamp, so a reference
 carried in its `description` is an ordinary edit. Until 2026-12-11 this page said that all prose
-was outside the stamp; `description` has been inside it since the stamp was introduced. The
-summary line `relocate` prints still says *prose is outside the review stamp*, and its count of
-carried citations on reviewed rows counts `evidence_ref` only, so after an `--apply` that carried a
-`description` reference, `check` is the count to trust.
+was outside the stamp; `description` has been inside it since the stamp was introduced.
+`relocate`'s summary says so, and its last line counts the reviewed rows the carries change in a
+stamped column, each row once, whether by a moved `evidence_ref` or by a reference carried in its
+`description`. Until 2026-12-13 the summary said all prose was outside the stamp and counted
+moved `evidence_ref`s only, so it undercounted the rows an `--apply` would lapse.
 
 `relocate` never touches `review` or `reviewed_hash`, so a reviewed row whose citation moved reads
 "changed since it was reviewed" until it is re-approved with `stamp --restamp`.
