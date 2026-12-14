@@ -80,18 +80,13 @@ func main() {
 	}
 	log.Println("** Compilation successful")
 	if len(*runOptions) > 0 {
+		// With -s, Analyze saves the analysis model itself, as the workspace
+		// compile relies on (compileWorkspaceV2).
 		analyzer := analyzer.NewAnalyzer(*basePath, *inputFileName, *runOptions, *dependencyPropertyName, *saveJson, jrCompiler)
 		err = analyzer.Analyze()
 		if err != nil {
 			log.Println("** FATAL ERROR during analysis:")
 			log.Fatal(err)
-		}
-		if *saveJson {
-			err := analyzer.SaveModel()
-			if err != nil {
-				log.Println("** ERROR saving analysis model:", err.Error())
-				log.Fatal(err)
-			}
 		}
 		log.Println("** Analysis successful")
 	}
