@@ -348,15 +348,22 @@ type fileKeySkip struct {
 }
 
 // The reasons a row registers no input. A row skipped for any of the first four
-// writes nothing. A row with no source_config, whose source_config has no
-// domain key to register, or whose name its source_config excludes, is staged
-// in file_key_staging, so it is listed among the files that arrived, and nothing
-// else is written for it.
+// writes nothing. A row with no client, no source_config, whose source_config
+// has no domain key to register, or whose name its source_config excludes, is
+// staged in file_key_staging, so it is listed among the files that arrived, and
+// nothing else is written for it.
+//
+// A row with no client is one whose file key has no client= component, or an
+// empty one, and whose request names none. It was skipped as no_source_config
+// until 2026-12-13, when source_config, input_registry and pipeline_config
+// started refusing an empty client (jets_schema.json); a source_config of
+// client "" could have registered it under client "" before.
 const (
 	skipNoFileKey       = "no_file_key"            // the row names no file
 	skipPartFile        = "part_file"              // a part file of a part-file source; its sentinel registers the folder
 	skipSentinelName    = "sentinel_name_mismatch" // not the sentinel JETS_SENTINEL_FILE_NAME names
 	skipMissingColumn   = "missing_column"         // a file_key_staging column has no value
+	skipNoClient        = "no_client"              // its file key names no client (no client= component, or an empty one)
 	skipNoSourceConfig  = "no_source_config"       // no source_config for its client, org and object_type
 	skipNoDomainKeys    = "no_domain_keys"         // its source_config has no domain key to register
 	skipExcludedFileKey = "excluded_file_key"      // its name contains a substring of its source_config's exclude_file_names_json
@@ -457,7 +464,13 @@ NextKey:
 		stmt = `SELECT table_name, is_part_files, domain_keys, to_jsonb(sc) ->> 'exclude_file_names_json'
 			FROM jetsapi.source_config sc WHERE client=$1 AND org=$2 AND object_type=$3`
 		allOk = true
-		err = ctx.Dbpool.QueryRow(context.Background(), stmt, client, org, objectType).Scan(&tableName, &isPartFile, &domainKeys, &excludeFileNames)
+		// A file of no client has no source_config (source_config refuses an
+		// empty client): it is staged and registers nothing, as no_client.
+		noClient := client == ""
+		err = pgx.ErrNoRows
+		if !noClient {
+			err = ctx.Dbpool.QueryRow(context.Background(), stmt, client, org, objectType).Scan(&tableName, &isPartFile, &domainKeys, &excludeFileNames)
+		}
 		// No row is a file JetStore has no source_config for, which is staged and
 		// registers nothing; any other error is the database's (the
 		// error was not checked once, so it was treated as no row).
@@ -556,6 +569,9 @@ NextKey:
 			}
 		}
 		switch {
+		case noClient:
+			skip(irow, fileKey, skipNoClient)
+			continue NextKey
 		case !hasSourceConfig:
 			skip(irow, fileKey, skipNoSourceConfig)
 			continue NextKey

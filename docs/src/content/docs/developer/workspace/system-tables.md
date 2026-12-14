@@ -236,6 +236,10 @@ What each write does with an empty client now:
   (`checkViolation`, `jets/datatable/check_violation.go`).
 - **A client configuration script** (`<client>_workspace_init_db.sql`, loaded by `update_db`) is one
   transaction, so the script is refused whole and the error names the constraint.
+- **A file key with no client** (no `client=` component, or an empty one) is staged in
+  `file_key_staging`, so it is listed among the files that arrived, and registers nothing: it is
+  skipped as `no_client` (`RegisterFileKeys`, `jets/datatable/register_file_key_action.go`), and a
+  schema event of no client is an error naming it. It was skipped as `no_source_config` before.
 - **The other registrations**, of a loaded file (`RegisterFileInputSource`), a domain table
   (`RegisterDomainTables`), a database table (`RegisterDbTableInputSource`) and a report
   (`RegisterReport`, `jets/run_reports/delegate/`), take their client from the run, whose client
