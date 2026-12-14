@@ -12,7 +12,7 @@ import (
 // database (workspace_db.go) — the same guard the workspace compile answers
 // by deleting workspace.db before it starts. The database is git-ignored and
 // survives between runs, so without this the suite passes once and then fails
-// with "main source file ... already exists in workspace db" on every run after.
+// with ErrWorkspaceDBHoldsMain on every run after.
 //
 // The schema is this tree's jets/workspace_schema.sql rather than the installed
 // copy the compiler reads by default (workspaceSchema, workspace_db.go): a

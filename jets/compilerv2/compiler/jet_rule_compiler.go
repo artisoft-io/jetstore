@@ -140,6 +140,12 @@ func (c *Compiler) CompileBuffer(combinedContent string) error {
 }
 
 func (c *Compiler) SaveModel() error {
+	// A workspace.db already holding this main rule file is refused before
+	// anything is written: compilerv2 does not update a workspace.db.
+	if err := CheckNewMainRuleFile(c.listener.basePath, c.listener.mainRuleFileName); err != nil {
+		log.Println("** ERROR saving model:", err.Error())
+		return err
+	}
 	// Prevent CWE-73: External Control of File Name or Path.
 	outPath, err := utils.ConfineFilePath(c.listener.basePath, c.OutJsonFileName())
 	if err != nil {

@@ -58,6 +58,15 @@ func main() {
 		log.Panic("Invalid argument(s)")
 	}
 
+	// compilerv2 does not update a workspace.db: refuse one that already holds
+	// the main rule file before the compile writes its json or the analysis's.
+	if *saveJson {
+		if err := compiler.CheckNewMainRuleFile(*basePath, *inputFileName); err != nil {
+			log.Println("**", err)
+			os.Exit(1)
+		}
+	}
+
 	jrCompiler := compiler.NewCompiler(*basePath, *inputFileName, false, *trace, *autoAddResources)
 	err := jrCompiler.Compile()
 	if err != nil {

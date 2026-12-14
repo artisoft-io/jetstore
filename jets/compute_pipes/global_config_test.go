@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"reflect"
 	"strings"
 	"testing"
@@ -170,6 +171,67 @@ func TestApplyGlobalConfigReadsTheRunsWorkspaceClientAndOrg(t *testing.T) {
 	sp = &SchemaProviderSpec{Env: map[string]any{}}
 	if err := applyGlobalConfig(context.Background(), db, "other", "x", "y", sp); err != nil || len(sp.Env) != 0 {
 		t.Errorf("env %v, err %v", sp.Env, err)
+	}
+}
+
+// An empty $ORG is an organization, taken as given, and its client/organization
+// level is read: some clients' organizations are the empty string. An empty
+// $CLIENT names no client, so the registration's is used.
+func TestApplyGlobalConfigReadsAnEmptyOrgAndNotAnEmptyClient(t *testing.T) {
+	db := &globalConfigDB{
+		client: map[string]string{"c": `{"env": {"$L": "client c"}}`, "real": `{"env": {"$L": "client real"}}`},
+		org:    map[string]string{"c/o": `{"env": {"$L": "c/o"}}`, "real/": `{"env": {"$L": "real/ empty org"}}`, "c/": `{"env": {"$L": "c/ empty org"}}`},
+	}
+	for _, tc := range []struct {
+		name      string
+		env       map[string]any
+		wantArgs  []any
+		wantLevel string
+	}{
+		{"an empty $ORG is the organization", map[string]any{"$CLIENT": "real", "$ORG": ""}, []any{"ws", "real", ""}, "real/ empty org"},
+		{"an empty $ORG replaces the registration's", map[string]any{"$ORG": ""}, []any{"ws", "c", ""}, "c/ empty org"},
+		{"an empty $CLIENT is the registration's", map[string]any{"$CLIENT": "", "$ORG": "o"}, []any{"ws", "c", "o"}, "c/o"},
+		{"no $ORG is the registration's", map[string]any{"$CLIENT": ""}, []any{"ws", "c", "o"}, "c/o"},
+	} {
+		sp := &SchemaProviderSpec{Env: tc.env}
+		if err := applyGlobalConfig(context.Background(), db, "ws", "c", "o", sp); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !reflect.DeepEqual(db.args, tc.wantArgs) || sp.Env["$L"] != tc.wantLevel {
+			t.Errorf("%s: args %v, $L %v; want %v, %v", tc.name, db.args, sp.Env["$L"], tc.wantArgs, tc.wantLevel)
+		}
+	}
+}
+
+// A run whose client resolves to nothing is in error, and is reported rather
+// than refused: nothing that registers a run's input refuses an empty client
+// yet (runClientOrg). The start goes on and the warning names the run's
+// workspace.
+func TestApplyGlobalConfigReportsARunWithNoClient(t *testing.T) {
+	var logged strings.Builder
+	saved := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(saved) })
+
+	db := &globalConfigDB{workspace: map[string]string{"ws": `{"env": {"$L": "ws"}}`}}
+	sp := &SchemaProviderSpec{Env: map[string]any{"$CLIENT": ""}}
+	if err := applyGlobalConfig(context.Background(), db, "ws", "", "", sp); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(db.args, []any{"ws", "", ""}) || sp.Env["$L"] != "ws" {
+		t.Errorf("args %v, $L %v", db.args, sp.Env["$L"])
+	}
+	if !strings.Contains(logged.String(), `WARNING the run of workspace "ws" has no client`) {
+		t.Errorf("no warning for a run with no client; logged %q", logged.String())
+	}
+
+	// A run with a client is not reported.
+	logged.Reset()
+	if err := applyGlobalConfig(context.Background(), db, "ws", "c", "", &SchemaProviderSpec{Env: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logged.String(), "has no client") {
+		t.Errorf("a run with a client was reported: %q", logged.String())
 	}
 }
 
