@@ -3622,5 +3622,83 @@
         "definition": "CONSTRAINT runbook_step_run_sequence_unique_cstraint UNIQUE (run_key, sequence)"
       }
     ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "reported_event",
+    "description": "One row per event a JetStore component reports rather than only logging: an error that also fails the step (an output registration the database refused) where nothing else in the database would show it, or a warning it went on past (a constraint added NOT VALID, a run manifest not written). Written by jets/reportedevent; deleted with its session by the session purge; read by the agent layer and by whoever queries it.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "severity",
+        "description": "error (the step failed for it) or warning (the step went on).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "source",
+        "description": "The component that reported it: status_update, migratedb, ...",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "event_code",
+        "description": "What happened, as a stable code: jets/reportedevent declares the codes in use.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "client",
+        "description": "The client of the run, where there is one.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "session_id",
+        "description": "The session of the run, where there is one; a migration's events have none.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "pipeline_execution_status_key",
+        "description": "The run, where there is one.",
+        "dataType": "int"
+      },
+      {
+        "columnName": "message",
+        "description": "The event in a sentence, as the component's log says it.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "details",
+        "description": "The event's particulars as a JSON object (a table, a constraint, a count, the database's error), or null.",
+        "dataType": "jsonb"
+      },
+      {
+        "columnName": "created_at",
+        "dataType": "datetime",
+        "default": "now()",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "reported_event_session_id_idx",
+        "indexDef": "INDEX reported_event_session_id_idx ON jetsapi.reported_event (session_id)"
+      },
+      {
+        "indexName": "reported_event_created_at_idx",
+        "indexDef": "INDEX reported_event_created_at_idx ON jetsapi.reported_event (created_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "reported_event_severity_check",
+        "definition": "CONSTRAINT reported_event_severity_check CHECK (severity IN ('error', 'warning'))"
+      }
+    ]
   }
 ]

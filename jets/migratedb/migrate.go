@@ -34,6 +34,7 @@ import (
 	"os"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -143,10 +144,21 @@ func validateChecks(dbpool *pgxpool.Pool, schemaDef []schema.TableDefinition) er
 			return err
 		}
 		for _, v := range remaining {
-			log.Printf("WARNING: constraint %s of %s is NOT VALID: %d row(s) violate it (%s). Find them with "+
+			message := fmt.Sprintf("constraint %s of %s is NOT VALID: %d row(s) violate it (%s). Find them with "+
 				"SELECT * FROM %s WHERE NOT (%s), then correct or delete them; a later migration validates the "+
 				"constraint once none is left", v.Constraint.Name, v.Table, v.Rows, v.Constraint.Definition,
 				v.Table, v.Expression)
+			log.Printf("WARNING: %s", message)
+			// Recorded as well as logged, once per migration while it lasts: the
+			// table exists by now, since every table was updated above.
+			reportedevent.ReportOrLog(context.Background(), dbpool, reportedevent.Event{
+				Severity: reportedevent.SeverityWarning,
+				Source:   reportedevent.SourceMigrateDb,
+				Code:     reportedevent.CheckConstraintNotValid,
+				Message:  message,
+				Details: map[string]any{"table": v.Table, "constraint": v.Constraint.Name,
+					"expression": v.Expression, "rows": v.Rows},
+			})
 		}
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -382,13 +383,13 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// not land. One difference is worth naming and is why the log line says so:
 	// a missing channel detail row is detectable by arithmetic downstream
 	// (sum(child) != parent), and a missing manifest is indistinguishable from
-	// a run that never completed. **The log line is the whole of the signal.**
+	// a run that never completed. **So it is reported (reported_event) too.**
 	if ca.CpipesMode && runStatus == "completed" {
 		if err := compute_pipes.WriteRunManifest(context.Background(), ca.Dbpool, sessionId,
 			runStatus); err != nil {
-			log.Printf("%s NO RUN MANIFEST was written for this completed run, and nothing downstream "+
-				"can tell that from a run that did not complete -- this log line is the only signal: %v\n",
-				sessionId, err)
+			ca.reportWarning(sessionId, reportedevent.RunManifestNotWritten, fmt.Sprintf("NO RUN MANIFEST was written "+
+				"for this completed run, and nothing downstream can tell that from a run that did not complete: %v",
+				err), map[string]any{"error": err.Error()})
 		}
 	}
 
@@ -401,10 +402,9 @@ func (ca *StatusUpdate) CoordinateWork() error {
 			log.Printf("%s %s\n", sessionId, err)
 			return err
 		}
-		// The run's main input count and input span, shown on Pipeline Status.
-		// Additive: a failure is logged and the status update goes on.
+		// The run's main input count and span, on Pipeline Status: a failure is reported, the update goes on.
 		if err := UpdateRunInputSummary(context.Background(), ca.Dbpool, ca.PeKey); err != nil {
-			log.Printf("%s %v\n", sessionId, err)
+			ca.reportWarning(sessionId, reportedevent.RunInputSummaryNotWritten, err.Error(), nil)
 		}
 		ilkey := ca.CpipesEnv["$INPUT_LOADER_STATUS_KEY"]
 		if ilkey != nil {
@@ -444,7 +444,7 @@ func (ca *StatusUpdate) CoordinateWork() error {
 				log.Printf("%s Not registering the file of a '%s' load in input_registry\n", sessionId, ca.Status)
 				ctx := NewDataTableContext(ca.Dbpool, ca.UsingSshTunnel, ca.UsingSshTunnel, nil, nil)
 				if err := ctx.StartPendingTasks(); err != nil {
-					log.Printf("%s Warning: while starting pending task: %v", sessionId, err)
+					ca.reportWarning(sessionId, reportedevent.PendingTasksNotStarted, fmt.Sprintf("while starting pending task: %v", err), nil)
 				}
 			}
 		}
@@ -470,7 +470,8 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	if schemaProvider != nil && len(schemaProvider.RequestID) > 0 {
 		err = ca.updatePipelineCoordinator(sessionId, schemaProvider)
 		if err != nil {
-			log.Printf("%s while updating pipeline coordinator: %v\n", sessionId, err)
+			ca.reportError(sessionId, reportedevent.PipelineCoordinatorUpdateFailed,
+				fmt.Sprintf("while updating pipeline coordinator: %v", err), map[string]any{"request_id": schemaProvider.RequestID})
 			return err
 		}
 	}
@@ -517,20 +518,23 @@ func (ca *StatusUpdate) registerRunOutputs(sessionId, schemaProviderJson string)
 	// Check for pending tasks ready to start
 	ctx := NewDataTableContext(ca.Dbpool, ca.UsingSshTunnel, ca.UsingSshTunnel, nil, nil)
 	if err := ctx.StartPendingTasks(); err != nil {
-		log.Printf("%s Warning: while starting pending task: %v", sessionId, err)
+		ca.reportWarning(sessionId, reportedevent.PendingTasksNotStarted, fmt.Sprintf("while starting pending task: %v", err), nil)
 	}
-	// Register outTables
+	// Register outTables. Every failure below fails the status update after the
+	// run's status was recorded, so it is reported too (reportError): nothing
+	// else in the database would show it.
 	outTables, err := GetOutputTables(ca.Dbpool, ca.PeKey)
 	if err != nil {
-		log.Printf("%s while getting output tables: %v", sessionId, err)
+		ca.reportError(sessionId, reportedevent.OutputRegistrationFailed, err.Error(), nil)
 		return err
 	}
 	// Register out tables
 	if outputsAreUsable(ca.Status) && len(outTables) > 0 && getOutputRecordCount(ca.Dbpool, ca.PeKey) > 0 {
 		err = ca.RegisterDomainTables()
 		if err != nil {
-			log.Printf("%s while registrying output tables: %v", sessionId, err)
-			return fmt.Errorf("while registrying out tables to input_registry: %v", err)
+			ca.reportError(sessionId, reportedevent.OutputRegistrationFailed,
+				fmt.Sprintf("while registering output tables: %v", err), map[string]any{"output_tables": outTables})
+			return fmt.Errorf("while registering out tables to input_registry: %v", err)
 		}
 	}
 	registerDbTable := ca.CpipesEnv["${REGISTER_DB_TABLE}"]
@@ -539,14 +543,15 @@ func (ca *StatusUpdate) registerRunOutputs(sessionId, schemaProviderJson string)
 		doIt, err := utils.ToIntWithEnv(registerDbTable, ca.CpipesEnv)
 		if err != nil {
 			err := fmt.Errorf("%s while parsing ${REGISTER_DB_TABLE} value '%v' to int: %v. Will skip registering db_table to input_registry", sessionId, registerDbTable, err)
-			log.Println(err)
+			ca.reportError(sessionId, reportedevent.OutputRegistrationFailed, err.Error(), nil)
 			return err
 		}
 		if doIt != 0 {
 			// Register db_table and session in input_registry
 			err = ca.RegisterDbTableInputSource(schemaProviderJson)
 			if err != nil {
-				log.Printf("%s while registering db_table to input_registry: %v", sessionId, err)
+				ca.reportError(sessionId, reportedevent.OutputRegistrationFailed,
+					fmt.Sprintf("while registering db_table to input_registry: %v", err), map[string]any{"source_type": "db_table"})
 				return fmt.Errorf("while registering db_table to input_registry: %v", err)
 			}
 		} else {

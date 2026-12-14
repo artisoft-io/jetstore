@@ -2,7 +2,8 @@ package datatable
 
 // A run's outputs registered by the status update (registerRunOutputs): a
 // status update run again registers nothing twice, and a registration that
-// fails fails the status update, where it was only logged before 2026-12-14.
+// fails fails the status update, where it was only logged before 2026-12-14,
+// and is recorded in reported_event, since the run's status reads completed.
 // Uses the fixture of status_update_manifest_test.go; needs JETS_TEST_DSN.
 
 import (
@@ -51,6 +52,10 @@ func TestARunsRegistrationFailsItsStatusUpdate(t *testing.T) {
 		"register-twice"); n != 1 {
 		t.Errorf("the db_table is registered %d times, want once", n)
 	}
+	if n := count(`SELECT count(*) FROM jetsapi.reported_event WHERE session_id = $1 AND severity = 'error'`,
+		"register-twice"); n != 0 {
+		t.Errorf("%d error events reported for a run registered without error", n)
+	}
 
 	// A registration the database refuses fails the status update, and the
 	// session is not registered.
@@ -73,6 +78,19 @@ func TestARunsRegistrationFailsItsStatusUpdate(t *testing.T) {
 			}
 			if n := count(`SELECT count(*) FROM jetsapi.session_registry WHERE session_id = $1`, sessionId); n != 0 {
 				t.Errorf("the session is in session_registry after its registration failed")
+			}
+			// Reported, with the run and its client: the run's status reads
+			// completed, so this row is what the database has of the failure.
+			var severity, source, code, client, message string
+			var key int
+			if err := pool.QueryRow(context.Background(), `SELECT severity, source, event_code, coalesce(client, ''),
+				pipeline_execution_status_key, message FROM jetsapi.reported_event WHERE session_id = $1`, sessionId).
+				Scan(&severity, &source, &code, &client, &key, &message); err != nil {
+				t.Fatalf("the reported event: %v", err)
+			}
+			if severity != "error" || source != "status_update" || code != "output_registration_failed" ||
+				client != "acme" || key != peKey || !strings.Contains(message, c.want) {
+				t.Errorf("reported event: %s %s %s client %q run %d %q", severity, source, code, client, key, message)
 			}
 		})
 	}
