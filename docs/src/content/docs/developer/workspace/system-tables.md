@@ -456,6 +456,18 @@ information required to execute rules:
 
 Depends on `process_config` and `process_input` tables and indirectly on `rule_config` table.
 
+**`max_rete_sessions_saved` is read by nothing (traced 2026-12-13).** How many rule sessions a rules
+step saves to the errors table is the pipeline configuration's: the step's
+`jetrules_config.max_rete_sessions_saved` (`JetrulesSpec`, `jets/compute_pipes/pipes_model.go`),
+counted by the pool worker (`jets/compute_pipes/jetrules_pool_worker.go`). The column's value was
+last read by the two rule servers removed in June 2026, which took it from this table; no Go code, SQL
+statement or screen has acted on it since. What remains only carries it: the *Pipeline
+Configuration* flow sets it to 0 on a new pipeline and copies it on an edit, and the table shows it
+as a hidden column; the insert and update statements write it; a client's configuration script
+names it, and an export writes it. **The column is kept, not dropped**: every client's configuration
+script names it, so dropping it would stop those scripts loading. Set it to 0; any value is stored
+and ignored.
+
 ### The client configuration scripts
 
 *Export Client Config* writes a client's rows of `client_registry`, `client_org_registry`,
