@@ -8,7 +8,7 @@ sidebar:
 ---
 
 A **user flow** is a screen that takes you through one task in steps: choose a pipeline
-configuration, then its input, then confirm, for example. Each step is one form, often a single
+entry, then its input, then confirm, for example. Each step is one form, often a single
 table to choose from, and the flow keeps your choices from step to step. The flows are part of the
 workspace (see [Workspaces](/docs/user/concepts/workspaces/#what-a-workspace-holds)), so an
 installation's workspace may add its own.
@@ -25,7 +25,7 @@ installation's workspace may add its own.
 - On the last step, instead of *Next*, **the button that does the task**: *Start Pipeline & Done*,
   *Load Files & Done*, *Confirm*. Nothing is changed before you press it.
 
-**A flow that saves a file into the workspace**, such as one that writes a pipeline definition,
+**A flow that saves a file into the workspace**, such as one that writes a pipeline configuration,
 **shows what the save check found** as the [Workspace IDE](/docs/user/screens/workspace-ide/) does: a
 file the check refuses is not saved and the flow says why, and a file saved with warnings is saved,
 the flow goes on, and the banner lists each warning at its place in the file, in the warning colours,
@@ -50,6 +50,6 @@ are already in it.
 | [Clients & Vendors](/docs/user/screens/flows/clients-and-vendors/) | lists, adds and deletes clients and their vendors, and sets their global configuration | the *JetStore Workspace* menu |
 | [Source Configuration](/docs/user/screens/flows/source-configuration/) | adds, edits and deletes source configurations | the *JetStore Workspace* menu |
 | [Source Mapping](/docs/user/screens/flows/source-mapping/) | shows how a source's columns map, and loads its files | the *JetStore Workspace* menu |
-| [Pipeline Configuration](/docs/user/screens/flows/pipeline-configuration/) | adds, edits and deletes a client's pipeline configurations | the *JetStore Workspace* menu |
+| [Pipeline Configuration](/docs/user/screens/flows/pipeline-configuration/) | adds, edits and deletes a client's pipeline entries | the *JetStore Workspace* menu |
 | [Pull Workspace Changes](/docs/user/screens/flows/pull-workspace-changes/) | brings commits made elsewhere into the installation's workspace | the *Workspaces* screen, *Pull Workspace* |
 | [Rules Unit Tests](/docs/user/screens/flows/rules-unit-tests/) | runs a workspace's rules unit tests and shows their results | the *Workspaces* screen |

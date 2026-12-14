@@ -20,7 +20,7 @@ The rules you will change are small on purpose: they belong to a unit test, not 
 nothing in production reads them.
 
 1. Open the **Workspace IDE** from the top bar. The file tree on the left lists the workspace by
-   part: data model, rules, lookups, pipeline definitions and the rest.
+   part: data model, rules, lookups, pipeline configurations and the rest.
 2. Under **Jets Rules**, expand `unit_tests`, then `salience_shared_consequent`, and open
    `salience_shared_consequent.jr`.
 3. Scroll to the end of the file.

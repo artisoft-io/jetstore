@@ -207,7 +207,7 @@ what happened without your having to read its evidence.
 Not everything that fails is a pipeline run. JetStore's own jobs, such as the purge of old sessions
 and the registration of files as they arrive, and a workspace's custom Lambdas, record a failure as a
 row of its own: a status of *failed* under a session reserved for the failure, with no pipeline
-configuration and no input, and the job's error as its failure details. Shadow triage reads such a
+entry and no input, and the job's error as its failure details. Shadow triage reads such a
 row at one locus, **Job failed**, and the incident names the job.
 
 - **A job's row is judged at *Job failed* only.** Its page shows the run loci as *not

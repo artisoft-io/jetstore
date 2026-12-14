@@ -59,7 +59,7 @@ with the folders it was added in once they are empty.
 2. Press **Refresh** until its status shows the compile has finished. If it failed, **View Last Log**
    says why.
 
-A change to rules, lookups, the data model or a pipeline definition takes effect only once the
+A change to rules, lookups, the data model or a pipeline configuration takes effect only once the
 workspace is compiled. To check a rule change before relying on it, run its tests:
 [Run rules unit tests](/docs/user/how-to/run-rules-unit-tests/).
 

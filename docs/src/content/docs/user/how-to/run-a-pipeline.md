@@ -14,9 +14,9 @@ and what its statuses mean.
 ## Start a run
 
 1. On **Home**'s **Pipelines Status** tab, press **Start Pipeline**.
-2. Tick the pipeline configuration, here `Map_Eligibility` for client `CI`, and press **Next**.
+2. Tick the pipeline entry, here `Map_Eligibility` for client `CI`, and press **Next**.
 
-   ![Start Pipeline's first step: the pipeline configurations, with CI's Map_Eligibility ticked.](../../../../assets/screenshots/user/how-to/run-a-pipeline/select-pipeline-configuration.png)
+   ![Start Pipeline's first step: the pipeline entries, with CI's Map_Eligibility ticked.](../../../../assets/screenshots/user/how-to/run-a-pipeline/select-pipeline-configuration.png)
 
 3. Tick the main input, the registered data the run reads, and press **Next**. Each row is one
    session; pick it by its period and file key.

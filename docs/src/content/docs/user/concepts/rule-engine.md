@@ -85,12 +85,12 @@ with the rules, so they change with a new workspace, not with the client's data.
 
 ## Rule settings at run time
 
-Some values are better set when a pipeline runs than written into the rules. A pipeline
-configuration can carry **rule settings**, given to every rule session of its runs. `CI`'s
-`Patient_Profile` configuration sets `jets:max_vertex_visits` to 1,000,000, and has a setting,
-`cintel:breakOnMemberID`, that makes the rules raise an error on one member, or on every member, to
-help find a fault. The *Rules Configuration* screen holds further settings per client and process.
-Settings given at run time add to those in the rule files and do not replace them.
+Some values are better set when a pipeline runs than written into the rules. A pipeline entry, made
+in the *Pipeline Configuration* flow, can carry **rule settings**, given to every rule session of
+its runs. `CI`'s `Patient_Profile` entry sets `jets:max_vertex_visits` to 1,000,000, and has a
+setting, `cintel:breakOnMemberID`, that makes the rules raise an error on one member, or on every
+member, to help find a fault. The *Rules Configuration* screen holds further settings per client and
+process. Settings given at run time add to those in the rule files and do not replace them.
 
 ## When something goes wrong
 
@@ -100,7 +100,7 @@ Settings given at run time add to those in the rule files and do not replace the
 - **A runaway session is stopped.** Rules that keep adding facts forever would never end, so the
   engine counts the work done in each session and stops it past a limit, `jets:max_vertex_visits`.
   The stop is recorded as an error like any other.
-- **What happens to a session with an error** is set in the pipeline definition: by default its
+- **What happens to a session with an error** is set in the pipeline configuration: by default its
   output is still written; it can be dropped instead, or the whole run failed.
 
 ## Changing the rules

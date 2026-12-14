@@ -13,7 +13,7 @@ mind:
 - **A client's analyst**, who checks that the client's files arrived and were read correctly, starts
   pipelines, reads their results and their errors, and queries the data.
 - **An ArtiSoft Knowledge Engineer**, who does all of that and also builds the workspace: the data
-  model, the rules, the pipeline definitions, the reports and the user flows. The Knowledge Engineer
+  model, the rules, the pipeline configurations, the reports and the user flows. The Knowledge Engineer
   also sets up each client's configuration: its vendors, its files and how their columns map.
 
 Both are technical. The guide assumes you are at ease with tables, file formats and a little SQL. It

@@ -64,7 +64,7 @@ it will take, and it is an RDS question rather than a Lambda one.
 ## The part worth acting on
 
 **A pipeline that configures no `lookup_tables` still fetches `lookup.db`.** The sync is by content
-type and takes every `sqlite` row; nothing consults the pipeline config. `lookup.db` is opened only
+type and takes every `sqlite` row; nothing consults the pipeline configuration. `lookup.db` is opened only
 through `jets/workspace/lookup_tables.go` (`buildLookupDb`, at compile, beside the read-only
 `storedLookupDbFingerprint` in `lookup_db_fingerprint.go`), reached only when a lookup is actually
 configured, and by the rule engine. The C++ engine opens it every time it is built, lookups or not
