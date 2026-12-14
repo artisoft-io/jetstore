@@ -26,6 +26,8 @@ import (
 	"os"
 
 	cp "github.com/artisoft-io/jetstore/jets/compute_pipes"
+	"github.com/artisoft-io/jetstore/jets/jetrules/rete"
+	"github.com/artisoft-io/jetstore/jets/utils"
 )
 
 type caseIn struct {
@@ -103,6 +105,18 @@ func runCase(c caseIn) caseOut {
 	if _, err := cp.UnmarshalComputePipesConfig(&doc); err != nil {
 		return caseOut{ID: c.ID, Stage: "validate", Error: err.Error()}
 	}
+	// The start also refuses a jetrules step with no jetrules_config.process_name,
+	// in any step or conditional_config override, before any step is selected
+	// (validateJetrulesProcessNames, called last by the start). A name it gives is
+	// looked up in the workspace control; the harness tests the document and not a
+	// workspace, so it answers with a control that holds every name the document
+	// gives, and only a missing name is refused.
+	env := evalEnv()
+	if err := cp.ValidateJetrulesProcessNames(&probe, "harness", env, func() (*rete.WorkspaceControl, error) {
+		return rete.NewWorkspaceControl(namedRuleSets(c.Config, env), nil), nil
+	}); err != nil {
+		return caseOut{ID: c.ID, Stage: "validate", Error: err.Error()}
+	}
 	steps := 0
 	for stepId := 0; stepId < probe.NbrComputePipes(); stepId++ {
 		validated, err := validateStep(c.Config, stepId)
@@ -114,6 +128,36 @@ func runCase(c caseIn) caseOut {
 		}
 	}
 	return caseOut{ID: c.ID, OK: true, Stage: "ok", Steps: steps}
+}
+
+// namedRuleSets is every jetrules_config.process_name the document gives, as
+// written and with env substituted, wherever it sits.
+func namedRuleSets(raw json.RawMessage, env map[string]any) []string {
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	var names []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch node := v.(type) {
+		case map[string]any:
+			if jr, ok := node["jetrules_config"].(map[string]any); ok {
+				if name, ok := jr["process_name"].(string); ok && name != "" {
+					names = append(names, name, utils.ReplaceEnvVars(name, env))
+				}
+			}
+			for _, child := range node {
+				walk(child)
+			}
+		case []any:
+			for _, child := range node {
+				walk(child)
+			}
+		}
+	}
+	walk(doc)
+	return names
 }
 
 func main() {

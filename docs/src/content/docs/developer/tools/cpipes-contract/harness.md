@@ -20,6 +20,16 @@ a verdict per document on standard output, produced by running each one through 
 fresh unmarshal per step, because the validator mutates its input. It holds no opinion about the
 matrix, so the contract under test is the one the engine enforces.
 
+Before any step, it makes the two checks a start makes on the whole document and
+`ValidatePipeSpecConfig` does not: a document with no `cluster_config` is refused
+(`UnmarshalComputePipesConfig`), and so is a jetrules step, in any step or `conditional_config`
+override, with no `jetrules_config.process_name` (`ValidateJetrulesProcessNames`, the start's
+`validateJetrulesProcessNames`). The start also looks a name up in the workspace control; the harness
+tests a document and not a workspace, so it answers that lookup with a control holding every name the
+document gives. The second check was added on 2026-12-13: the matrix had claimed `process_name`
+required, with that check as its evidence, since the check was added on 2026-11-29, and a runner that
+did not make it reported the claim as contradicted.
+
 A `decode` failure (the document `json.Unmarshal` refuses) is reported separately from a `validate`
 rejection, because the first means the matrix's `go_type` or the synthesis is wrong and the second is
 the observation the harness exists to make.
