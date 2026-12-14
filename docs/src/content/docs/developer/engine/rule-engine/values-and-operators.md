@@ -12,6 +12,43 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## Empty text is null to a filter, `and`, `or` and `not` — 2026-12-13
+
+**Empty or blank text is read as null by every truth reading**: a filter, `and`, `or` and `not`.
+So `not ""` and `""` agree: both are null, and neither passes as a filter. Text is empty when
+`rdf::parse_bool` finds nothing once it has trimmed spaces, tabs and line ends (`""`, `" "`,
+`"\t"`), which is what its `Null` outcome means.
+
+| Expression | Empty text gives | As null gives |
+|---|---|---|
+| a filter `[?t]` | does not pass | does not pass |
+| `not ?t` | null | null |
+| `?t and x`, `x and ?t` | 0 when `x` is true or not true; null when `x` is text that is not a bool | the same |
+| `?t or x`, `x or ?t` | `x`'s truth, 1 or 0; null when `x` is text that is not a bool | the same |
+| `not (?t and 1)` | 1 | 1 |
+
+`and` and `or` read null as not true (since 2026-12-11, see *`and` and `or` read each operand as
+`not` and a filter do*, below), so `"" or 0` is 0, as `null or 0` is, and not null.
+
+- **No result changes: the readings already agreed.** Before this section a filter read empty
+  text as not true, `and` and `or` as not true, and `not` gave null, which is what each gives for
+  null: no expression gave a different value for empty text than for null. What is new is that
+  this is the specification rather than a coincidence of four readings, pinned by a test.
+- **The other text a rule tests for truth**: the spellings of true (`true`, `t`, `yes`, `y`, `1`)
+  are true and those of false (`false`, `f`, `no`, `n`, `0`) are not, trimmed and in any case;
+  any other text, `"maybe"`, `"2"`, `"on"`, `"-1"` or a quoted `"\"true\""`, raises a
+  `jets:exception` naming it and the expression is null, so a filter on it does not pass.
+- **Measured before the change against every rule file of the workspaces on 2026-12-13**: every
+  filter, and every operand of each `and`, `or` and `not` in the compiled rules, classified by the
+  value it can have at run time (a variable by the antecedent that binds it and the declared type
+  of the property or lookup column). Of 1,670 filters (counted once per rule), 622 `and` and 482 `or` operands and 29
+  `not`, no filter and no operand of `and` or `or` can be text; two `not` can, one of a text
+  property compared with `!=`, one of a configuration value asserted as it is. Each gives null
+  for empty text before and after. So no result in those workspaces changes.
+- The rows are `TruthTest.EmptyTextReadsAsNull` in `truth_test.cc` (blank text of four kinds
+  against ten other operands, both sides of `and` and `or`, under `not`, and nested), beside
+  `TruthTest.JoiningFiltersChangesNoneOfThem`.
+
 ## A filter, `and`, `or` and `not` read every value alike — 2026-12-11
 
 **`and` and `or` read a resource, a blank node, a date and a datetime as true, as a filter does,
@@ -23,7 +60,7 @@ the filters it places on one antecedent with `and` (`jet_rule_listener_optimizat
 |---|---|---|
 | a number | true when it is not zero (a NaN included) | 0 or 1 |
 | text, a spelling of true or of false | true or not true | 0 or 1 |
-| empty or blank text | not true | null |
+| empty or blank text | not true; *null since 2026-12-13, with the same results (see the section above)* | null |
 | any other text | a `jets:exception` naming it; the expression is null | the same |
 | a resource, a blank node, a date, a datetime | **true** | **0** |
 | null | not true | null |

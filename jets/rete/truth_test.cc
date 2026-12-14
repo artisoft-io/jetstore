@@ -193,6 +193,54 @@ TEST_F(TruthTest, JoiningFiltersChangesNoneOfThem) {
   EXPECT_TRUE(exceptions().empty());
 }
 
+// Empty or blank text is null to a filter, `and`, `or` and `not` (2026-12-13): each
+// reads it exactly as it reads null, so `not ""` and `""` agree, both null and neither
+// passing as a filter. Null is not true to `and` and `or`, so "" or 0 is 0, as null or 0
+// is, and not ("" and 1) is 1. Every expression below gives what it gives with null in
+// place of the text, on either side of `and` and `or`, under `not`, and nested.
+TEST_F(TruthTest, EmptyTextReadsAsNull) {
+  NodeVertexPtr vertex = create_node_vertex(nullptr, 0, 0, false, 10, {}, "", {});
+  BetaRowPtr row = create_beta_row(vertex.get(), 0);
+  auto cst = [](rdf::RdfAstType v) { return create_expr_cst(v); };
+  auto and_of = [](ExprBasePtr l, ExprBasePtr r) { return create_expr_binary_operator<AndVisitor>(0, l, r); };
+  auto or_of = [](ExprBasePtr l, ExprBasePtr r) { return create_expr_binary_operator<OrVisitor>(0, l, r); };
+  auto not_of = [](ExprBasePtr e) { return create_expr_unary_operator<NotVisitor>(0, e); };
+  auto* rs = rete_session.get();
+  auto const N = rdf::Null();
+
+  std::vector<rdf::RdfAstType> const others = {
+    rdf::Null(), rdf::True(), rdf::False(), rdf::LDouble(0.5), rdf::LString("yes"), rdf::LString("no"),
+    rdf::LString(""), rdf::NamedResource("r"), rdf::BlankNode(3), rdf::LDate(rdf::date(2025, 1, 1)),
+  };
+  for(auto const* text: {"", " ", "\t", " \n "}) {
+    rdf::RdfAstType const e = rdf::LString(text);
+    std::string const q = std::string("\"") + text + "\"";
+    EXPECT_FALSE(cst(e)->eval_filter(rs, row.get())) << q;
+    EXPECT_EQ(not_of(cst(e))->eval(rs, row.get()), not_of(cst(N))->eval(rs, row.get())) << "not " << q;
+    EXPECT_EQ(not_of(cst(e))->eval(rs, row.get()).which(), rdf::rdf_null_t) << "not " << q;
+    EXPECT_FALSE(not_of(cst(e))->eval_filter(rs, row.get())) << "[not " << q << "]";
+    for(auto const& o: others) {
+      auto same = [&](auto make, char const* what) {
+        auto const with_text = make(e)->eval(rs, row.get());
+        auto const with_null = make(N)->eval(rs, row.get());
+        EXPECT_EQ(with_text, with_null) << what << " with " << q << " and " << o;
+        EXPECT_EQ(make(e)->eval_filter(rs, row.get()), make(N)->eval_filter(rs, row.get()))
+          << "[" << what << "] with " << q << " and " << o;
+      };
+      same([&](rdf::RdfAstType x) { return and_of(cst(x), cst(o)); }, "x and o");
+      same([&](rdf::RdfAstType x) { return and_of(cst(o), cst(x)); }, "o and x");
+      same([&](rdf::RdfAstType x) { return or_of(cst(x), cst(o)); }, "x or o");
+      same([&](rdf::RdfAstType x) { return or_of(cst(o), cst(x)); }, "o or x");
+      same([&](rdf::RdfAstType x) { return not_of(and_of(cst(x), cst(o))); }, "not (x and o)");
+      same([&](rdf::RdfAstType x) { return not_of(or_of(cst(o), cst(x))); }, "not (o or x)");
+    }
+  }
+  // the cases named when this was decided
+  EXPECT_EQ(or_of(cst(rdf::LString("")), cst(rdf::False()))->eval(rs, row.get()), rdf::False());
+  EXPECT_EQ(not_of(and_of(cst(rdf::LString("")), cst(rdf::True())))->eval(rs, row.get()), rdf::True());
+  EXPECT_TRUE(exceptions().empty());
+}
+
 // The error path writes to the graph under the iterators of the rule being visited:
 // each distinct text raises a distinct (jets:iState jets:exception "...") while
 // visit_rete_graph iterates (jets:iState ?p ?v), and the exceptions grow the very
