@@ -98,6 +98,14 @@ failed at its second file with `column a_2 is not found`.
 then the partfile key components, then the added columns (`parquetInputColumns`). Until 2026-12-13 a
 read with no declared columns and an added column computed a negative column count and panicked.
 
+**On a node, the read resolves the columns once, before it reads a row.** The main input read and
+`StartComputePipes` run on two goroutines. The read takes the schema of the node's first file, sets the
+main input's columns from it when none are declared, makes them unique, and only then hands the schema
+to `StartComputePipes`, which reads the columns and writes nothing (`resolveParquetMainInput`,
+`jets/compute_pipes/parquet_main_input.go`). Until 2026-12-13 `StartComputePipes` wrote the columns
+from the schema while the read went on to the node's next file and read them there: a data race, which
+`go test -race` reported.
+
 ## A merge channel is read as csv only
 
 A node reads a merge channel's files with the csv reader (`loadMergeInput`), and a merge channel

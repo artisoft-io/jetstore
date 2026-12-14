@@ -106,7 +106,7 @@ func readParquetFile(t *testing.T, cpCtx *ComputePipesContext, path string) [][]
 	defer fh.Close()
 	ch := make(chan []any, 100)
 	if _, err := cpCtx.ReadParquetFileV2(&FileName{LocalFileName: path,
-		InFileKeyInfo: FileKeyInfo{key: "main/" + filepath.Base(path)}}, fh, 4, nil, nil, nil, ch); err != nil {
+		InFileKeyInfo: FileKeyInfo{key: "main/" + filepath.Base(path)}}, fh, 4, nil, nil, ch); err != nil {
 		t.Fatal(err)
 	}
 	close(ch)

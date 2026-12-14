@@ -68,7 +68,7 @@ func readParquetColumns(t *testing.T, path string, columns []string, casts []*Ca
 	defer fh.Close()
 	ch := make(chan []any, 10)
 	_, err = cpCtx.ReadParquetFileV2(&FileName{LocalFileName: path,
-		InFileKeyInfo: FileKeyInfo{key: "main/" + filepath.Base(path)}}, fh, 4, casts, nil, nil, ch)
+		InFileKeyInfo: FileKeyInfo{key: "main/" + filepath.Base(path)}}, fh, 4, casts, nil, ch)
 	close(ch)
 	var got [][]any
 	for row := range ch {

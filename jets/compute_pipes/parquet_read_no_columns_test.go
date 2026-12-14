@@ -54,7 +54,7 @@ func TestAParquetMainInputWithNoColumnsIsReadWhole(t *testing.T) {
 					}
 				}()
 				n, err = cpCtx.ReadParquetFileV2(&FileName{LocalFileName: path,
-					InFileKeyInfo: FileKeyInfo{key: "in/layout=L1/" + filepath.Base(path)}}, fh, 4, nil, nil, nil, ch)
+					InFileKeyInfo: FileKeyInfo{key: "in/layout=L1/" + filepath.Base(path)}}, fh, 4, nil, nil, ch)
 			}()
 			close(ch)
 			if err != nil {

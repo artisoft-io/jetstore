@@ -14,14 +14,13 @@ import (
 	"github.com/apache/arrow/go/v17/parquet/file"
 	"github.com/apache/arrow/go/v17/parquet/pqarrow"
 	pqschema "github.com/apache/arrow/go/v17/parquet/schema"
-	"github.com/artisoft-io/jetstore/jets/awsi"
 	jschema "github.com/artisoft-io/jetstore/jets/schema"
 )
 
 func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	fileReader parquet.ReaderAtSeeker, readBatchSize int64,
-	castToRdfTxtTypeFncs []*CastToRdfTxtFnc, inputSchemaCh chan<- *ParquetSchemaInfo,
-	reorderColumnsOnRead []int, computePipesInputCh chan<- []any) (int64, error) {
+	castToRdfTxtTypeFncs []*CastToRdfTxtFnc, reorderColumnsOnRead []int,
+	computePipesInputCh chan<- []any) (int64, error) {
 
 	var inputColumns []string
 	var err error
@@ -104,28 +103,10 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 			"start", filePath.InFileKeyInfo.start, "end", filePath.InFileKeyInfo.end)
 	}
 
+	// The main input's columns of a sharding step were resolved from the node's
+	// first file before it was read (resolveParquetMainInput), which handed its
+	// schema to StartComputePipes: this read reads them only.
 	parquetSchemaInfo := NewParquetSchemaInfo(schema)
-	// Save the parquet schema to s3 on request
-	if inputSchemaCh != nil {
-
-		// Make the schema avail to channel registry
-		inputSchemaCh <- parquetSchemaInfo
-
-		if cpCtx.ComputePipesArgs.NodeId == 0 {
-			// save schema info to s3
-			schemaInfo, err := json.Marshal(parquetSchemaInfo)
-			if err != nil {
-				return 0, fmt.Errorf("while making json from parquet schema info: %v", err)
-			}
-			fileKey := fmt.Sprintf("%s/process_name=%s/session_id=%s/input_parquet_schema.json",
-				awsi.JetStoreStagePrefix(), cpCtx.ProcessName, cpCtx.SessionId)
-			log.Printf("Saving parquet schema to: %s", fileKey)
-			err = awsi.UploadBufToS3("", fileKey, schemaInfo)
-			if err != nil {
-				return 0, fmt.Errorf("while uploading parquet schema info to s3: %v", err)
-			}
-		}
-	}
 	// Make the list of column idx to read, and the field info of each column
 	// read, in the channel's order: the column at channel position j is the
 	// file's field at columnIndices[j], and is converted with that field's info.

@@ -250,6 +250,10 @@ type ComputePipesContext struct {
 	S3DeviceMgr        *S3DeviceManager
 	SchemaManager      *SchemaManager
 	killSwitch         killSwitch // when the readers stop (actions_kill_switch.go)
+	// parquetInputRowColumns are the main input's row columns of a parquet
+	// sharding step, written by the read before it hands the first file's schema
+	// to StartComputePipes, read by StartComputePipes after (parquet_main_input.go).
+	parquetInputRowColumns InputRowColumns
 }
 
 func (cpCtx *ComputePipesContext) DoneAll(err error) {
