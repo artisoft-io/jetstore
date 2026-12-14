@@ -12,6 +12,30 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## One truth function for a filter, `and`, `or` and `not` — 2026-12-13
+
+**A filter, `and`, `or` and `not` read a value's truth with one function, `TruthOf`
+(`truth_value`, `jets/rete/expr.h`)**, and each derives its result from what it reads:
+
+| `TruthOf` reads | for | A filter | `and`, `or` | `not` |
+|---|---|---|---|---|
+| True | a number not zero (a NaN included), a spelling of true, a resource, a blank node, a date, a datetime | passes | true | 0 |
+| False | zero, a spelling of false | does not pass | not true | 1 |
+| Null | null, empty or blank text | does not pass | not true | null |
+| Error | any other text, its `jets:exception` raised | does not pass | the expression is null | null |
+
+- **No result changes.** Until then a filter (`truth_of`, in `rete_session.cc`) and `and` and `or`
+  (`LogicalTruthOf`, in `expr_op_logics.h`) each carried a copy of one table, and `not`
+  (`NotVisitor`) an overload per type; the three gave these results already (see the sections
+  below). With one function, a change to how a rule reads a value changes all four together, so
+  joining filters with `and` cannot change what one of them means again.
+- `truth_of` is now inline in `expr.h` beside `TruthOf`, which the rete layer's expression
+  header can reach from `expr_op_logics.h` without a dependency cycle; `logical_result` maps a
+  `Truth` to the result of `and` and `or`, and `NotVisitor` is one template over `TruthOf`.
+- The rows are `TruthTest.OneTruthFunction` in `truth_test.cc` (`truth_value` and `truth_of` over
+  every type, and what each reader makes of it), with `TruthTest.JoiningFiltersChangesNoneOfThem`,
+  which pins the readers equal, and `TruthTest.EmptyTextReadsAsNull`.
+
 ## An aggregate over a resource the session does not hold — 2026-12-13
 
 **`max_of`, `min_of`, `sorted_head`, `sum_values` and `join_values` read an operand the session
@@ -113,7 +137,8 @@ Before that day `and` and `or` gave 0 for any such pair too.
   operands are comparisons, `exist`, `exist_not`, `starts_with`, `is_literal`, `not` and `and` or
   `or` of those, and one `not` of a configuration value declared as a bool. No joined filter is a
   bare variable. So no result in those workspaces changes.
-- `LogicalTruthOf` (`expr_op_logics.h`) reads every type but text with `rdf::to_bool_visitor`, the
+- *Since 2026-12-13 one function, `TruthOf`, reads for all four (see* One truth function*, above).*
+  `LogicalTruthOf` (`expr_op_logics.h`) reads every type but text with `rdf::to_bool_visitor`, the
   reading a filter uses, and text with `rdf::parse_bool`, as `truth_of` does; `NotVisitor` has an
   overload for every type and no catch-all, so no operand of `not` throws.
 - The rows are `TruthTest.JoiningFiltersChangesNoneOfThem` in `truth_test.cc` (each value alone, and
@@ -261,7 +286,7 @@ evaluated, the left operand having decided). Pairs of numbers give what they gav
   compares each expression and each visitor with the table over a grid of 31 by 31 operands,
   `TruthTest.AndAndOrReadTextAsABool` in `truth_test.cc` (the exceptions, through the session a
   filter is evaluated with), and `OperatorFactoryTest.AndAndOrReadEachOperandsTruth`. The reading
-  is `LogicalTruthOf`, and the short circuit `left_decides` (`expr_op_logics.h`), which takes the
+  is `LogicalTruthOf` (`TruthOf` since 2026-12-13), and the short circuit `left_decides` (`expr_op_logics.h`), which takes the
   session since 2026-12-11 so that a left operand can raise its exception (`ShortCircuits`,
   `expr.h`).
 
