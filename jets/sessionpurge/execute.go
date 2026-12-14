@@ -83,6 +83,10 @@ var fixedTables = []fixedTable{
 	{"input_registry", "session_id"},
 	{"input_loader_status", "session_id"},
 	{"process_errors", "session_id"},
+	// What a component reported about the session's run (jets/reportedevent):
+	// it goes with the run it is about. Events with no session (a migration's)
+	// are not a session's to delete.
+	{"reported_event", "session_id"},
 	// The verdicts shadow triage stores per run locus (jets/agentic/audit's
 	// DDL): a deleted run is no position of any run condition, so nothing
 	// reads its verdict once its session is gone.

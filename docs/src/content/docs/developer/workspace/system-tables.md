@@ -273,7 +273,8 @@ validates the constraint once none is left
 ```
 
 Each later migration counts again: it validates the constraint once no row violates it
-(`ValidateChecks`, `jets/schema/schema.go`), and warns again otherwise. Until 2026-12-14 such a row
+(`ValidateChecks`, `jets/schema/schema.go`), and warns again otherwise, in its log and as a row of
+[`reported_event`](#table-reported_event) (`check_constraint_not_valid`). Until 2026-12-14 such a row
 stopped the migration before it changed any table, and the apiserver did not start. To find the rows
 beforehand:
 
@@ -743,6 +744,40 @@ Depend on `pipeline_config`, `pipeline_execution_status`
 This table is to register session id that are used by jetstore to ensure a session id is not used more than once.
 
 The sessions are registered when the execution is successful.
+
+## Table `reported_event`
+
+What a JetStore component found wrong and would otherwise have said only in its log, one row per
+event (`jets/reportedevent`, since 2026-12-14). A component that reports an event still logs it; the
+row is for the agent layer, and for anyone who queries the database rather than a log group.
+
+- **`severity`** is `error` or `warning`. An **error** failed the step, but nothing else in the
+  database shows it, because the run's status was recorded before the step failed: a status update
+  whose output registration `input_registry` refused leaves its run `completed`. A **warning** is
+  one the component went on past, because failing the pipeline for it would be worse.
+- **`source`** is the component (`status_update`, `migratedb`), **`event_code`** what happened, as a
+  stable code. A new kind of event adds a code to `jets/reportedevent`; the codes in use:
+
+| `event_code` | Severity | Source | What it means |
+|---|---|---|---|
+| `output_registration_failed` | error | `status_update` | An output of the run (a domain table of its process, or its db_table) was not registered, so the pipelines that read it did not start. |
+| `pipeline_coordinator_update_failed` | error | `status_update` | The run's request's coordinator map was not updated, so a pipeline waiting on it may not start. |
+| `run_manifest_not_written` | warning | `status_update` | A completed run has no [run manifest](/docs/developer/compute-pipes/run-manifest/). |
+| `run_input_summary_not_written` | warning | `status_update` | The run's main input count and span, shown on Pipeline Status, were not written. |
+| `pending_tasks_not_started` | warning | `status_update` | The pipelines waiting as `pending` were not started by this status update; the next one tries again. |
+| `check_constraint_not_valid` | warning | `migratedb` | A system table's CHECK constraint is `NOT VALID` because rows violate it (above); reported by every migration until none does. |
+
+- **`client`**, **`session_id`** and **`pipeline_execution_status_key`** name the run, where there is
+  one; a migration's events have none. **`message`** is the sentence the log carries, and
+  **`details`** the particulars as a JSON object (the table, the constraint, the count).
+
+A run's events are deleted with its session. A write that does not land (a database not yet
+migrated) is logged, and never fails the step that reports it. To see what was reported lately:
+
+```sql
+SELECT created_at, severity, source, event_code, client, session_id, message
+FROM jetsapi.reported_event WHERE created_at > now() - interval '7 days' ORDER BY created_at DESC
+```
 
 ## Table `error_code_catalogue`
 

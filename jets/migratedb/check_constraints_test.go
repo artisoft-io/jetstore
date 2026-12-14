@@ -19,8 +19,9 @@ import (
 // A database of the release before the constraints, which holds an empty
 // client in input_registry, is migrated: the constraint is added NOT VALID and
 // a warning names the table, the constraint, the count and the query that
-// finds the rows. A new empty client is refused, the old row stays. Once it
-// is deleted, the next migration validates the constraint.
+// finds the rows, in the log and in reported_event, once per migration. A new
+// empty client is refused, the old row stays. Once it is deleted, the next
+// migration validates the constraint and reports nothing.
 func TestMigrationAddsAViolatedConstraintNotValid(t *testing.T) {
 	pool := purgetest.DB(t, "migratedb_check_test")
 	ctx := context.Background()
@@ -48,6 +49,20 @@ func TestMigrationAddsAViolatedConstraintNotValid(t *testing.T) {
 		if !strings.Contains(logged.String(), want) {
 			t.Errorf("the log does not say %q", want)
 		}
+	}
+	reported := func() int {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM jetsapi.reported_event
+			WHERE severity = 'warning' AND source = 'migratedb' AND event_code = 'check_constraint_not_valid'
+			  AND session_id IS NULL AND details->>'constraint' = 'input_registry_client_not_empty'
+			  AND details->>'table' = 'jetsapi.input_registry' AND (details->>'rows')::int = 1
+			  AND message LIKE '%SELECT * FROM jetsapi.input_registry WHERE NOT (client <> '''')%'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := reported(); n != 1 {
+		t.Errorf("the migration reported the NOT VALID constraint %d times, want once", n)
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
@@ -82,6 +97,9 @@ func TestMigrationAddsAViolatedConstraintNotValid(t *testing.T) {
 	if !strings.Contains(logged.String(), "WARNING: constraint input_registry_client_not_empty of jetsapi.input_registry is NOT VALID: 1 row(s)") {
 		t.Errorf("the second migration does not warn: %s", logged.String())
 	}
+	if n := reported(); n != 2 {
+		t.Errorf("after the second migration the NOT VALID constraint is reported %d times, want twice", n)
+	}
 	if validated("input_registry_client_not_empty") {
 		t.Error("the constraint is validated over a violating row")
 	}
@@ -97,5 +115,8 @@ func TestMigrationAddsAViolatedConstraintNotValid(t *testing.T) {
 	}
 	if strings.Contains(logged.String(), "WARNING") {
 		t.Errorf("a warning with no violating row: %s", logged.String())
+	}
+	if n := reported(); n != 2 {
+		t.Errorf("a migration with no violating row reported it: %d events", n)
 	}
 }

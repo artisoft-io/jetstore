@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/artisoft-io/jetstore/jets/user"
 	"github.com/artisoft-io/jetstore/jets/utils"
@@ -168,7 +169,8 @@ func (ca *StatusUpdate) RegisterFileInputSource() error {
 
 	err = ctx.StartPendingTasks()
 	if err != nil {
-		log.Printf("%s Warning: while starting pending task in RegisterFileInputSource: %v", sessionId, err)
+		ca.reportWarning(fmt.Sprint(sessionId), reportedevent.PendingTasksNotStarted,
+			fmt.Sprintf("while starting pending task in RegisterFileInputSource: %v", err), nil)
 		err = nil
 	}
 
