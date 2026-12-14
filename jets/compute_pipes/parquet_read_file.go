@@ -47,6 +47,12 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	if nbrColumns > 0 {
 		// Read specified columns
 		inputColumns = cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns[:nbrColumns]
+		// The record reader reads each field once, so a column named twice would
+		// drop its second mention and move every later column's value one place
+		// left: refused, before any row is read. Until 2026-12-13 it was read so.
+		if err = refuseColumnReadTwice(inputColumns, filePath.InFileKeyInfo.key); err != nil {
+			return 0, err
+		}
 	}
 	// The file's columns are read by name, in the channel's order: a reorder of
 	// their positions in the file does not apply (reorder_columns_on_read.go).
@@ -197,6 +203,21 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 		return inputRowCount, nil
 	}
 	return inputRowCount, recordReader.Err()
+}
+
+// refuseColumnReadTwice refuses the columns of a parquet read of the file key
+// when they name one column twice, naming it and both its positions.
+func refuseColumnReadTwice(columns []string, key string) error {
+	seen := make(map[string]int, len(columns))
+	for i, c := range columns {
+		if j, ok := seen[c]; ok {
+			return fmt.Errorf("error: the columns read from the parquet file '%s' name column '%s' twice, at "+
+				"positions %d and %d: a parquet file's columns are read by name, each once, so every column after "+
+				"the second would be read one place left; remove the duplicate from the channel's columns", key, c, j, i)
+		}
+		seen[c] = i
+	}
+	return nil
 }
 
 // leafColumnsByField returns the parquet leaf column indices of each of the
