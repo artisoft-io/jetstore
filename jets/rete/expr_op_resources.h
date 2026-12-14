@@ -126,8 +126,9 @@ struct CreateLiteralVisitor: public boost::static_visitor<RDFTTYPE>, public NoCa
 // it until a consequent asserts a triple with it as a term (F_expr::to_r_index, then
 // RManager::insert_rdfast, alpha_functors.h). Use it as a consequent's term. Given as an
 // operand to another operator in the same expression, the resource exists only if the
-// session already held it, so exist gives false, size_of 0, and an aggregate throws
-// (get_aggregate_operands). Documented rather than changed: no workspace does that.
+// session already held it, so exist gives false, size_of 0, and an aggregate reads it as
+// a resource with no triple, null (get_aggregate_operands; until 2026-12-13 it threw).
+// Documented rather than changed: no workspace does that.
 struct CreateResourceVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
   CreateResourceVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}

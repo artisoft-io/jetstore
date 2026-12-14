@@ -12,6 +12,40 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## An aggregate over a resource the session does not hold — 2026-12-13
+
+**`max_of`, `min_of`, `sorted_head`, `sum_values` and `join_values` read an operand the session
+does not hold as a resource with no triple.** Such an operand is a name an expression built and
+never asserted, `create_resource("x")` given straight to the aggregate, say, or a blank node the
+session does not hold; a resource a rule names, and a variable, always name one it holds.
+
+| Operand the session does not hold | Now | Until then, in a session's rule |
+|---|---|---|
+| a named subject | null, an aggregate over no values | threw `Invalid argument for <operator>, lhs and rhs must be existing resources` |
+| a blank-node subject | null | null (since 2026-12-11) |
+| the property, for `max_of`, `min_of`, `sum_values`, `join_values` | null, as for a property no triple holds | threw the same error |
+| the configuration, for `sorted_head` | its configuration error, as for a configuration with none of `jets:operator`, `jets:entity_property` and `jets:value_property` | threw the same error |
+
+- **A subject the session does not hold is null before the configuration is read**, as a blank
+  node it does not hold was since 2026-12-11: so `sorted_head` of such a subject is null whatever
+  the configuration. A subject it holds with a faulty configuration still throws the
+  configuration error.
+- **Why `sorted_head` keeps an error.** Its right operand must be a configuration, since it needs
+  `jets:operator`; a resource the session holds and no triple holds already throws the
+  configuration error, so one it does not hold throws the same. The other four read a right
+  operand that carries no configuration as the property itself, which holds no value: null.
+- The throw failed the session's `ExecuteRules`. A run that failed on one now completes, and the
+  aggregate is null: a filter on it does not pass, and a consequent asserts the null.
+- **Measured before the change against every rule file of the workspaces on 2026-12-13**: of the
+  110 aggregate expressions (counted once per rule), every subject is a variable bound by an
+  antecedent, so a node of a triple the session holds, and every right operand is a constant a
+  rule names, which the rule base creates when it is loaded. None can be a resource the session
+  does not hold, and a run that completed cannot have reached the throw, so no result changes.
+- `get_aggregate_operands` (`expr_op_arithmetics.h`) gives each operand's node or none and no
+  longer throws; each aggregate reads none as above. The rows are
+  `ExprOpSpecialtyTest.AggregateOfAnUnknownResource` in `expr_op_specialty_test.cc` and
+  `ExprOpTest.AggregatesOverABlankNodeSubject` in `expr_op_test.cc`.
+
 ## Empty text is null to a filter, `and`, `or` and `not` — 2026-12-13
 
 **Empty or blank text is read as null by every truth reading**: a filter, `and`, `or` and `not`.
@@ -97,7 +131,9 @@ now do too, so `(?row max_of AMOUNT)` is the largest `AMOUNT` of the row.
 
 - **A blank node with no value of the property, or one the session does not hold, is an aggregate
   over no values: null**, as for a named resource with no values. A property or configuration the
-  session does not hold still throws, as for a named subject.
+  session does not hold still throws, as for a named subject. *Since 2026-12-13 a named subject
+  and a property the session does not hold are null too, and a configuration of `sorted_head` it
+  does not hold throws its configuration error (see* An aggregate over a resource the session does not hold*, above).*
 - **What it was until then.** Earlier the same day an aggregate over any blank-node subject was null
   (see *Null in, null out*, below), and before that it threw `Invalid arguments for max_of` (or
   its own name) in a session's rule, which failed the session's `ExecuteRules`.
@@ -632,8 +668,8 @@ give the least or greatest object of `(?s entityProperty ?o)`. `join_values` als
 | `min_of` or `max_of` with `jets:value_property` and no `jets:entity_property` | null, silently | the configuration error |
 | `sum_values` with `jets:entity_property` and no `jets:value_property` | null, silently | the configuration error |
 | `join_values` with `jets:entity_property` and no `jets:value_property` | the configuration error | the configuration error |
-| `min_of` or `max_of` with an operand that is not an existing resource | null, silently | the configuration error |
-| `sorted_head`, `sum_values` or `join_values` with an operand that is not an existing resource | the configuration error | the configuration error |
+| `min_of` or `max_of` with an operand that is not an existing resource | null, silently | the configuration error; *null since 2026-12-13* |
+| `sorted_head`, `sum_values` or `join_values` with an operand that is not an existing resource | the configuration error | the configuration error; *since 2026-12-13 null, or `sorted_head`'s configuration error for its configuration* |
 
 **Until 2026-11-14 a literal for either property was looked up as a property**: it matched no
 triple, so the aggregate was null, and nothing said why. A `min_of` or `max_of` configuration with
@@ -651,14 +687,17 @@ given straight to the aggregate: no triple can hold it. A resource that exists a
 is not an error: the aggregate over nothing is null, as it always was. Until 2026-11-14 `min_of` and
 `max_of` gave null for an operand that is not an existing resource; the other three threw. All five
 now throw `Invalid argument for <operator>, lhs and rhs must be existing resources`, naming both
-operands (`get_aggregate_operands`).
+operands (`get_aggregate_operands`). *Superseded on 2026-12-13: such an operand reads as a resource
+with no triple, so the aggregate is null, or `sorted_head` throws its configuration error for a
+configuration it does not hold (see* An aggregate over a resource the session does not hold*,
+above).*
 
 **Use the result of `create_resource` or `create_uuid_resource` as a term of a consequent.** Both
 build a resource the session does not hold yet, and a consequent creates it when it evaluates the
 term of the triple it asserts. Given as an operand to another operator in the same expression, the
 resource exists only if the session already holds it, because a rule names it or an earlier
 consequent created it; otherwise `exist` gives false, `exist_not` true, `size_of` 0, and an
-aggregate throws the error above.
+aggregate throws the error above (*null since 2026-12-13*).
 
 The checks are `get_aggregate_operands`, `names_a_property` and `check_aggregate_config_properties`
 in `jets/rete/expr_op_arithmetics.h`, used by `SortedHeadVisitor`, `MinOfVisitor`, `MaxOfVisitor`,
