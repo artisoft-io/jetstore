@@ -1,7 +1,11 @@
 package compiler
 
 import (
+	"bytes"
 	"database/sql"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -204,7 +208,78 @@ func TestWorkspaceDBIncludedMainRuleFile(t *testing.T) {
 
 	c := NewCompiler(dir, "b_main.jr", true, false, true)
 	err := c.Compile()
-	if err == nil || !strings.Contains(err.Error(), "already exists in workspace db") {
-		t.Fatalf("compiling b_main.jr a second time: got %v, want an already-exists error", err)
+	if !errors.Is(err, ErrWorkspaceDBHoldsMain) {
+		t.Fatalf("compiling b_main.jr a second time: got %v, want ErrWorkspaceDBHoldsMain", err)
+	}
+}
+
+// compilerv2 does not update a workspace.db, so saving a main rule file the
+// database already holds is refused before anything is written: not the
+// model's json, and not the database. Until 2026-12-13 the json was written
+// first and the save refused after.
+func TestSaveModelRefusesAWorkspaceDBHoldingTheMainFileBeforeWriting(t *testing.T) {
+	useRepositorySchema(t)
+	dir := t.TempDir()
+	write(t, dir, "m.jr", ruleFilesResources+`[R1]: (?x rdfType ex:Item) -> (?x ex:out 1);
+`)
+	compileMain(t, dir, "m.jr")
+	c := NewCompiler(dir, "m.jr", false, false, true)
+	if err := c.Compile(); err != nil {
+		t.Fatal(err)
+	}
+	jsonPath := filepath.Join(dir, c.OutJsonFileName())
+	if err := os.Remove(jsonPath); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, "workspace.db")
+	before, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = c.SaveModel()
+	if !errors.Is(err, ErrWorkspaceDBHoldsMain) {
+		t.Fatalf("got %v, want ErrWorkspaceDBHoldsMain", err)
+	}
+	for _, want := range []string{"does not update a workspace.db", dbPath, "m.jr", "compile_workspace"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, err)
+		}
+	}
+	if _, err := os.Stat(jsonPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the refused save wrote %s (%v)", jsonPath, err)
+	}
+	after, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("the refused save changed workspace.db")
+	}
+}
+
+// The check creates nothing where there is no workspace.db, and does not
+// refuse a file the database records only as one another main rule file
+// includes.
+func TestCheckNewMainRuleFile(t *testing.T) {
+	useRepositorySchema(t)
+	dir := t.TempDir()
+	if err := CheckNewMainRuleFile(dir, "a_main.jr"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "workspace.db")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the check created workspace.db (%v)", err)
+	}
+	write(t, dir, "b_main.jr", ruleFilesResources+`[RB]: (?x rdfType ex:Item) -> (?x ex:out 1);
+`)
+	write(t, dir, "a_main.jr", `import "b_main.jr"
+[RA]: (?x rdfType ex:Item) -> (?x ex:out 2);
+`)
+	compileMain(t, dir, "a_main.jr")
+	if err := CheckNewMainRuleFile(dir, "b_main.jr"); err != nil {
+		t.Errorf("b_main.jr is only included: %v", err)
+	}
+	if err := CheckNewMainRuleFile(dir, "a_main.jr"); !errors.Is(err, ErrWorkspaceDBHoldsMain) {
+		t.Errorf("a_main.jr is a main rule file: got %v", err)
 	}
 }

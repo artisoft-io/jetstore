@@ -45,6 +45,15 @@ compiles of one workspace write the same `workspace.db`. For each main rule file
    `workspace_db.go` (`SaveJetRuleModel`) writes the model and the network to `workspace.db`.
    `-s` on the command line (`main.go`) also writes the model as JSON.
 
+   **The compiler does not update a `workspace.db`.** A main rule file the database already records
+   as one is refused, and the refusal comes before anything is written (`CheckNewMainRuleFile`,
+   `workspace_db.go`): `compilerv2 -s` on a directory whose `workspace.db` already holds the file
+   exits non-zero having written neither the JSON nor the database, and says so. Save into a new
+   `workspace.db`, by moving or removing the old one first, or compile the whole workspace with
+   `compile_workspace`, which deletes `workspace.db` before it starts. Until 2026-12-13 the JSON
+   was written first and the save refused after. A file the database records only as one another
+   main rule file includes is not refused: it becomes a main rule file, keeping its key.
+
    Everything saved for a main rule file is keyed by it: its network, its triples and its rules
    carry its `workspace_control` key in `source_file_key`, which is how the engine loads one main
    rule file's network. A rule in a file that two main rule files include is therefore saved under
