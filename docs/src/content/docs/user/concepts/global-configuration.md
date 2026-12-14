@@ -55,7 +55,12 @@ After the seven levels, the pipeline configuration's `context` entries apply to 
 
 The client and vendor whose levels apply are those of the run's main input: its `$CLIENT` and `$ORG`
 when the pipeline configuration or the schema event sets them, otherwise the client and organisation
-the input was registered under. The workspace is the installation's own.
+the input was registered under. The workspace is the installation's own. The two are not read
+alike. An empty `$ORG` is an organisation, since some clients' organisations are the empty string,
+so it is taken as given and the client's level for organisation `""` is read. A client cannot be
+empty, so an empty `$CLIENT` names none and the registered client is used; a run that still has no
+client is in error, and the start logs a warning naming its workspace rather than refusing it,
+because nothing that registers a run's input refuses an empty client yet.
 
 **Which levels are read is decided before any of them is merged.** The start takes `$CLIENT` and
 `$ORG` as levels 4 and 5 leave them, reads the client's and the vendor's levels, and only then merges

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
 	"sort"
 	"strings"
@@ -77,21 +78,48 @@ func queryGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, or
 
 // applyGlobalConfig reads the global configuration of the run and merges it
 // below what sp already holds (mergeGlobalConfig). The run's client and
-// organization are sp's env $CLIENT and $ORG when its schema event sets them,
-// as the Jets_Loader's does (its registration's client is Any), and the input
-// registration's otherwise.
+// organization are runClientOrg's.
 func applyGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, org string, sp *SchemaProviderSpec) error {
-	if v, ok := sp.Env["$CLIENT"].(string); ok && v != "" {
-		client = v
-	}
-	if v, ok := sp.Env["$ORG"].(string); ok {
-		org = v
+	client, org = runClientOrg(sp, client, org)
+	if client == "" {
+		log.Printf("WARNING the run of workspace %q has no client: neither its schema provider's $CLIENT nor its input registration "+
+			"names one, so the client level read is that of client \"\"", workspace)
 	}
 	levels, err := queryGlobalConfig(ctx, db, workspace, client, org)
 	if err != nil {
 		return err
 	}
 	return mergeGlobalConfig(levels, sp)
+}
+
+// runClientOrg is the client and organization whose levels a run reads: sp's
+// env $CLIENT and $ORG when its schema event (or the pipeline configuration's
+// main input provider) sets them, as the Jets_Loader's does (its registration's
+// client is Any), and the input registration's, client and org, otherwise.
+//
+// The two are not read alike, deliberately:
+//
+//   - An empty $ORG is an organization. Some clients' organizations are the
+//     empty string, for historical reasons (input_registry.org and
+//     source_config.org default to it), so a $ORG of "" is taken as given and
+//     the client/organization level read is the client's row of org "".
+//   - A client cannot be empty, so an empty $CLIENT names no client and the
+//     registration's is used. A run whose resolved client is still empty is in
+//     error. It is reported (applyGlobalConfig logs it) rather than refused,
+//     because nothing upstream refuses it yet: input_registry.client is NOT NULL
+//     with no check against "", and a registration takes its client from the
+//     file key's client= component matched to a source_config row, or from the
+//     run's pipeline_execution_status, none of which refuses "". Only the UI's
+//     client form requires a name, and a configuration loaded by script or
+//     through the API does not pass it.
+func runClientOrg(sp *SchemaProviderSpec, client, org string) (string, string) {
+	if v, ok := sp.Env["$CLIENT"].(string); ok && v != "" {
+		client = v
+	}
+	if v, ok := sp.Env["$ORG"].(string); ok {
+		org = v
+	}
+	return client, org
 }
 
 // mergeGlobalConfig merges levels, lowest first, below what sp holds: a field
