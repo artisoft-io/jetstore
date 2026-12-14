@@ -1,21 +1,22 @@
 ---
 title: Pipeline Configuration
-description: The Pipeline Configuration flow, which adds, edits and deletes a client's pipeline configurations, their data sources, their automation and their rule configuration.
+description: The Pipeline Configuration flow, which adds, edits and deletes a client's pipeline entries, their data sources, their automation and their rule configuration.
 kind: reference
 ---
 
-A **pipeline configuration** says, for one client and one process, which data sources a run reads,
+A **pipeline entry** says, for one client and one process, which data sources a run reads,
 how often it runs, whether it starts on its own when its files arrive, and the rule configuration it
 adds. The *Pipeline Configuration* flow lists them and walks through adding or editing one, page by
-page, to a summary that saves it. How a pipeline configuration and a run relate is explained in
-[Pipelines and sessions](/docs/user/concepts/pipelines-and-sessions/).
+page, to a summary that saves it. How a pipeline entry and a run relate, and why the flow's screens
+still say *pipeline configuration* for one, is explained in
+[Pipelines and sessions](/docs/user/concepts/pipelines-and-sessions/#process-pipeline-entry-run).
 
 **Reach it** from the *JetStore Workspace* menu at the left of the top bar, *Pipeline Configuration*.
 Reading needs `jetstore_read`; saving and deleting, a data source included, need `client_config`.
 
 ## The list
 
-![The pipeline configurations, among them CI's Map_Eligibility, Map_MedicalClaim, Map_PharmacyClaim and Patient_Profile_Template, with the + Add and Delete buttons, and Close and Edit below.](../../../../../assets/screenshots/user/screens/flows/pipeline-configuration/select-pipeline-config.png)
+![The pipeline entries, among them CI's Map_Eligibility, Map_MedicalClaim, Map_PharmacyClaim and Patient_Profile_Template, with the + Add and Delete buttons, and Close and Edit below.](../../../../../assets/screenshots/user/screens/flows/pipeline-configuration/select-pipeline-config.png)
 
 | Column | What it shows |
 |---|---|
@@ -29,10 +30,10 @@ Reading needs `jetstore_read`; saving and deleting, a data source included, need
 
 | Button | What it does |
 |---|---|
-| **+ Add** | Starts a new pipeline configuration, on the add page. |
-| **Delete** | Deletes the selected pipeline configuration, after a confirmation. |
+| **+ Add** | Starts a new pipeline entry, on the add page. |
+| **Delete** | Deletes the selected pipeline entry, after a confirmation. |
 | **Close** | Leaves the flow. |
-| **Edit** | Edits the selected pipeline configuration, from the main data source. |
+| **Edit** | Edits the selected pipeline entry, from the main data source. |
 
 Every page after this one has **Previous**, **Cancel**, which abandons the add or the edit and returns
 to this list, and **Next**.
@@ -96,7 +97,7 @@ shows the tick boxes, and **Remove** takes the selected source out of the set.
 
 The summary shows the **Client**, the **Process Name**, the frequency and the mode, the
 **Description**, which can still be changed, the **Data Sources** (the main, merged and historical
-ones), and the rule configuration. **Save** saves the pipeline configuration and returns to the list.
+ones), and the rule configuration. **Save** saves the pipeline entry and returns to the list.
 
 ## See also
 

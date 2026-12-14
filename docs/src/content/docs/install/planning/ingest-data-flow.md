@@ -43,7 +43,7 @@ package `cdk/jetstore_one/lambdas/register_keys/registerkey`, and it hands each 
         ▼
   StartPipelinesForInputRegistryV2
         │  process_input rows matching the registry row
-        │  pipeline configs using those process inputs
+        │  pipeline entries using those process inputs
         │  INSERT jetsapi.pipeline_execution_status, status='submitted'
         ▼
   InsertRows post-processing hook
@@ -142,7 +142,7 @@ where a file-key row that registers nothing is not.
 event and starts its `post_map_event` once **every run the steps started has finished**: the runs
 whose main input's `schema_provider_json` carries the map's `request_id`
 (`startPostMapWhenDone`, `jets/datatable/pipeline_coordinator.go`). A step starts one run per
-automated pipeline configuration on each of its source's domain keys, so two runs, or none; the map
+automated pipeline entry on each of its source's domain keys, so two runs, or none; the map
 waits for all of them, and a map whose steps start no run starts its post map event when its
 registration ends. The map row is `registering` until its last step is registered, then
 `in_progress`, with `nbr_tasks` the number of runs started, then `completed` when its post map event
@@ -297,7 +297,7 @@ still a success, because a request of many keys skips some by design. The reason
 
 **10 — Which pipelines are ready.** `StartPipelinesForInputRegistryV2` finds `process_input` rows
 matching the registry row on client, org, object_type, table_name and source_type, then the pipeline
-configs that use them. A config with `merged_process_input_keys` needs the *other* inputs too: the
+entries that use them. An entry with `merged_process_input_keys` needs the *other* inputs too: the
 latest `input_registry` row for each is looked up **within the same source period**, and the pipeline
 is only queued when all are present. This is the third point where a file is accepted and nothing runs — a merge pipeline waits,
 silently, for its other inputs.

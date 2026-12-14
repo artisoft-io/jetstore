@@ -43,8 +43,8 @@ client.
 | Layer | What it holds | Who changes it | How |
 |---|---|---|---|
 | **JetStore** | the screens, the pipeline engine, the rule engine, the system tables, and the assets it installs into every workspace | ArtiSoft, by release | a new version of JetStore |
-| **The workspace** | the data model, the rules, the lookups, the pipeline definitions, the processes, the reports and the user flows | the Knowledge Engineer | files in a git repository, compiled into the installation |
-| **The client's configuration** | clients and their vendors, source configurations, column mappings, pipeline configurations, rule settings | the Knowledge Engineer or the client's analyst | the screens and user flows; rows in the database |
+| **The workspace** | the data model, the rules, the lookups, the pipeline configurations, the processes, the reports and the user flows | the Knowledge Engineer | files in a git repository, compiled into the installation |
+| **The client's configuration** | clients and their vendors, source configurations, column mappings, pipeline entries, rule settings | the Knowledge Engineer or the client's analyst | the screens and user flows; rows in the database |
 
 The split is why onboarding a new file from a known vendor needs no change to the workspace: it is a
 new source configuration and its mapping, made in the screens. And it is why one workspace can serve

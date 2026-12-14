@@ -446,7 +446,8 @@ Depends on `client_registry` and `process_config` tables.
 
 ## Table `pipeline_config`
 
-The pipeline config brings together all the configuration information required to execute rules:
+A pipeline entry, a row made in the *Pipeline Configuration* flow, brings together all the configuration
+information required to execute rules:
 
 - The process configuration (`process_config`) via `process_name`
 - The main input table (`process_input`) via `main_process_input_key` (specifying `main_table_name`)
@@ -531,7 +532,7 @@ completion of all shards.
 
 The table consist of:
 
-- The pipeline configuration (`pipeline_configuration`) via `pipeline_config_key` to use,
+- The pipeline entry (table `pipeline_config`) via `pipeline_config_key` to use,
 - The main input registry table (`input_registry`) via `main_input_registry_key`
   (specifying the main input table and it's session id unless overriden by `input_session_id`)
 - The merged-in input registry tables (`input_registry`) via the `merged_input_registry_keys`

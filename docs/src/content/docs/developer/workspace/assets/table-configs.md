@@ -35,7 +35,7 @@ leaves `user_flows/`: deleted here and listed there.**
 
 **32 again since 2026-10-15 (Release 4.0.4)**, after the three rules unit test tables had taken it to
 35 on 2026-10-11. *Start Pipeline* stopped choosing merged and historical (injected) data sources —
-the pipeline configuration names them, with their lookback periods — so the step that chose merged
+the pipeline entry names them, with their lookback periods — so the step that chose merged
 sources and the summary row that listed historical ones went, and with them
 `mergeProcessInputTable`, `merged_input_registry_keys` and `spInjectedProcessInput`. All three are
 on `RetiredAssets`.

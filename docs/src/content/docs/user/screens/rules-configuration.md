@@ -11,8 +11,8 @@ node (`jets:max_vertex_visits`), or a member to stop on when tracing (`cintel:br
 `jets_ws`). [The rule engine](/docs/user/concepts/rule-engine/) explains where they come in.
 
 A rule session receives the objects from three places, appended in this order: the pipeline
-definition's own (in its `.pc.json`, the same for every client), this screen's (for every pipeline of
-the process, for one client), and the pipeline configuration's (for one pipeline of one client, set
+configuration's own (in its `.pc.json`, the same for every client), this screen's (for every pipeline of
+the process, for one client), and the pipeline entry's (for one pipeline of one client, set
 in the [Pipeline Configuration](/docs/user/screens/flows/pipeline-configuration/) flow).
 
 **Reach it** from the *JetStore Workspace* menu at the left of the top bar, *Rules Configuration*.
