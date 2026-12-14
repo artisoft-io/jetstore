@@ -32,6 +32,7 @@ func TestTheSchemaKeepsAnEmptyClientOut(t *testing.T) {
 	want := map[string]bool{
 		"client_registry": true, "client_org_registry": true, "source_config": true,
 		"input_registry": true, "pipeline_config": true,
+		"process_input": true, "rule_config": true, "rule_configv2": true,
 	}
 	for _, td := range loadAllTableDefinitions(t) {
 		has := false

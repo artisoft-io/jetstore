@@ -221,8 +221,11 @@ WHERE tableowner = current_user AND schemaname NOT IN ('jetsapi', 'pg_catalog', 
 **Since 2026-12-13 the tables whose `client` names a client refuse an empty one**, by a CHECK
 constraint `<table>_client_not_empty`, `CHECK (client <> '')`, declared in `jets/jets_schema.json`:
 `client_registry`, `client_org_registry`, `source_config`, `input_registry` and
-`pipeline_config`. An empty organisation is still one: `org` may be the empty string, as some
-clients' organisations are.
+`pipeline_config`, and since 2026-12-14 `process_input`, `rule_config` and `rule_configv2` too. An
+empty organisation is still one: `org` may be the empty string, as some clients' organisations are.
+`process_input_registry`, the view the *Pipeline Configuration* flow picks a data source from, gives
+a domain table's inputs an empty client, since they are every client's; the flow writes the
+pipeline's client to the `process_input` row it saves, not the view's.
 
 Before that date `client` was `NOT NULL` with no check, so an empty client could be written by
 anything that does not go through the screens' forms, which require a client: the generic insert
@@ -265,6 +268,9 @@ UNION ALL SELECT 'client_org_registry', count(*) FROM jetsapi.client_org_registr
 UNION ALL SELECT 'source_config', count(*) FROM jetsapi.source_config WHERE client = ''
 UNION ALL SELECT 'input_registry', count(*) FROM jetsapi.input_registry WHERE client = ''
 UNION ALL SELECT 'pipeline_config', count(*) FROM jetsapi.pipeline_config WHERE client = ''
+UNION ALL SELECT 'process_input', count(*) FROM jetsapi.process_input WHERE client = ''
+UNION ALL SELECT 'rule_config', count(*) FROM jetsapi.rule_config WHERE client = ''
+UNION ALL SELECT 'rule_configv2', count(*) FROM jetsapi.rule_configv2 WHERE client = ''
 ```
 
 ## Table `client_registry`
@@ -507,17 +513,16 @@ information required to execute rules:
 
 Depends on `process_config` and `process_input` tables and indirectly on `rule_config` table.
 
-**`max_rete_sessions_saved` is read by nothing (traced 2026-12-13).** How many rule sessions a rules
-step saves to the errors table is the pipeline configuration's: the step's
+**`max_rete_sessions_saved` is deprecated (2026-12-14): nothing reads it.** How many rule sessions a
+rules step saves to the errors table is the pipeline configuration's: the step's
 `jetrules_config.max_rete_sessions_saved` (`JetrulesSpec`, `jets/compute_pipes/pipes_model.go`),
 counted by the pool worker (`jets/compute_pipes/jetrules_pool_worker.go`). The column's value was
-last read by the two rule servers removed in June 2026, which took it from this table; no Go code, SQL
-statement or screen has acted on it since. What remains only carries it: the *Pipeline
-Configuration* flow sets it to 0 on a new pipeline and copies it on an edit, and the table shows it
-as a hidden column; the insert and update statements write it; a client's configuration script
-names it, and an export writes it. **The column is kept, not dropped**: every client's configuration
-script names it, so dropping it would stop those scripts loading. Set it to 0; any value is stored
-and ignored.
+last read by the two rule servers removed in June 2026, which took it from this table. Since
+2026-12-14 nothing writes it either: the *Pipeline Configuration* flow, its table and the insert and
+update statements no longer name it, a new row takes the column's default, 0, and a client's
+configuration export no longer writes it. **The column is kept, not dropped**: every client's
+existing configuration script names it, so dropping it would stop those scripts loading. A script
+that names it still loads, and its value is stored and ignored.
 
 ### The client configuration scripts
 

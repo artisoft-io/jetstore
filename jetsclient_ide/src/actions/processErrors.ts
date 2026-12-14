@@ -102,9 +102,10 @@ export async function loadReteSession(
   const cell = rows[0]?.[0] ?? null;
   if (cell === null) {
     // **Not an error.** `process_errors.rete_session_triples` is null unless the
-    // pipeline was configured to save sessions — `max_rete_sessions_saved` on the
-    // pipeline configuration — and the errors table carries a `rete_session_saved`
-    // column precisely so a user can see which rows have one. An empty explorer is
+    // rules step saved its session: the step's `jetrules_config.max_rete_sessions_saved`
+    // in the pipeline configuration document (`.pc.json`) says how many a step
+    // saves, and the errors table carries a `rete_session_saved` column precisely
+    // so a user can see which rows have one. An empty explorer is
     // the honest answer; a banner would report a configuration choice as a failure.
     context.formState.setValue(0, RETE_RDF_TYPES, null);
     context.formState.setValue(0, RETE_ENTITY_KEY_BY_TYPE, null);

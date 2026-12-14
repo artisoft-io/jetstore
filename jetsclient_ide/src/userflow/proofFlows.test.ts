@@ -1371,7 +1371,7 @@ describe("pipeline_config, end to end", () => {
     const h = setup();
     h.formState.setValue(0, "pcPipelineConfigTable", ["cfg-9"]);
     for (const key of ["key", "process_config_key", "main_object_type", "main_source_type", "description",
-      "max_rete_sessions_saved", "entity_rdf_type"]) h.formState.setValue(0, key, [`${key}-9`]);
+      "entity_rdf_type"]) h.formState.setValue(0, key, [`${key}-9`]);
     h.formState.setValue(0, "client", ["acme"]);
     h.formState.setValue(0, "process_name", ["loadFile"]);
     h.formState.setValue(0, "main_process_input_key", ["pi-1"]);
@@ -1433,7 +1433,6 @@ describe("pipeline_config, end to end", () => {
 
     expect(h.formState.getValue(0, "merged_process_input_keys")).toEqual([]);
     expect(h.formState.getValue(0, "injected_process_input_keys")).toEqual([]);
-    expect(h.formState.getValue(0, "max_rete_sessions_saved")).toBe("0");
     // `key` and `input_rdf_types::text`, not `process_config_key` and
     // `entity_rdf_type` — the columns the statement selects.
     expect(h.formState.getValue(0, "process_config_key")).toBe("pc-42");
@@ -1527,7 +1526,6 @@ describe("pipeline_config, end to end", () => {
       h.formState.setValue(0, "process_name", "loadFile");
       h.formState.setValue(0, "process_config_key", "pc-42");
       h.formState.setValue(0, "client", "acme");
-      h.formState.setValue(0, "max_rete_sessions_saved", "0");
       h.formState.setValue(0, "rule_config_json", "[]");
       h.formState.setValue(0, "source_period_type", "month_period");
       h.formState.setValue(0, "main_process_input_key", "pi-1");
@@ -1551,6 +1549,9 @@ describe("pipeline_config, end to end", () => {
     expect(inserted["merged_process_input_keys"]).toBe("{5,6}");
     expect(inserted["injected_process_input_keys"]).toBe("{}");
     expect(inserted["user_email"]).toBe("user@example.com");
+    // pipeline_config.max_rete_sessions_saved is deprecated: nothing reads it, and
+    // the flow no longer writes it (the column's default stands).
+    expect(inserted["max_rete_sessions_saved"]).toBeUndefined();
 
     const edit = setup();
     fill(edit);

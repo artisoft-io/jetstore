@@ -25,7 +25,8 @@ func TestMigrationStopsBeforeChangingAnyTableOnAViolatingRow(t *testing.T) {
 	// The release before: no client constraint, and workspace_registry (which
 	// jets_schema.json lists before input_registry) without a column the
 	// migration adds.
-	for _, table := range []string{"client_registry", "client_org_registry", "source_config", "input_registry", "pipeline_config"} {
+	for _, table := range []string{"client_registry", "client_org_registry", "source_config", "input_registry",
+		"pipeline_config", "process_input", "rule_config", "rule_configv2"} {
 		purgetest.Exec(t, pool, `ALTER TABLE jetsapi.`+table+` DROP CONSTRAINT `+table+`_client_not_empty`)
 	}
 	purgetest.Exec(t, pool, `ALTER TABLE jetsapi.workspace_registry DROP COLUMN schema_provider_json`)

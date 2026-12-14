@@ -669,11 +669,18 @@ func getColumns(jetsSchema *map[string]schema.TableDefinition, skipKeyColumn boo
 // is kept, not dropped, because every client's existing scripts name it; the
 // scripts exported from now on simply do not.
 //
+// pipeline_config.max_rete_sessions_saved: deprecated 2026-12-14
+// (jets_schema.json). Nothing has read it since the rule servers were removed;
+// a rules step's jetrules_config.max_rete_sessions_saved decides. Kept for the
+// same reason. pipeline_config's rows are matched on the columns the script
+// writes (matchAll), so a row keeps its key and its stored value.
+//
 // This is a list rather than every column marked deprecated, deliberately:
 // process_config_key is deprecated too, and the export rewrites it as a
 // reference (processRef) rather than leaving it out.
 var notExported = map[string]map[string]bool{
-	"source_config": {"automated": true},
+	"source_config":   {"automated": true},
+	"pipeline_config": {"max_rete_sessions_saved": true},
 }
 
 // isExported reports whether an export writes the column: not last_update,

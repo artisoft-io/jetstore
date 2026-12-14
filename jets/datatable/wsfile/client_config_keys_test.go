@@ -93,7 +93,7 @@ SELECT setval(pg_get_serial_sequence('jetsapi.process_input', 'key'), max(key)) 
 
 DELETE FROM jetsapi."pipeline_config" WHERE "client" = 'Kc';
 INSERT INTO jetsapi."pipeline_config" (process_name,client,process_config_key,main_process_input_key,merged_process_input_keys,injected_process_input_keys,main_object_type,main_source_type,source_period_type,automated,max_rete_sessions_saved,rule_config_json,description,user_email) VALUES
-  ('Map_A', 'Kc', 501, 1, '{}', '{}', 'Claim', 'file', 'month_period', 1, 0, '[]', 'map the claims', 'u@example.com'),
+  ('Map_A', 'Kc', 501, 1, '{}', '{}', 'Claim', 'file', 'month_period', 1, 5, '[]', 'map the claims', 'u@example.com'),
   ('Merge_A', 'Kc', 502, 2, '{7,3,1}', '{3}', 'Member', 'file', 'month_period', 0, 0, '[]', 'merge', 'u@example.com')
 ON CONFLICT DO NOTHING;
 
@@ -152,7 +152,8 @@ func clientConfigSnapshot(t testing.TB, pool *pgxpool.Pool, client string) map[s
 		"rule_configv2": `SELECT ((to_jsonb(t) - 'key' - 'last_update' - 'process_config_key') || jsonb_build_object('process', ` + process + `))::text
 			FROM jetsapi.rule_configv2 t WHERE client = $1`,
 		"process_input": `SELECT (to_jsonb(t) - 'key' - 'last_update')::text FROM jetsapi.process_input t WHERE client = $1`,
-		"pipeline_config": `SELECT ((to_jsonb(t) - 'key' - 'last_update' - 'process_config_key' - 'main_process_input_key'
+		// max_rete_sessions_saved is deprecated and not exported either.
+		"pipeline_config": `SELECT ((to_jsonb(t) - 'key' - 'last_update' - 'max_rete_sessions_saved' - 'process_config_key' - 'main_process_input_key'
 				- 'merged_process_input_keys' - 'injected_process_input_keys') || jsonb_build_object(
 				'process', ` + process + `,
 				'main', (SELECT ` + inputAK + ` FROM jetsapi.process_input pi WHERE pi.key = t.main_process_input_key),
@@ -305,6 +306,11 @@ func TestClientConfigRoundTripsByAlternateKey(t *testing.T) {
 	}
 	if sourceConfigInserts == 0 {
 		t.Errorf("the export has no source_config insert to check:\n%s", kc)
+	}
+	// Nor pipeline_config's deprecated max_rete_sessions_saved, which a
+	// pipeline of the source database sets to 5 and nothing reads.
+	if strings.Contains(kc, "max_rete_sessions_saved") {
+		t.Errorf("the export still writes pipeline_config.max_rete_sessions_saved:\n%s", kc)
 	}
 
 	dst := purgetest.DB(t, "keys_dst")
@@ -513,10 +519,10 @@ func TestClientConfigReloadKeepsPipelineKeys(t *testing.T) {
 		// An exact duplicate of a pipeline.
 		`INSERT INTO jetsapi.pipeline_config (process_name, client, process_config_key, main_process_input_key,
 			merged_process_input_keys, injected_process_input_keys, main_object_type, main_source_type, source_period_type,
-			automated, max_rete_sessions_saved, rule_config_json, description, user_email)
+			automated, rule_config_json, description, user_email)
 		 SELECT process_name, client, process_config_key, main_process_input_key, merged_process_input_keys,
 			injected_process_input_keys, main_object_type, main_source_type, source_period_type, automated,
-			max_rete_sessions_saved, rule_config_json, description, user_email
+			rule_config_json, description, user_email
 		 FROM jetsapi.pipeline_config WHERE client = 'Kc' AND process_name = 'Map_A'`,
 		// The merge pipeline again, its merged inputs in another order and no description.
 		`INSERT INTO jetsapi.pipeline_config (process_name, client, process_config_key, main_process_input_key,
