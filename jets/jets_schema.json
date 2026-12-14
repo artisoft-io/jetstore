@@ -273,6 +273,12 @@
         "dataType": "text",
         "description": "Global configuration of the client: a schema provider as JSON, the settings a source configuration's schema_provider_json may hold, applied to every pipeline run of the client. Overrides the workspace's (workspace_registry.schema_provider_json); a client organization's and every configuration of the run itself override it. NULL sets nothing"
       }
+    ],
+    "tableConstraints": [
+      {
+        "name": "client_registry_client_not_empty",
+        "definition": "CONSTRAINT client_registry_client_not_empty CHECK (client <> '')"
+      }
     ]
   },
   {
@@ -309,6 +315,10 @@
       {
         "name": "client_org_registry_unique_cstraint",
         "definition": "CONSTRAINT client_org_registry_unique_cstraint UNIQUE (client, org)"
+      },
+      {
+        "name": "client_org_registry_client_not_empty",
+        "definition": "CONSTRAINT client_org_registry_client_not_empty CHECK (client <> '')"
       }
     ]
   },
@@ -743,6 +753,10 @@
       {
         "name": "source_config_unique_cstraint2",
         "definition": "CONSTRAINT source_config_unique_cstraint2 UNIQUE (client, org, object_type)"
+      },
+      {
+        "name": "source_config_client_not_empty",
+        "definition": "CONSTRAINT source_config_client_not_empty CHECK (client <> '')"
       }
     ]
   },
@@ -949,6 +963,10 @@
       {
         "name": "input_registry_unique_cstraintv3",
         "definition": "CONSTRAINT input_registry_unique_cstraintv3 UNIQUE (client, org, object_type, table_name, session_id)"
+      },
+      {
+        "name": "input_registry_client_not_empty",
+        "definition": "CONSTRAINT input_registry_client_not_empty CHECK (client <> '')"
       }
     ]
   },
@@ -1413,6 +1431,12 @@
       {
         "indexName": "pipeline_config_main_object_type_idx",
         "indexDef": "INDEX pipeline_config_main_object_type_idx ON jetsapi.pipeline_config (main_object_type ASC)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "pipeline_config_client_not_empty",
+        "definition": "CONSTRAINT pipeline_config_client_not_empty CHECK (client <> '')"
       }
     ]
   },

@@ -216,6 +216,57 @@ SELECT schemaname, tablename FROM pg_tables
 WHERE tableowner = current_user AND schemaname NOT IN ('jetsapi', 'pg_catalog', 'information_schema');
 ```
 
+## A client is never empty
+
+**Since 2026-12-13 the tables whose `client` names a client refuse an empty one**, by a CHECK
+constraint `<table>_client_not_empty`, `CHECK (client <> '')`, declared in `jets/jets_schema.json`:
+`client_registry`, `client_org_registry`, `source_config`, `input_registry` and
+`pipeline_config`. An empty organisation is still one: `org` may be the empty string, as some
+clients' organisations are.
+
+Before that date `client` was `NOT NULL` with no check, so an empty client could be written by
+anything that does not go through the screens' forms, which require a client: the generic insert
+statements, a client configuration script loaded by `update_db`, or a registration. Rows with an
+empty client were counted at the deployments before the constraints were added, and there were none.
+
+What each write does with an empty client now:
+
+- **The screens and the generic insert and update statements** (`InsertRows`,
+  `jets/datatable/data_table_action.go`) are refused with a 400, *a row of ... must name a client*
+  (`checkViolation`, `jets/datatable/check_violation.go`).
+- **A client configuration script** (`<client>_workspace_init_db.sql`, loaded by `update_db`) is one
+  transaction, so the script is refused whole and the error names the constraint.
+- **A file key with no client** (no `client=` component, or an empty one) is staged in
+  `file_key_staging`, so it is listed among the files that arrived, and registers nothing: it is
+  skipped as `no_client` (`RegisterFileKeys`, `jets/datatable/register_file_key_action.go`), and a
+  schema event of no client is an error naming it. It was skipped as `no_source_config` before.
+- **The other registrations**, of a loaded file (`RegisterFileInputSource`), a domain table
+  (`RegisterDomainTables`), a database table (`RegisterDbTableInputSource`) and a report
+  (`RegisterReport`, `jets/run_reports/delegate/`), take their client from the run, whose client
+  comes from a registration or a pipeline configuration that has one; one with an empty client fails on
+  the constraint, as a registration fails on any other database error.
+- **A pipeline run whose client is empty is refused at its start** (`applyGlobalConfig`,
+  `jets/compute_pipes/global_config.go`); see
+  [Global configuration settings](/docs/user/concepts/global-configuration/).
+
+**`pipeline_execution_status` keeps no such constraint, deliberately**: a job's failure is recorded
+there with an empty client when the job serves no client, such as the purge (`RecordJobFailure`,
+`jets/datatable/job_failure.go`), and so is its session in `session_registry`. The tables that copy a
+run's client (`pipeline_execution_details`, `report_execution_status`, `session_deletion`,
+`pipeline_execution_status_archive`) keep none either.
+
+**The migration that adds the constraints counts the rows they would refuse before it changes any
+table** (`checkNewConstraints`, `jets/migratedb/migrate.go`), and stops naming each table and its
+count when there are any. To find them beforehand:
+
+```sql
+SELECT 'client_registry' AS t, count(*) FROM jetsapi.client_registry WHERE client = ''
+UNION ALL SELECT 'client_org_registry', count(*) FROM jetsapi.client_org_registry WHERE client = ''
+UNION ALL SELECT 'source_config', count(*) FROM jetsapi.source_config WHERE client = ''
+UNION ALL SELECT 'input_registry', count(*) FROM jetsapi.input_registry WHERE client = ''
+UNION ALL SELECT 'pipeline_config', count(*) FROM jetsapi.pipeline_config WHERE client = ''
+```
+
 ## Table `client_registry`
 
 Is a utility table defining Client identifiers for relating configuration information and

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
 	"reflect"
 	"strings"
 	"testing"
@@ -203,35 +202,28 @@ func TestApplyGlobalConfigReadsAnEmptyOrgAndNotAnEmptyClient(t *testing.T) {
 	}
 }
 
-// A run whose client resolves to nothing is in error, and is reported rather
-// than refused: nothing that registers a run's input refuses an empty client
-// yet (runClientOrg). The start goes on and the warning names the run's
-// workspace.
-func TestApplyGlobalConfigReportsARunWithNoClient(t *testing.T) {
-	var logged strings.Builder
-	saved := log.Writer()
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(saved) })
-
+// A run whose client resolves to nothing is refused at its start, before the
+// levels are read, with a message naming the run's workspace and where the
+// client was looked for (runClientOrg). It was a warning until 2026-12-13.
+func TestApplyGlobalConfigRefusesARunWithNoClient(t *testing.T) {
 	db := &globalConfigDB{workspace: map[string]string{"ws": `{"env": {"$L": "ws"}}`}}
 	sp := &SchemaProviderSpec{Env: map[string]any{"$CLIENT": ""}}
-	if err := applyGlobalConfig(context.Background(), db, "ws", "", "", sp); err != nil {
-		t.Fatal(err)
+	err := applyGlobalConfig(context.Background(), db, "ws", "", "", sp)
+	if err == nil {
+		t.Fatal("a run with no client was not refused")
 	}
-	if !reflect.DeepEqual(db.args, []any{"ws", "", ""}) || sp.Env["$L"] != "ws" {
-		t.Errorf("args %v, $L %v", db.args, sp.Env["$L"])
+	for _, want := range []string{`workspace "ws" has no client`, "$CLIENT", "input_registry.client"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, err)
+		}
 	}
-	if !strings.Contains(logged.String(), `WARNING the run of workspace "ws" has no client`) {
-		t.Errorf("no warning for a run with no client; logged %q", logged.String())
+	if db.args != nil || len(sp.Env) != 1 {
+		t.Errorf("the levels of a refused run were read: args %v, env %v", db.args, sp.Env)
 	}
 
-	// A run with a client is not reported.
-	logged.Reset()
+	// A run with a client is not refused.
 	if err := applyGlobalConfig(context.Background(), db, "ws", "c", "", &SchemaProviderSpec{Env: map[string]any{}}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(logged.String(), "has no client") {
-		t.Errorf("a run with a client was reported: %q", logged.String())
+		t.Errorf("a run with a client was refused: %v", err)
 	}
 }
 

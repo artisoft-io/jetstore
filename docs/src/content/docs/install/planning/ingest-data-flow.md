@@ -291,6 +291,7 @@ still a success, because a request of many keys skips some by design. The reason
 | `part_file` | is a part of a multi-part source; its sentinel registers the folder | no |
 | `sentinel_name_mismatch` | is not the sentinel `JETS_SENTINEL_FILE_NAME` names | no |
 | `missing_column` | lacks a `file_key_staging` column | no |
+| `no_client` | names no client: its file key has no `client=` component, or an empty one (since 2026-12-13; it was `no_source_config` before) | yes |
 | `no_source_config` | has no `source_config` for its client, org and object type | yes |
 | `excluded_file_key` | has a name its `source_config`'s `exclude_file_names_json` excludes | yes |
 | `no_domain_keys` | has a `source_config` with no domain key to register | yes |
