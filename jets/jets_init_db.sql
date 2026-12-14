@@ -535,7 +535,7 @@ ON CONFLICT (client, object_type, source_type, table_name, entity_rdf_type, look
 
 -- Table pipeline_config
 DELETE FROM jetsapi."pipeline_config" WHERE "client" IN ('Any', 'JetsA');
-INSERT INTO jetsapi."pipeline_config" (process_name,client,process_config_key,main_process_input_key,merged_process_input_keys,injected_process_input_keys,main_object_type,main_source_type,source_period_type,automated,max_rete_sessions_saved,rule_config_json,description,user_email) VALUES
+INSERT INTO jetsapi."pipeline_config" (process_name,client,process_config_key,main_process_input_key,merged_process_input_keys,injected_process_input_keys,main_object_type,main_source_type,source_period_type,automated,rule_config_json,description,user_email) VALUES
   ('Jets_Loader',    -- process_name
    'Any',            -- client
    (SELECT key FROM jetsapi."process_config" WHERE process_name = 'Jets_Loader'),
@@ -546,7 +546,6 @@ INSERT INTO jetsapi."pipeline_config" (process_name,client,process_config_key,ma
    'file',          -- main_source_type
    'month_period',  -- source_period_type
    1,               -- automated
-   0,               -- max_rete_sessions_saved
    '[]',            -- rule_config_json
    'Pipeline to load files to staging table', -- description
    'system'),                                 -- user_email
@@ -560,7 +559,6 @@ INSERT INTO jetsapi."pipeline_config" (process_name,client,process_config_key,ma
    'file',                         -- main_source_type
    'month_period',                 -- source_period_type
    1,                              -- automated
-   0,                              -- max_rete_sessions_saved
    '[]',                           -- rule_config_json
    'Pipeline to embed input parts, returns embedded data vector as json array', -- description
    'system')                       -- user_email

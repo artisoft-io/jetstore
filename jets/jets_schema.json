@@ -1055,6 +1055,10 @@
       {
         "name": "process_input_unique_cstraintv4",
         "definition": "CONSTRAINT process_input_unique_cstraintv4 UNIQUE (client, object_type, source_type, table_name, entity_rdf_type, lookback_periods)"
+      },
+      {
+        "name": "process_input_client_not_empty",
+        "definition": "CONSTRAINT process_input_client_not_empty CHECK (client <> '')"
       }
     ]
   },
@@ -1262,6 +1266,10 @@
       {
         "name": "rule_config_unique_cstraint",
         "definition": "CONSTRAINT rule_config_unique_cstraint UNIQUE (process_name, client, subject, predicate, object)"
+      },
+      {
+        "name": "rule_config_client_not_empty",
+        "definition": "CONSTRAINT rule_config_client_not_empty CHECK (client <> '')"
       }
     ]
   },
@@ -1322,6 +1330,10 @@
       {
         "name": "rule_configv2_unique_cstraint",
         "definition": "CONSTRAINT rule_configv2_unique_cstraint UNIQUE (process_name, client)"
+      },
+      {
+        "name": "rule_configv2_client_not_empty",
+        "definition": "CONSTRAINT rule_configv2_client_not_empty CHECK (client <> '')"
       }
     ]
   },
@@ -1393,9 +1405,11 @@
       },
       {
         "columnName": "max_rete_sessions_saved",
+        "description": "Deprecated 2026-12-14: nothing has read it since the rule servers were removed (2026-06-12); a rules step saves as many rule sessions as its jetrules_config.max_rete_sessions_saved in the pipeline configuration document says. Kept because every workspace's client configuration script names it. No longer written by the Pipeline Configuration flow, nor exported",
         "dataType": "int",
         "default": "0",
-        "isNotNull": true
+        "isNotNull": true,
+        "deprecated": true
       },
       {
         "columnName": "rule_config_json",

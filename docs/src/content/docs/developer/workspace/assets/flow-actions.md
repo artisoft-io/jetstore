@@ -62,14 +62,14 @@ and no longer published by the table):
 | `exclude_file_names_json` | the binding, then `scSelectSourceConfigUF`; the single-or-multi-part page's *Files not to register (json)* field |
 | `dk_check_table_name`, `dk_check_count` | `addSourceConfig.ok`, after a save: the saved table's name and the count of its file registrations whose domain keys are not the configuration's, which send `confirm_state` to `check_domain_keys` |
 
-**`pcGoToAddPipelineConfig`** clears the selection of nine tables and removes thirty-two keys. The
-first seventeen are what the selection and `pcSelectPipelineConfigUF` write; the other fifteen are
+**`pcGoToAddPipelineConfig`** clears the selection of nine tables and removes thirty-one keys. The
+first sixteen are what the selection and `pcSelectPipelineConfigUF` write; the other fifteen are
 written further in, and are listed because *starts empty* is the requirement, not *does not update*:
 
 | Key | Set on the edit path by |
 |---|---|
 | `pcPipelineConfigTable` (and its selection) | the table's own widget key, and `pcSelectPipelineConfigUF` — **the key that decides insert or update** |
-| `key`, `client`, `process_name`, `process_config_key`, `main_process_input_key`, `merged_process_input_keys`, `main_object_type`, `main_source_type`, `source_period_type`, `automated`, `description`, `max_rete_sessions_saved`, `injected_process_input_keys`, `rule_config_json`, `entity_rdf_type` | the table's `formStateBinding` (fifteen columns), most of them again by `pcSelectPipelineConfigUF` |
+| `key`, `client`, `process_name`, `process_config_key`, `main_process_input_key`, `merged_process_input_keys`, `main_object_type`, `main_source_type`, `source_period_type`, `automated`, `description`, `injected_process_input_keys`, `rule_config_json`, `entity_rdf_type` | the table's `formStateBinding` (fourteen columns), most of them again by `pcSelectPipelineConfigUF` |
 | `pcMainProcessInputKey` (and its selection) | `pcSelectPipelineConfigUF`, then the main-input table |
 | `pcViewMergedProcessInputKeys`, `pcMergedProcessInputKeys`, `pcViewInjectedProcessInputKeys`, `pcInjectedProcessInputKeys` (and their selections) | the four merge and injection tables |
 | `ufAllProcessInputKeys` | `pcPrepareSummaryUF` |

@@ -34,7 +34,7 @@ func TestInsertRowsRefusesAnEmptyClient(t *testing.T) {
 	f := newUAFixture(t)
 	ctx := context.Background()
 	defs := jetsSchemaTables(t)
-	for _, name := range []string{"client_registry", "client_org_registry", "pipeline_config"} {
+	for _, name := range []string{"client_registry", "client_org_registry", "pipeline_config", "process_input"} {
 		if _, err := f.pool.Exec(ctx, "DROP TABLE IF EXISTS jetsapi."+name); err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,11 @@ func TestInsertRowsRefusesAnEmptyClient(t *testing.T) {
 		return map[string]any{"process_name": "p", "client": client, "process_config_key": 1,
 			"main_process_input_key": 1, "merged_process_input_keys": []int{}, "injected_process_input_keys": []int{},
 			"main_object_type": "O", "main_source_type": "file", "automated": 0, "description": "",
-			"max_rete_sessions_saved": 0, "rule_config_json": "", "source_period_type": "day_period", "user_email": "x"}
+			"rule_config_json": "", "source_period_type": "day_period", "user_email": "x"}
+	}
+	input := func(client string) map[string]any {
+		return map[string]any{"client": client, "org": "", "object_type": "O", "table_name": "t", "source_type": "file",
+			"lookback_periods": 0, "entity_rdf_type": "a:O", "user_email": "x"}
 	}
 	for _, c := range []struct {
 		table string
@@ -63,6 +67,7 @@ func TestInsertRowsRefusesAnEmptyClient(t *testing.T) {
 		{"client_org_registry", map[string]any{"client": "", "org": "o", "details": ""},
 			map[string]any{"client": "c", "org": "", "details": ""}},
 		{"pipeline_config", pipeline(""), pipeline("c")},
+		{"process_input", input(""), input("c")},
 	} {
 		status, err := insert(c.table, c.empty)
 		if status != http.StatusBadRequest || err == nil || !strings.Contains(err.Error(), "must name a client") {
