@@ -37,7 +37,7 @@ raise_exception(ReteSession * rs, std::string const& msg)
 namespace {
 
 // Whether `t3` is a triple the search `pattern` finds: each position a star, or the
-// triple's value. As find_matching_triples searches the graph
+// triple's value: the test find_matching_triples makes in the graph, for a deleted triple it no longer holds.
 inline bool
 matches(rdf::SearchTriple const& pattern, rdf::Triple const& t3)
 {

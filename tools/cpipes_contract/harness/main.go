@@ -117,6 +117,11 @@ func runCase(c caseIn) caseOut {
 	}); err != nil {
 		return caseOut{ID: c.ID, Stage: "validate", Error: err.Error()}
 	}
+	// Deliberately not mirrored: the start's refusal of a jetrules step that would
+	// run on the cpipesSM state machine's node (validateNoRulesOnCpipesSM). It needs
+	// process_config.state_machine_name, which a document alone does not carry, so
+	// the harness accepts such a step and a matrix row must not cite that check as
+	// evidence of what the harness observes.
 	steps := 0
 	for stepId := 0; stepId < probe.NbrComputePipes(); stepId++ {
 		validated, err := validateStep(c.Config, stepId)
