@@ -138,6 +138,10 @@ check_aggregate_config_properties(char const* op, rdf::r_index config,
 //    and join_values are null; sorted_head, whose right operand must be a configuration
 //    (it needs jets:operator), throws its configuration error, as for a configuration
 //    with none of the three properties.
+// sorted_head checks its configuration before its subject (2026-12-13), so a broken
+// configuration throws whatever the subject; until 2026-12-13 a subject the session did
+// not hold returned null before the configuration was read, and a broken one went
+// unreported for such subjects.
 // Until 2026-12-13 a named subject or a property the session did not hold threw
 // "Invalid argument for <op>, lhs and rhs must be existing resources", which failed the
 // session, while a blank-node subject it did not hold was null (since 2026-12-11).
@@ -939,11 +943,11 @@ struct SortedHeadVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGr
   {
     if(not this->rs) return rdf::Null();   // no session, no values
     auto * sess = this->rs->rdf_session();
-    // A subject the session does not hold has no values: null. A configuration it does
-    // not hold has none of the three properties: the configuration error below
-    // (2026-12-13, see get_aggregate_operands)
+    // The configuration is checked first, so a broken one throws whatever the subject
+    // (2026-12-13). A configuration the session does not hold has none of the three
+    // properties: the configuration error below. A subject it does not hold has no
+    // values: null, once the configuration is checked (see get_aggregate_operands)
     auto pr = get_aggregate_operands(sess->rmgr(), lhs, rhs);
-    if(not pr.first) return rdf::Null();
     auto const* jr = sess->rmgr()->jets();
     auto config = [&](rdf::r_index p) { return pr.second ? sess->get_object(pr.second, p) : nullptr; };
     auto objp  = config(jr->jets__entity_property);
@@ -976,6 +980,7 @@ struct SortedHeadVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGr
         "jets:operator must be a text literal with value '<' or '>' (single char text)"
       );
     }
+    if(not pr.first) return rdf::Null();
     ApplyMinMaxVisitor av(this->rs, is_min, true);
     return av(pr.first, objp, datap);
   }
