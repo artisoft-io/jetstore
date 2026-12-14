@@ -13,6 +13,7 @@ import (
 	"github.com/apache/arrow/go/v17/parquet"
 	"github.com/apache/arrow/go/v17/parquet/file"
 	"github.com/apache/arrow/go/v17/parquet/pqarrow"
+	pqschema "github.com/apache/arrow/go/v17/parquet/schema"
 	"github.com/artisoft-io/jetstore/jets/awsi"
 )
 
@@ -23,29 +24,44 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 	var inputColumns []string
 	var err error
-	// The main input's file is read with the main input channel's settings, a
-	// merge channel's with its own (FileName.ReadChannel), as the csv reader
-	// reads them. Until 2026-11-29 every file was read with the main input
-	// channel's.
+	// The main input's file, read with the main input channel's settings. A
+	// merge channel's file is read by the csv reader only (loadMergeInput), and
+	// a merge channel in another format is refused at the start
+	// (validateMergeChannelFormats): until 2026-12-13 this reader carried a
+	// merge channel's branch that nothing reached.
 	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
-	mainInput := filePath.ReadChannel == nil
-	if !mainInput {
-		inputChannelConfig = filePath.ReadChannel
+	if filePath.ReadChannel != nil {
+		return 0, fmt.Errorf("error: merge channel '%s' reads '%s' as parquet: a merge channel is read as csv only",
+			filePath.ReadChannel.Name, filePath.InFileKeyInfo.key)
 	}
 	samplingRate := int64(inputChannelConfig.SamplingRate)
 	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
 
 	// Here nbrColumns is the nbr of columns in the parquet file (excluding the extra columns added by the process).
-	// Another channel's file is read whole, with no column added, as the csv reader reads it.
-	var nbrColumns, nbrAddedColumns int
-	if mainInput {
-		nbrColumns = len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns) -
-			len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
-		nbrAddedColumns = len(cpCtx.AddionalInputHeaders)
+	// With no columns declared, the main input's first file is read whole, and
+	// the columns are taken from its schema (parquetInputColumns). Until
+	// 2026-12-13 the count was then the negative number of the added columns,
+	// and the read panicked on its first row.
+	var nbrColumns int
+	nbrAddedColumns := len(cpCtx.AddionalInputHeaders)
+	if n := len(cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns); n > 0 {
+		nbrColumns = n - len(cpCtx.PartFileKeyComponents) - len(cpCtx.AddionalInputHeaders)
+		if nbrColumns < 0 {
+			// Fewer than the columns added to the file's: a panic until 2026-12-13
+			return 0, fmt.Errorf("error: the main input has %d columns, fewer than its %d partfile_key_component "+
+				"and input_row columns, reading the parquet file '%s'", n,
+				len(cpCtx.PartFileKeyComponents)+len(cpCtx.AddionalInputHeaders), filePath.InFileKeyInfo.key)
+		}
 	}
 	if nbrColumns > 0 {
 		// Read specified columns
 		inputColumns = cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns[:nbrColumns]
+		// The record reader reads each field once, so a column named twice would
+		// drop its second mention and move every later column's value one place
+		// left: refused, before any row is read. Until 2026-12-13 it was read so.
+		if err = refuseColumnReadTwice(inputColumns, filePath.InFileKeyInfo.key); err != nil {
+			return 0, err
+		}
 	}
 	// The file's columns are read by name, in the channel's order: a reorder of
 	// their positions in the file does not apply (reorder_columns_on_read.go).
@@ -116,15 +132,24 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	// a file whose columns were in another order than the channel's had a
 	// decimal written with another field's scale, and an error name another
 	// column.
+	//
+	// The record reader selects by the file's leaf columns, not by its
+	// top-level fields: a struct or a list is one field holding a leaf per
+	// primitive inside it. So each column read is given as the leaves of its
+	// field, all of them for a nested one, which is then read whole, as a read
+	// of the whole file reads it. Until 2026-12-13 the field's position was
+	// given as a leaf's, and a nested column before a selected one shifted the
+	// read onto another column.
 	var columnIndices []int
 	fieldsRead := parquetSchemaInfo.Fields
 	if nbrColumns > 0 {
+		leavesOf := leafColumnsByField(reader.ParquetReader().MetaData().Schema)
 		columnIndices = make([]int, 0, nbrColumns)
 		fieldsRead = make([]*FieldInfo, 0, nbrColumns)
 		for _, c := range inputColumns {
 			idx := schema.FieldIndices(c)
 			if len(idx) > 0 {
-				columnIndices = append(columnIndices, idx[0])
+				columnIndices = append(columnIndices, leavesOf[idx[0]]...)
 				fieldsRead = append(fieldsRead, parquetSchemaInfo.Fields[idx[0]])
 			} else {
 				si, _ := json.Marshal(parquetSchemaInfo)
@@ -150,7 +175,7 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 
 	// Prepare the extended columns from partfile_key_component
 	var extColumns []string
-	if mainInput && len(cpCtx.PartFileKeyComponents) > 0 {
+	if len(cpCtx.PartFileKeyComponents) > 0 {
 		extColumns = make([]string, len(cpCtx.PartFileKeyComponents))
 		for i := range cpCtx.PartFileKeyComponents {
 			result := cpCtx.PartFileKeyComponents[i].Regex.FindStringSubmatch(filePath.InFileKeyInfo.key)
@@ -187,6 +212,48 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 		return inputRowCount, nil
 	}
 	return inputRowCount, recordReader.Err()
+}
+
+// parquetInputColumns returns the main input's columns when they are taken from
+// its first parquet file, whose columns are fileColumns: the file's columns, then
+// the partfile_key_component columns, then the columns added to input_row, which
+// is the order ReadParquetFileV2 gives each record its values in.
+func parquetInputColumns(fileColumns []string, cpCtx *ComputePipesContext) []string {
+	columns := make([]string, 0, len(fileColumns)+len(cpCtx.PartFileKeyComponents)+len(cpCtx.AddionalInputHeaders))
+	columns = append(columns, fileColumns...)
+	for i := range cpCtx.PartFileKeyComponents {
+		columns = append(columns, cpCtx.PartFileKeyComponents[i].ColumnName)
+	}
+	return append(columns, cpCtx.AddionalInputHeaders...)
+}
+
+// refuseColumnReadTwice refuses the columns of a parquet read of the file key
+// when they name one column twice, naming it and both its positions.
+func refuseColumnReadTwice(columns []string, key string) error {
+	seen := make(map[string]int, len(columns))
+	for i, c := range columns {
+		if j, ok := seen[c]; ok {
+			return fmt.Errorf("error: the columns read from the parquet file '%s' name column '%s' twice, at "+
+				"positions %d and %d: a parquet file's columns are read by name, each once, so every column after "+
+				"the second would be read one place left; remove the duplicate from the channel's columns", key, c, j, i)
+		}
+		seen[c] = i
+	}
+	return nil
+}
+
+// leafColumnsByField returns the parquet leaf column indices of each of the
+// file's top-level fields, by field index: a primitive field's own, a struct's,
+// a list's or a map's members'. It is the mapping the record reader applies to
+// the leaves it is given (pqarrow's SchemaManifest.GetFieldIndices).
+func leafColumnsByField(sc *pqschema.Schema) map[int][]int {
+	leaves := make(map[int][]int)
+	for col := range sc.NumColumns() {
+		if field := sc.Root().FieldIndexByField(sc.ColumnRoot(col)); field >= 0 {
+			leaves[field] = append(leaves[field], col)
+		}
+	}
+	return leaves
 }
 
 func (cpCtx *ComputePipesContext) processRecord(computePipesInputCh chan<- []any, arrowRecord arrow.Record,

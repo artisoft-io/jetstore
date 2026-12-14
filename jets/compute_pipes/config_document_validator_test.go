@@ -87,6 +87,9 @@ func TestConfigDocumentChecksAgreeWithTheStart(t *testing.T) {
 			  "input_channel": {"type": "input", "name": "input_row", "has_grouped_rows": true},
 			  "splitter_config": {"column": "k"}, "apply": []}]}]}`,
 			"cpipes_config_splitter_input"},
+		"a merge channel read as parquet": {
+			stepsDoc(plainStep, mergeOf(`{"name": "m", "read_step_id": "b", "format": "parquet"}`)),
+			"cpipes_config_merge_channel_format"},
 		"a compression no reader reads": {
 			`{"cluster_config": {}, "pipes_config": [{"type": "fan_out",
 			  "input_channel": {"type": "input", "name": "input_row", "compression": "lz4"}, "apply": []}]}`,

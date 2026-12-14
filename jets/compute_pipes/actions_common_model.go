@@ -198,10 +198,11 @@ type FileName struct {
 	StageChannel string
 	// ReadChannel, when set, is the channel whose file settings (format,
 	// delimiter, compression, encoding, quoting, sampling) read the file: a
-	// merge channel's. Unset, the file is the main input's and is read with
-	// pipes_config[0].input_channel's settings, and only then are the main
-	// input's own columns (part file key components, added input columns)
-	// appended to its rows.
+	// merge channel's, which only the csv reader reads (the parquet and
+	// fixed-width readers refuse one). Unset, the file is the main input's and
+	// is read with pipes_config[0].input_channel's settings, and only then are
+	// the main input's own columns (part file key components, added input
+	// columns) appended to its rows.
 	ReadChannel *InputChannelConfig
 	// RowsLeft, when positive, is what is left of the node's sampling_max_count
 	// when the file is read, and so the most rows the read may keep: a node keeps

@@ -889,9 +889,9 @@ type InputChannelConfig struct {
 	MergeChannels        []InputChannelConfig `json:"merge_channels,omitempty"`
 	NbrNodesAny          any                  `json:"nbr_nodes,omitzero"`
 	NbrRowsAny           any                  `json:"nbr_rows,omitzero"`
+	InputColumns         []string             `json:"input_columns,omitempty"` // Type input: see input_columns.go
 	schemaProviderConfig *SchemaProviderSpec
 }
-
 type OutputChannelConfig struct {
 	Comment string `json:"comment,omitempty"` // free text for the reader; ignored by JetStore
 	// Type range: memory (default), stage, output, sql
