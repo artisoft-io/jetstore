@@ -40,3 +40,4 @@ In the order they were recorded:
 - [Reading a file whose columns are in another order: reorder_columns_on_read](/docs/developer/compute-pipes/notes/reorder-columns-on-read/)
 - The rule optimizer's statistics, 2026-10-24: a jetrules step can count, over its sessions, what
   the rule optimizer orders by; see [The rule optimizer's statistics](/docs/developer/compute-pipes/optimizer-statistics/).
+- [The main input's columns: input_columns, parquet selection, and merge channels](/docs/developer/compute-pipes/notes/main-input-columns/)

@@ -7793,7 +7793,7 @@
             }
           ],
           "default": null,
-          "description": "For the main input channel only (the input channel of type input of the first step's first pipe): the columns to retain from the input file, by name, in place of source_config.input_columns_json. Applies to the main input formats parquet and parquet_select, which select columns by name; the start refuses it for another format (csv, headerless_csv and xlsx read input_columns_json by position) and with fixed_width. Each element accepts env vars, substituted at the start and checked after: no empty name, no name twice. A name the file lacks fails the read as one of input_columns_json does.",
+          "description": "For the main input channel only (the input channel of type input of the first step's first pipe): the columns to retain from the input file, by name, in place of source_config.input_columns_json. For parquet and parquet_select the reader selects each column by name. For csv and xlsx it selects by name from the columns the main input would have without it (input_columns_json, else the schema provider's columns, else the first file's header, made unique as the run makes them): the start gives each name's position in the file to the reader as reorder_columns_on_read, and refuses a name those columns lack, and enforce_row_min_length or enforce_row_max_length. Refused for headerless_csv, headerless_xlsx and fixed_width. Each element accepts env vars, substituted at the start and checked after: no empty name, no name twice. A name a parquet file lacks fails the read as one of input_columns_json does.",
           "title": "Input Columns"
         },
         "input_format_data_json": {

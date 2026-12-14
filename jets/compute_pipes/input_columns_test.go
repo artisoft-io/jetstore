@@ -12,8 +12,9 @@ import (
 // The sharding start takes the main input's columns from the fixed_width
 // positions, then the main input channel's input_columns, then
 // source_config.input_columns_json, then the schema provider's columns, and says
-// which (mainInputColumns). input_columns applies to parquet and parquet_select
-// only, accepts env vars, and is checked again once they are substituted.
+// which (mainInputColumns). input_columns applies to parquet, parquet_select, csv
+// and xlsx, accepts env vars, and is checked again once they are substituted; on
+// csv and xlsx it selects from the columns the main input would have without it.
 func TestTheMainInputColumnsComeFromTheFirstSourceThatHasThem(t *testing.T) {
 	spColumns := []SchemaColumnSpec{{Name: "a", Length: 1}, {Name: "b", Length: 2}, {Name: "c", Length: 3}}
 	env := map[string]any{"$EXTRA": "e", "$EMPTY": "", "$A": "a"}
@@ -28,46 +29,55 @@ func TestTheMainInputColumnsComeFromTheFirstSourceThatHasThem(t *testing.T) {
 		want       []string
 		wantSource string
 		refusal    []string // in the refusal, when refused
+		wantBase   []string // what input_columns selects from, on csv and xlsx
 	}{
 		"fixed_width: its positions, before input_columns_json": {
-			"fixed_width", channel(), `["x"]`, spColumns, []string{"a", "b", "c"}, "fixed_width", nil},
+			"fixed_width", channel(), `["x"]`, spColumns, []string{"a", "b", "c"}, "fixed_width", nil, nil},
 		"fixed_width with input_columns": {
 			"fixed_width", channel("a"), "", spColumns, nil, "",
-			[]string{"input_channel 'input_row'", "fixed_width", "parquet, parquet_select"}},
+			[]string{"input_channel 'input_row'", "fixed_width", "parquet, parquet_select, csv, xlsx"}, nil},
 		"parquet: input_columns before input_columns_json": {
-			"parquet", channel("c", "a"), `["a", "b"]`, spColumns, []string{"c", "a"}, "input_columns", nil},
+			"parquet", channel("c", "a"), `["a", "b"]`, spColumns, []string{"c", "a"}, "input_columns", nil, nil},
 		"parquet_select: input_columns before the schema provider": {
-			"parquet_select", channel("b"), "", spColumns, []string{"b"}, "input_columns", nil},
+			"parquet_select", channel("b"), "", spColumns, []string{"b"}, "input_columns", nil, nil},
 		"parquet: input_columns with env vars": {
-			"parquet", channel("$A", "x_$EXTRA"), "", nil, []string{"a", "x_e"}, "input_columns", nil},
+			"parquet", channel("$A", "x_$EXTRA"), "", nil, []string{"a", "x_e"}, "input_columns", nil, nil},
 		"parquet: input_columns empty once substituted": {
 			"parquet", channel("a", "$EMPTY"), "", nil, nil, "",
-			[]string{"input_channel 'input_row'", "input_columns[1] is empty", "env substituted"}},
+			[]string{"input_channel 'input_row'", "input_columns[1] is empty", "env substituted"}, nil},
 		"parquet: input_columns naming a column twice once substituted": {
 			"parquet", channel("a", "$A"), "", nil, nil, "",
-			[]string{"input_channel 'input_row'", "'a' twice"}},
-		"csv with input_columns": {
-			"csv", channel("a"), `["a"]`, nil, nil, "",
-			[]string{"input_channel 'input_row'", "'csv'", "by position", "parquet, parquet_select"}},
+			[]string{"input_channel 'input_row'", "'a' twice"}, nil},
+		"csv: input_columns selects from input_columns_json": {
+			"csv", channel("b"), `["a", "b"]`, spColumns, []string{"b"}, "selected by name from source_config input_columns_json",
+			nil, []string{"a", "b"}},
+		"csv: input_columns selects from the schema provider's columns": {
+			"csv", channel("c", "a"), "", spColumns, []string{"c", "a"}, "selected by name from schema provider 'sp'",
+			nil, []string{"a", "b", "c"}},
+		"csv: input_columns selects from the first file's header": {
+			"csv", channel("b"), "", nil, []string{"b"}, "selected by name from the first file's header", nil, nil},
+		"xlsx: input_columns selects from the first file's header": {
+			"xlsx", channel("$A"), "", nil, []string{"a"}, "selected by name from the first file's header", nil, nil},
 		"headerless_csv with input_columns": {
-			"headerless_csv", channel("a"), "", nil, nil, "", []string{"'headerless_csv'"}},
-		"xlsx with input_columns": {
-			"xlsx", channel("a"), "", nil, nil, "", []string{"'xlsx'"}},
+			"headerless_csv", channel("a"), `["a"]`, nil, nil, "",
+			[]string{"input_channel 'input_row'", "'headerless_csv'", "no header row", "parquet, parquet_select, csv, xlsx"}, nil},
+		"headerless_xlsx with input_columns": {
+			"headerless_xlsx", channel("a"), "", nil, nil, "", []string{"'headerless_xlsx'"}, nil},
 		"parquet: input_columns_json before the schema provider": {
-			"parquet", channel(), `["b"]`, spColumns, []string{"b"}, "input_columns_json", nil},
+			"parquet", channel(), `["b"]`, spColumns, []string{"b"}, "input_columns_json", nil, nil},
 		"csv: input_columns_json": {
-			"csv", nil, `["a", "b"]`, nil, []string{"a", "b"}, "input_columns_json", nil},
+			"csv", nil, `["a", "b"]`, nil, []string{"a", "b"}, "input_columns_json", nil, nil},
 		"csv: the schema provider's columns": {
-			"csv", channel(), "", spColumns, []string{"a", "b", "c"}, "schema provider 'sp'", nil},
+			"csv", channel(), "", spColumns, []string{"a", "b", "c"}, "schema provider 'sp'", nil, nil},
 		"parquet: none declared": {
-			"parquet", channel(), "", nil, nil, "the first file", nil},
+			"parquet", channel(), "", nil, nil, "the first file", nil, nil},
 	} {
 		spec := &SchemaProviderSpec{Key: "sp", FileConfig: FileConfig{Format: c.format}, Columns: c.spColumns}
 		sp := NewDefaultSchemaProvider()
 		if err := sp.Initialize(nil, spec, nil, false); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		got, source, err := mainInputColumns(c.ic, spec, sp, c.icJson, env)
+		got, source, sel, err := mainInputColumns(c.ic, spec, sp, c.icJson, env)
 		if c.refusal != nil {
 			if err == nil {
 				t.Errorf("%s: columns %v from %s; want a refusal", what, got, source)
@@ -82,6 +92,13 @@ func TestTheMainInputColumnsComeFromTheFirstSourceThatHasThem(t *testing.T) {
 		}
 		if err != nil || !reflect.DeepEqual(got, c.want) || !strings.Contains(source, c.wantSource) {
 			t.Errorf("%s: columns %v from %q, %v; want %v from %s", what, got, source, err, c.want, c.wantSource)
+		}
+		bySelection := isSelectedByPosition(c.format) && c.ic != nil && len(c.ic.InputColumns) > 0
+		switch {
+		case bySelection && (sel == nil || !reflect.DeepEqual(sel.base, c.wantBase) || !reflect.DeepEqual(sel.names, c.want)):
+			t.Errorf("%s: input_columns selects %+v; want %v from %v", what, sel, c.want, c.wantBase)
+		case !bySelection && sel != nil:
+			t.Errorf("%s: input_columns selects %+v; want no selection", what, sel)
 		}
 	}
 }
@@ -99,18 +116,18 @@ func TestInputColumnsIsRefusedOffTheMainInputChannel(t *testing.T) {
 		refusal []string // nil when valid
 	}{
 		"the main input channel of conditional_pipes_config": {
-			stepsDoc(`{"step_name": "s", "pipes_config": [`+main(`["a", "b"]`)+`]}`), nil},
+			stepsDoc(`{"step_name": "s", "pipes_config": [` + main(`["a", "b"]`) + `]}`), nil},
 		"the main input channel of reducing_pipes_config": {
 			`{"cluster_config": {}, "reducing_pipes_config": [[` + main(`["a"]`) + `]]}`, nil},
 		"pipes_config, which the start writes for the nodes": {
 			`{"cluster_config": {}, "pipes_config": [` + main(`["a"]`) + `]}`, nil},
 		"an env var": {
-			stepsDoc(`{"step_name": "s", "pipes_config": [`+main(`["$COLUMN"]`)+`]}`), nil},
+			stepsDoc(`{"step_name": "s", "pipes_config": [` + main(`["$COLUMN"]`) + `]}`), nil},
 		"a name listed twice": {
-			stepsDoc(`{"step_name": "s", "pipes_config": [`+main(`["a", "b", "a"]`)+`]}`),
+			stepsDoc(`{"step_name": "s", "pipes_config": [` + main(`["a", "b", "a"]`) + `]}`),
 			[]string{"conditional_pipes_config[0]", "'input_row'", "'a' twice, at [0] and [2]"}},
 		"an empty name": {
-			stepsDoc(`{"step_name": "s", "pipes_config": [`+main(`["a", " "]`)+`]}`),
+			stepsDoc(`{"step_name": "s", "pipes_config": [` + main(`["a", " "]`) + `]}`),
 			[]string{"'input_row'", "input_columns[1] is empty"}},
 		"a stage channel": {
 			stepsDoc(plainStep, `{"step_name": "t", "pipes_config": [{"type": "fan_out",
@@ -168,7 +185,7 @@ func TestInputColumnsReadAParquetFileAsInputColumnsJsonDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(ic *InputChannelConfig, icJson string) ([][]any, error) {
-		columns, _, err := mainInputColumns(ic, spec, sp, icJson, nil)
+		columns, _, _, err := mainInputColumns(ic, spec, sp, icJson, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
