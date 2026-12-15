@@ -307,6 +307,19 @@ func SetRulesUnitTestExecutor(e RulesUnitTestExecutor) RulesUnitTestExecutor {
 	return previous
 }
 
+// PoolReplaced points the apiserver's long-lived workers at dbpool, which
+// replaced the pool they were started with: the runbook executor, and the rules
+// unit test executor when it can follow a pool. Called before the old pool is
+// closed.
+func PoolReplaced(dbpool *pgxpool.Pool) {
+	if e := CurrentRunbookExecutor(); e != nil {
+		e.SetPool(dbpool)
+	}
+	if e, ok := currentRulesUnitTestExecutor().(interface{ SetPool(*pgxpool.Pool) }); ok {
+		e.SetPool(dbpool)
+	}
+}
+
 func currentRulesUnitTestExecutor() RulesUnitTestExecutor {
 	rulesUnitTestExecutorMu.Lock()
 	defer rulesUnitTestExecutorMu.Unlock()

@@ -54,6 +54,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -158,7 +159,10 @@ type rulesUnitTestJob struct {
 // RulesUnitTestPool runs queued rules unit tests, at most Size at a time, in the
 // order they were submitted.
 type RulesUnitTestPool struct {
-	config  RulesUnitTestPoolConfig
+	config RulesUnitTestPoolConfig
+	// pool, once set (SetPool), is the one every job uses in place of the one
+	// it was submitted with, which a secret rotation may have closed.
+	pool    atomic.Pointer[pgxpool.Pool]
 	mu      sync.Mutex
 	cond    *sync.Cond
 	queue   []rulesUnitTestJob
@@ -200,6 +204,20 @@ func (p *RulesUnitTestPool) Submit(dbpool *pgxpool.Pool, runs []RulesUnitTestRun
 	p.cond.Broadcast()
 }
 
+// SetPool makes dbpool the one the queued and running tests are marked and
+// recorded on, after the apiserver replaced and closed the pool they were
+// submitted with.
+func (p *RulesUnitTestPool) SetPool(dbpool *pgxpool.Pool) { p.pool.Store(dbpool) }
+
+// db is the pool job is marked and recorded on: the one set by SetPool, read at
+// each use, else the one it was submitted with.
+func (p *RulesUnitTestPool) db(job rulesUnitTestJob) *pgxpool.Pool {
+	if pool := p.pool.Load(); pool != nil {
+		return pool
+	}
+	return job.dbpool
+}
+
 // wait returns when every submitted run has been recorded. For tests.
 func (p *RulesUnitTestPool) wait() { p.pending.Wait() }
 
@@ -223,11 +241,11 @@ func (p *RulesUnitTestPool) execute(job rulesUnitTestJob) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("rules unit test run %d: panic in the executor: %v", job.run.Key, r)
-			recordRulesUnitTestFailure(job.dbpool, job.run.Key, fmt.Sprintf("the executor failed: %v", r), "", 0)
+			recordRulesUnitTestFailure(p.db(job), job.run.Key, fmt.Sprintf("the executor failed: %v", r), "", 0)
 		}
 	}()
 	ctx := context.Background()
-	tag, err := job.dbpool.Exec(ctx, `UPDATE jetsapi.rules_unit_test_execution
+	tag, err := p.db(job).Exec(ctx, `UPDATE jetsapi.rules_unit_test_execution
 		SET status = $1, last_update = DEFAULT WHERE key = $2 AND status = $3`,
 		RulesUnitTestExecuting, job.run.Key, RulesUnitTestQueued)
 	if err != nil {
@@ -240,9 +258,9 @@ func (p *RulesUnitTestPool) execute(job rulesUnitTestJob) {
 		return
 	}
 	outcome := p.runHarness(job.run)
-	if err := recordRulesUnitTestOutcome(job.dbpool, job.run.Key, outcome); err != nil {
+	if err := recordRulesUnitTestOutcome(p.db(job), job.run.Key, outcome); err != nil {
 		log.Printf("rules unit test run %d: while recording its outcome: %v", job.run.Key, err)
-		recordRulesUnitTestFailure(job.dbpool, job.run.Key,
+		recordRulesUnitTestFailure(p.db(job), job.run.Key,
 			fmt.Sprintf("the outcome could not be recorded: %v", err), outcome.log, outcome.durationMs)
 	}
 }
