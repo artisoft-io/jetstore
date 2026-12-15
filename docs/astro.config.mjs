@@ -26,6 +26,9 @@ export default defineConfig({
 	// Every page is a directory with an index.html (/docs/user/), and every
 	// internal link ends with a slash, which the links validator enforces.
 	trailingSlash: 'always',
+	// Starlight 0.43 honours this and otherwise defaults to Astro's "attribute"
+	// strategy; "where" keeps the specificity the site's styles were written for.
+	scopedStyleStrategy: 'where',
 	build: { format: 'directory' },
 	outDir: './dist',
 	integrations: [
