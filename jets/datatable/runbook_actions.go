@@ -66,13 +66,13 @@ var errRunbookWhileCompile = rbErr(http.StatusConflict,
 func (e *RunbookExecutor) runbookEnvironment(ctx context.Context, workspaceName string) runbook.Environment {
 	var env runbook.Environment
 	var release, version *string
-	if err := e.pool.QueryRow(ctx, `SELECT max(version) FROM jetsapi.jetstore_release`).Scan(&release); err == nil && release != nil {
+	if err := e.db().QueryRow(ctx, `SELECT max(version) FROM jetsapi.jetstore_release`).Scan(&release); err == nil && release != nil {
 		env.JetstoreRelease = *release
 	}
 	if env.JetstoreRelease == "" {
 		env.JetstoreRelease = os.Getenv("JETS_VERSION")
 	}
-	if err := e.pool.QueryRow(ctx, `SELECT max(version) FROM jetsapi.workspace_version
+	if err := e.db().QueryRow(ctx, `SELECT max(version) FROM jetsapi.workspace_version
 		WHERE workspace_name = $1 OR workspace_name IS NULL`, workspaceName).Scan(&version); err == nil && version != nil {
 		env.WorkspaceVersion = *version
 	}
@@ -104,7 +104,7 @@ func (e *RunbookExecutor) ListRunbooks(ctx context.Context, workspaceName string
 		return nil, err
 	}
 	last := map[string]map[string]any{}
-	rows, err := e.pool.Query(ctx, `SELECT DISTINCT ON (runbook) runbook, key, status, started_at
+	rows, err := e.db().Query(ctx, `SELECT DISTINCT ON (runbook) runbook, key, status, started_at
 		FROM jetsapi.runbook_run WHERE workspace_name = $1 ORDER BY runbook, key DESC`, workspaceName)
 	if err != nil {
 		return nil, fmt.Errorf("while reading the last runs: %v", err)
@@ -177,7 +177,7 @@ func (e *RunbookExecutor) ListRuns(ctx context.Context, workspaceName, name stri
 		args = append(args, name)
 	}
 	q += ` ORDER BY key DESC LIMIT ` + strconv.Itoa(limit)
-	rows, err := e.pool.Query(ctx, q, args...)
+	rows, err := e.db().Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("while listing runs: %v", err)
 	}
@@ -195,11 +195,11 @@ func (e *RunbookExecutor) ListRuns(ctx context.Context, workspaceName, name stri
 
 // GetRun is a run with every step row.
 func (e *RunbookExecutor) GetRun(ctx context.Context, key int64) (*map[string]any, error) {
-	run, err := loadRun(ctx, e.pool, key, false)
+	run, err := loadRun(ctx, e.db(), key, false)
 	if err != nil {
 		return nil, err
 	}
-	steps, err := loadSteps(ctx, e.pool, key)
+	steps, err := loadSteps(ctx, e.db(), key)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (e *RunbookExecutor) StartRun(ctx context.Context, actor, workspaceName, na
 		RevisionFiles: map[string]map[string]string{"1": lr.Files},
 		Environment:   env, StartedBy: actor, ActingUser: actor,
 	}
-	tx, err := e.pool.Begin(ctx)
+	tx, err := e.db().Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +321,7 @@ func paramsJSON(vals map[string]runbook.Value) (map[string]json.RawMessage, erro
 // control runs fn on a run in one transaction holding its row lock, then
 // saves the run, wakes the executor and answers the run as it now stands.
 func (e *RunbookExecutor) control(ctx context.Context, key int64, fn func(tx pgx.Tx, run *rbRun, steps []*rbStep) error) (*map[string]any, error) {
-	tx, err := e.pool.Begin(ctx)
+	tx, err := e.db().Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -763,7 +763,7 @@ func (e *RunbookExecutor) Abort(ctx context.Context, actor string, key int64) (*
 // what lets the result leave the database; a second release answers the
 // same result and keeps the first releaser.
 func (e *RunbookExecutor) Release(ctx context.Context, actor string, key int64) (*map[string]any, error) {
-	tx, err := e.pool.Begin(ctx)
+	tx, err := e.db().Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -794,14 +794,14 @@ func (e *RunbookExecutor) Release(ctx context.Context, actor string, key int64) 
 
 // Export answers a released run's result; nothing is exported before release.
 func (e *RunbookExecutor) Export(ctx context.Context, key int64) (*map[string]any, error) {
-	run, err := loadRun(ctx, e.pool, key, false)
+	run, err := loadRun(ctx, e.db(), key, false)
 	if err != nil {
 		return nil, err
 	}
 	if run.ReleasedBy == nil {
 		return nil, rbErr(http.StatusConflict, "run %d has not been released; release it before exporting it", key)
 	}
-	steps, err := loadSteps(ctx, e.pool, key)
+	steps, err := loadSteps(ctx, e.db(), key)
 	if err != nil {
 		return nil, err
 	}

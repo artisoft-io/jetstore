@@ -1,15 +1,12 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"os"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
-	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/user"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Sync the current ui container secrets with secret manager
@@ -40,18 +37,10 @@ func (server *Server) SecretsRotated() error {
 			log.Println(err)
 			return err
 		}
-		// re-open db connection
-		server.dbpool.Close()
-		server.dbpool, err = pgxpool.New(context.Background(), dsn)
-		if err != nil {
-			err = fmt.Errorf("rotate secrets: while opening db connection: %v", err)
-			log.Println(err)
-			return err
-		}
-		// The restricted logins keep their own passwords; their pools copy this
-		// pool's connection settings, so they are reopened beside it.
-		if err = datatable.EnsureRestrictedLogins(context.Background(), server.dbpool); err != nil {
-			err = fmt.Errorf("rotate secrets: while re-opening the restricted database logins: %v", err)
+		// Re-open the db connection: the new pool before the old is closed, the
+		// runbook executor and the restricted logins with it (replacePool).
+		if err = server.replacePool(dsn); err != nil {
+			err = fmt.Errorf("rotate secrets: %v", err)
 			log.Println(err)
 			return err
 		}

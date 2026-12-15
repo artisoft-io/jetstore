@@ -20,16 +20,32 @@ import (
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/user"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // RunbookDataTableOps is RunbookJetStore over a DataTableContext.
 type RunbookDataTableOps struct {
 	Ctx *DataTableContext
+	// Pool, when set, is the apiserver's current pool, read at each
+	// operation in place of Ctx.Dbpool: a secret rotation or a reconnection
+	// replaces the apiserver's pool and closes the one Ctx was made with.
+	Pool func() *pgxpool.Pool
+}
+
+// dataTableContext is Ctx on the current pool.
+func (o RunbookDataTableOps) dataTableContext() *DataTableContext {
+	if o.Pool == nil {
+		return o.Ctx
+	}
+	c := *o.Ctx
+	c.Dbpool = o.Pool()
+	return &c
 }
 
 // StartPending is Check Pending.
 func (o RunbookDataTableOps) StartPending(ctx context.Context, actor string) error {
-	return o.Ctx.StartPendingTasks()
+	c := o.dataTableContext()
+	return c.StartPendingTasks()
 }
 
 // StartPipeline inserts a submitted pipeline_execution_status row through
@@ -37,6 +53,7 @@ func (o RunbookDataTableOps) StartPending(ctx context.Context, actor string) err
 // submitted and its user_email the person, whatever the runbook says; a row
 // with no session_id gets a reserved one.
 func (o RunbookDataTableOps) StartPipeline(ctx context.Context, actor string, row map[string]any) (string, error) {
+	c := o.dataTableContext()
 	data := make(map[string]any, len(row)+3)
 	for k, v := range row {
 		data[k] = v
@@ -46,7 +63,7 @@ func (o RunbookDataTableOps) StartPipeline(ctx context.Context, actor string, ro
 	sid, _ := data["session_id"].(string)
 	if sid == "" {
 		var err error
-		if sid, err = ReserveSessionId(o.Ctx.Dbpool); err != nil {
+		if sid, err = ReserveSessionId(c.Dbpool); err != nil {
 			return "", fmt.Errorf("while reserving a session id: %v", err)
 		}
 		data["session_id"] = sid
@@ -55,7 +72,7 @@ func (o RunbookDataTableOps) StartPipeline(ctx context.Context, actor string, ro
 	if err != nil {
 		return "", fmt.Errorf("while identifying %s to InsertRows: %v", actor, err)
 	}
-	_, status, err := o.Ctx.InsertRows(&DataTableAction{
+	_, status, err := c.InsertRows(&DataTableAction{
 		Action:      "insert_rows",
 		FromClauses: []FromClause{{Schema: "jetsapi", Table: "pipeline_execution_status"}},
 		Data:        []map[string]any{data},
@@ -68,7 +85,8 @@ func (o RunbookDataTableOps) StartPipeline(ctx context.Context, actor string, ro
 
 // PutSchemaEvent is Put Schema Event.
 func (o RunbookDataTableOps) PutSchemaEvent(ctx context.Context, actor, event, key string) ([]string, error) {
-	res, _, err := o.Ctx.PutSchemaEventToS3(&RegisterFileKeyAction{
+	c := o.dataTableContext()
+	res, _, err := c.PutSchemaEventToS3(&RegisterFileKeyAction{
 		Action: "put_schema_event_to_s3",
 		Data:   []map[string]any{{"event": event, "file_key": key}},
 	}, "")
@@ -83,7 +101,8 @@ func (o RunbookDataTableOps) PutSchemaEvent(ctx context.Context, actor, event, k
 // compile, waited for until the deadline. A compile still running at the
 // deadline goes on and writes its own status; the step fails.
 func (o RunbookDataTableOps) Compile(ctx context.Context, actor, workspaceName string, deadline time.Duration) error {
-	if status, err := claimCompile(o.Ctx.Dbpool, workspaceName, nil); err != nil {
+	c := o.dataTableContext()
+	if status, err := claimCompile(c.Dbpool, workspaceName, nil); err != nil {
 		if status == http.StatusConflict {
 			return fmt.Errorf("refused: %v", err)
 		}
@@ -92,7 +111,7 @@ func (o RunbookDataTableOps) Compile(ctx context.Context, actor, workspaceName s
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		compileWorkspaceAction(o.Ctx, &DataTableAction{
+		compileWorkspaceAction(c, &DataTableAction{
 			Action:        "workspace_insert_rows",
 			FromClauses:   []FromClause{{Table: "compile_workspace_by_name"}},
 			WorkspaceName: workspaceName,
@@ -110,7 +129,7 @@ func (o RunbookDataTableOps) Compile(ctx context.Context, actor, workspaceName s
 	}
 	var status string
 	var gitLog *string
-	err := o.Ctx.Dbpool.QueryRow(context.Background(), `SELECT coalesce(status, ''), last_git_log
+	err := c.Dbpool.QueryRow(context.Background(), `SELECT coalesce(status, ''), last_git_log
 		FROM jetsapi.workspace_registry WHERE workspace_name = $1`, workspaceName).Scan(&status, &gitLog)
 	if err != nil {
 		return fmt.Errorf("while reading the compile's status: %v", err)
