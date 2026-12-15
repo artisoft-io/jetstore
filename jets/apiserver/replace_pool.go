@@ -11,9 +11,10 @@ import (
 // replacePool makes a pool on dsn the server's, after a secret rotation or to
 // reconnect. It opens the new pool before closing the old, so a failure to
 // open keeps the old pool rather than leaving the server with none. It points
-// the runbook executor at the new pool, which held the one it was started
-// with and closed by this call, then reopens the restricted logins beside it,
-// and closes the old pool last.
+// the runbook executor and the rules unit test executor at the new pool, which
+// held the one they were started with and closed by this call
+// (datatable.PoolReplaced), then reopens the restricted logins beside it, and
+// closes the old pool last.
 func (server *Server) replacePool(dsn string) error {
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
@@ -21,9 +22,7 @@ func (server *Server) replacePool(dsn string) error {
 	}
 	old := server.dbpool
 	server.dbpool = pool
-	if e := datatable.CurrentRunbookExecutor(); e != nil {
-		e.SetPool(pool)
-	}
+	datatable.PoolReplaced(pool)
 	if old != nil {
 		defer old.Close()
 	}
