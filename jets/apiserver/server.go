@@ -686,7 +686,8 @@ func listenAndServe() error {
 	if err != nil {
 		return fmt.Errorf("while opening db connection: %v", err)
 	}
-	defer server.dbpool.Close()
+	// The pool open at exit, which a secret rotation may have replaced.
+	defer func() { server.dbpool.Close() }()
 
 	// Check that JetStore schema exist
 	err = server.checkJetStoreSchema()
@@ -727,7 +728,10 @@ func listenAndServe() error {
 	// interrupted and its run paused, and nothing reruns on its own. The sweep
 	// leaves alone a run another live apiserver task is driving.
 	runbookExec := datatable.NewRunbookExecutor(server.dbpool,
-		datatable.RunbookDataTableOps{Ctx: datatable.NewDataTableContext(server.dbpool, globalDevMode, *usingSshTunnel, unitTestDir, adminEmail)},
+		datatable.RunbookDataTableOps{
+			Ctx:  datatable.NewDataTableContext(server.dbpool, globalDevMode, *usingSshTunnel, unitTestDir, adminEmail),
+			Pool: func() *pgxpool.Pool { return server.dbpool },
+		},
 		nil)
 	if n, err := runbookExec.SweepInterrupted(context.Background()); err != nil {
 		log.Println("Warning: while sweeping interrupted runbook steps:", err)
@@ -942,29 +946,10 @@ func listenAndServe() error {
 				hbaErrCount = 0
 
 				// Check if the secrets have rotated
-				tm, err := server.GetLastSecretRotation()
-				if err != nil {
-					log.Println("Warning: while getting last time the secret were rotated from db:", err)
-					err = nil
-				}
-				if tm != nil {
-					if server.LastSecretRotation == nil || tm.After(*server.LastSecretRotation) {
-						// The secrets have rotated, update the cached value of the secerts
-						err = server.SecretsRotated()
-						if err != nil {
-							log.Println("Warning: while SecretsRotated:", err)
-							server.report(reportedevent.SeverityError, reportedevent.SecretRotationFailed,
-								map[string]any{"error": err.Error(), "rotated_at": tm.UTC().Format(time.RFC3339)},
-								"the secrets rotated at %s and this apiserver task did not reload them: %v",
-								tm.UTC().Format(time.RFC3339), err)
-							err = nil
-						}
-						server.LastSecretRotation = tm
-					}
-				}
+				server.checkSecretRotation(server.SecretsRotated)
 
 				// Start pending task and check for timeouts
-				err = datatable.NewDataTableContext(server.dbpool, false, false, nil, nil).StartPendingTasks()
+				err := datatable.NewDataTableContext(server.dbpool, false, false, nil, nil).StartPendingTasks()
 				if err != nil {
 					log.Println("Warning: while StartPendingTasks:", err)
 					server.report(reportedevent.SeverityWarning, reportedevent.PendingTasksNotStarted,
@@ -1006,6 +991,29 @@ func listenAndServe() error {
 
 var hbaErrCount int
 
+// checkSecretRotation reloads the secrets with reload when they rotated since
+// the last reload. The rotation is taken as seen only once reload succeeds, so
+// a failed reload is reported (secret_rotation_failed) and tried again at the
+// next check rather than never.
+func (server *Server) checkSecretRotation(reload func() error) {
+	tm, err := server.GetLastSecretRotation()
+	if err != nil {
+		log.Println("Warning: while getting last time the secret were rotated from db:", err)
+	}
+	if tm == nil || (server.LastSecretRotation != nil && !tm.After(*server.LastSecretRotation)) {
+		return
+	}
+	if err = reload(); err != nil {
+		log.Println("Warning: while SecretsRotated:", err)
+		server.report(reportedevent.SeverityError, reportedevent.SecretRotationFailed,
+			map[string]any{"error": err.Error(), "rotated_at": tm.UTC().Format(time.RFC3339)},
+			"the secrets rotated at %s and this apiserver task did not reload them; it tries again "+
+				"next hour: %v", tm.UTC().Format(time.RFC3339), err)
+		return
+	}
+	server.LastSecretRotation = tm
+}
+
 func (server *Server) GetLastSecretRotation() (tm *time.Time, err error) {
 	var sqltm sql.NullTime
 	err = server.dbpool.QueryRow(context.Background(), "SELECT MAX(last_update) FROM jetsapi.secret_rotation").Scan(&sqltm)
@@ -1028,18 +1036,11 @@ func (server *Server) GetLastSecretRotation() (tm *time.Time, err error) {
 					log.Println(err)
 					return nil, err
 				}
-				// reset the db connection
-				server.dbpool.Close()
-				server.dbpool, err = pgxpool.New(context.Background(), *dsn)
-				if err != nil {
+				// Reset the db connection: the new pool before the old is closed,
+				// the runbook executor and the restricted logins with it
+				// (replacePool).
+				if err = server.replacePool(*dsn); err != nil {
 					err = fmt.Errorf("while re-opening db connection in GetLastSecretRotation: %v", err)
-					log.Println(err)
-					return nil, err
-				}
-				// The restricted logins' pools copy this pool's connection
-				// settings, so they are reopened with it.
-				if err = datatable.EnsureRestrictedLogins(context.Background(), server.dbpool); err != nil {
-					err = fmt.Errorf("while re-opening the restricted database logins: %v", err)
 					log.Println(err)
 					return nil, err
 				}
