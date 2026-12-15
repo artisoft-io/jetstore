@@ -19,8 +19,8 @@ it used, with the format and the count:
 2. **the main input channel's `input_columns`**: the columns the pipeline retains, by name;
 3. **`source_config.input_columns_json`**;
 4. **the schema provider's columns**;
-5. **none**: the sharding start reads them from the first file's header (csv, xlsx), and the parquet
-   read takes them from the first file's schema.
+5. **none**: the sharding start reads them from the first file's header (csv, xlsx), and for parquet
+   the start reads the first file's columns from its footer and every node takes them (since 2026-12-14).
 
 The sharding start then makes the names unique (a repeated `a` becomes `a_2`, the originals kept) and
 appends the partfile key components and the input channel's added columns.
@@ -135,8 +135,8 @@ failed at its second file with `column a_2 is not found`.
 **A parquet main input with no columns declared** is read whole: its columns are the first file's,
 then the partfile key components, then the added columns (`parquetInputColumns`). Until 2026-12-13 a
 read with no declared columns and an added column computed a negative column count and panicked.
-Each node takes them from its own first file; see *A main input of several files* for what is checked
-of its other files.
+Every node takes the run's first file's columns, which the sharding start reads; see *A main input of
+several files* for what is checked of each node's files.
 
 **On a node, the read resolves the columns once, before it reads a row.** The main input read and
 `StartComputePipes` run on two goroutines. The read takes the schema of the node's first file, sets the
@@ -174,13 +174,21 @@ their own csv settings. A main input with declared columns (`input_columns_json`
 provider's columns, a fixed-width layout) is not checked: its columns are the configuration's, and a
 headerless format has no header.
 
-**parquet, no columns declared.** Each node takes the columns from its own first file's schema, and
-reads every column by name, so a column missing from a later file fails its read. A later file with a
-column the node's first file does not have **fails the read** too, naming the columns that differ
-(`checkParquetFileColumns`): until 2026-12-14 it was read without that column, and a node whose first
-file had it gave its records a column the other nodes' records did not. **Nodes are not compared
-with each other**: two nodes whose files each agree among themselves, and not with the other node's,
-still read different columns. Declare the main input's columns to give every node the same ones.
+**parquet, no columns declared.** The sharding start reads the columns of the run's first file from
+its footer alone (two ranged reads, `fetchParquetFirstFileColumns`,
+`jets/compute_pipes/parquet_first_file_columns.go`) and hands them to the nodes as it hands a csv header
+(`FileHeader`, `FileHeaderKey`). **Every node takes those columns, in their order**, reads every column
+by name, and **fails the read of any file whose columns are not those**, in any order, naming the
+columns that differ and the run's first file (`checkParquetFileColumns`); a node's own first file is
+checked too. A node whose first file holds the same columns in another order reads them into the run's
+order, and the schema it hands to `StartComputePipes` is in that order.
+
+Until 2026-12-14 each node took its own first file's columns. From then until the start read the run's
+first file (the same day), a node already refused a file whose columns were not its own first file's;
+before that, a later file with an extra column was read without it. **Two nodes whose files differed
+wholly, or held the same columns in another order, each read their own columns**, and node 0's were
+the ones recorded for the later steps. Declaring the main input's columns still gives every node the
+same columns, and then the first file's are not read.
 
 **`discard_file_headers` has no effect.** No reader reads it: it is merged between the input channel
 and the schema provider and nothing after. Whenever the main input's columns are declared, the declared

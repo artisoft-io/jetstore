@@ -175,6 +175,37 @@ func (psi *ParquetSchemaInfo) Columns() []string {
 	return columns
 }
 
+// inColumnOrder returns the schema with its fields in the order of columns,
+// the same names in another order, as the main input takes them from the run's
+// first file. It is returned as it is when the names are not the same, or a
+// name is repeated.
+func (psi *ParquetSchemaInfo) inColumnOrder(columns []string) *ParquetSchemaInfo {
+	if len(columns) != len(psi.Fields) {
+		return psi
+	}
+	byName := make(map[string]*FieldInfo, len(psi.Fields))
+	for _, f := range psi.Fields {
+		byName[f.Name] = f
+	}
+	if len(byName) != len(psi.Fields) {
+		return psi
+	}
+	fields := make([]*FieldInfo, 0, len(columns))
+	inOrder := true
+	for i, c := range columns {
+		f, ok := byName[c]
+		if !ok {
+			return psi
+		}
+		inOrder = inOrder && psi.Fields[i] == f
+		fields = append(fields, f)
+	}
+	if inOrder {
+		return psi
+	}
+	return &ParquetSchemaInfo{Fields: fields}
+}
+
 func (psi *ParquetSchemaInfo) ArrowSchema() *arrow.Schema {
 	if psi.schema == nil {
 		psi.buildArrowSchema()

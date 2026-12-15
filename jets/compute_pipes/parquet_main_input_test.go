@@ -17,7 +17,8 @@ type parquetLoadCase struct {
 	declared    []string
 	domainClass string
 	added       []string
-	files       []string // parquet files, copied: the loader removes what it reads
+	files       []string          // parquet files, copied: the loader removes what it reads
+	runFirst    *parquetFirstFile // the run's first file's columns, from the sharding start
 }
 
 type parquetLoadResult struct {
@@ -26,6 +27,7 @@ type parquetLoadResult struct {
 	ircErr    error
 	loaderErr error
 	columns   []string // the main input's columns once the read is done
+	schema    []string // the columns of the schema handed to StartComputePipes
 }
 
 func loadParquetMainInput(t *testing.T, c parquetLoadCase) parquetLoadResult {
@@ -40,6 +42,10 @@ func loadParquetMainInput(t *testing.T, c parquetLoadCase) parquetLoadResult {
 	cpCtx.Done = make(chan struct{})
 	cpCtx.ChResults = &ChannelResults{LoadFromS3FilesResultCh: make(chan LoadFromS3FilesResult, 10)}
 	cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.DomainClass = c.domainClass
+	if c.runFirst != nil {
+		cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.FileHeader = c.runFirst.columns
+		cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.FileHeaderKey = c.runFirst.key
+	}
 	ic := &cpCtx.CpConfig.PipesConfig[0].InputChannel
 	ic.Name, ic.BadRowsConfig = "input_row", nil
 	cpCtx.FileNamesCh = []chan FileName{make(chan FileName, len(c.files))}
@@ -64,6 +70,7 @@ func loadParquetMainInput(t *testing.T, c parquetLoadCase) parquetLoadResult {
 		// StartComputePipes: the schema, then the columns from it
 		defer close(started)
 		if s := <-inputSchemaCh; s != nil {
+			res.schema = s.Columns()
 			res.irc, res.ircErr = cpCtx.inputRowColumnsOfSchema(s)
 		}
 	}()

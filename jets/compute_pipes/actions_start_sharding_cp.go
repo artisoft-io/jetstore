@@ -413,7 +413,17 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 		PipesConfig:     pipeConfig,
 	}
 	// Each node checks the main input's other files against the first file's
-	// header (main_input_file_columns.go).
+	// header (main_input_file_columns.go). A parquet main input with no columns
+	// declared: every node takes the columns of the run's first file, read here
+	// from its footer, and refuses a file without them (parquet_first_file_columns.go).
+	if !cpipesStartup.IsMergeFileOnly && strings.HasPrefix(format, "parquet") && len(cpipesStartup.InputColumns) == 0 {
+		columns, err := fetchParquetFirstFileColumns(mainInputSchemaProvider.Bucket, shardResult.firstKey,
+			shardResult.firstKeyFileSize)
+		if err != nil {
+			return result, mainInputSchemaProvider, err
+		}
+		cpipesStartup.firstFile = &mainInputFirstFile{header: columns, key: shardResult.firstKey}
+	}
 	if ff := cpipesStartup.firstFile; ff != nil {
 		cpShardingConfig.CommonRuntimeArgs.SourcesConfig.MainInput.FileHeader = ff.header
 		cpShardingConfig.CommonRuntimeArgs.SourcesConfig.MainInput.FileHeaderKey = ff.key

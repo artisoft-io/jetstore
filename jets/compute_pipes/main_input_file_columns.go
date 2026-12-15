@@ -45,9 +45,17 @@ import (
 // without it, and a node whose first file had it gave its records a column the
 // other nodes' records did not. Each node now refuses a file whose columns are
 // not its first file's (checkParquetFileColumns), naming the columns that
-// differ. Nodes whose files all agree with each other but not with another
-// node's are not compared: that would need the nodes to share their first
-// file's schema. Declaring the columns gives every node the same columns.
+// differ.
+//
+// Since 2026-12-14 too, the nodes share the run's first file's columns: the
+// sharding start reads them from that file's footer (parquet_first_file_columns.go)
+// and hands them to the nodes as it hands a csv header (InputSourceSpec.FileHeader).
+// Each node takes them, in their order, as the main input's columns, and refuses
+// any file without them, its own first file included. Until then each node took
+// its own first file's columns, so two nodes whose files differed wholly, or
+// held the same columns in another order, each read its own columns, and node
+// 0's were the ones recorded for the later steps. Declaring the columns gives
+// every node the same columns, as before.
 
 // checkFileHeader checks the header of a file of a sharding step's main input
 // against the run's first file's, when that header gave the run its columns:
@@ -117,8 +125,9 @@ func normaliseFileHeader(header []string) []string {
 	return out
 }
 
-// parquetFirstFile is a node's first parquet file of the main input and its
-// columns, when the main input declares none (resolveParquetMainInput).
+// parquetFirstFile is the run's first parquet file of the main input and its
+// columns, or the node's first when the start gave none, when the main input
+// declares no columns (resolveParquetMainInput).
 // mainInputFirstFile is the header of the run's first csv or xlsx file, which
 // the sharding start read (takeFileHeader), and its key.
 type mainInputFirstFile struct {
@@ -132,7 +141,7 @@ type parquetFirstFile struct {
 }
 
 // checkParquetFileColumns refuses a parquet file of the main input, key, whose
-// columns are not those of the node's first file, first, in any order, as
+// columns are not those of the run's first file, first, in any order, as
 // described above.
 func checkParquetFileColumns(key string, columns []string, first *parquetFirstFile) error {
 	if first == nil || key == first.key {
@@ -150,7 +159,7 @@ func checkParquetFileColumns(key string, columns []string, first *parquetFirstFi
 	if len(missing) > 0 {
 		diff = append(diff, fmt.Sprintf("it does not have %s, which the first file has", quoteNames(missing)))
 	}
-	return fmt.Errorf("error: main input parquet file '%s' has other columns than this node's first file '%s', "+
+	return fmt.Errorf("error: main input parquet file '%s' has other columns than the main input's first file '%s', "+
 		"whose schema gives the main input its columns when none are declared: %s. Declare the main input's "+
 		"columns (input_columns, input_columns_json or the schema provider's columns) to read the columns the "+
 		"files have in common", key, first.key, strings.Join(diff, "; "))
