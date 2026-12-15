@@ -148,8 +148,11 @@ func TestLociThatMapToNoCauseClass(t *testing.T) {
 	// no hypothesis, and its failure_details is the evidence of why.
 	// main_input_empty is in none either: an empty file arrived, and
 	// source_delivery_failure, the nearest class, is about what did not.
+	// run_error_reported is in none: the classes are causes of a run's
+	// failure, and the run did not fail; the reported row's message is the
+	// evidence of what went wrong after it ended.
 	want := []string{triage.LocusStepNeverStarted, triage.LocusPerRecordFailuresUnreportable,
-		triage.LocusJobFailed, triage.LocusMainInputEmpty}
+		triage.LocusJobFailed, triage.LocusMainInputEmpty, triage.LocusRunErrorReported}
 	slices.Sort(unmapped)
 	slices.Sort(want)
 	if !slices.Equal(unmapped, want) {

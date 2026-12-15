@@ -755,7 +755,7 @@ row is for the agent layer, and for anyone who queries the database rather than 
   database shows it, because the run's status was recorded before the step failed: a status update
   whose output registration `input_registry` refused leaves its run `completed`. A **warning** is
   one the component went on past, because failing the pipeline for it would be worse.
-- **`source`** is the component (`status_update`, `migratedb`), **`event_code`** what happened, as a
+- **`source`** is the component (`status_update`, `migratedb`, `apiserver`), **`event_code`** what happened, as a
   stable code. A new kind of event adds a code to `jets/reportedevent`; the codes in use:
 
 | `event_code` | Severity | Source | What it means |
@@ -764,14 +764,20 @@ row is for the agent layer, and for anyone who queries the database rather than 
 | `pipeline_coordinator_update_failed` | error | `status_update` | The run's request's coordinator map was not updated, so a pipeline waiting on it may not start. |
 | `run_manifest_not_written` | warning | `status_update` | A completed run has no [run manifest](/docs/developer/compute-pipes/run-manifest/). |
 | `run_input_summary_not_written` | warning | `status_update` | The run's main input count and span, shown on Pipeline Status, were not written. |
-| `pending_tasks_not_started` | warning | `status_update` | The pipelines waiting as `pending` were not started by this status update; the next one tries again. |
+| `pending_tasks_not_started` | warning | `status_update`, `apiserver` | The pipelines waiting as `pending` were not started by this status update, the apiserver's hourly start, or its start when the pipeline hold was released (`details.trigger`); the next one tries again. |
 | `check_constraint_not_valid` | warning | `migratedb` | A system table's CHECK constraint is `NOT VALID` because rows violate it (above); reported by every migration until none does. |
+| `secret_rotation_failed` | error | `apiserver` | The secrets rotated and an apiserver task did not reload them: the API secret, the database connection, the restricted logins or the encryption key. |
+| `session_deletions_failed` | error | `apiserver` | A run of the user deletions stopped before it finished; the sessions it did not reach stay queued in `session_deletion`. |
+| `workspace_status_not_written` | error | `apiserver` | A workspace compile or client configuration load finished after its request was answered, and its status was not written to `workspace_registry`, which still reads in progress. |
+| `startup_step_failed` | warning | `apiserver` | A step of the apiserver's start it went on past (`details.step`): stashing the workspace files, registering the active workspace, syncing the overrides from the database, or sweeping the work a stopped apiserver left running. |
 
 - **`client`**, **`session_id`** and **`pipeline_execution_status_key`** name the run, where there is
-  one; a migration's events have none. **`message`** is the sentence the log carries, and
+  one; a migration's and the apiserver's events have none. **`message`** is the sentence the log carries, and
   **`details`** the particulars as a JSON object (the table, the constraint, the count).
 
-A run's events are deleted with its session. A write that does not land (a database not yet
+Shadow triage reads a run's errors, not its warnings, at the locus **run_error_reported** (see
+[Incidents](/docs/user/screens/incidents/#an-error-reported-for-a-run-that-completed)), so a
+run that reports one raises an incident. A run's events are deleted with its session. A write that does not land (a database not yet
 migrated) is logged, and never fails the step that reports it. To see what was reported lately:
 
 ```sql

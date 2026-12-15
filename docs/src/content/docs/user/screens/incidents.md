@@ -202,6 +202,27 @@ what happened without your having to read its evidence.
 - **No cause is proposed.** No cause class describes an empty input, so the incident has no
   hypothesis and stays *triaged*. Whether an empty file is wrong is the feed's to say.
 
+### An error reported for a run that completed
+
+Some of what JetStore does for a run happens after the run's status is recorded: registering the
+run's outputs as inputs of the next pipeline, and updating the pipeline coordinator. When that fails
+the run still reads *completed*, and JetStore writes the error to the
+[`reported_event`](/docs/developer/workspace/system-tables/#table-reported_event) table for the
+run's session. Shadow triage reads it at its own locus, **Run error reported**.
+
+- **It is present** when the run's session has at least one reported event at severity *error*. Its
+  evidence names the event codes, such as `output_registration_failed`, how many of each, and the
+  first error's message.
+- **Warnings are not read.** They are reported for a person to look at, and the run went on as
+  designed, so a run with warnings alone is *absent*.
+- **Its runs are grouped like any run condition**, by process, client, source and locus, so an error
+  that recurs on every run is one incident, and the first run without one ends the condition.
+- **No cause is proposed.** No cause class describes it, because the run did not fail, so the
+  incident has no hypothesis and stays *triaged*; the reported message is the evidence of what went
+  wrong.
+- **It cannot say whether the error was put right since.** The reported row stays until the session
+  is deleted, so outputs registered by hand afterwards leave the locus present on that run.
+
 ### A job's failure
 
 Not everything that fails is a pipeline run. JetStore's own jobs, such as the purge of old sessions

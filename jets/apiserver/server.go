@@ -19,6 +19,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/datatable/git"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/migratedb"
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/artisoft-io/jetstore/jets/sessionpurge"
 	"github.com/artisoft-io/jetstore/jets/user"
@@ -109,6 +110,10 @@ func (server *Server) executeUserDeletions() {
 	})
 	if err != nil {
 		log.Printf("runUserDeletions: %v; %s", err, report.Summary())
+		server.report(reportedevent.SeverityError, reportedevent.SessionDeletionsFailed,
+			map[string]any{"error": err.Error(), "summary": report.Summary()},
+			"a run of the user deletions stopped before it finished, and the sessions it did not reach stay queued: %v (%s)",
+			err, report.Summary())
 		return
 	}
 	if report.Done+report.Failed+report.Refused+report.NotReached+report.Skipped > 0 {
@@ -304,11 +309,15 @@ func (server *Server) sweepInterruptedWork() {
 	var startedAt time.Time
 	if err := server.dbpool.QueryRow(context.Background(), "SELECT now()").Scan(&startedAt); err != nil {
 		log.Println("Warning: cannot read the database clock, interrupted work not swept:", err)
+		server.reportStartupStep("sweep_interrupted_work", err,
+			"interrupted work was not swept: the database clock could not be read: %v", err)
 		return
 	}
 	tests, workspaces, err := datatable.SweepInterruptedWork(server.dbpool, startedAt)
 	if err != nil {
 		log.Println("Warning: while sweeping interrupted work:", err)
+		server.reportStartupStep("sweep_interrupted_work", err,
+			"while sweeping the rules unit test runs and workspace actions a stopped apiserver left running: %v", err)
 	}
 	if tests > 0 || workspaces > 0 {
 		log.Printf("Swept interrupted work: %d rules unit test run(s), %d workspace action(s)", tests, workspaces)
@@ -392,8 +401,10 @@ func (server *Server) checkWorkspaceVersion() error {
 		err = wsfile.StashFiles(workspaceName)
 	}
 	if err != nil {
-		//* TODO Log to a new workspace error table to report in UI
 		log.Printf("Error while stashing workspace file: %v", err)
+		server.reportStartupStep("stash_workspace_files", err,
+			"the workspace files of %s were not stashed, so a revert to the deployed file may fail: %v",
+			workspaceName, err)
 	}
 
 	// Say which overrides of JetStore-owned assets hide a change JetStore has made
@@ -478,6 +489,8 @@ func (server *Server) checkWorkspaceVersion() error {
 		_, err = server.dbpool.Exec(context.Background(), stmt)
 		if err != nil {
 			log.Printf("while inserting active workspace into workspace_registry table: %v, ignored", err)
+			server.reportStartupStep("register_active_workspace", err,
+				"the active workspace %s was not written to workspace_registry: %v", workspaceName, err)
 		}
 	}
 
@@ -513,6 +526,9 @@ func (server *Server) checkWorkspaceVersion() error {
 		// it from local repo.
 		if overridesApplied, err = workspace.SyncWorkspaceFiles(server.dbpool, workspaceName, "", true, true); err != nil {
 			log.Println("Error (ignored) while synching workspace file from database:", err)
+			server.reportStartupStep("sync_workspace_files", err,
+				"the overrides of workspace %s were not all read from the database before the compile: %v",
+				workspaceName, err)
 			// How far the sync got is unknown, so the local tree may hold overrides.
 			overridesApplied = true
 		}
@@ -524,6 +540,9 @@ func (server *Server) checkWorkspaceVersion() error {
 		// Download overriten workspace files from database if any, not skipping sqlite/tgz files to get latest in case it was recompiled
 		if _, err = workspace.SyncWorkspaceFiles(server.dbpool, workspaceName, "", false, false); err != nil {
 			log.Println("Error (ignored) while synching workspace file from database:", err)
+			server.reportStartupStep("sync_workspace_files", err,
+				"the overrides and compiled workspace of %s were not all read from the database, so this task may run "+
+					"its image's workspace rather than the deployed one: %v", workspaceName, err)
 		}
 		// NOT Recompiling workspace, hence return here
 		return nil
@@ -712,6 +731,8 @@ func listenAndServe() error {
 		nil)
 	if n, err := runbookExec.SweepInterrupted(context.Background()); err != nil {
 		log.Println("Warning: while sweeping interrupted runbook steps:", err)
+		server.reportStartupStep("sweep_interrupted_runbook_steps", err,
+			"the runbook steps a stopped apiserver left running were not swept, so their runs may read running: %v", err)
 	} else if n > 0 {
 		log.Printf("Swept interrupted work: %d runbook step(s) interrupted, their runs paused", n)
 	}
@@ -932,6 +953,10 @@ func listenAndServe() error {
 						err = server.SecretsRotated()
 						if err != nil {
 							log.Println("Warning: while SecretsRotated:", err)
+							server.report(reportedevent.SeverityError, reportedevent.SecretRotationFailed,
+								map[string]any{"error": err.Error(), "rotated_at": tm.UTC().Format(time.RFC3339)},
+								"the secrets rotated at %s and this apiserver task did not reload them: %v",
+								tm.UTC().Format(time.RFC3339), err)
 							err = nil
 						}
 						server.LastSecretRotation = tm
@@ -942,6 +967,9 @@ func listenAndServe() error {
 				err = datatable.NewDataTableContext(server.dbpool, false, false, nil, nil).StartPendingTasks()
 				if err != nil {
 					log.Println("Warning: while StartPendingTasks:", err)
+					server.report(reportedevent.SeverityWarning, reportedevent.PendingTasksNotStarted,
+						map[string]any{"error": err.Error(), "trigger": "hourly"},
+						"the hourly start of the pending pipelines failed; the next status update or hour tries again: %v", err)
 					err = nil
 				}
 

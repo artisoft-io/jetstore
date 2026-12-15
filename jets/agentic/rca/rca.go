@@ -291,7 +291,10 @@ type Ranking struct {
 	// job's own error text, and main_input_empty, a run whose main input held
 	// no records: source_delivery_failure is the nearest class, and it is a
 	// claim about what did not arrive, while an empty file arrived, and whether
-	// it is a fault is the feed's declaration's to say rather than a class's. A
+	// it is a fault is the feed's declaration's to say rather than a class's,
+	// and run_error_reported, an error JetStore reported for a run it did not
+	// fail, whose evidence is the reported row's message: the classes are
+	// causes of a run's failure, and the run did not fail. A
 	// caller counting hypotheses per locus needs to know the difference between
 	// a locus that produced none and a locus that was never asked.
 	UnmappedLoci []string

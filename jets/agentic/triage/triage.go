@@ -4,7 +4,7 @@
 //
 // # Two more loci, and they are not positions in a run
 //
-// The vocabulary has thirteen members. Two of them, delivery_overdue and
+// The vocabulary has fourteen members. Two of them, delivery_overdue and
 // delivery_departs_profile, are positions in a feed's deliveries: a feed
 // detector compares a delivery with the feed's declared profile and writes an
 // anomaly with subject feed, and the locus is a predicate over that anomaly row
@@ -44,6 +44,17 @@
 // main input source is then a feed that sends empty files, and the locus is
 // Absent with a basis naming the declaration. Absent rather than quiet: quiet
 // is a per-record code's verdict below its threshold.
+//
+// # A fourteenth, and it is what JetStore reported rather than what the run did
+//
+// run_error_reported is an error JetStore reported for the run without failing
+// it: a row of jetsapi.reported_event at severity error for the run's session.
+// The status update that ends a run records its status first and then
+// registers its outputs and updates the pipeline coordinator, and a failure
+// there leaves the run completed, which no other locus reads as a finding. It
+// is a run position, appended. Warnings are not read: they are reported for a
+// person to look at, and the run went on as designed. The rows are read by
+// session (ReadReportedErrors); a deleted run's were deleted with its session.
 //
 // # A locus is not a cause, and this package emits only loci
 //
@@ -96,7 +107,7 @@
 // aggregate. A classifier that returns only what fired supplies numerators and
 // no denominators — the count of sessions in which a locus was *evaluated and
 // did not fire* is not recoverable from a list of hits. So Classify emits one
-// Finding per locus per session unconditionally, thirteen of them, and the denominator for a locus is the
+// Finding per locus per session unconditionally, fourteen of them, and the denominator for a locus is the
 // count of its Present and Absent verdicts, with the NotEvaluable ones excluded
 // and reported separately rather than folded into either.
 //
@@ -115,9 +126,9 @@ import (
 	"github.com/artisoft-io/jetstore/jets/agentic/observe"
 )
 
-// The thirteen loci: nine positions in a run's execution record, then two in a
+// The fourteen loci: nine positions in a run's execution record, then two in a
 // feed's deliveries, then a job's failure, then a run whose main input held no
-// records. These are the members of
+// records, then an error a run's status update reported. These are the members of
 // jetsapi.incident's incident_locus_ck; TestLociMatchDDL asserts them against
 // the generated DDL so a regeneration that adds or removes one fails the suite
 // rather than an insert, which is the guard observe.TestVocabulariesMatchDDL
@@ -127,8 +138,8 @@ import (
 // roughly the order of how little the record retains about it — except for
 // the last two, which are appended because the vocabulary is never
 // renumbered. A delivery precedes the run that loads it, and the job locus is
-// appended after both for the same reason, and main_input_empty, a run
-// position, after the job locus.
+// appended after both for the same reason, and main_input_empty and
+// run_error_reported, run positions, after the job locus.
 const (
 	// LocusRunNotStarted — the run header is terminal and there is no worker
 	// row at all.
@@ -175,6 +186,11 @@ const (
 	// Absent, with its basis naming the declaration, when the main input's
 	// feed declares empty deliveries expected.
 	LocusMainInputEmpty = "main_input_empty"
+	// LocusRunErrorReported — an error JetStore reported for the run without
+	// failing it: a row of jetsapi.reported_event at severity error for the
+	// run's session, such as its outputs not registered after its status was
+	// recorded.
+	LocusRunErrorReported = "run_error_reported"
 )
 
 // SentinelSession is the shared session a workspace's custom Lambdas wrote
@@ -201,6 +217,7 @@ var Loci = []string{
 	LocusDeliveryDepartsProfile,
 	LocusJobFailed,
 	LocusMainInputEmpty,
+	LocusRunErrorReported,
 }
 
 // DeliveryLoci are the two loci that are positions in a feed's deliveries
@@ -209,9 +226,9 @@ var Loci = []string{
 // these.
 var DeliveryLoci = []string{LocusDeliveryOverdue, LocusDeliveryDepartsProfile}
 
-// IsPipelineRunLocus reports whether a locus is one of the ten positions in a
-// pipeline run's execution record, main_input_empty among them: neither a
-// delivery locus nor the job locus.
+// IsPipelineRunLocus reports whether a locus is one of the eleven positions in
+// a pipeline run's execution record, main_input_empty and run_error_reported
+// among them: neither a delivery locus nor the job locus.
 func IsPipelineRunLocus(locus string) bool {
 	return slices.Contains(Loci, locus) && !slices.Contains(DeliveryLoci, locus) && locus != LocusJobFailed
 }
