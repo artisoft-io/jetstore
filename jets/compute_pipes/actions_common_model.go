@@ -118,9 +118,9 @@ type InputSourceSpec struct {
 	DomainClass          string          `json:"domain_class,omitempty"`
 	DomainKeys           *DomainKeysSpec `json:"domain_keys_spec,omitempty"`
 	// FileHeader is the header of the run's first file, FileHeaderKey, when the
-	// sharding start took the main input's columns, or what input_columns
-	// selects from, from it (a csv or xlsx file): each node compares every
-	// other file's header with it (main_input_file_columns.go).
+	// sharding start took the main input's columns, or what input_columns selects
+	// from, from it (csv, xlsx), or the columns of a parquet main input declaring
+	// none: each node compares every other file with it (main_input_file_columns.go).
 	FileHeader    []string `json:"file_header,omitempty"`
 	FileHeaderKey string   `json:"file_header_key,omitempty"`
 }

@@ -58,9 +58,19 @@ func (cpCtx *ComputePipesContext) resolveParquetMainInput(filePath *FileName, fi
 	}
 	mainInput := cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput
 	if len(mainInput.InputColumns) == 0 {
-		mainInput.InputColumns = parquetInputColumns(fileColumns, cpCtx)
-		// The node's other files must have these columns (main_input_file_columns.go)
-		cpCtx.parquetFirstFile = &parquetFirstFile{key: filePath.InFileKeyInfo.key, columns: fileColumns}
+		// The columns of the run's first file, which the sharding start read, else
+		// of the node's first: every file must have them, this one included, and
+		// the node takes them in their order (main_input_file_columns.go)
+		first := &parquetFirstFile{key: filePath.InFileKeyInfo.key, columns: fileColumns}
+		if len(mainInput.FileHeader) > 0 {
+			first = &parquetFirstFile{key: mainInput.FileHeaderKey, columns: mainInput.FileHeader}
+			if err = checkParquetFileColumns(filePath.InFileKeyInfo.key, fileColumns, first); err != nil {
+				return err
+			}
+			parquetSchemaInfo = parquetSchemaInfo.inColumnOrder(first.columns)
+		}
+		mainInput.InputColumns = parquetInputColumns(first.columns, cpCtx)
+		cpCtx.parquetFirstFile = first
 	}
 	unique := jschema.NewHeadersUniquefied(mainInput.InputColumns)
 	mainInput.InputColumns = unique.UniqueHeaders
