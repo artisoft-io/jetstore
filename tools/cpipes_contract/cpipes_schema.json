@@ -8723,7 +8723,7 @@
             }
           ],
           "default": null,
-          "description": "The header of the run's first file, set by the sharding start when it took the main input's columns from a csv or xlsx file, or the columns of the first file of a parquet main input that declares none. Each sharding node compares every other main input file's header with it and stops on columns in another order; a parquet node takes these columns and stops on a file without them. Not authored.",
+          "description": "The header of the run's first file, set by the sharding start when it took from it the main input's columns or the columns input_columns selects from (csv, xlsx), and the columns of the first file of a parquet main input that declares none. Each sharding node compares every other main input file's header with it and stops on a column at another position; a parquet node takes these columns and stops on a file whose columns are not these, in any order. Not authored.",
           "title": "File Header"
         },
         "file_header_key": {
