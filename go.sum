@@ -26,8 +26,6 @@ github.com/aws/aws-sdk-go-v2/credentials v1.22.1 h1:EQEZIZAjuPXNqkhn3QWfjLmFeHcR
 github.com/aws/aws-sdk-go-v2/credentials v1.22.1/go.mod h1:RhruHLnNnFtVIM/0zhJnThvzosMdPZuf9Tr0AOaQKt0=
 github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.15 h1:T5BuSVyVUOM1LZQOC3k/mE4jMcEruO07RLDmdXnDF2s=
 github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.15/go.mod h1:sFfdxMvS20Xvk0wh5jGlmG2Fexb5vuChxnrDMDdgVeM=
-github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.40 h1:gsYhDy7UQ+PU3lc7mbnudvd7+B0G4joOf1okoafNKHA=
-github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.40/go.mod h1:XDhyUs90Gj3hnrHgBb/a12dpP/57/oKXpFfdgzTGf9A=
 github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.8 h1:4uEDhQv94HVqxnFRL/AYv3gcRkkpX92c1JeTUDotVUI=
 github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.8/go.mod h1:0EL86UJsb7LTynbYAYzBCuhq00CztYzX6JwAcedh3M0=
 github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18 h1:VdmjiBQw5Z24o47SU36UP30ylBJs0XG7ZtTmsEIHFrs=

@@ -11,7 +11,6 @@ import (
 	"github.com/apache/arrow/go/v17/parquet/file"
 	"github.com/apache/arrow/go/v17/parquet/pqarrow"
 	"github.com/artisoft-io/jetstore/jets/awsi"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 )
 
 // The columns of the run's first parquet file of the main input, read by the
@@ -80,7 +79,7 @@ func (r *s3RangeReader) ReadAt(p []byte, off int64) (int, error) {
 	}
 	end := min(off+int64(len(p)), r.size) - 1
 	rng := fmt.Sprintf("bytes=%d-%d", off, end)
-	w := manager.NewWriteAtBuffer(make([]byte, 0, end-off+1))
+	w := awsi.NewWriteAtBuffer(make([]byte, 0, end-off+1))
 	if _, err := awsi.DownloadFromS3WithRetry(downloader, r.bucket, r.key, &rng, w); err != nil {
 		return 0, err
 	}

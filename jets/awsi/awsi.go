@@ -22,7 +22,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/ratelimit"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -573,14 +572,14 @@ func DownloadFromS3v2(downloader *transfermanager.Client, bucket, objKey string,
 // in bytes.
 //
 // The w io.WriterAt can be satisfied by an os.File to do multipart concurrent
-// downloads, or in memory []byte wrapper using aws.WriteAtBuffer. In case you download
+// downloads, or in memory []byte wrapper using WriteAtBuffer. In case you download
 // files into memory do not forget to pre-allocate memory to avoid additional allocations
 // and GC runs.
 //
 // Example:
 //
 //	// pre-allocate in memory buffer, where n is the expected object size
-//	w := manager.NewWriteAtBuffer(make([]byte, 0, n))
+//	w := awsi.NewWriteAtBuffer(make([]byte, 0, n))
 //	// read the body from w.Bytes(), which grows to what was downloaded:
 //	// the buffer passed in is not the body when the object is larger than n
 func DownloadFromS3WithRetry(downloader *transfermanager.Client, bucket, objKey string, byteRange *string, w io.WriterAt) (int64, error) {
@@ -758,8 +757,8 @@ func DownloadBufFromS3(objKey string) ([]byte, error) {
 	return downloadWithRetry(func() ([]byte, error) {
 		// pre-allocate in memory buffer, where n is the object size
 		buf := make([]byte, 2048)
-		// wrap with aws.WriteAtBuffer
-		w := manager.NewWriteAtBuffer(buf)
+		// wrap with WriteAtBuffer
+		w := NewWriteAtBuffer(buf)
 		_, err := downloader.DownloadObject(context.TODO(), &transfermanager.DownloadObjectInput{
 			Bucket:   &jetstoreOwnBucket,
 			Key:      &objKey,
