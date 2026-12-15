@@ -30,7 +30,6 @@ import (
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -372,7 +371,7 @@ func warnOfUnreadHookKeys(fileKey string, before map[string]bool, components map
 func doFileSchema(dbpool *pgxpool.Pool, dtCtx *datatable.DataTableContext, fileKey, versionId string,
 	fileSize int64, token string) error {
 
-	w := manager.NewWriteAtBuffer(make([]byte, 0, max(fileSize, 0)))
+	w := awsi.NewWriteAtBuffer(make([]byte, 0, max(fileSize, 0)))
 	_, err := downloadSchemaEvent(fileKey, versionId, w)
 	if err != nil {
 		return fmt.Errorf("while downloading file schema from s3: %v", err)

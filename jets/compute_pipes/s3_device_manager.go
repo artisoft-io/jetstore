@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -44,7 +43,7 @@ func (cpCtx *ComputePipesContext) NewS3DeviceManager() error {
 		return fmt.Errorf("while loading aws configuration (in NewS3DeviceManager): %v", err)
 	}
 	// Create the uploader
-	s3Uploader := manager.NewUploader(s3.NewFromConfig(cfg))
+	s3Uploader := NewS3DeviceUploader(s3.NewFromConfig(cfg))
 
 	// Create the s3 device manager
 	var clientsWg sync.WaitGroup

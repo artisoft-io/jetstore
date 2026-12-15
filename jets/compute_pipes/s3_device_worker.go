@@ -9,21 +9,36 @@ import (
 	"os"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 )
 
 // S3DeviceWorker is the component that actually put a local file to s3
 // The worker gets it's tasks from a channel managed by S3DeviceManager
 
 type S3DeviceWorker struct {
-	s3Uploader *manager.Uploader
+	s3Uploader *transfermanager.Client
 	done       chan struct{}
 	errCh      chan error
 }
 
-func NewS3DeviceWorker(s3Uploader *manager.Uploader, done chan struct{}, errCh chan error) *S3DeviceWorker {
+// NewS3DeviceUploader is the transfer manager the workers share. It keeps the
+// settings of feature/s3/manager's Uploader, which it replaces (that package is
+// deprecated): 5 MiB parts, 5 at a time, and one PutObject for a file smaller
+// than one part. Each worker holds up to Concurrency parts in memory, so the
+// transfer manager's own defaults (8 MiB parts, and multipart from 16 MiB)
+// would raise a node's memory. Measured 2026-12-15 against a stub S3: the two
+// send the same requests, with the same part sizes, for files of 5 MiB less a
+// byte, 5 MiB, 5 MiB and a byte, and 12 MiB.
+func NewS3DeviceUploader(client transfermanager.S3APIClient) *transfermanager.Client {
+	return transfermanager.New(client, func(o *transfermanager.Options) {
+		o.PartSizeBytes = 5 * 1024 * 1024
+		o.MultipartUploadThreshold = 5 * 1024 * 1024
+		o.Concurrency = 5
+	})
+}
+
+func NewS3DeviceWorker(s3Uploader *transfermanager.Client, done chan struct{}, errCh chan error) *S3DeviceWorker {
 	return &S3DeviceWorker{
 		s3Uploader: s3Uploader,
 		done:       done,
@@ -72,16 +87,16 @@ func (ctx *S3DeviceWorker) processTask(task *S3Object, _ *S3DeviceManager, resul
 		if _, err := fileHd.Seek(0, io.SeekStart); err != nil {
 			return fmt.Errorf("while rewinding local file %s: %w", task.LocalFilePath, err)
 		}
-		putObjInput := &s3.PutObjectInput{
+		putObjInput := &transfermanager.UploadObjectInput{
 			Bucket: &task.ExternalBucket,
 			Key:    &task.FileKey,
 			Body:   bufio.NewReader(fileHd),
 		}
 		if len(kmsKeyArn) > 0 {
 			putObjInput.ServerSideEncryption = types.ServerSideEncryptionAwsKms
-			putObjInput.SSEKMSKeyId = &kmsKeyArn
+			putObjInput.SSEKMSKeyID = &kmsKeyArn
 		}
-		_, err := ctx.s3Uploader.Upload(context.TODO(), putObjInput)
+		_, err := ctx.s3Uploader.UploadObject(context.TODO(), putObjInput)
 		return err
 	})
 	if err != nil {
