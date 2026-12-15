@@ -101,9 +101,10 @@ class IncidentClassification(StrEnum):
 
 class IncidentLocus(StrEnum):
     """**Ours entirely, and it is the taxonomy the triage design derived from
-    the execution record** (13 values: nine positions in a run's record, then
+    the execution record** (14 values: nine positions in a run's record, then
     two positions in a feed's deliveries, then a job's failure, then a run whose
-    main input held no records). Not in the proposal at any level.
+    main input held no records, then an error a run's status update reported).
+    Not in the proposal at any level.
 
     **A locus is where in the record a cause would have to have left its
     evidence; it is not a cause.** The triage design's finding is that the
@@ -170,6 +171,16 @@ class IncidentLocus(StrEnum):
     says why. A feed's profile may declare empty deliveries expected, and the
     locus is then absent, its basis naming the declaration: whether an empty
     file is wrong is the feed's to say, not the record's.
+
+    **The fourteenth, `run_error_reported`, is an error JetStore reported for
+    the run without failing it, appended by the same rule.** The status update
+    that ends a run records the run's status first and then does work the
+    status does not cover (registering the run's outputs as inputs of the next
+    pipeline, updating the pipeline coordinator); a failure there leaves the run
+    `completed` and writes a row of `jetsapi.reported_event` at severity
+    `error` for the run's session. The locus is present when the session has
+    such a row. Warnings are not read: they are reported for a person to look
+    at, and the run went on as designed.
     """
 
     # row 1: header terminal, zero worker rows.
@@ -209,6 +220,11 @@ class IncidentLocus(StrEnum):
     # every worker and read 0 records in all. It is a run position, appended
     # rather than placed with the nine, by the rule above.
     main_input_empty = "main_input_empty"
+    # An error JetStore reported for the run without failing it: a row of
+    # `jetsapi.reported_event` at severity `error` for the run's session, such
+    # as its outputs not registered after its status was recorded. A run
+    # position, appended by the rule above.
+    run_error_reported = "run_error_reported"
 
 
 class RunFindingVerdict(StrEnum):

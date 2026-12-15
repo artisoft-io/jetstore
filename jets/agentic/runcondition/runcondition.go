@@ -123,7 +123,7 @@ func Rank(v string) int {
 }
 
 // IsRunLocus reports whether a locus is one a run condition can be keyed on:
-// the ten positions in a run's execution record, and job_failed, a job's
+// the eleven positions in a run's execution record, and job_failed, a job's
 // failure, rather than a position in a feed's deliveries.
 //
 // **A job's failures are grouped as a run's are**, by client, process name and
@@ -163,7 +163,7 @@ type Row struct {
 //     whose "" row is not evaluable is not evaluable for every code.
 //
 // **Only the loci that apply to the session are stored**: on a job's row
-// (Report.Job) the job_failed row alone, and on any other session the ten run
+// (Report.Job) the job_failed row alone, and on any other session the eleven run
 // loci and no job_failed row, which would say only that a pipeline run is not a
 // job. A run with no row at a locus is one triage never classified there, so
 // it neither joins nor ends a condition, which is what either row would have

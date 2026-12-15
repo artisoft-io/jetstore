@@ -50,6 +50,10 @@ type Extent struct {
 	// operator_type column, which a database migrated before the column was added
 	// lacks; the codes are then read with the operator inferred from each message.
 	ErrorOperatorType bool
+	// ReportedEvent reports whether jetsapi.reported_event exists, where
+	// JetStore reports an error it did not fail the run for; locus
+	// run_error_reported reads it.
+	ReportedEvent bool
 }
 
 const triageTablesSQL = `SELECT
@@ -59,7 +63,8 @@ const triageTablesSQL = `SELECT
   to_regclass('jetsapi.source_config') IS NOT NULL,
   to_regclass('jetsapi.error_code_catalogue') IS NOT NULL,
   EXISTS (SELECT 1 FROM information_schema.columns
-           WHERE table_schema = 'jetsapi' AND table_name = 'process_errors' AND column_name = 'operator_type')`
+           WHERE table_schema = 'jetsapi' AND table_name = 'process_errors' AND column_name = 'operator_type'),
+  to_regclass('jetsapi.reported_event') IS NOT NULL`
 
 // ReadExtent reports what observe.ReadExtent does plus the two tables above.
 // to_regclass returns NULL for an absent relation rather than raising, which is
@@ -72,7 +77,7 @@ func ReadExtent(ctx context.Context, db observe.DB) (*Extent, error) {
 	}
 	e := &Extent{Extent: base}
 	if err := db.QueryRow(ctx, triageTablesSQL).Scan(&e.ProcessErrors, &e.CpipesStatus,
-		&e.InputRegistry, &e.SourceConfig, &e.ErrorCatalogue, &e.ErrorOperatorType); err != nil {
+		&e.InputRegistry, &e.SourceConfig, &e.ErrorCatalogue, &e.ErrorOperatorType, &e.ReportedEvent); err != nil {
 		return nil, fmt.Errorf("while reading which triage tables exist: %w", err)
 	}
 	return e, nil
@@ -568,9 +573,14 @@ type Evidence struct {
 	// are different: observe asks which of five confounders the config mentions,
 	// this asks which operators it configures without an error channel.
 	Survey *ConfigSurvey
+
+	// Reported is what jetsapi.reported_event holds for the session (locus
+	// run_error_reported). Nil when the table is not deployed or the
+	// execution record is not.
+	Reported *ReportedEvents
 }
 
-// Gather reads everything the thirteen predicates need for one session, in one
+// Gather reads everything the fourteen predicates need for one session, in one
 // call: the run's record for the nine run loci, and the session's feed
 // anomalies, registrations and source configuration for the two delivery loci.
 //
@@ -619,6 +629,11 @@ func (c Classifier) Gather(ctx context.Context, db observe.DB, sessionId string,
 	}
 	if err = ev.readMainInputFeed(ctx, db); err != nil {
 		return nil, err
+	}
+	if ev.Extent.ReportedEvent {
+		if ev.Reported, err = ReadReportedEvents(ctx, db, sessionId); err != nil {
+			return nil, err
+		}
 	}
 	if ev.Workers, err = observe.Workers(ctx, db, observe.Window{
 		Since:     time.Time{},

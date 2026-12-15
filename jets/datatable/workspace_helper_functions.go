@@ -14,6 +14,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/datatable/git"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/errorcode"
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/user"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/artisoft-io/jetstore/jets/workspace"
@@ -231,6 +232,7 @@ func compileWorkspaceAction(ctx *DataTableContext, dataTableAction *DataTableAct
 		_, err = ctx.Dbpool.Exec(context.Background(), sqlStmt.Stmt, row...)
 		if err != nil {
 			log.Printf("While inserting in table %s: %v", dataTableAction.FromClauses[0].Table, err)
+			reportWorkspaceStatusNotWritten(ctx, dataTableAction, "compile", status, err)
 		}
 	}
 }
@@ -280,7 +282,27 @@ func loadWorkspaceConfigAction(ctx *DataTableContext, dataTableAction *DataTable
 	_, err = ctx.Dbpool.Exec(context.Background(), sqlStmt.Stmt, row...)
 	if err != nil {
 		log.Printf("While inserting in table %s: %v", dataTableAction.FromClauses[0].Table, err)
+		reportWorkspaceStatusNotWritten(ctx, dataTableAction, "load_client_config", status, err)
 	}
+}
+
+// reportWorkspaceStatusNotWritten reports a workspace action, finished after its
+// request was answered, whose status was not written: its workspace_registry
+// row still reads in progress, until the next start sweeps it.
+func reportWorkspaceStatusNotWritten(ctx *DataTableContext, dataTableAction *DataTableAction, action, status string,
+	err error) {
+	bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	reportedevent.ReportOrLog(bg, ctx.Dbpool, reportedevent.Event{
+		Severity: reportedevent.SeverityError,
+		Source:   reportedevent.SourceApiServer,
+		Code:     reportedevent.WorkspaceStatusNotWritten,
+		Message: fmt.Sprintf("the %s of workspace %s finished with status %q, and the status was not written to "+
+			"%s, which still reads in progress: %v", action, dataTableAction.WorkspaceName, status,
+			dataTableAction.FromClauses[0].Table, err),
+		Details: map[string]any{"workspace": dataTableAction.WorkspaceName, "action": action, "status": status,
+			"error": err.Error()},
+	})
 }
 
 // Run update_db - function used by apiserver and server

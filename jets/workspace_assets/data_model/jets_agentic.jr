@@ -311,6 +311,7 @@ text jetsa:INCIDENT_LOCUS_DELIVERY_OVERDUE = "delivery_overdue";
 text jetsa:INCIDENT_LOCUS_DELIVERY_DEPARTS_PROFILE = "delivery_departs_profile";
 text jetsa:INCIDENT_LOCUS_JOB_FAILED = "job_failed";
 text jetsa:INCIDENT_LOCUS_MAIN_INPUT_EMPTY = "main_input_empty";
+text jetsa:INCIDENT_LOCUS_RUN_ERROR_REPORTED = "run_error_reported";
 
 # jetsa:severity enum (Severity)
 text jetsa:SEVERITY_INFO = "info";

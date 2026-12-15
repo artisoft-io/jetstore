@@ -23,6 +23,7 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/pipelinehold"
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/user"
 	"go.uber.org/zap"
 )
@@ -191,6 +192,10 @@ func (server *Server) watchPipelineHold() {
 				log.Println("The pipeline hold was released: starting the pending tasks")
 				if err = server.startPending(); err != nil {
 					log.Printf("Warning: while starting the pending tasks after the hold was released: %v", err)
+					server.report(reportedevent.SeverityWarning, reportedevent.PendingTasksNotStarted,
+						map[string]any{"error": err.Error(), "trigger": "pipeline_hold_released"},
+						"the pending pipelines were not started when the pipeline hold was released; the next status "+
+							"update or the hourly start tries again: %v", err)
 				}
 			}
 			time.Sleep(holdWatchInterval)

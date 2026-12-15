@@ -42,6 +42,10 @@ const (
 const (
 	SourceStatusUpdate = "status_update"
 	SourceMigrateDb    = "migratedb"
+	// The apiserver's background work: its hourly loop, the pipeline hold
+	// watcher, the user deletions it runs after replying, the steps of its
+	// start, and the workspace actions it finishes after replying.
+	SourceApiServer = "apiserver"
 )
 
 // The event codes in use.
@@ -67,6 +71,21 @@ const (
 	// VALID: rows written since it was added are checked, those rows are
 	// not. Reported by every migration until no row violates it. A warning.
 	CheckConstraintNotValid = "check_constraint_not_valid"
+	// The secrets rotated and an apiserver task did not reload them (the API
+	// secret, the database connection, the restricted logins or the
+	// encryption key). An error.
+	SecretRotationFailed = "secret_rotation_failed"
+	// A run of the user deletions queued in session_deletion stopped before
+	// it finished; the sessions it did not reach stay queued. An error.
+	SessionDeletionsFailed = "session_deletions_failed"
+	// A workspace action finished after its request was answered (a compile,
+	// a client configuration load) and its status was not written to
+	// workspace_registry, which still reads in progress. An error.
+	WorkspaceStatusNotWritten = "workspace_status_not_written"
+	// A step of the apiserver's start that it went on past, such as syncing
+	// the workspace overrides from the database; details.step says which.
+	// A warning.
+	StartupStepFailed = "startup_step_failed"
 )
 
 // Event is one row of jetsapi.reported_event. Client, SessionId and PeKey are
