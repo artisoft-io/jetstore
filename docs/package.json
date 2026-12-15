@@ -12,11 +12,11 @@
     "test": "node --test \"scripts/*.test.mjs\""
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.42.10",
-    "astro": "^7.4.10"
+    "@astrojs/starlight": "^0.43.3",
+    "astro": "^7.5.2"
   },
   "devDependencies": {
     "csv-parse": "^7.0.3",
-    "starlight-links-validator": "^0.27.0"
+    "starlight-links-validator": "^0.27.2"
   }
 }
