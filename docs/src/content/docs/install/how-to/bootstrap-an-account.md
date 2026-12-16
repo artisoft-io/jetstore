@@ -74,6 +74,7 @@ How the images are built and pushed is in
   | `ecr:GetAuthorizationToken` | `*` |
   | the ECR pull and push actions | every repository in the account |
   | `cloudformation:DescribeStacks` | the `CDKToolkit` stack in `AWS_REGION` |
+  | `rds:DescribeDBClusters` | the account's database clusters in `AWS_REGION`, so the stack's synth can read the deployed cluster's engine version ([Upgrade the database](/docs/install/how-to/upgrade-the-database/)) |
 
   So the workflow pushes images itself, and deploys by assuming the CDK bootstrap's roles. This is
   why the CDK bootstrap comes first.

@@ -78,6 +78,18 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 	inputFormat := inputChannelConfig.Format
 	gotMaxRecordCount := false
 
+	// A merge channel is read as csv only. The start refuses one it can see in
+	// another format (validateMergeChannelFormats); a format a schema provider
+	// supplies only at run time is refused here, before any file is read.
+	if !isMergeChannelFormat(inputFormat) {
+		err = fmt.Errorf("error: merge channel '%s' has format '%s' (as resolved for the run): a merge channel is "+
+			"read as %s only; write the stage it reads in one of them, or read it as the step's input_channel",
+			inputChannelConfig.Name, inputFormat, strings.Join(mergeChannelFormats, " or "))
+		log.Println(cpCtx.SessionId, "node", cpCtx.NodeId, err)
+		cpCtx.ChResults.LoadFromS3FilesResultCh <- LoadFromS3FilesResult{Err: err}
+		return
+	}
+
 	for localInFile := range fileNamesCh {
 		count, badRowCount = 0, 0 // this file's, not the previous file's when this one fails to open
 		localInFile.StageColumns, localInFile.StageChannel = stageColumns, inputChannelConfig.Name
@@ -110,6 +122,12 @@ func (cpCtx *ComputePipesContext) loadMergeInput(computePipesInputCh chan []any,
 				os.Remove(localInFile.LocalFileName)
 			}()
 
+			// A stage the start could not see written as parquet (its format given
+			// only at run time, or the stage written by another run) is refused
+			// before a row of it is parsed (refuseParquetMergeFile).
+			if err = refuseParquetMergeFile(fileHd, &localInFile, inputChannelConfig); err != nil {
+				return err
+			}
 			switch inputFormat {
 			case "csv", "headerless_csv":
 				count, badRowCount, err = cpCtx.ReadCsvFile(

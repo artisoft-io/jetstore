@@ -161,7 +161,7 @@ add_executable(jets_test
   rete/lookup_db_open_test.cc
   rete/meta_store_sharing_test.cc
   rete/operator_writes_graph_test.cc
-  rete/no_truth_main_on_exist_test.cc
+  rete/exist_truth_maintenance_test.cc
   rete/retract_recorded_consequents_test.cc
   rete/loop_through_negation_test.cc
   rete/regex_cache_test.cc

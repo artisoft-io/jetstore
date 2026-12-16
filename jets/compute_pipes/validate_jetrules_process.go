@@ -85,3 +85,12 @@ func validateJetrulesProcessNames(cpConfig *ComputePipesConfig, processName stri
 			"the pipeline is not started", processName, site.where, named)
 	})
 }
+
+// ValidateJetrulesProcessNames is validateJetrulesProcessNames for a caller
+// outside the package that supplies its own workspace control: the compute pipes
+// contract harness (tools/cpipes_contract/harness), which mirrors the checks a
+// start makes on a document.
+func ValidateJetrulesProcessNames(cpConfig *ComputePipesConfig, processName string, env map[string]any,
+	loadControl func() (*rete.WorkspaceControl, error)) error {
+	return validateJetrulesProcessNames(cpConfig, processName, env, loadControl)
+}

@@ -117,6 +117,12 @@ type InputSourceSpec struct {
 	InputColumns         []string        `json:"input_columns,omitempty"`
 	DomainClass          string          `json:"domain_class,omitempty"`
 	DomainKeys           *DomainKeysSpec `json:"domain_keys_spec,omitempty"`
+	// FileHeader is the header of the run's first file, FileHeaderKey, when the
+	// sharding start took the main input's columns, or what input_columns selects
+	// from, from it (csv, xlsx), or the columns of a parquet main input declaring
+	// none: each node compares every other file with it (main_input_file_columns.go).
+	FileHeader    []string `json:"file_header,omitempty"`
+	FileHeaderKey string   `json:"file_header_key,omitempty"`
 }
 
 // FileKeyInfo contains the file key and the info about the file key such as size and the range to read for sharding step.
@@ -198,10 +204,11 @@ type FileName struct {
 	StageChannel string
 	// ReadChannel, when set, is the channel whose file settings (format,
 	// delimiter, compression, encoding, quoting, sampling) read the file: a
-	// merge channel's. Unset, the file is the main input's and is read with
-	// pipes_config[0].input_channel's settings, and only then are the main
-	// input's own columns (part file key components, added input columns)
-	// appended to its rows.
+	// merge channel's, which only the csv reader reads (the parquet and
+	// fixed-width readers refuse one). Unset, the file is the main input's and
+	// is read with pipes_config[0].input_channel's settings, and only then are
+	// the main input's own columns (part file key components, added input
+	// columns) appended to its rows.
 	ReadChannel *InputChannelConfig
 	// RowsLeft, when positive, is what is left of the node's sampling_max_count
 	// when the file is read, and so the most rows the read may keep: a node keeps
@@ -249,6 +256,14 @@ type ComputePipesContext struct {
 	S3DeviceMgr        *S3DeviceManager
 	SchemaManager      *SchemaManager
 	killSwitch         killSwitch // when the readers stop (actions_kill_switch.go)
+	// parquetInputRowColumns are the main input's row columns of a parquet
+	// sharding step, written by the read before it hands the first file's schema
+	// to StartComputePipes, read by StartComputePipes after (parquet_main_input.go).
+	parquetInputRowColumns InputRowColumns
+	// parquetFirstFile is the node's first parquet file of the main input and
+	// its columns, when the main input declares none; the read checks every
+	// other file against it (main_input_file_columns.go).
+	parquetFirstFile *parquetFirstFile
 }
 
 func (cpCtx *ComputePipesContext) DoneAll(err error) {

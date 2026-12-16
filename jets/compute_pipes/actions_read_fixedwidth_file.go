@@ -75,14 +75,15 @@ func (cpCtx *ComputePipesContext) readFixedWidthFile(
 			"(counted as bad records), by record type: %s", cpCtx.SessionId, cpCtx.NodeId, filePath.InFileKeyInfo.key,
 			total, b.String())
 	}()
-	// The main input's file is read with the main input channel's settings, a
-	// merge channel's with its own (FileName.ReadChannel), as the csv reader
-	// reads them. Until 2026-11-29 every file was read with the main input
-	// channel's.
+	// The main input's file, read with the main input channel's settings. A
+	// merge channel's file is read by the csv reader only (loadMergeInput), and
+	// a merge channel in another format is refused at the start
+	// (validateMergeChannelFormats): until 2026-12-13 this reader carried a
+	// merge channel's branch that nothing reached.
 	inputChannelConfig := &cpCtx.CpConfig.PipesConfig[0].InputChannel
-	mainInput := filePath.ReadChannel == nil
-	if !mainInput {
-		inputChannelConfig = filePath.ReadChannel
+	if filePath.ReadChannel != nil {
+		return 0, 0, fmt.Errorf("error: merge channel '%s' reads '%s' as fixed_width: a merge channel is read as csv only",
+			filePath.ReadChannel.Name, filePath.InFileKeyInfo.key)
 	}
 	samplingRate, samplingCount := inputChannelConfig.SamplingRate, 0 // this read's own count
 	samplingMaxCount := filePath.samplingMaxCountOf(inputChannelConfig.SamplingMaxCount)
@@ -97,10 +98,6 @@ func (cpCtx *ComputePipesContext) readFixedWidthFile(
 	sourcePositionIdx := -1
 	switch cpCtx.CpConfig.CommonRuntimeArgs.CpipesMode {
 	case "sharding":
-		if !mainInput {
-			// The row length checks and the added columns are the main input's
-			break
-		}
 		// SourcesConfig.MainInput.InputColumns include the partfile_key_component and the add'l ones from input channel
 		inputColumns =
 			cpCtx.CpConfig.CommonRuntimeArgs.SourcesConfig.MainInput.InputColumns[:nbrColumns-len(cpCtx.PartFileKeyComponents)-
@@ -136,10 +133,10 @@ func (cpCtx *ComputePipesContext) readFixedWidthFile(
 	if fwEncodingInfo == nil {
 		return 0, 0, fmt.Errorf("error: loading fixed_width file, no encodeding info available")
 	}
-	if !mainInput {
-		// Another channel's file: its rows hold the columns of its encoding only
-		nbrColumns = fixedWidthRecordLength(fwEncodingInfo)
-	}
+	// The record's columns are the encoding's, which are the channel's, in its
+	// order: a reorder does not apply (reorder_columns_on_read.go).
+	logIgnoredReorderColumnsOnRead(reorderColumnsOnRead, "ReadFixedWidthFile",
+		"a fixed_width file's columns are its encoding's, in the channel's order")
 	// Setup a fixed-width reader, of the compressions the csv reader reads. Until
 	// 2026-11-29 the compression was ignored and a snappy file was read raw;
 	// gzip and zip are read since 2026-12-03.
@@ -331,17 +328,22 @@ loop_record:
 						// writes a value shorter than its field: until 2026-12-10
 						// it read as null. Under enforce_row_min_length the line
 						// is a bad row, as it was.
+						// The value is cast by its own channel column, at the record
+						// type's offset: until 2026-12-11 it was cast by the column at
+						// i, the first record type's, so every later record type was
+						// cast by the first one's columns.
 						s := strings.TrimSpace(line[columnInfo.Start:min(columnInfo.End, ll)])
+						pos := recordTypeOffset + i
 						switch {
 						case len(s) == 0:
-							record[recordTypeOffset+i] = nil
-						case castToRdfTxtTypeFncs != nil && castToRdfTxtTypeFncs[i] != nil:
-							record[recordTypeOffset+i], errCol = castToRdfTxtTypeFncs[i].Cast(s)
+							record[pos] = nil
+						case pos < len(castToRdfTxtTypeFncs) && castToRdfTxtTypeFncs[pos] != nil:
+							record[pos], errCol = castToRdfTxtTypeFncs[pos].Cast(s)
 							if errCol != nil {
 								err = errCol
 							}
 						default:
-							record[recordTypeOffset+i] = s
+							record[pos] = s
 						}
 					case enforceRowMinLength:
 						// Input line is too short - got a bad row
@@ -423,17 +425,6 @@ loop_record:
 			return inputRowCount, badRowCount, ErrKillSwitch
 		}
 
-		if len(reorderColumnsOnRead) > 0 {
-			m := min(len(reorderColumnsOnRead), len(record))
-			row := make([]any, len(record))
-			for i := range m {
-				row[i] = record[reorderColumnsOnRead[i]]
-			}
-			for i := m; i < len(record); i++ {
-				row[i] = record[i]
-			}
-			record = row
-		}
 		select {
 		case computePipesInputCh <- record:
 		case <-cpCtx.Done:
@@ -442,16 +433,4 @@ loop_record:
 		}
 		inputRowCount += 1
 	}
-}
-
-// fixedWidthRecordLength is the length of a record read with the encoding: the
-// columns of every record type, each type's at its own offset in the record.
-func fixedWidthRecordLength(info *FixedWidthEncodingInfo) int {
-	n := 0
-	for recordType, columns := range info.ColumnsMap {
-		if columns != nil {
-			n = max(n, info.ColumnsOffsetMap[recordType]+len(*columns))
-		}
-	}
-	return n
 }

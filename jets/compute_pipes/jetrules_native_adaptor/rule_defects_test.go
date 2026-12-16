@@ -9,7 +9,7 @@ package jetrules_native_adaptor
 // to C++'s meaning. The Go engine was retired on 2026-10-22, so
 // the tests now run the C++ engine alone and pin what it does.
 //
-// Needs the cgo environment, as engine_mode_test.go does: CGO_CFLAGS, CGO_LDFLAGS and
+// Needs the cgo environment, as compiled_test_ws_test.go does: CGO_CFLAGS, CGO_LDFLAGS and
 // LD_LIBRARY_PATH set to a libjets.so built from this commit. Each test runs in a
 // child process over a compiled copy of jets/jetrules/test_ws (runInCompiledTestWs),
 // and a C++ engine that does not build fails it. Run with -count=1.

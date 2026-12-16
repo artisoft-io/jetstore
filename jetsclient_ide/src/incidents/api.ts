@@ -837,6 +837,13 @@ export const LOCUS_GLOSS: Record<string, { meaning: string; cannotSee: string; l
       "The run's main input held no records: its sharding step completed on every worker and read 0 records, so no later step ran.",
     cannotSee: "Whether an empty file is wrong: some feeds send one on days with nothing to send, which the feed's profile may declare.",
   },
+  // A run position appended after it: the run did not fail, and JetStore
+  // reported an error for it, such as its outputs not registered.
+  run_error_reported: {
+    meaning:
+      "JetStore reported an error for the run without failing it, such as its outputs not registered after its status was recorded. The basis names the codes and the first message.",
+    cannotSee: "Whether the error was put right since: the reported row stays until the session is deleted.",
+  },
 };
 
 /**

@@ -86,3 +86,61 @@ func TestReadCsvFileRefusesAStagedFileInAnotherLayout(t *testing.T) {
 		t.Errorf("same layout: got %d rows, %v; want 2 rows", count, err)
 	}
 }
+
+// A staged file the check accepts, in a reducing read, gives records of the
+// channel's columns: a file written before a trailing column was added has it
+// null, and one with an extra trailing column has it dropped. Until 2026-12-11
+// the records had the file's length.
+func TestReadCsvFileGivesAStagedFileTheChannelsColumns(t *testing.T) {
+	channel := []string{"id", "first_name", "amount", "category"}
+	read := func(data string) ([][]any, error) {
+		cpCtx := ComputePipesContextTestBuilder{
+			Compression: "none", CpipesMode: "reducing", Delimiter: ',', Format: "csv", InputColumns: channel,
+		}.build()
+		ch := make(chan []any, 10)
+		_, _, err := cpCtx.ReadCsvFile(&FileName{
+			InFileKeyInfo: FileKeyInfo{key: "stage/c/D/2900W/1/part-0001.csv", size: len(data)},
+			StageColumns:  channel, StageChannel: "D",
+		}, bytes.NewReader([]byte(data)), nil, nil, ch, nil)
+		close(ch)
+		var records [][]any
+		for r := range ch {
+			records = append(records, r)
+		}
+		return records, err
+	}
+	cases := []struct {
+		name string
+		data string
+		want [][]any
+	}{
+		{"trailing columns missing", "id,first_name\n1,Ann\n2,\n",
+			[][]any{{"1", "Ann", nil, nil}, {"2", nil, nil, nil}}},
+		{"extra trailing column", "id,first_name,amount,category,extra\n1,Ann,12.5,A,x\n",
+			[][]any{{"1", "Ann", "12.5", "A"}}},
+		{"same columns", "id,first_name,amount,category\n1,Ann,12.5,A\n",
+			[][]any{{"1", "Ann", "12.5", "A"}}},
+	}
+	for _, c := range cases {
+		got, err := read(c.data)
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", c.name, err)
+			continue
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("%s: got %d records, want %d", c.name, len(got), len(c.want))
+			continue
+		}
+		for i := range got {
+			if len(got[i]) != len(channel) {
+				t.Errorf("%s: record %d has %d columns, want the channel's %d: %v", c.name, i, len(got[i]), len(channel), got[i])
+				continue
+			}
+			for j := range got[i] {
+				if got[i][j] != c.want[i][j] {
+					t.Errorf("%s: record %d column %s is %v, want %v", c.name, i, channel[j], got[i][j], c.want[i][j])
+				}
+			}
+		}
+	}
+}

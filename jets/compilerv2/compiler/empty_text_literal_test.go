@@ -78,3 +78,34 @@ func TestEmptyVolatileResourceIsALocatedError(t *testing.T) {
 		t.Errorf("error log lacks %q:\n%s", want, log)
 	}
 }
+
+// A resource declared with an empty value names nothing either, "" as a resource
+// and "_0:" as a volatile one, and is refused where it is declared, in the file
+// it is written in. Until 2026-12 it was dropped without a word, and a rule that
+// used its name used a resource named by itself.
+func TestEmptyNamedResourceIsALocatedError(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "decls.jr", "# declarations\nresource ex:q = \"ex:q\";\nresource empty = \"\";\nresource emptyVolatile = \"_0:\";\n")
+	write(t, dir, "main.jr", "import \"decls.jr\"\n[R1]: (?x ex:q empty) -> (?x ex:q emptyVolatile);\n")
+	// autoAddResources on, so that nothing but the declarations is reported
+	c := NewCompiler(dir, "main.jr", false, false, true)
+	if err := c.Compile(); err == nil {
+		t.Fatal("a resource declared with an empty value compiled")
+	}
+	log := c.ErrorLog().String()
+	for _, want := range []string{
+		"error in decls.jr at line 3: resource empty has an empty value",
+		"error in decls.jr at line 4: resource emptyVolatile has an empty value",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("error log lacks %q:\n%s", want, log)
+		}
+	}
+	// and neither is a declaration a rule's name resolves to
+	if _, ok := c.listener.declarations["empty"]; ok {
+		t.Error("the declaration collector recorded the empty resource")
+	}
+	if _, ok := c.listener.declarations["emptyVolatile"]; ok {
+		t.Error("the declaration collector recorded the empty volatile resource")
+	}
+}

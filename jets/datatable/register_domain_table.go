@@ -5,15 +5,18 @@ package datatable
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"strconv"
 
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/artisoft-io/jetstore/jets/user"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/artisoft-io/jetstore/jets/workspace"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -92,15 +95,24 @@ func (ca *StatusUpdate) RegisterDomainTables() error {
 		for j := range *objectTypes {
 			var inputRegistryKey int
 			// Register domain_table and session in input_registry
+			// A row the session already registered is left as it is (a status
+			// update run again); any other error fails the registration, and
+			// with it the status update (CoordinateWork).
 			stmt := `INSERT INTO jetsapi.input_registry 
 			(client, object_type, file_key, table_name, source_type, session_id, source_period_key, user_email)
 			VALUES ($1, $2, $3, $4, 'domain_table', $5, $6, $7)
+			ON CONFLICT DO NOTHING
 			RETURNING key`
 			err = ca.Dbpool.QueryRow(context.Background(), stmt,
 				client, (*objectTypes)[j], domainTableFileKey, outTables[i], sessionId, sourcePeriodKey, userEmail).Scan(&inputRegistryKey)
-			if err != nil {
-				log.Println("error unable to register out tables to input_registry (ignored):", err)
-			} else {
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				log.Printf("%s output table %s, object type %s, is already registered in input_registry",
+					sessionId, outTables[i], (*objectTypes)[j])
+			case err != nil:
+				return fmt.Errorf("while registering output table %s, object type %s, of session %s in input_registry: %v",
+					outTables[i], (*objectTypes)[j], sessionId, err)
+			default:
 				// Check if automated processes are ready to start
 				// log.Println("*** Register Domain Table w/ inputRegistryKey:", inputRegistryKey, "object_type", (*objectTypes)[j])
 				err = ctx.StartPipelinesForInputRegistryV2(inputRegistryKey, sourcePeriodKey, sessionId, client, (*objectTypes)[j],
@@ -157,7 +169,8 @@ func (ca *StatusUpdate) RegisterFileInputSource() error {
 
 	err = ctx.StartPendingTasks()
 	if err != nil {
-		log.Printf("%s Warning: while starting pending task in RegisterFileInputSource: %v", sessionId, err)
+		ca.reportWarning(fmt.Sprint(sessionId), reportedevent.PendingTasksNotStarted,
+			fmt.Sprintf("while starting pending task in RegisterFileInputSource: %v", err), nil)
 		err = nil
 	}
 
@@ -322,14 +335,32 @@ func (ca *StatusUpdate) RegisterDbTableInputSource(schemaProviderJson string) er
 			INSERT INTO jetsapi.input_registry 
 				(client, org, object_type, file_key, table_name, source_type, session_id, source_period_key, user_email, schema_provider_json)	
 				(SELECT $4, $5, $6, $7, $8, 'db_table', $9, sp.key, 'system', $10 FROM sp)
+				ON CONFLICT DO NOTHING
 				RETURNING key
 		)
 		SELECT *, (select key from sp) FROM e`
 	err = ca.Dbpool.QueryRow(context.Background(), stmt,
 		year, month, day, client, org, objType, fileKey, tableName, sessionId, schemaProviderJson).Scan(&inputRegistryKey, &sourcePeriodKey)
-	if err != nil {
-		log.Println("error unable to register out tables to input_registry (ignored):", err)
-	} else {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Nothing inserted: the row is already registered (a status update
+		// run again), or the run's day has no source period.
+		var periods int
+		err = ca.Dbpool.QueryRow(context.Background(),
+			"SELECT count(*) FROM jetsapi.source_period WHERE year = $1 AND month = $2 AND day = $3",
+			year, month, day).Scan(&periods)
+		if err != nil {
+			return fmt.Errorf("while reading the source period of db_table %v of session %v: %v", tableName, sessionId, err)
+		}
+		if periods == 0 {
+			return fmt.Errorf("error: db_table %v of session %v is not registered in input_registry: no source period "+
+				"for year %v, month %v, day %v", tableName, sessionId, year, month, day)
+		}
+		log.Printf("%v db_table %v, object type %v, is already registered in input_registry", sessionId, tableName, objType)
+	case err != nil:
+		return fmt.Errorf("while registering db_table %v, object type %v, of session %v in input_registry: %v",
+			tableName, objType, sessionId, err)
+	default:
 		log.Println("Registered input_registry entry for db_table with key:", inputRegistryKey, "for file_key:", fileKey, "and domain_key:", objType)
 		// Check if automated processes are ready to start
 		// log.Println("*** Register Domain Table w/ inputRegistryKey:", inputRegistryKey, "object_type", (*objectTypes)[j])

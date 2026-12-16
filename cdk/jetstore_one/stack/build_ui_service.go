@@ -49,6 +49,7 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		"JETS_TEMP_DATA":                jsii.String(jsComp.JetsTempData()),
 		"TMPDIR":                        jsii.String(jsComp.TempDir()),
 		"JETS_DSN_SECRET":               jsComp.RdsSecret.SecretName(),
+		"JETS_PIPELINE_HOLD_PARAMETER":  jsii.String(props.PipelineHoldParameterName()),
 		"AWS_API_SECRET":                jsComp.ApiSecret.SecretName(),
 		"AWS_JETS_ADMIN_PWD_SECRET":     jsComp.AdminPwdSecret.SecretName(),
 		"JETS_ENCRYPTION_KEY_SECRET":    jsComp.EncryptionKeySecret.SecretName(),

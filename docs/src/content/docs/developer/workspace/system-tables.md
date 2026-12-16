@@ -216,6 +216,79 @@ SELECT schemaname, tablename FROM pg_tables
 WHERE tableowner = current_user AND schemaname NOT IN ('jetsapi', 'pg_catalog', 'information_schema');
 ```
 
+## A client is never empty
+
+**Since 2026-12-13 the tables whose `client` names a client refuse an empty one**, by a CHECK
+constraint `<table>_client_not_empty`, `CHECK (client <> '')`, declared in `jets/jets_schema.json`:
+`client_registry`, `client_org_registry`, `source_config`, `input_registry` and
+`pipeline_config`, and since 2026-12-14 `process_input`, `rule_config` and `rule_configv2` too. An
+empty organisation is still one: `org` may be the empty string, as some clients' organisations are.
+`process_input_registry`, the view the *Pipeline Configuration* flow picks a data source from, gives
+a domain table's inputs an empty client, since they are every client's; the flow writes the
+pipeline's client to the `process_input` row it saves, not the view's.
+
+Before that date `client` was `NOT NULL` with no check, so an empty client could be written by
+anything that does not go through the screens' forms, which require a client: the generic insert
+statements, a client configuration script loaded by `update_db`, or a registration. Rows with an
+empty client were counted at the deployments before the constraints were added, and there were none.
+
+What each write does with an empty client now:
+
+- **The screens and the generic insert and update statements** (`InsertRows`,
+  `jets/datatable/data_table_action.go`) are refused with a 400, *a row of ... must name a client*
+  (`checkViolation`, `jets/datatable/check_violation.go`).
+- **A client configuration script** (`<client>_workspace_init_db.sql`, loaded by `update_db`) is one
+  transaction, so the script is refused whole and the error names the constraint.
+- **A file key with no client** (no `client=` component, or an empty one) is staged in
+  `file_key_staging`, so it is listed among the files that arrived, and registers nothing: it is
+  skipped as `no_client` (`RegisterFileKeys`, `jets/datatable/register_file_key_action.go`), and a
+  schema event of no client is an error naming it. It was skipped as `no_source_config` before.
+- **The other registrations**, of a loaded file (`RegisterFileInputSource`), a domain table
+  (`RegisterDomainTables`), a database table (`RegisterDbTableInputSource`) and a report
+  (`RegisterReport`, `jets/run_reports/delegate/`), take their client from the run, whose client
+  comes from a registration or a pipeline configuration that has one; one with an empty client fails on
+  the constraint, as a registration fails on any other database error.
+- **A pipeline run whose client is empty is refused at its start** (`applyGlobalConfig`,
+  `jets/compute_pipes/global_config.go`); see
+  [Global configuration settings](/docs/user/concepts/global-configuration/).
+
+**`pipeline_execution_status` keeps no such constraint, deliberately**: a job's failure is recorded
+there with an empty client when the job serves no client, such as the purge (`RecordJobFailure`,
+`jets/datatable/job_failure.go`), and so is its session in `session_registry`. The tables that copy a
+run's client (`pipeline_execution_details`, `report_execution_status`, `session_deletion`,
+`pipeline_execution_status_archive`) keep none either.
+
+**The migration that adds the constraints counts the rows they would refuse before it changes any
+table** (`checkNewConstraints`, `jets/migratedb/migrate.go`). A constraint that some rows violate is
+added `NOT VALID`: rows written from then on are checked, the rows already there are not, and the
+apiserver starts. Its log carries a warning naming the table, the constraint, the count and the query
+that finds the rows:
+
+```text
+WARNING: 1 row(s) of jetsapi.input_registry violate constraint input_registry_client_not_empty
+(CONSTRAINT input_registry_client_not_empty CHECK (client <> '')); the migration adds the constraint
+NOT VALID: rows written from now on are checked, these are not. Find them with SELECT * FROM
+jetsapi.input_registry WHERE NOT (client <> ''), then correct or delete them; a later migration
+validates the constraint once none is left
+```
+
+Each later migration counts again: it validates the constraint once no row violates it
+(`ValidateChecks`, `jets/schema/schema.go`), and warns again otherwise, in its log and as a row of
+[`reported_event`](#table-reported_event) (`check_constraint_not_valid`). Until 2026-12-14 such a row
+stopped the migration before it changed any table, and the apiserver did not start. To find the rows
+beforehand:
+
+```sql
+SELECT 'client_registry' AS t, count(*) FROM jetsapi.client_registry WHERE client = ''
+UNION ALL SELECT 'client_org_registry', count(*) FROM jetsapi.client_org_registry WHERE client = ''
+UNION ALL SELECT 'source_config', count(*) FROM jetsapi.source_config WHERE client = ''
+UNION ALL SELECT 'input_registry', count(*) FROM jetsapi.input_registry WHERE client = ''
+UNION ALL SELECT 'pipeline_config', count(*) FROM jetsapi.pipeline_config WHERE client = ''
+UNION ALL SELECT 'process_input', count(*) FROM jetsapi.process_input WHERE client = ''
+UNION ALL SELECT 'rule_config', count(*) FROM jetsapi.rule_config WHERE client = ''
+UNION ALL SELECT 'rule_configv2', count(*) FROM jetsapi.rule_configv2 WHERE client = ''
+```
+
 ## Table `client_registry`
 
 Is a utility table defining Client identifiers for relating configuration information and
@@ -416,6 +489,17 @@ workstation a start whose process holds any other value, `run_server_only` and
 process and the value; before, a code of the server path failed the run after it was written, and
 any other value marked the run completed having run nothing.
 
+Column `env_json` sets env variables for every run of the process: a JSON object such as
+`{"$REPORT_RECIPIENT": "ops@example.com"}`, written in the process's row of the workspace's
+`process_config/base__workspace_init_db.sql`. A run's start adds each entry to the run's env, so it
+replaces a value the global configuration, the pipeline configuration's main input schema provider or
+the schema event set, and the run's date and period variables and `$INFER_BACKEND`. The source
+configuration's env entries replace it in turn, and so do the variables the start sets after it, such
+as `${TABLE_NAME}` and `$FILE_KEY`. Text that is not a JSON object stops every run of the process at
+its start (`while unmarshaling env_json`). It is one of the seven levels a run's settings come from;
+[Global configuration settings](/docs/user/concepts/global-configuration/) lists them and which one
+wins.
+
 ## Table `rule_config`
 
 This table contains the rule configuration settings that are provided at runtime.
@@ -435,7 +519,8 @@ Depends on `client_registry` and `process_config` tables.
 
 ## Table `pipeline_config`
 
-The pipeline config brings together all the configuration information required to execute rules:
+A pipeline entry, a row made in the *Pipeline Configuration* flow, brings together all the configuration
+information required to execute rules:
 
 - The process configuration (`process_config`) via `process_name`
 - The main input table (`process_input`) via `main_process_input_key` (specifying `main_table_name`)
@@ -443,6 +528,17 @@ The pipeline config brings together all the configuration information required t
 - The `rule_config` rows are specified via `process_name` and `client`
 
 Depends on `process_config` and `process_input` tables and indirectly on `rule_config` table.
+
+**`max_rete_sessions_saved` is deprecated (2026-12-14): nothing reads it.** How many rule sessions a
+rules step saves to the errors table is the pipeline configuration's: the step's
+`jetrules_config.max_rete_sessions_saved` (`JetrulesSpec`, `jets/compute_pipes/pipes_model.go`),
+counted by the pool worker (`jets/compute_pipes/jetrules_pool_worker.go`). The column's value was
+last read by the two rule servers removed in June 2026, which took it from this table. Since
+2026-12-14 nothing writes it either: the *Pipeline Configuration* flow, its table and the insert and
+update statements no longer name it, a new row takes the column's default, 0, and a client's
+configuration export no longer writes it. **The column is kept, not dropped**: every client's
+existing configuration script names it, so dropping it would stop those scripts loading. A script
+that names it still loads, and its value is stored and ignored.
 
 ### The client configuration scripts
 
@@ -520,7 +616,7 @@ completion of all shards.
 
 The table consist of:
 
-- The pipeline configuration (`pipeline_configuration`) via `pipeline_config_key` to use,
+- The pipeline entry (table `pipeline_config`) via `pipeline_config_key` to use,
 - The main input registry table (`input_registry`) via `main_input_registry_key`
   (specifying the main input table and it's session id unless overriden by `input_session_id`)
 - The merged-in input registry tables (`input_registry`) via the `merged_input_registry_keys`
@@ -648,6 +744,46 @@ Depend on `pipeline_config`, `pipeline_execution_status`
 This table is to register session id that are used by jetstore to ensure a session id is not used more than once.
 
 The sessions are registered when the execution is successful.
+
+## Table `reported_event`
+
+What a JetStore component found wrong and would otherwise have said only in its log, one row per
+event (`jets/reportedevent`, since 2026-12-14). A component that reports an event still logs it; the
+row is for the agent layer, and for anyone who queries the database rather than a log group.
+
+- **`severity`** is `error` or `warning`. An **error** failed the step, but nothing else in the
+  database shows it, because the run's status was recorded before the step failed: a status update
+  whose output registration `input_registry` refused leaves its run `completed`. A **warning** is
+  one the component went on past, because failing the pipeline for it would be worse.
+- **`source`** is the component (`status_update`, `migratedb`, `apiserver`), **`event_code`** what happened, as a
+  stable code. A new kind of event adds a code to `jets/reportedevent`; the codes in use:
+
+| `event_code` | Severity | Source | What it means |
+|---|---|---|---|
+| `output_registration_failed` | error | `status_update` | An output of the run (a domain table of its process, or its db_table) was not registered, so the pipelines that read it did not start. |
+| `pipeline_coordinator_update_failed` | error | `status_update` | The run's request's coordinator map was not updated, so a pipeline waiting on it may not start. |
+| `run_manifest_not_written` | warning | `status_update` | A completed run has no [run manifest](/docs/developer/compute-pipes/run-manifest/). |
+| `run_input_summary_not_written` | warning | `status_update` | The run's main input count and span, shown on Pipeline Status, were not written. |
+| `pending_tasks_not_started` | warning | `status_update`, `apiserver` | The pipelines waiting as `pending` were not started by this status update, the apiserver's hourly start, or its start when the pipeline hold was released (`details.trigger`); the next one tries again. |
+| `check_constraint_not_valid` | warning | `migratedb` | A system table's CHECK constraint is `NOT VALID` because rows violate it (above); reported by every migration until none does. |
+| `secret_rotation_failed` | error | `apiserver` | The secrets rotated and an apiserver task did not reload them: the API secret, the database connection, the restricted logins or the encryption key. It tries again every hour, and reports each failure, until it reloads them. |
+| `session_deletions_failed` | error | `apiserver` | A run of the user deletions stopped before it finished; the sessions it did not reach stay queued in `session_deletion`. |
+| `workspace_status_not_written` | error | `apiserver` | A workspace compile or client configuration load finished after its request was answered, and its status was not written to `workspace_registry`, which still reads in progress. |
+| `startup_step_failed` | warning | `apiserver` | A step of the apiserver's start it went on past (`details.step`): stashing the workspace files, registering the active workspace, syncing the overrides from the database, or sweeping the work a stopped apiserver left running. |
+
+- **`client`**, **`session_id`** and **`pipeline_execution_status_key`** name the run, where there is
+  one; a migration's and the apiserver's events have none. **`message`** is the sentence the log carries, and
+  **`details`** the particulars as a JSON object (the table, the constraint, the count).
+
+Shadow triage reads a run's errors, not its warnings, at the locus **run_error_reported** (see
+[Incidents](/docs/user/screens/incidents/#an-error-reported-for-a-run-that-completed)), so a
+run that reports one raises an incident. A run's events are deleted with its session. A write that does not land (a database not yet
+migrated) is logged, and never fails the step that reports it. To see what was reported lately:
+
+```sql
+SELECT created_at, severity, source, event_code, client, session_id, message
+FROM jetsapi.reported_event WHERE created_at > now() - interval '7 days' ORDER BY created_at DESC
+```
 
 ## Table `error_code_catalogue`
 

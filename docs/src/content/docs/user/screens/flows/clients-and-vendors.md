@@ -22,7 +22,7 @@ Reading needs `jetstore_read`; adding, purging and saving a global configuration
 | **Client details** | A description. |
 | **Last Updated At** | When the client was added or last changed. |
 
-`Any` and `JetsA` are JetStore's own: they are the clients of its built-in pipeline configurations,
+`Any` and `JetsA` are JetStore's own: they are the clients of its built-in pipeline entries,
 `Jets_Loader` and `Embed_Input_Parts`.
 
 | Button | What it does |
@@ -53,7 +53,7 @@ It first lists what it will delete, and nothing is deleted before you confirm:
   session that read one of them. They are deleted as *Delete* deletes them on the Home screen's
   [Session Registry](/docs/user/screens/home/) tab: they show as pending until the deletion has run;
 - **the client's configuration**, deleted at once: the client and its vendors, its source
-  configurations and their mappings, its process inputs, its pipeline configurations, its rule
+  configurations and their mappings, its process inputs, its pipeline entries, its rule
   configurations, and the file keys staged for it;
 - **the client's staging tables**, the tables its files were loaded into, which are dropped.
 
@@ -66,7 +66,7 @@ client again.
 
 - a run of the client is pending or submitted; wait for it to end;
 - a session of another client read one of the client's sessions;
-- another client's pipeline configuration reads one of the client's process inputs;
+- another client's pipeline entry reads one of the client's process inputs;
 - another client's process input reads one of the client's staging tables.
 
 If a file is loaded or a run starts between the list and your confirmation, it refuses as well; select
@@ -142,7 +142,7 @@ It lists, and deletes once you confirm:
 - **every session of the vendor**: each file loaded for it, each run of a pipeline reading one of its
   process inputs, and every session that read one of them, deleted as *Purge Client* deletes them;
 - **the vendor's configuration**: the vendor, its source configurations and their mappings, the
-  process inputs reading its files, every pipeline configuration reading one of those process inputs
+  process inputs reading its files, every pipeline entry reading one of those process inputs
   (one of another vendor's that merges this vendor's input included), and the file keys staged for
   it;
 - **the vendor's staging tables**, which are dropped.

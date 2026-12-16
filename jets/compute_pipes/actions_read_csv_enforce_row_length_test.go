@@ -1,6 +1,8 @@
 package compute_pipes
 
 import (
+	"bytes"
+	"reflect"
 	"testing"
 )
 
@@ -120,4 +122,47 @@ func readDataSet411(t *testing.T, variableFields, enforceLength bool) (int64, in
 		t.Errorf("bad row count does not match the channel, got %d rows for a count of %d", seen, badRowCount)
 	}
 	return count, badRowCount
+}
+
+// A file with more columns than the layout, read as a registration reads it:
+// reorder_columns_on_read gives each of the layout's columns its position in
+// the file, and drop_excedent_headers lets the row be longer than the layout.
+// enforce_row_min_length refuses a row that does not reach the highest position
+// read, and enforce_row_max_length does not refuse a row for being longer than
+// the layout. Until 2026-12-14 both compared the row with the layout's three
+// columns, so every row of the file was refused as too long.
+func TestReadCsvRowLengthWithReorderAndDropExcedentHeaders(t *testing.T) {
+	data := "z,c,a,b,extra\n" +
+		"0,C1,A1,B1,E1\n" +
+		"0,C2,A2,B2\n" + // no extra: still has every position read
+		"0,C3,A3\n" + // short of b, at position 3
+		"0,C4,A4,B4,E4,F4\n" // longer than the file's header
+	cpCtx := ComputePipesContextTestBuilder{
+		Compression:             "none",
+		CpipesMode:              "sharding",
+		Delimiter:               ',',
+		EnforceRowMaxLength:     true,
+		EnforceRowMinLength:     true,
+		Format:                  "csv",
+		InputColumns:            []string{"a", "b", "c"},
+		VariableFieldsPerRecord: true,
+	}.build()
+	cpCtx.CpConfig.PipesConfig[0].InputChannel.DropExcedentHeaders = true
+	out := make(chan []any, 10)
+	bad := &BadRowsChannel{OutputCh: make(chan []byte, 10), doneCh: cpCtx.Done, errCh: cpCtx.ErrCh}
+	count, badCount, err := cpCtx.ReadCsvFile(&FileName{InFileKeyInfo: FileKeyInfo{key: "in/f.csv", size: len(data)}},
+		bytes.NewReader([]byte(data)), nil, []int{2, 3, 1}, out, bad)
+	close(out)
+	bad.Done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]any
+	for r := range out {
+		rows = append(rows, r)
+	}
+	want := [][]any{{"A1", "B1", "C1"}, {"A2", "B2", "C2"}, {"A4", "B4", "C4"}}
+	if count != 3 || badCount != 1 || !reflect.DeepEqual(rows, want) {
+		t.Errorf("%d rows, %d bad: %v; want 3 rows %v and 1 bad", count, badCount, rows, want)
+	}
 }

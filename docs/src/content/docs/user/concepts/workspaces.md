@@ -1,6 +1,6 @@
 ---
 title: Workspaces
-description: What a workspace is, the parts it holds (rules, data model, pipeline definitions, reports, user flows), how it is compiled, and how a change to it is made and kept.
+description: What a workspace is, the parts it holds (rules, data model, pipeline configurations, reports, user flows), how it is compiled, and how a change to it is made and kept.
 kind: explanation
 sidebar:
   order: 5
@@ -24,7 +24,7 @@ Each part is a folder, and each folder has one job:
 | `data_model/` | the **data model**: the classes, such as `hc:Eligibility`, and their properties, written in JetRules | the healthcare model `hc_model.jr` and the Clinical Intel model `cintel_model.jr` |
 | `jet_rules/` | the **rules** that reason over the data, and their unit tests under `unit_tests/` | `clinical_intel/cintel_main.jr` and the rule files it imports |
 | `lookups/` | **reference tables** the rules consult, as CSV files with a declaration of their columns | drug information by NDC code, diagnosis and procedure descriptions |
-| `pipes_config/` | the **pipeline definitions**, one `.pc.json` per kind of pipeline: its steps, and what each step reads and writes | `map_entity.pc.json`, shared by the three mapping pipelines, and `patient_profile_template.pc.json` |
+| `pipes_config/` | the **pipeline configurations**, one `.pc.json` per kind of pipeline: its steps, and what each step reads and writes | `map_entity.pc.json`, shared by the three mapping pipelines, and `patient_profile_template.pc.json` |
 | `process_config/` | SQL scripts loaded into the database: the object types, the domain keys and the processes in `base__workspace_init_db.sql`, and one script per client for its configuration | `base__workspace_init_db.sql`, and `ci_workspace_init_db.sql` for the `CI` client |
 | `reports/` | **reports**: SQL scripts that run after a process, named for it, with `config.json` for any that differ from the default | a report for the `Optimizer_Statistics` process |
 | `user_flows/`, `table_configs/` | the **user flows**, the guided screens of tables and forms, and the documents describing their tables | the flows JetStore installs, such as *Load Files* and *Start Pipeline* |
@@ -34,7 +34,7 @@ Each part is a folder, and each folder has one job:
 
 Not every part is the Knowledge Engineer's. **JetStore installs some of its own files into every
 workspace** when the installation's images are built: a base data model (`data_model/jets_model.jr`),
-the user flows and table documents behind its standard screens, and some pipeline definitions. They
+the user flows and table documents behind its standard screens, and some pipeline configurations. They
 carry a header saying so, and a workspace's edited copy of one is refused rather than silently
 replaced. To change what one of them does, the workspace extends it instead; the Developer's Guide
 lists them in [Workspace assets JetStore installs](/docs/developer/workspace/assets/).
@@ -74,7 +74,7 @@ Editing, compiling, committing and pulling all need the `workspace_ide` capabili
 
 ## The workspace and a client's configuration
 
-A client's configuration, its source configurations, mappings and pipeline configurations, lives in
+A client's configuration, its source configurations, mappings and pipeline entries, lives in
 the database rather than in the workspace. But it can be carried with the workspace: *Export Client
 Config* on the *Workspaces* screen writes it to `process_config/<client>_workspace_init_db.sql`, and
 *Load Client Config* loads such a file into an installation. That is how `CI`'s configuration ships
@@ -83,7 +83,7 @@ configurations and their mappings, and its pipelines.
 
 A file exported since 2026-11-29 names the inputs and processes a pipeline uses by what identifies
 them, not by the numbers one database gave them, so it loads into any installation. Loading it again
-leaves each pipeline configuration it holds unchanged, so a past run of the pipeline can still be
+leaves each pipeline entry it holds unchanged, so a past run of the pipeline can still be
 resubmitted; one whose values changed in the file is replaced. Loading it stops,
 and changes nothing, when it names an input or a process the installation does not have, and the
 error names each one: a client whose pipelines use another client's inputs is loaded after that

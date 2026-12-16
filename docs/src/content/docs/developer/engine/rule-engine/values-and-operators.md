@@ -12,6 +12,307 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## `sorted_head` checks its configuration before its subject — 2026-12-13
+
+**`sorted_head` reads and checks its configuration first, so a broken configuration throws its
+configuration error whatever the subject.** Until then a subject the session does not hold made it
+null before the configuration was read (see *An aggregate over a resource the session does not
+hold*, below), so a configuration with no `jets:operator`, say, went unreported for such a subject.
+
+- **With a valid configuration nothing changes**: a subject the session does not hold is null, and
+  one it holds is aggregated as before. Only a broken configuration with such a subject changes,
+  from null to the configuration error, which fails the session's `ExecuteRules`.
+- **Measured before the change against every rule file of the workspaces on 2026-12-13**: six
+  `sorted_head` expressions, counted once per rule. Every subject is a variable bound by an
+  antecedent, so a node of a triple the session holds; every configuration is a constant whose
+  `jets:operator` (`"<"`), `jets:entity_property` and `jets:value_property` (resources) are triples
+  of the rule set itself, and no rule writes a triple on it. No completing run can reach a broken
+  configuration with a subject the session does not hold, so no result changes.
+- The order is in `SortedHeadVisitor::aggregate` (`expr_op_arithmetics.h`). The rows are
+  `ExprOpSpecialtyTest.AggregateOfAnUnknownResource` in `expr_op_specialty_test.cc`: with a
+  subject the session does not hold, `sorted_head` is null for a valid configuration and throws
+  for the others.
+
+## One truth function for a filter, `and`, `or` and `not` — 2026-12-13
+
+**A filter, `and`, `or` and `not` read a value's truth with one function, `TruthOf`
+(`truth_value`, `jets/rete/expr.h`)**, and each derives its result from what it reads:
+
+| `TruthOf` reads | for | A filter | `and`, `or` | `not` |
+|---|---|---|---|---|
+| True | a number not zero (a NaN included), a spelling of true, a resource, a blank node, a date, a datetime | passes | true | 0 |
+| False | zero, a spelling of false | does not pass | not true | 1 |
+| Null | null, empty or blank text | does not pass | not true | null |
+| Error | any other text, its `jets:exception` raised | does not pass | the expression is null | null |
+
+- **No result changes.** Until then a filter (`truth_of`, in `rete_session.cc`) and `and` and `or`
+  (`LogicalTruthOf`, in `expr_op_logics.h`) each carried a copy of one table, and `not`
+  (`NotVisitor`) an overload per type; the three gave these results already (see the sections
+  below). With one function, a change to how a rule reads a value changes all four together, so
+  joining filters with `and` cannot change what one of them means again.
+- `truth_of` is now inline in `expr.h` beside `TruthOf`, which the rete layer's expression
+  header can reach from `expr_op_logics.h` without a dependency cycle; `logical_result` maps a
+  `Truth` to the result of `and` and `or`, and `NotVisitor` is one template over `TruthOf`.
+- The rows are `TruthTest.OneTruthFunction` in `truth_test.cc` (`truth_value` and `truth_of` over
+  every type, and what each reader makes of it), with `TruthTest.JoiningFiltersChangesNoneOfThem`,
+  which pins the readers equal, and `TruthTest.EmptyTextReadsAsNull`.
+
+## An aggregate over a resource the session does not hold — 2026-12-13
+
+**`max_of`, `min_of`, `sorted_head`, `sum_values` and `join_values` read an operand the session
+does not hold as a resource with no triple.** Such an operand is a name an expression built and
+never asserted, `create_resource("x")` given straight to the aggregate, say, or a blank node the
+session does not hold; a resource a rule names, and a variable, always name one it holds.
+
+| Operand the session does not hold | Now | Until then, in a session's rule |
+|---|---|---|
+| a named subject | null, an aggregate over no values | threw `Invalid argument for <operator>, lhs and rhs must be existing resources` |
+| a blank-node subject | null | null (since 2026-12-11) |
+| the property, for `max_of`, `min_of`, `sum_values`, `join_values` | null, as for a property no triple holds | threw the same error |
+| the configuration, for `sorted_head` | its configuration error, as for a configuration with none of `jets:operator`, `jets:entity_property` and `jets:value_property` | threw the same error |
+
+- **A subject the session does not hold is null before the configuration is read**, as a blank
+  node it does not hold was since 2026-12-11: so `sorted_head` of such a subject is null whatever
+  the configuration. A subject it holds with a faulty configuration still throws the
+  configuration error. *Changed later on 2026-12-13: `sorted_head` checks its configuration
+  first, so a faulty one throws whatever the subject (see* `sorted_head` checks its configuration
+  before its subject*, above).*
+- **Why `sorted_head` keeps an error.** Its right operand must be a configuration, since it needs
+  `jets:operator`; a resource the session holds and no triple holds already throws the
+  configuration error, so one it does not hold throws the same. The other four read a right
+  operand that carries no configuration as the property itself, which holds no value: null.
+- The throw failed the session's `ExecuteRules`. A run that failed on one now completes, and the
+  aggregate is null: a filter on it does not pass, and a consequent asserts the null.
+- **Measured before the change against every rule file of the workspaces on 2026-12-13**: of the
+  110 aggregate expressions (counted once per rule), every subject is a variable bound by an
+  antecedent, so a node of a triple the session holds, and every right operand is a constant a
+  rule names, which the rule base creates when it is loaded. None can be a resource the session
+  does not hold, and a run that completed cannot have reached the throw, so no result changes.
+- `get_aggregate_operands` (`expr_op_arithmetics.h`) gives each operand's node or none and no
+  longer throws; each aggregate reads none as above. The rows are
+  `ExprOpSpecialtyTest.AggregateOfAnUnknownResource` in `expr_op_specialty_test.cc` and
+  `ExprOpTest.AggregatesOverABlankNodeSubject` in `expr_op_test.cc`.
+
+## Empty text is null to a filter, `and`, `or` and `not` — 2026-12-13
+
+**Empty or blank text is read as null by every truth reading**: a filter, `and`, `or` and `not`.
+So `not ""` and `""` agree: both are null, and neither passes as a filter. Text is empty when
+`rdf::parse_bool` finds nothing once it has trimmed spaces, tabs and line ends (`""`, `" "`,
+`"\t"`), which is what its `Null` outcome means.
+
+| Expression | Empty text gives | As null gives |
+|---|---|---|
+| a filter `[?t]` | does not pass | does not pass |
+| `not ?t` | null | null |
+| `?t and x`, `x and ?t` | 0 when `x` is true or not true; null when `x` is text that is not a bool | the same |
+| `?t or x`, `x or ?t` | `x`'s truth, 1 or 0; null when `x` is text that is not a bool | the same |
+| `not (?t and 1)` | 1 | 1 |
+
+`and` and `or` read null as not true (since 2026-12-11, see *`and` and `or` read each operand as
+`not` and a filter do*, below), so `"" or 0` is 0, as `null or 0` is, and not null.
+
+- **No result changes: the readings already agreed.** Before this section a filter read empty
+  text as not true, `and` and `or` as not true, and `not` gave null, which is what each gives for
+  null: no expression gave a different value for empty text than for null. What is new is that
+  this is the specification rather than a coincidence of four readings, pinned by a test.
+- **The other text a rule tests for truth**: the spellings of true (`true`, `t`, `yes`, `y`, `1`)
+  are true and those of false (`false`, `f`, `no`, `n`, `0`) are not, trimmed and in any case;
+  any other text, `"maybe"`, `"2"`, `"on"`, `"-1"` or a quoted `"\"true\""`, raises a
+  `jets:exception` naming it and the expression is null, so a filter on it does not pass.
+- **Measured before the change against every rule file of the workspaces on 2026-12-13**: every
+  filter, and every operand of each `and`, `or` and `not` in the compiled rules, classified by the
+  value it can have at run time (a variable by the antecedent that binds it and the declared type
+  of the property or lookup column). Of 1,670 filters (counted once per rule), 622 `and` and 482 `or` operands and 29
+  `not`, no filter and no operand of `and` or `or` can be text; two `not` can, one of a text
+  property compared with `!=`, one of a configuration value asserted as it is. Each gives null
+  for empty text before and after. So no result in those workspaces changes.
+- The rows are `TruthTest.EmptyTextReadsAsNull` in `truth_test.cc` (blank text of four kinds
+  against ten other operands, both sides of `and` and `or`, under `not`, and nested), beside
+  `TruthTest.JoiningFiltersChangesNoneOfThem`.
+
+## A filter, `and`, `or` and `not` read every value alike — 2026-12-11
+
+**`and` and `or` read a resource, a blank node, a date and a datetime as true, as a filter does,
+and `not` of one is 0.** So a filter means the same alone and joined to another: the compiler joins
+the filters it places on one antecedent with `and` (`jet_rule_listener_optimization.go`), and
+`[?x]` on a resource passed alone and failed once joined. One table now reads every operand:
+
+| Value | A filter, `and`, `or` | `not` |
+|---|---|---|
+| a number | true when it is not zero (a NaN included) | 0 or 1 |
+| text, a spelling of true or of false | true or not true | 0 or 1 |
+| empty or blank text | not true; *null since 2026-12-13, with the same results (see the section above)* | null |
+| any other text | a `jets:exception` naming it; the expression is null | the same |
+| a resource, a blank node, a date, a datetime | **true** | **0** |
+| null | not true | null |
+
+**What it was until then.** Earlier the same day (the section below) `and` and `or` read a
+resource, a blank node, a date and a datetime as not true, while a filter read them as true
+(`rdf::to_bool`, `truth_of` in `rete_session.cc`); and `not` of one threw `Invalid arguments for
+not` in a session's rule, which failed the session's `ExecuteRules`, and was null with no row.
+Before that day `and` and `or` gave 0 for any such pair too.
+
+- **Measured before the change against every rule file of the workspaces on 2026-12-11**: every
+  file compiled with the compiler, filters joined, and each operand of every `and`, `or` and `not`
+  classified by the value it can have at run time, a variable by the antecedent that binds it and
+  the declared type of the property. None of the 585 distinct `and` and `or` expressions nor of
+  the 30 `not` has an operand that can be a resource, a blank node, a date or a datetime: the
+  operands are comparisons, `exist`, `exist_not`, `starts_with`, `is_literal`, `not` and `and` or
+  `or` of those, and one `not` of a configuration value declared as a bool. No joined filter is a
+  bare variable. So no result in those workspaces changes.
+- *Since 2026-12-13 one function, `TruthOf`, reads for all four (see* One truth function*, above).*
+  `LogicalTruthOf` (`expr_op_logics.h`) reads every type but text with `rdf::to_bool_visitor`, the
+  reading a filter uses, and text with `rdf::parse_bool`, as `truth_of` does; `NotVisitor` has an
+  overload for every type and no catch-all, so no operand of `not` throws.
+- The rows are `TruthTest.JoiningFiltersChangesNoneOfThem` in `truth_test.cc` (each value alone, and
+  joined either side by `and` and by `or`, and `not` of it, through the session a filter is evaluated
+  with), `LogicalOperators.AndAndOrFollowTheTruthSpecification` in `expr_op_test.cc`, and
+  `OperatorFactoryTest.AndAndOrReadEachOperandsTruth`.
+
+## The aggregates over a lookup row — 2026-12-11
+
+**`max_of`, `min_of`, `sorted_head`, `sum_values` and `join_values` take a blank node as their
+subject and aggregate its values as they do a named resource's.** A row that `multi_lookup` or
+`multi_lookup_rand` serves is a blank node, and `exist`, `exist_not` and `size_of` read its values
+since 2026-12-10 (see *`exist`, `exist_not` and `size_of` of a lookup row*, below); the aggregates
+now do too, so `(?row max_of AMOUNT)` is the largest `AMOUNT` of the row.
+
+- **A blank node with no value of the property, or one the session does not hold, is an aggregate
+  over no values: null**, as for a named resource with no values. A property or configuration the
+  session does not hold still throws, as for a named subject. *Since 2026-12-13 a named subject
+  and a property the session does not hold are null too, and a configuration of `sorted_head` it
+  does not hold throws its configuration error (see* An aggregate over a resource the session does not hold*, above).*
+- **What it was until then.** Earlier the same day an aggregate over any blank-node subject was null
+  (see *Null in, null out*, below), and before that it threw `Invalid arguments for max_of` (or
+  its own name) in a session's rule, which failed the session's `ExecuteRules`.
+- **Measured before the change against every rule file of the workspaces on 2026-12-11**: of the
+  209 distinct aggregate expressions, none has a subject that can be a blank node. A variable can
+  be one when it is bound as the object of `jets:lookup_multi_rows`, as the subject of a lookup
+  column, `jets:row_id` or `jets:range_value`, or through a property a rule asserts from one of
+  those, followed to a fixed point over each workspace; every aggregate's subject is bound
+  otherwise. A run that completed cannot have reached such an aggregate, which threw before
+  2026-12-11, so no result changes.
+- Each visitor has an overload for a blank-node subject beside the named one, and both call one
+  `aggregate` body; `get_aggregate_operands` (`expr_op_arithmetics.h`) gives the session's node for
+  the blank node, or none, which is null. The rows are `ExprOpTest.AggregatesOverABlankNodeSubject`
+  in `expr_op_test.cc` and, through `multi_lookup` and the operator factory,
+  `LookupReferenceDbTest.ExistAndExistNotTakeAServedRow` in `lookup_reference_db_test.cc`.
+
+## `exist`, `exist_not`, `size_of`, `range` and `create_uuid_resource` of null — 2026-12-11
+
+**Each gives null for a null operand**, in a session's rule as with no row, as the operators in
+*Null in, null out* (below) do since earlier the same day:
+
+| Operator | Null now | Until then, in a session's rule |
+|---|---|---|
+| `exist`, `exist_not`, `size_of` | the subject null (a lookup that found no row), the property null, or both | threw `Invalid arguments for exist_not` (or its own name) |
+| `range` | either operand null, or both | threw `Invalid arguments for range` |
+| `create_uuid_resource` | the operand null | threw `Invalid arguments for create_uuid_resource` |
+
+- The throw failed the session's `ExecuteRules`; with no row they were null already. A run that
+  failed on one now completes, and the expression is null: a filter on it does not pass, so the
+  rule does not fire for that row, and a consequent asserts the null.
+- **Why `exist` of null is null and not false.** No triple should have a null subject, but the graph
+  refuses only a missing node (`rdf_graph::insert`), and null is a node: a consequent whose subject
+  evaluates to null, a variable bound to a lookup row's NULL cell say, asserts a triple with a null
+  subject. So false, true and 0 would be answers the graph can contradict, and null in, null out is
+  the one that does not depend on what other rules asserted.
+- **An operand of another type still throws**: `exist` of text or a number, a property that is not
+  a resource, `range` of anything but two `int`s, `create_uuid_resource` of a resource, a blank
+  node, a date or a datetime.
+- **Measured before the change against every rule file of the workspaces on 2026-12-11.** Of the 379
+  distinct `exist`, `exist_not` and `size_of` expressions, none has a subject that can be null: none
+  is a lookup expression, 327 have a constant subject or one bound as the subject of an antecedent, and the other 52
+  are bound as the object of properties that rules assert only from an entity (`create_entity`) or
+  from a variable bound as a subject, never from a lookup or a lookup column. `range` is used once,
+  on two constants, and `create_uuid_resource` not at all. So no rule starts producing rows.
+- The rows are `ExprOpTest.ExistExistNotAndSizeOfOfNull` (which inserts a triple with a null subject
+  to show what makes null the answer) and `NullInNullOut.BinaryStringNotCreateAndAggregates` in
+  `expr_op_test.cc`; the catch-alls test `any_null_v` (`expr.h`).
+
+## Null in, null out for the operators that still threw on null — 2026-12-11
+
+**The binary string operators, `not`, `create_entity`, `create_literal`, `create_resource` and
+the aggregates give null for a null operand**, in a session's rule as with no row, as the unary
+string operators have since 2026-12-10:
+
+| Operators | Null now | Until 2026-12-11, in a session's rule |
+|---|---|---|
+| `literal_regex`, `contains`, `starts_with`, `ends_with`, `apply_format`, `substring_of`, `char_at`, `replace_char_of` | either operand null, or both | threw `Invalid arguments for contains` (or its own name; `literal_regex` said `REGEX`) |
+| `not`, `create_entity`, `create_literal`, `create_resource` | the operand null | threw `Invalid arguments for not` (or its own name) |
+| `max_of`, `min_of`, `sorted_head`, `sum_values`, `join_values` | either operand null, or the subject a blank node (until later the same day: see *The aggregates over a lookup row*, above) | threw `Invalid arguments for max_of` (or its own name) |
+
+- The throw failed the session's `ExecuteRules`. With no row (at compile time, or an expression
+  evaluated alone) these were null already.
+- **An operand that is neither null nor of a type the operator takes still throws**: `contains`
+  of a number, `create_literal` of a resource, `create_resource` of a double,
+  an aggregate of a literal subject. `literal_regex`'s message now names it.
+- **`create_entity` of null makes no entity.** `create_entity` of 0 or of empty text still makes
+  one keyed by a new uuid.
+- *Superseded later the same day: the aggregates read a blank node's values (see* The aggregates
+  over a lookup row*, above).* **An aggregate over a blank-node subject is null**, as an aggregate
+  over no values is (see *Null where a rule expects nothing*, below). A blank node is the subject of
+  a row `multi_lookup` serves; `exist`, `exist_not` and `size_of` read such a row's values
+  (2026-12-10), and the aggregates did not.
+- The rows are `NullInNullOut.BinaryStringNotCreateAndAggregates` and `CharAt.TheEdges` in
+  `expr_op_test.cc`; the catch-alls test `any_null_v` (`expr.h`) and, for the aggregates,
+  `aggregate_is_null_v` (`expr_op_arithmetics.h`).
+
+## `and` and `or` read each operand as `not` and a filter do — 2026-12-11
+
+**`and` and `or` now read text as a bool**, with `rdf::parse_bool`, as `not` and a filter have
+since 2026-10-11 (see *Text read as a bool*, below). Each operand is true or not by this table, and
+the result is 1, 0 or null:
+
+| Operand | Read as |
+|---|---|
+| a number | true when it is not zero (a NaN included) |
+| text that is a spelling of true (`true`, `t`, `yes`, `y`, `1`, trimmed, in any case) | true |
+| text that is a spelling of false (`false`, `f`, `no`, `n`, `0`), and empty or blank text | not true |
+| any other text (`"x"`, `"maybe"`, `"2"`) | a `jets:exception` naming the text; the expression is null |
+| null, a resource, a blank node, a date or a datetime | not true; *a resource, a blank node, a date and a datetime are true since later the same day (see the section above)* |
+
+`and` is 1 when both operands are true and `or` when either is; otherwise 0, or null when an
+operand it read raised an exception. So a filter on such an expression does not pass, and the
+rule set carries on, as with `not "maybe"`.
+
+**The left operand decides when it can, and the right one is then not evaluated**, nor read:
+
+| Left operand | `and` | `or` |
+|---|---|---|
+| true | the right operand is evaluated, and decides | 1; the right operand is not evaluated |
+| not true | 0; the right operand is not evaluated | the right operand is evaluated, and decides |
+| text that is not a bool | null, its exception raised; the right operand is not evaluated | null, its exception raised; the right operand is not evaluated |
+
+**What it was until 2026-12-11.** Two numbers were read by whether they were zero and two texts by
+whether they were empty, and any other pair was 0. So `"false" and "false"` was 1, `"no" or ""`
+was 1, `"yes" and 1` was 0, `1 or null` was 0, and `1 or "x"` was 0; text never raised an
+exception. Each of these is now what the table above gives: 0, 0, 1, 1 and 1 (`"x"` is not
+evaluated, the left operand having decided). Pairs of numbers give what they gave.
+
+- **Measured before the change against every rule file of the workspaces on 2026-12-11**: each
+  main rule file compiled, and every operand of each `and` and `or` in the compiled rules
+  classified. All 585 distinct expressions (342 `and`, 243 `or`) join two comparisons,
+  `exist`, `exist_not`, `starts_with`, `is_literal`, `not` of one of those, or another `and` or
+  `or`, each of which gives 1 or 0. None has an operand that can be text, null or a value other
+  than a number, so no result in those workspaces changes.
+- *Superseded later on 2026-12-11 (see the section above), and kept as what it was:*
+  **A filter on a bare value is not the same as `and`**: a filter reads a resource, a blank node, a
+  date and a datetime as true (`rdf::to_bool`, `truth_of` in `rete_session.cc`), and `and` and `or`
+  read them as not true, as they always did. `not` of one of them throws in a session's rule.
+  **The compiler joins the filters it places on one antecedent with `and`**
+  (`jet_rule_listener_optimization.go`), so a filter on a bare resource or date that shares an
+  antecedent with another filter is read as not true. Text, which the two read alike since
+  2026-12-11, no longer differs that way: until then a text filter joined to another read
+  `"false"` as true.
+- The rows are `LogicalOperators.AndAndOrFollowTheTruthSpecification` in `expr_op_test.cc`, which
+  compares each expression and each visitor with the table over a grid of 31 by 31 operands,
+  `TruthTest.AndAndOrReadTextAsABool` in `truth_test.cc` (the exceptions, through the session a
+  filter is evaluated with), and `OperatorFactoryTest.AndAndOrReadEachOperandsTruth`. The reading
+  is `LogicalTruthOf` (`TruthOf` since 2026-12-13), and the short circuit `left_decides` (`expr_op_logics.h`), which takes the
+  session since 2026-12-11 so that a left operand can raise its exception (`ShortCircuits`,
+  `expr.h`).
+
 ## Null where a rule expects nothing: lookups and aggregates — 2026-12-10
 
 A consequent asserts the value its object evaluates to, null included: `(?x ex:p null)` is a triple
@@ -39,10 +340,10 @@ miss this way compute.
 **An aggregate over no values is null.** `max_of`, `min_of`, `sum_values`, `join_values` and
 `sorted_head` over an entity with no values give null (see *Aggregate configurations*, below), and
 a consequent asserts it. A rule that then passes the value to another operator gets what that
-operator does with null, which differs by operator: some give null, and on 2026-12-10
-`literal_regex` throws `Invalid arguments for REGEX: (null, …)`, which fails the session's
-`ExecuteRules` (`RegexVisitor` in `jets/rete/expr_op_strings.h`). Either way the rule sees no
-value, so test it first:
+operator does with null, which differs by operator: most give null, and on 2026-12-10
+`literal_regex` threw `Invalid arguments for REGEX: (null, …)`, which failed the session's
+`ExecuteRules` (`RegexVisitor` in `jets/rete/expr_op_strings.h`); since 2026-12-11 it gives null
+(see *Null in, null out*, above). Either way the rule sees no value, so test it first:
 
 ```
 [Highest]: (?m ex:member ?x) -> (?x ex:highestCode (?x max_of ex:code));
@@ -106,8 +407,13 @@ of null are null**, in a session's rule as with no row: null in, null out.
 - The messages name the operator: `to_lower` said `TOLOWER`, `parse_usd_currency` said `TRIM`,
   and `uuid_sha1` said `uuid_md5`.
 - The binary string operators (`contains`, `starts_with`, `ends_with`, `literal_regex`,
-  `apply_format`, `substring_of`, `char_at`, `replace_char_of`) are unchanged: a null operand
-  still throws in a session's rule.
+  `apply_format`, `substring_of`, `char_at`, `replace_char_of`) were unchanged on 2026-12-10: a
+  null operand still threw in a session's rule. Since 2026-12-11 it gives null (see *Null in, null
+  out*, above).
+
+*Superseded on 2026-12-11: `and` and `or` now read each operand as `not` and a filter do, and the
+table and short circuit below are what they were from 2026-12-10 to 2026-12-11. See the section of
+2026-12-11, above.*
 
 **`and` and `or` do not evaluate their right operand when the left one decides the result.** The
 two operators read their operands by a table: two numbers by whether they are zero, two texts by
@@ -159,7 +465,8 @@ a column, or how many values it has:
 - Until 2026-12-10 the three took a named resource only. A blank node fell to their catch-all,
   which threw `Invalid arguments for exist_not` in a session's rule and failed the session, so a
   rule could only test a served row's columns by matching them in its antecedent.
-- Any other subject (text, a number, null) and a property that is not a resource still throw.
+- Any other subject (text, a number) and a property that is not a resource still throw. *A null
+  subject threw too until 2026-12-11; it is null since (see the section of that day, above).*
 - So what *Null where a rule expects nothing* says of a found row's NULL cell, that
   `(?row exist_not ex:MODIFIER)` is false, holds for a row `multi_lookup` serves too; until
   2026-12-10 that test threw on such a row.
@@ -334,7 +641,7 @@ it gave null for a negative `jets:from`). The rows are `ExprOpTest.SubstringOfVi
 `(?text char_at ?index)` is the character of `?text` at `?index`, counted from 0, as a text of one
 character (see the characters above). The index must be an `int` value (32-bit) and `?text` a text;
 anything else, such as a `long` index, throws `Invalid arguments for char_at` and fails the session's
-`ExecuteRules`.
+`ExecuteRules`, except null, either operand, which is null since 2026-12-11.
 
 | Case | Result | Example: text `"abc"` |
 |---|---|---|
@@ -409,8 +716,8 @@ give the least or greatest object of `(?s entityProperty ?o)`. `join_values` als
 | `min_of` or `max_of` with `jets:value_property` and no `jets:entity_property` | null, silently | the configuration error |
 | `sum_values` with `jets:entity_property` and no `jets:value_property` | null, silently | the configuration error |
 | `join_values` with `jets:entity_property` and no `jets:value_property` | the configuration error | the configuration error |
-| `min_of` or `max_of` with an operand that is not an existing resource | null, silently | the configuration error |
-| `sorted_head`, `sum_values` or `join_values` with an operand that is not an existing resource | the configuration error | the configuration error |
+| `min_of` or `max_of` with an operand that is not an existing resource | null, silently | the configuration error; *null since 2026-12-13* |
+| `sorted_head`, `sum_values` or `join_values` with an operand that is not an existing resource | the configuration error | the configuration error; *since 2026-12-13 null, or `sorted_head`'s configuration error for its configuration* |
 
 **Until 2026-11-14 a literal for either property was looked up as a property**: it matched no
 triple, so the aggregate was null, and nothing said why. A `min_of` or `max_of` configuration with
@@ -428,14 +735,17 @@ given straight to the aggregate: no triple can hold it. A resource that exists a
 is not an error: the aggregate over nothing is null, as it always was. Until 2026-11-14 `min_of` and
 `max_of` gave null for an operand that is not an existing resource; the other three threw. All five
 now throw `Invalid argument for <operator>, lhs and rhs must be existing resources`, naming both
-operands (`get_aggregate_operands`).
+operands (`get_aggregate_operands`). *Superseded on 2026-12-13: such an operand reads as a resource
+with no triple, so the aggregate is null, or `sorted_head` throws its configuration error for a
+configuration it does not hold (see* An aggregate over a resource the session does not hold*,
+above).*
 
 **Use the result of `create_resource` or `create_uuid_resource` as a term of a consequent.** Both
 build a resource the session does not hold yet, and a consequent creates it when it evaluates the
 term of the triple it asserts. Given as an operand to another operator in the same expression, the
 resource exists only if the session already holds it, because a rule names it or an earlier
 consequent created it; otherwise `exist` gives false, `exist_not` true, `size_of` 0, and an
-aggregate throws the error above.
+aggregate throws the error above (*null since 2026-12-13*).
 
 The checks are `get_aggregate_operands`, `names_a_property` and `check_aggregate_config_properties`
 in `jets/rete/expr_op_arithmetics.h`, used by `SortedHeadVisitor`, `MinOfVisitor`, `MaxOfVisitor`,
@@ -681,7 +991,7 @@ specification:
 | Lookup bool column (packager, `jets/workspace/lookup_tables.go`) | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (`isNullCell`, since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Lookup integer or double column (packager, `numericLookupCell`), since release 4.1.27 | SQL `NULL`, served as rdf null; so is the text `NULL` in any case (since 2026-12-10) | compile error naming lookup, CSV row, column and value |
 | Rule configuration (`ParseRdfNodeValue`) | null | pipeline fails at start |
-| Text a rule tests for truth: filter, `and`, `or`, `not` | null; a filter does not pass; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
+| Text a rule tests for truth: filter, `and`, `or`, `not` (`and` and `or` since 2026-12-11; until then they read any text that was not empty as true and raised nothing. Since 2026-12-11 the four read every other value alike too: a resource, a blank node, a date and a datetime are true, and `not` of one is 0; see *A filter, `and`, `or` and `not` read every value alike*) | null (`not` gives null); a filter does not pass, and `and` and `or` read it as not true; no exception | `(jets:iState jets:exception "…")` and the expression is null; the rule set carries on and the pipeline reports it under `on_error` |
 | `map_record` bool cell | null (an empty cell is never cast) | record-level error under the operator's `on_error` |
 | Typed file read (`castToRdfTypeFromTxt`) | null | the read fails, as for a bad date or int: JetStore wrote the file |
 | Rules unit test expected bool | null | the check errors |

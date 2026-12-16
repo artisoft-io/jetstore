@@ -57,10 +57,10 @@ func TestLociMatchDDL(t *testing.T) {
 		t.Errorf("the locus vocabulary drifted from the generated DDL:\n  Go:  %v\n  DDL: %v", got, want)
 	}
 	// Nine positions in a run's record, two in a feed's deliveries, a job's
-	// failure and an empty main input, each later kind appended because the
-	// vocabulary is never renumbered.
-	if len(Loci) != 13 {
-		t.Errorf("the locus vocabulary has thirteen members and Loci holds %d", len(Loci))
+	// failure, an empty main input and a reported error, each later kind
+	// appended because the vocabulary is never renumbered.
+	if len(Loci) != 14 {
+		t.Errorf("the locus vocabulary has fourteen members and Loci holds %d", len(Loci))
 	}
 	if got := Loci[9:11]; !slices.Equal(got, DeliveryLoci) {
 		t.Errorf("the delivery loci must be the tenth and eleventh members, appended: got %v", got)
@@ -70,6 +70,9 @@ func TestLociMatchDDL(t *testing.T) {
 	}
 	if Loci[12] != LocusMainInputEmpty {
 		t.Errorf("the empty main input locus must be the thirteenth member, appended: got %v", Loci[12])
+	}
+	if Loci[13] != LocusRunErrorReported {
+		t.Errorf("the reported error locus must be the fourteenth member, appended: got %v", Loci[13])
 	}
 }
 

@@ -118,10 +118,6 @@ start; the line is harmless, and setting the variable removes it.
   `"compare_engines": true`, which ran the test on both engines. It is refused rather than run on C++
   in its place. Results written before the retirement may record `go`, or `native+go` with
   `engine_differences`.
-- **`_0:no_truth_main_on_exist` in `rule_config` is refused**, naming the deletion, unless it is an
-  integer `0`. It turned off truth maintenance on `exist` and `exist_not` filters, and was deleted with
-  the `LEGACY` retraction mode; the engine refuses it at session start too, so a pipeline gets the same
-  answer.
 - **`$max_rule_exec` is a compile error** (since 2026-11-27). It was read by nothing: the compiler
   stored it in the workspace's `jetstore_config` and the rule file's `.config.json`, and neither the
   engine nor the pipeline read it, as `ReteSession::initialize` reads only `jets:max_vertex_visits`,

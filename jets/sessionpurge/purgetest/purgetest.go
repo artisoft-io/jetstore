@@ -205,6 +205,8 @@ func Seed(t testing.TB, pool *pgxpool.Pool, s Session) []int {
 		`INSERT INTO jetsapi.input_loader_status (object_type, table_name, client, file_key, source_period_key, session_id, status, user_email)
 			VALUES ('ObjectA', 'staging', 'c', 'k', 1, $1, 'completed', 'u')`,
 		`INSERT INTO jetsapi.process_errors (session_id, error_message) VALUES ($1, 'e')`,
+		`INSERT INTO jetsapi.reported_event (severity, source, event_code, session_id, message)
+			VALUES ('warning', 'status_update', 'run_manifest_not_written', $1, 'm')`,
 		`INSERT INTO jetsapi.pipeline_execution_channel_details (pipeline_execution_details_key, session_id) VALUES (1, $1)`,
 		`INSERT INTO jetsapi.report_execution_status (client, report_name, session_id, status) VALUES ('c', 'r', $1, 'completed')`,
 		`INSERT INTO jetsapi.compute_pipes_shard_registry (session_id, file_key) VALUES ($1, 'k')`,

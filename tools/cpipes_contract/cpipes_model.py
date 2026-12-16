@@ -616,6 +616,7 @@ class InputChannelConfigInput(InputChannelConfigBase):
     fail_on_empty_column_name: bool | None = Field(default=None, description="Fail when a column name is empty (csv), preventing a data row from standing as headers.")
     fixed_width_columns_csv: str | None = Field(default=None, description="Column names and offsets for the fixed_width format, as csv text.")
     format: str | None = Field(default=None, description="Format: csv, headerless_csv, etc.")
+    input_columns: list[str] | None = Field(default=None, description="For the main input channel only (the input channel of type input of the first step's first pipe): the columns to retain from the input file, by name, in place of source_config.input_columns_json. For parquet and parquet_select the reader selects each column by name. For csv and xlsx it selects by name from the columns the main input would have without it (input_columns_json, else the schema provider's columns, else the first file's header, made unique as the run makes them): the start gives each name's position in the file to the reader as reorder_columns_on_read, and refuses a name those columns lack, and enforce_row_min_length or enforce_row_max_length. Refused for headerless_csv, headerless_xlsx and fixed_width. Each element accepts env vars, substituted at the start and checked after: no empty name, no name twice. A name a parquet file lacks fails the read as one of input_columns_json does.")
     input_format_data_json: str | None = Field(default=None, description="Format-specific reader config as json, eg the sheet name for xlsx.")
     is_part_files: bool | None = Field(default=None, description="The file key is a directory of part files rather than a single file.")
     lookback_periods: str | None = Field(default=None, description="Reads earlier source periods when the input is selected by explicit file_key from the stage area: the key is expanded once per period, substituting ${PERIOD_ID}, and the file listings are concatenated. Format: 'N' reads the current period plus N periods back; 'offset:last' reads current-offset back through current-last ('1:1' is the previous period only). Values may reference env vars; ${PERIOD_ID_TYPE} must name the current period id in the env.")
@@ -690,6 +691,8 @@ class InputSourceSpec(_Base):
     """One input source: its original and current column names, domain class and domain keys."""
     domain_class: str | None = Field(default=None, description="The domain class of the input when source_type is domain_table, from domain_keys_registry or the schema provider / input_source_spec. Does not apply to source_type file - the file needs to be mapped first.")
     domain_keys_spec: DomainKeysSpec | None = Field(default=None, description="The domain-keys spec of the input: from source_config or the main schema provider for source_type file; from domain_keys_registry or the schema provider / input_source_spec for source_type domain_table.")
+    file_header: list[str] | None = Field(default=None, description="The header of the run's first file, set by the sharding start when it took from it the main input's columns or the columns input_columns selects from (csv, xlsx), and the columns of the first file of a parquet main input that declares none. Each sharding node compares every other main input file's header with it and stops on a column at another position; a parquet node takes these columns and stops on a file whose columns are not these, in any order. Not authored.")
+    file_header_key: str | None = Field(default=None, description="The key of the file file_header was read from, which the nodes do not check against itself. Not authored.")
     input_columns: list[str] | None = Field(default=None, description="The uniquefied version of original_input_columns (duplicate names made unique); for a sharding step it also includes the part-file key columns.")
     original_input_columns: list[str] | None = Field(default=None, description="The original column names of the input file, before duplicate names are uniquefied.")
 
@@ -1138,13 +1141,13 @@ class SchemaColumnSpec(_Base):
 
 
 class SchemaProviderSpecBase(_Base):
-    """SchemaProviderSpec: Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines."""
+    """SchemaProviderSpec: Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines. The main input's schema provider is one of the levels a run's settings come from, with the global configuration of the workspace, the client and the vendor below it, and the schema event, the process configuration's `env_json` and the source configuration above it: see [Global configuration settings](/docs/user/concepts/global-configuration/)."""
     comment: str | None = Field(default=None, description="Free text for the reader; ignored by JetStore.")
     request_id: str | None = Field(default=None, description="RequestID is used for logging and tracking purpose. Contains properties to register FileKey with input_registry table:")
 
 
 class SchemaProviderSpecDefault(SchemaProviderSpecBase):
-    """Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines."""
+    """Schema Provider configuration, this is use to provide runtime configuration to pipeline or as event to start pipelines. The main input's schema provider is one of the levels a run's settings come from, with the global configuration of the workspace, the client and the vendor below it, and the schema event, the process configuration's `env_json` and the source configuration above it: see [Global configuration settings](/docs/user/concepts/global-configuration/)."""
     type: Literal["default"] = Field(description="Type: pipeline_coordinator_map. RequestId: request_id for the pipeline coordinator map.")
     blank_field_markers: BlankFieldMarkersSpec | None = Field(default=None, description="BlankFieldMarkers: specify markers for blank fields (any format, typically for csv format) GetPartitionsSize: when true, get the size of the partitions from s3")
     bucket: str | None = Field(default=None, description="S3 bucket holding the file.")

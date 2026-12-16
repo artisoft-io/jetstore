@@ -77,21 +77,54 @@ func queryGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, or
 
 // applyGlobalConfig reads the global configuration of the run and merges it
 // below what sp already holds (mergeGlobalConfig). The run's client and
-// organization are sp's env $CLIENT and $ORG when its schema event sets them,
-// as the Jets_Loader's does (its registration's client is Any), and the input
-// registration's otherwise.
+// organization are runClientOrg's, and a run whose client is empty is refused
+// (errNoClient) before anything is read.
 func applyGlobalConfig(ctx context.Context, db rowQuerier, workspace, client, org string, sp *SchemaProviderSpec) error {
-	if v, ok := sp.Env["$CLIENT"].(string); ok && v != "" {
-		client = v
-	}
-	if v, ok := sp.Env["$ORG"].(string); ok {
-		org = v
+	client, org = runClientOrg(sp, client, org)
+	if client == "" {
+		return errNoClient(workspace)
 	}
 	levels, err := queryGlobalConfig(ctx, db, workspace, client, org)
 	if err != nil {
 		return err
 	}
 	return mergeGlobalConfig(levels, sp)
+}
+
+// runClientOrg is the client and organization whose levels a run reads: sp's
+// env $CLIENT and $ORG when its schema event (or the pipeline configuration's
+// main input provider) sets them, as the Jets_Loader's does (its registration's
+// client is Any), and the input registration's, client and org, otherwise.
+//
+// The two are not read alike, deliberately:
+//
+//   - An empty $ORG is an organization. Some clients' organizations are the
+//     empty string, for historical reasons (input_registry.org and
+//     source_config.org default to it), so a $ORG of "" is taken as given and
+//     the client/organization level read is the client's row of org "".
+//   - A client cannot be empty, so an empty $CLIENT names no client and the
+//     registration's is used. A run whose resolved client is still empty is
+//     refused at its start (applyGlobalConfig). From 2026-12-13 nothing
+//     upstream can give it one: input_registry, source_config and
+//     pipeline_config refuse an empty client (a CHECK constraint in
+//     jets_schema.json). Until then the run was only reported, with a warning,
+//     because input_registry.client was NOT NULL with no check against "".
+func runClientOrg(sp *SchemaProviderSpec, client, org string) (string, string) {
+	if v, ok := sp.Env["$CLIENT"].(string); ok && v != "" {
+		client = v
+	}
+	if v, ok := sp.Env["$ORG"].(string); ok {
+		org = v
+	}
+	return client, org
+}
+
+// errNoClient is the refusal of a run of workspace whose client is empty, and
+// names where the client was looked for.
+func errNoClient(workspace string) error {
+	return fmt.Errorf("error: the run of workspace %q has no client: neither its main input schema provider's $CLIENT "+
+		"(the pipeline configuration's main_input schema provider or the schema event) nor its main input registration "+
+		"(input_registry.client) names one, and a run cannot start without a client", workspace)
 }
 
 // mergeGlobalConfig merges levels, lowest first, below what sp holds: a field
@@ -194,12 +227,83 @@ func GlobalConfigKeys() []string {
 	return keys
 }
 
+// Why a global configuration may not set an env entry a run sets itself.
+const (
+	// The start sets it after the global levels are merged, on every run.
+	runEnvOverwritten = "set by every run's start over any global value, so a global value does nothing"
+	// The start fills it only where no level has: a global value would
+	// replace the run's own.
+	runEnvFilledWhenUnset = "filled by the run's start only when no configuration sets it, so a global value would replace every run's own"
+	// The start sets it for some runs only: a global value would apply to
+	// the others.
+	runEnvSomeRuns = "set by the run's start for some runs only, so a global value would apply to every other run"
+)
+
+// runEnvKeys are the env entries a run's start sets itself, each with why a
+// global configuration may not set it. The global levels are merged into the
+// main input schema provider first (applyGlobalConfig, in
+// shardingInitializeCpipes); the start then sets these:
+//
+//   - every run: the date and period variables, $INFER_BACKEND, ${TABLE_NAME}
+//     and ${SOURCE_TYPE} (shardingInitializeCpipes); $FILE_KEY to
+//     $MAIN_SCHEMA_NAME (prepareCpipesEnv); the sharding sizes
+//     (setClusterShardingEnv, and StartReducingComputePipes); $SHARD_ID and
+//     $JETS_PARTITION_LABEL (CoordinateComputePipes).
+//   - when unset: $CLIENT and $OBJECT_TYPE, from the run's registration
+//     (shardingInitializeCpipes).
+//   - some runs: $ORG, with $CLIENT and $OBJECT_TYPE, from the source
+//     configuration of a file input; ${REQUEST_ID} when the run has one
+//     (prepareCpipesEnv); $DOMAIN_TABLE_SESSIONID for a domain table input
+//     (setDomainTableInputEnv).
+var runEnvKeys = map[string]string{
+	"$DATE_FILE_KEY":          runEnvOverwritten,
+	"$YEAR":                   runEnvOverwritten,
+	"$MONTH":                  runEnvOverwritten,
+	"$DAY":                    runEnvOverwritten,
+	"${MONTH_PERIOD}":         runEnvOverwritten,
+	"${WEEK_PERIOD}":          runEnvOverwritten,
+	"${DAY_PERIOD}":           runEnvOverwritten,
+	"$INFER_BACKEND":          runEnvOverwritten,
+	"${TABLE_NAME}":           runEnvOverwritten,
+	"${SOURCE_TYPE}":          runEnvOverwritten,
+	"$FILE_KEY":               runEnvOverwritten,
+	"$SESSIONID":              runEnvOverwritten,
+	"$PROCESS_NAME":           runEnvOverwritten,
+	"$PATH_FILE_KEY":          runEnvOverwritten,
+	"$NAME_FILE_KEY":          runEnvOverwritten,
+	"$FULL_INPUT_FILE_KEY":    runEnvOverwritten,
+	"$INPUT_BUCKET":           runEnvOverwritten,
+	"$MAIN_SCHEMA_NAME":       runEnvOverwritten,
+	"$SHARD_ID":               runEnvOverwritten,
+	"$JETS_PARTITION_LABEL":   runEnvOverwritten,
+	"$MULTI_STEP_SHARDING":    runEnvOverwritten,
+	"multi_step_sharding":     runEnvOverwritten,
+	"${TOTAL_FILE_SIZE}":      runEnvOverwritten,
+	"total_file_size_bytes":   runEnvOverwritten,
+	"${TOTAL_FILE_SIZE_GB}":   runEnvOverwritten,
+	"total_file_size_gb":      runEnvOverwritten,
+	"$NBR_PARTITIONS":         runEnvOverwritten,
+	"nbr_partitions":          runEnvOverwritten,
+	"$MAIN_INPUT_ROW_COUNT":   runEnvOverwritten,
+	"main_input_row_count":    runEnvOverwritten,
+	"$CLIENT":                 runEnvFilledWhenUnset,
+	"$OBJECT_TYPE":            runEnvFilledWhenUnset,
+	"$ORG":                    runEnvSomeRuns,
+	"${REQUEST_ID}":           runEnvSomeRuns,
+	"$DOMAIN_TABLE_SESSIONID": runEnvSomeRuns,
+}
+
 // ValidateGlobalConfig is the check a save of a global configuration makes:
 // blank text is no configuration, and anything else must be a JSON object
 // whose keys are GlobalConfigKeys and whose values decode. A run reads a
 // key it does not know as nothing, as it does a source configuration's; the
 // save refuses it, since at this level it would otherwise apply to every run
-// and change none.
+// and change none. Its env may not set an entry a run sets itself
+// (runEnvKeys): at this level it would either change nothing or replace the
+// run's own value in every run.
+//
+// A value saved before this check is not migrated: a run reads it as before,
+// and its next save is refused until the entry is removed.
 func ValidateGlobalConfig(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -234,6 +338,17 @@ func ValidateGlobalConfig(text string) error {
 	var sub schemaProviderSourceConfig
 	if err = json.Unmarshal(b, &sub); err != nil {
 		return fmt.Errorf("the schema provider does not decode: %v", err)
+	}
+	var runSet []string
+	for k := range sub.Env {
+		if why, ok := runEnvKeys[k]; ok {
+			runSet = append(runSet, fmt.Sprintf("%s (%s)", k, why))
+		}
+	}
+	if len(runSet) > 0 {
+		sort.Strings(runSet)
+		return fmt.Errorf("the schema provider's env sets what a run's start sets, which a global configuration does not hold: %s",
+			strings.Join(runSet, "; "))
 	}
 	return nil
 }

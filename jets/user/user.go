@@ -39,6 +39,7 @@ type User struct {
 //  - infer_server_admin: Start & stop the Infer Server and manage its models
 //  - user_admin: Administer users (update/users, delete/users), never the admin's own row
 //  - delete_session: Delete a session completely
+//  - pipeline_hold: Put pipeline starts on hold and release them (jets/pipelinehold)
 // NOTE: role_capability table is initialized in jets_init_db.sql, which lists them all
 
 func NewUser(email string) *User {

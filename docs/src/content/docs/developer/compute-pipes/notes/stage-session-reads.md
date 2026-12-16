@@ -60,7 +60,11 @@ file's header line is compared with its channel spec's columns, position by posi
 - **At the first column whose name differs, the file is refused**, and the error names the file, the
   column's position and both names.
 - **A file that only lacks trailing columns** (a property appended to the class), **or carries extra
-  trailing ones**, reads every shared column at its place. It is logged and read, as before.
+  trailing ones**, reads every shared column at its place. It is logged and read, as before, and each
+  of its records carries the channel's columns: the missing trailing ones are null and the extra ones
+  are dropped (`ReadCsvFile`). Until 2026-12-11 the log said so but the record had the file's length,
+  so a short record failed an operator that read a missing column, and a strict `filter` dropped
+  every row of a file shorter or longer than its channel.
 - Not checked: a `headerless_csv` channel, a read of this session's own steps (`read_step_id`, written
   by the same run with the same specs), and a channel spec with `same_columns_as_input` or
   `has_dynamic_columns`.

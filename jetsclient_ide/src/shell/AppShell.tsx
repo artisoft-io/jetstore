@@ -64,6 +64,7 @@ import { RouteFavicon } from "./favicon";
 import { openHelp } from "./helpTopics";
 import { NavEntryProvider, type NavEntrySlot } from "./navEntry";
 import { NotificationsProvider, useBannerSlot, useNotifications } from "./notifications";
+import { PipelineHoldIndicator } from "./pipelineHold";
 import { PromptsProvider } from "./prompts";
 import {
   CLIENT_LIST_QUERY,
@@ -578,6 +579,11 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
             JetStore <strong>Workspace</strong>
           </span>
         )}
+
+        {/* Whether pipelines start: green, amber while held, and absent on a
+            deployment with no hold. Left of *Home*, the first entry of the row.
+            See `pipelineHold.tsx`. */}
+        <PipelineHoldIndicator api={api} />
 
         {/* The client filter is inside the row now, at the position the report gives
             it, rather than after the row. See `ClientFilterSlot`. */}

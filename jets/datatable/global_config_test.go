@@ -19,7 +19,7 @@ func TestNormaliseGlobalConfig(t *testing.T) {
 	if err := normaliseGlobalConfig(row); err != nil || row["schema_provider_json"] != text {
 		t.Errorf("a valid configuration: %v, stored %v", err, row["schema_provider_json"])
 	}
-	for _, bad := range []any{`[1]`, `{"format": "csv"}`, `{"delimiter": "x"}`, 3.0, map[string]any{}} {
+	for _, bad := range []any{`[1]`, `{"format": "csv"}`, `{"delimiter": "x"}`, `{"env": {"$CLIENT": "c"}}`, 3.0, map[string]any{}} {
 		if err := normaliseGlobalConfig(map[string]any{"schema_provider_json": bad}); err == nil {
 			t.Errorf("%v was accepted", bad)
 		}

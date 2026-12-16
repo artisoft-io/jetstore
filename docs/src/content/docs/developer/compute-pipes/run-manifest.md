@@ -199,9 +199,11 @@ That is the same posture the per-channel detail rows take — and with one diffe
 A missing detail row is detectable downstream by arithmetic (`sum(child) != parent`). **A missing
 manifest is indistinguishable from a run that never completed.** There is no second signal.
 
-So the log line is the whole of the signal, and it says so in those words. Grep the Status Update
-Lambda's log group for `NO RUN MANIFEST` when a run reports `completed` in
-`jetsapi.pipeline_execution_status` and no manifest is found.
+So the log line was the whole of the signal until 2026-12-14. Since then the status update also
+writes a `run_manifest_not_written` warning to
+[`jetsapi.reported_event`](/docs/developer/workspace/system-tables/#table-reported_event), with the run's
+session; the Status Update Lambda's log group still carries `NO RUN MANIFEST` when a run reports
+`completed` in `jetsapi.pipeline_execution_status` and no manifest is found.
 
 ## 7. Where it is produced
 

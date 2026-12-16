@@ -126,27 +126,38 @@ check_aggregate_config_properties(char const* op, rdf::r_index config,
 
 // The two operands of an aggregate as the graph's resources.
 // --------------------------------------------------------------------------------------
-// The left operand is the subject and the right one the property or the configuration,
-// and each must name a resource the session or the rule base holds. Every resource a
-// rule names is created when the rule base is loaded (volatile ones as _0:name), and a
-// variable is bound to a node of a triple, so a name that maps to nothing is one built
-// by an expression and never asserted, create_resource("x") passed straight in, say: a
-// configuration error, since no triple can hold it. sorted_head, sum_values and
-// join_values always threw it; min_of and max_of gave null, silently, until 2026-11-14.
+// The left operand is the subject and the right one the property or the configuration.
+// Each is the session's node for it, or nullptr when the session does not hold it: a
+// name an expression built and never asserted (create_resource("x") passed straight in,
+// say) or a blank node it does not hold. A resource a rule names is created when the
+// rule base is loaded, and a variable is bound to a node of a triple, so both are held.
+// Each aggregate reads nullptr as a resource with no triple (2026-12-13):
+//  - a subject the session does not hold has no values, and the aggregate is null, as for
+//    a subject with no values;
+//  - a property it does not hold names no value either, and min_of, max_of, sum_values
+//    and join_values are null; sorted_head, whose right operand must be a configuration
+//    (it needs jets:operator), throws its configuration error, as for a configuration
+//    with none of the three properties.
+// sorted_head checks its configuration before its subject (2026-12-13), so a broken
+// configuration throws whatever the subject; until 2026-12-13 a subject the session did
+// not hold returned null before the configuration was read, and a broken one went
+// unreported for such subjects.
+// Until 2026-12-13 a named subject or a property the session did not hold threw
+// "Invalid argument for <op>, lhs and rhs must be existing resources", which failed the
+// session, while a blank-node subject it did not hold was null (since 2026-12-11).
+// sorted_head, sum_values and join_values had thrown it always; min_of and max_of gave
+// null, silently, until 2026-11-14.
 inline std::pair<rdf::r_index, rdf::r_index>
-get_aggregate_operands(char const* op, rdf::RManager * rmgr,
-  rdf::NamedResource const& lhs, rdf::NamedResource const& rhs)
+get_aggregate_operands(rdf::RManager * rmgr, rdf::NamedResource const& lhs, rdf::NamedResource const& rhs)
 {
-  auto * l = rmgr->get_resource(lhs.name);
-  auto * r = rmgr->get_resource(rhs.name);
-  if(not l or not r) {
-    RETE_EXCEPTION(
-      "Invalid argument for "<<op<<", lhs and rhs must "
-      "be existing resources, we have "<<lhs<<", and "<<rhs<<" which map to "<<
-      l<<", and "<<r
-    );
-  }
-  return {l, r};
+  return {rmgr->get_resource(lhs.name), rmgr->get_resource(rhs.name)};
+}
+
+// A blank-node subject, a row multi_lookup serves (2026-12-11)
+inline std::pair<rdf::r_index, rdf::r_index>
+get_aggregate_operands(rdf::RManager * rmgr, rdf::BlankNode const& lhs, rdf::NamedResource const& rhs)
+{
+  return {rmgr->get_bnode(lhs.key), rmgr->get_resource(rhs.name)};
 }
 
 // NullWhenOutOfRange: + - * / on two integer types convert the right operand to the left
@@ -772,6 +783,20 @@ struct ApplyMinMaxVisitor
   bool ret_obj;
 };
 
+// The operands for which an aggregate (min_of, max_of, sorted_head, sum_values,
+// join_values) is null rather than an error: a null operand, either side, null in, null
+// out (2026-12-11). Until then it fell to the visitor's catch-all, which threw "Invalid
+// arguments for max_of" (or its own name) in a session's rule and failed the session.
+// A subject that is a literal still throws.
+//
+// A blank-node subject, a row multi_lookup serves, is aggregated over its values as a
+// named resource is, since later on 2026-12-11: each visitor has an overload for it.
+// Earlier that day it was null, as an aggregate over no values is, and before that it
+// threw. A subject the session does not hold, blank or named, has no values: null
+// (a named one since 2026-12-13; see get_aggregate_operands).
+template<class T, class U>
+inline constexpr bool aggregate_is_null_v = any_null_v<T, U>;
+
 // MaxOfVisitor * Add truth maintenance
 // --------------------------------------------------------------------------------------
 inline RDFTTYPE
@@ -817,15 +842,27 @@ registerCallback4MinMaxOf(ReteSession * rs, int vertex, rdf::r_index lhs, rdf::r
 struct MaxOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   MaxOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for max_of: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for max_of: ("<<lhs<<", "<<rhs<<")");
+  }
 
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  // The subject is a named resource or a blank node, a row multi_lookup serves
+  // (2026-12-11; a blank node was null earlier that day, and threw before)
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+
+  template<class S>
+  RDFTTYPE aggregate(S const& lhs, rdf::NamedResource const& rhs)const
   {
     if(not this->rs) return rdf::Null();
     auto * sess = this->rs->rdf_session();
-    // An operand that is not an existing resource throws, as for sum_values (until
-    // 2026-11-14 it was null, silently): see get_aggregate_operands
-    auto pr = get_aggregate_operands("max_of", sess->rmgr(), lhs, rhs);
+    // An operand the session does not hold is a resource with no triple, so no value:
+    // null (2026-12-13, see get_aggregate_operands)
+    auto pr = get_aggregate_operands(sess->rmgr(), lhs, rhs);
+    if(not pr.first or not pr.second) return rdf::Null();
     return doMinMaxOf(this->rs, pr.first, pr.second, false);
   }
 
@@ -847,15 +884,27 @@ struct MaxOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 struct MinOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   MinOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for min_of: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for min_of: ("<<lhs<<", "<<rhs<<")");
+  }
 
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  // The subject is a named resource or a blank node, a row multi_lookup serves
+  // (2026-12-11; a blank node was null earlier that day, and threw before)
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+
+  template<class S>
+  RDFTTYPE aggregate(S const& lhs, rdf::NamedResource const& rhs)const
   {
     if(not this->rs) return rdf::Null();
     auto * sess = this->rs->rdf_session();
-    // An operand that is not an existing resource throws, as for sum_values (until
-    // 2026-11-14 it was null, silently): see get_aggregate_operands
-    auto pr = get_aggregate_operands("min_of", sess->rmgr(), lhs, rhs);
+    // An operand the session does not hold is a resource with no triple, so no value:
+    // null (2026-12-13, see get_aggregate_operands)
+    auto pr = get_aggregate_operands(sess->rmgr(), lhs, rhs);
+    if(not pr.first or not pr.second) return rdf::Null();
     return doMinMaxOf(this->rs, pr.first, pr.second, true);
   }
 
@@ -877,16 +926,33 @@ struct MinOfVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 struct SortedHeadVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   SortedHeadVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for sorted_head: ("<<lhs<<", "<<rhs<<")");};
-
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
   {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for sorted_head: ("<<lhs<<", "<<rhs<<")");
+  }
+
+  // The subject is a named resource or a blank node, a row multi_lookup serves
+  // (2026-12-11; a blank node was null earlier that day, and threw before)
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+
+  template<class S>
+  RDFTTYPE aggregate(S const& lhs, rdf::NamedResource const& rhs)const
+  {
+    if(not this->rs) return rdf::Null();   // no session, no values
     auto * sess = this->rs->rdf_session();
-    auto pr = get_aggregate_operands("sorted_head", sess->rmgr(), lhs, rhs);
+    // The configuration is checked first, so a broken one throws whatever the subject
+    // (2026-12-13). A configuration the session does not hold has none of the three
+    // properties: the configuration error below. A subject it does not hold has no
+    // values: null, once the configuration is checked (see get_aggregate_operands)
+    auto pr = get_aggregate_operands(sess->rmgr(), lhs, rhs);
     auto const* jr = sess->rmgr()->jets();
-    auto objp  = sess->get_object(pr.second, jr->jets__entity_property);
-    auto datap = sess->get_object(pr.second, jr->jets__value_property);
-    auto op    = sess->get_object(pr.second, jr->jets__operator);
+    auto config = [&](rdf::r_index p) { return pr.second ? sess->get_object(pr.second, p) : nullptr; };
+    auto objp  = config(jr->jets__entity_property);
+    auto datap = config(jr->jets__value_property);
+    auto op    = config(jr->jets__operator);
     // op must be text literal with value "<" or ">"
     // objp and datap must be resources, the properties walked: a literal there (until
     // 2026-11-14) matched no triple and gave null silently. See names_a_property
@@ -914,6 +980,7 @@ struct SortedHeadVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGr
         "jets:operator must be a text literal with value '<' or '>' (single char text)"
       );
     }
+    if(not pr.first) return rdf::Null();
     ApplyMinMaxVisitor av(this->rs, is_min, true);
     return av(pr.first, objp, datap);
   }
@@ -1062,12 +1129,27 @@ struct ApplySumValuesVisitor
 struct SumValuesVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   SumValuesVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for sum_values: ("<<lhs<<", "<<rhs<<")");};
-
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
   {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for sum_values: ("<<lhs<<", "<<rhs<<")");
+  }
+
+  // The subject is a named resource or a blank node, a row multi_lookup serves
+  // (2026-12-11; a blank node was null earlier that day, and threw before)
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+
+  template<class S>
+  RDFTTYPE aggregate(S const& lhs, rdf::NamedResource const& rhs)const
+  {
+    if(not this->rs) return rdf::Null();   // no session, no values
     auto * sess = this->rs->rdf_session();
-    auto pr = get_aggregate_operands("sum_values", sess->rmgr(), lhs, rhs);
+    // An operand the session does not hold is a resource with no triple, so no value:
+    // null (2026-12-13, see get_aggregate_operands)
+    auto pr = get_aggregate_operands(sess->rmgr(), lhs, rhs);
+    if(not pr.first or not pr.second) return rdf::Null();
     ApplySumValuesVisitor av(this->rs);
     auto const* jr = sess->rmgr()->jets();
     auto datap = sess->get_object(pr.second, jr->jets__value_property);
@@ -1233,12 +1315,27 @@ struct ApplyJoinValuesVisitor
 struct JoinValuesVisitor: public boost::static_visitor<RDFTTYPE>, public ReadsGraph
 {
   JoinValuesVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for join_values: ("<<lhs<<", "<<rhs<<")");};
-
-  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
   {
+    if constexpr(aggregate_is_null_v<T, U>) return rdf::Null();
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for join_values: ("<<lhs<<", "<<rhs<<")");
+  }
+
+  // The subject is a named resource or a blank node, a row multi_lookup serves
+  // (2026-12-11; a blank node was null earlier that day, and threw before)
+  RDFTTYPE operator()(rdf::NamedResource lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+  RDFTTYPE operator()(rdf::BlankNode     lhs, rdf::NamedResource rhs)const{return this->aggregate(lhs, rhs);}
+
+  template<class S>
+  RDFTTYPE aggregate(S const& lhs, rdf::NamedResource const& rhs)const
+  {
+    if(not this->rs) return rdf::Null();   // no session, no values
     auto * sess = this->rs->rdf_session();
-    auto pr = get_aggregate_operands("join_values", sess->rmgr(), lhs, rhs);
+    // An operand the session does not hold is a resource with no triple, so no value:
+    // null (2026-12-13, see get_aggregate_operands)
+    auto pr = get_aggregate_operands(sess->rmgr(), lhs, rhs);
+    if(not pr.first or not pr.second) return rdf::Null();
     auto const* jr = sess->rmgr()->jets();
     // The separator is optional, defaulting to ", ".
     std::string separator{", "};

@@ -49,7 +49,7 @@ import "fmt"
 // meet rather than something the shipped seed exercises.
 // **And since 2026-11-07 a second role holds it**: `designated_admin`, which holds
 // every `knowledge_engineer` capability plus `delete_session` and `user_admin`,
-// taken as a decision when the role was added. It holds `agent_supervision` too, so
+// taken as a decision when the role was added (and `pipeline_hold` since 2026-12-11). It holds `agent_supervision` too, so
 // the observation above is unchanged.
 //
 // # Why the answer is a parameter rather than a package default

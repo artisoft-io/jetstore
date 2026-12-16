@@ -16,7 +16,10 @@ compiles of one workspace write the same `workspace.db`. For each main rule file
    without the carriage return of a CRLF line end, so a string literal written across lines keeps
    its spaces and tabs (see [String literals](#string-literals)).
 2. **Parse** (`JetRule.g4`, `parser/`). An ANTLR grammar; `parser/` is generated from it by
-   `compiler/build.sh`.
+   `compiler/build.sh`. Regenerate with that script rather than with ANTLR alone: it also moves
+   the `goto errorExit` ANTLR writes after each rule function's `return` to just before the label,
+   where it does the same thing, so that `go vet ./jets/compilerv2/...` has no unreachable code to
+   report in the generated parser.
 3. **Walk** (`jet_rule_listener*.go`). A listener over the parse tree builds the model: resources and
    literals, classes and their properties, lookup tables, rule sequences and the rules. The
    declarations, `resource`, `volatile_resource` and the typed literals, are read first, by a walk
@@ -42,6 +45,15 @@ compiles of one workspace write the same `workspace.db`. For each main rule file
    `workspace_db.go` (`SaveJetRuleModel`) writes the model and the network to `workspace.db`.
    `-s` on the command line (`main.go`) also writes the model as JSON.
 
+   **The compiler does not update a `workspace.db`.** A main rule file the database already records
+   as one is refused, and the refusal comes before anything is written (`CheckNewMainRuleFile`,
+   `workspace_db.go`): `compilerv2 -s` on a directory whose `workspace.db` already holds the file
+   exits non-zero having written neither the JSON nor the database, and says so. Save into a new
+   `workspace.db`, by moving or removing the old one first, or compile the whole workspace with
+   `compile_workspace`, which deletes `workspace.db` before it starts. Until 2026-12-13 the JSON
+   was written first and the save refused after. A file the database records only as one another
+   main rule file includes is not refused: it becomes a main rule file, keeping its key.
+
    Everything saved for a main rule file is keyed by it: its network, its triples and its rules
    carry its `workspace_control` key in `source_file_key`, which is how the engine loads one main
    rule file's network. A rule in a file that two main rule files include is therefore saved under
@@ -60,6 +72,18 @@ A sequence naming a file that is not a compiled main rule file fails the compile
 
 The workspace compile then builds `lookup.db` from the lookup tables and archives what the
 pipelines and reports fetch (`workspace.tgz`, `reports.tgz`).
+
+## Compiling a workspace on a workstation
+
+`compile_workspace` (`jets/cmds/compile_workspace`) runs the workspace compile from the command line,
+as the image build does: `WORKSPACES_HOME=<dir> WORKSPACE=<name> compile_workspace -w <name> -v <version>`.
+Before the rules, it validates the workspace's `user_flows/` and `table_configs/` with
+`jets_validate_workspace.mjs`, run by `node` (`jets/workspace/asset_validation.go`). The images carry
+the script beside the binary. On a workstation, build it with `npm run build:validator` in
+`jetsclient_ide` and set `JETS_WORKSPACE_VALIDATOR` to its path; without either, the compile stops
+with an error naming both, before it starts. For a compile check of the rules alone,
+`-skip_asset_validation` skips the validation, and the compile log says it was skipped. It is off by
+default, and the image build does not pass it.
 
 ## The config block, and `$max_rule_exec` refused
 
@@ -154,7 +178,16 @@ a second time.
 **An empty literal is a value.** `""`, `text("")` and a `text` declaration of `""` are the empty
 text; `bool("")` is null, as an empty bool is everywhere; `date("")` and `datetime("")` are a date
 that does not parse, as any other unparsable date literal is. A `volatile_resource` declared with an
-empty value names nothing, and is a compile error at its line.
+empty value names nothing, and is a compile error at its line. So is a `resource` declared with an
+empty value, `resource x = "";` or `resource x = "_0:";`: `resource x has an empty value`, in the
+file and at the line it is written.
+
+**Changed 2026-12-11.** A `resource` declared with an empty value was dropped without a word: the
+declaration declared nothing, and a rule that used its name used a resource named by itself, with
+a warning only when the workspace does not set `auto_add_resources`. Both walks now agree: the
+declarations' walk does not record it (`declarations.go`), and the listener reports it
+(`ExitNamedResourceStmt`). No rule file of the workspaces measured on 2026-12-11 declares one, and
+each compiles to the same `workspace.db`.
 
 **Changed 2026-12-10.** `workspace.db` stored an empty literal's value as `NULL`, which the engine
 reads as a resource with no value, and it refused to load the workspace: every rule set failed with
@@ -183,6 +216,28 @@ before `int limit = 10;`, the declaration raised no error, and a rule that had u
 it compared with a resource named `limit` rather than with 10, without a word. Every main rule file
 of the workspaces measured on 2026-12-10 compiles to the same `workspace.db` before and after the
 change: none uses a name before its declaration.
+
+**A literal written before its declaration is the declared literal.** `10` in a triple or a rule,
+and `int limit = 10;` after it, give one resource, `limit`, as the declaration written first does;
+it keeps the key of its first use. The terms before the declaration and those after it are the same
+resource, and a rule that writes `10` and one that writes `limit` read the same value either way. A
+declaration that names such a literal is checked against the other declarations of its name like
+any other, so `int limit = 5;`, then `10`, then `int limit = 10;` is a `resource Id conflict`. Two
+names of one value, `int a = 10;` and `int b = 10;`, are still two resources of that value.
+
+**Changed 2026-12-11.** The declaration named the literal and added a second resource of the same
+type, name and value, so the compiled model (`.jr.json`, and `build/*.rete.json` in a workspace
+compile) held both, the terms before the declaration using the first and those after it the second,
+and each resource after it had a model key one higher. `workspace.db` held one row for the two,
+because `SaveResources` writes a resource of the same type, name and value once, so the engines read
+the same rules. The declaration was also not checked against an earlier one of its name, so
+`int limit = 5;`, `10`, `int limit = 10;` compiled, and the rules after the second declaration read
+`limit` as 10. A name used before two declarations of its value, `b` before `int a = 10;` and
+`int b = 10;`, likewise became two resources `b`; it is one. A workspace with a literal written
+before its declaration, or a name used before two declarations of its value, compiles to the same
+`workspace.db` as before, and only the model's keys change; one with two declarations of a name that
+disagree no longer compiles. None of the workspaces measured on 2026-12-11 has any of them: each
+compiles to the same `workspace.db` and the same `.jr.json`, byte for byte.
 
 ## Rule properties
 

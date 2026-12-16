@@ -39,6 +39,17 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	var enforceRowMinLength, enforceRowMaxLength bool
 	var expectedNbrColumnsInFile int
 	var dropExcedentHeaders bool
+	// A stage file checked against its channel's columns (stage_columns_check.go)
+	// is read as a record of exactly those columns, whatever its header carries:
+	// the file's missing trailing columns are null and its extra trailing ones are
+	// dropped. A stage file read through file_key is read by a reducing step,
+	// where no partfile key component nor added input column is appended, so the
+	// record is the channel's record. Until 2026-12-11 the record had the file's
+	// length: a file missing trailing columns gave records too short for the
+	// channel (a column read past the record failed, or a strict filter dropped
+	// the row), and one with extra columns gave records too long, which a strict
+	// filter dropped too.
+	stageNbrColumns := len(filePath.StageColumns)
 	// Get the encoding and csv delimiter (from the schema provider), if delimiter is not specified assume it's ',' for reducing
 	encoding := inputChannelConfig.Encoding
 	noQuote := inputChannelConfig.NoQuotes
@@ -81,6 +92,33 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 	case "reducing":
 		// Bad Rows are identified during the sharding phase only
 		badRowChannel = nil
+	}
+	// The reorder gives a position in the file to each of the channel's file
+	// columns (reorder_columns_on_read.go): the main input's columns less the
+	// partfile key components and the added input columns, or a stage file's
+	// channel columns. A reorder of another length is refused.
+	if len(reorderColumnsOnRead) > 0 {
+		nbrFileColumns := expectedNbrColumnsInFile
+		if stageNbrColumns > 0 {
+			nbrFileColumns = stageNbrColumns
+		}
+		if err = checkReorderColumnsOnRead(reorderColumnsOnRead, nbrFileColumns, "ReadCsvFile"); err != nil {
+			return 0, 0, err
+		}
+	}
+	// enforce_row_min_length and enforce_row_max_length compare the row as the
+	// file gives it, before a reorder, so with one a row must reach the highest
+	// position it reads; and with drop_excedent_headers a row longer than the
+	// channel's file columns is what the setting accepts, so it is not refused
+	// as too long. Until 2026-12-14 both compared the row with the channel's file
+	// columns, so a file with more columns than the layout, which a registration
+	// reads with a reorder and drop_excedent_headers, had every row refused.
+	minRowLength, maxRowLength := expectedNbrColumnsInFile, expectedNbrColumnsInFile
+	if len(reorderColumnsOnRead) > 0 && stageNbrColumns == 0 {
+		minRowLength = slices.Max(reorderColumnsOnRead) + 1
+	}
+	if dropExcedentHeaders {
+		enforceRowMaxLength = false
 	}
 	// log.Printf("*** ReadCsvFile: read file from %d to %d of file size %d\n", filePath.InFileKeyInfo.start, filePath.InFileKeyInfo.end, filePath.InFileKeyInfo.size)
 
@@ -184,7 +222,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		// Keeps the raw records, this is used when having a bad row
 		csvReader.KeepRawRecord = true
 	}
-	//TODO apply DropExcedentHeaders logic
 	var headers []string
 	if inputFormat == "csv" && filePath.InFileKeyInfo.start == 0 {
 		// skip header row (first row)
@@ -207,11 +244,17 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				return 0, 0, err
 			}
 		}
+		// Another file of the main input than the run's first, whose header gave
+		// the run its columns (main_input_file_columns.go)
+		if err = cpCtx.checkFileHeader(filePath, mainInput, headers); err != nil {
+			return 0, 0, err
+		}
 	}
 
 	var inputRowCount, badRowCount, singleColumnCount int64
 	var value any
 	var record []any
+	var reordered []string // the fields in the channel's order, with a reorder
 
 	// Determine if trim the columns
 	trimColumns := false
@@ -313,8 +356,8 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		switch {
 		case isBadRow(rowErr) ||
-			(enforceRowMinLength && len(fields) < expectedNbrColumnsInFile) ||
-			(enforceRowMaxLength && len(fields) > expectedNbrColumnsInFile):
+			(enforceRowMinLength && len(fields) < minRowLength) ||
+			(enforceRowMaxLength && len(fields) > maxRowLength):
 			// Got a bad row or row is not of expected length and length is enforced
 			if badRowChannel != nil {
 				select {
@@ -327,7 +370,13 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 				continue
 			}
 			if rowErr == nil {
-				rowErr = fmt.Errorf("error: row length is %d, expected is %d, length is enforced", len(fields), expectedNbrColumnsInFile)
+				if len(fields) < minRowLength {
+					rowErr = fmt.Errorf("error: row length is %d, expected is at least %d, length is enforced",
+						len(fields), minRowLength)
+				} else {
+					rowErr = fmt.Errorf("error: row length is %d, expected is at most %d, length is enforced",
+						len(fields), maxRowLength)
+				}
 			}
 			return inputRowCount, badRowCount + 1,
 				fmt.Errorf("while reading input records (ReadCsvFile): %v", rowErr)
@@ -357,10 +406,23 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		}
 		samplingCount = 0
 		var errCol error
+		if len(reorderColumnsOnRead) > 0 {
+			// The file's fields in the channel's order, before the cut and the
+			// casts, which are by channel column (reorder_columns_on_read.go). The
+			// raw record of a bad row, above, is the file's.
+			reordered = reorderFields(reordered, fields, reorderColumnsOnRead)
+			fields = reordered
+		}
+		// The channel's file columns: the row's fields, cut to the layout's with
+		// drop_excedent_headers, padded with null when the row is short.
 		rowLen := len(fields)
 		nCol := rowLen
 		if dropExcedentHeaders || nCol < expectedNbrColumnsInFile {
 			nCol = expectedNbrColumnsInFile
+		}
+		if stageNbrColumns > 0 {
+			// The channel's columns, padded with null or cut, as described above
+			nCol = stageNbrColumns
 		}
 		record = make([]any, 0, nCol+len(extColumns)+len(cpCtx.AddionalInputHeaders))
 		for i := range nCol {
@@ -404,18 +466,6 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 		// Kill Switch - prevent lambda timeout
 		if cpCtx.killSwitch.reached(time.Now()) {
 			return inputRowCount, badRowCount, ErrKillSwitch
-		}
-
-		if len(reorderColumnsOnRead) > 0 {
-			m := min(len(reorderColumnsOnRead), len(record))
-			row := make([]any, len(record))
-			for i := range m {
-				row[i] = record[reorderColumnsOnRead[i]]
-			}
-			for i := m; i < len(record); i++ {
-				row[i] = record[i]
-			}
-			record = row
 		}
 
 		// // Remove invalid utf-8 sequence from input record

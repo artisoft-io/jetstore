@@ -52,7 +52,7 @@ It lists, and deletes once you confirm:
   until the deletion has run, as with *Delete* on Home's [Session Registry](/docs/user/screens/home/)
   tab;
 - **its configuration**: the source configuration, its mappings, the process inputs reading its
-  staging table, every pipeline configuration reading one of those process inputs (main, merged or
+  staging table, every pipeline entry reading one of those process inputs (main, merged or
   injected), and the file keys staged for it;
 - **its staging table**, which is dropped.
 

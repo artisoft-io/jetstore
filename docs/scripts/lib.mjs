@@ -26,11 +26,16 @@ export function readSource(relPath) {
  * heading's content would otherwise become a heading, a list or a rule (`* `,
  * `_` and `> ` are escaped wherever they are). Leading spaces are dropped, as a
  * paragraph drops them, so that four of them cannot start a code block.
+ *
+ * A link to a page of this site, `[text](/docs/...)`, is kept as a link, its
+ * table delimiters escaped: it is how a source's prose points at the page that
+ * explains more, and the build's link validator checks it. Any other bracket
+ * is escaped and reads as written.
  */
 export function prose(text) {
 	if (!text) return '';
 	return String(text)
-		.split(/(`[^`]*`)/)
+		.split(/(`[^`]*`|\[[^\[\]`]+\]\(\/docs\/[^()\s]*\))/)
 		.map((part, i) =>
 			i % 2 === 1
 				? part.replace(/\|/g, '\\|')

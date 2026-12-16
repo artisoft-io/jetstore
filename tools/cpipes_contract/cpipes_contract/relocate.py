@@ -50,9 +50,13 @@ prose names no identifier, so the carry is the diff's alone, and a reference who
 line a diff deletes is left for a reader.
 
 What it never does is touch `review` or `reviewed_hash`. A citation is part of what a
-review certifies, so a reviewed row whose `evidence_ref` moves reads "changed since it
-was reviewed" until a reviewer re-approves it with `stamp --restamp`. `types.csv`
-carries no stamp, so a `doc_ref` moved here is an ordinary edit.
+review certifies, and so is a row's `description` (the stamp leaves out only
+`harness`, `review`, `reviewed_hash` and `notes`: `_UNSTAMPED` in `matrix_schema.py`).
+So a reviewed row whose `evidence_ref` moves, or whose `description` has a reference
+carried, reads "changed since it was reviewed" until a reviewer re-approves it with
+`stamp --restamp`; a reference carried in `notes` lapses nothing. `types.csv` carries
+no stamp, so a `doc_ref` or a `description` reference moved there is an ordinary
+edit. Until 2026-12-13 this paragraph named a moved `evidence_ref` only.
 """
 
 from __future__ import annotations

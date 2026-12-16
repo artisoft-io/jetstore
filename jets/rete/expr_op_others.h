@@ -561,8 +561,17 @@ struct RangeVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNe
   //                    . . .
   //      (subject, jets:range_value, valueN)
   // Where value1..N is: for(i=0; i<count; i++) start_value + i;
+  //
+  // A null operand, either side, is null in, null out (2026-12-11): until then it threw
+  // "Invalid arguments for range" in a session's rule, which failed the session. Any
+  // operand that is neither null nor an int (32 bits) still throws.
   RangeVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for range: ("<<lhs<<", "<<rhs<<")");};
+  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const
+  {
+    if constexpr(any_null_v<T, U>) return rdf::Null();   // null in, null out
+    else if(br==nullptr) return rdf::Null();
+    else RETE_EXCEPTION("Invalid arguments for range: ("<<lhs<<", "<<rhs<<")");
+  }
   RDFTTYPE operator()(rdf::LInt32 lhs, rdf::LInt32        rhs)const{return this->range(lhs.data, rhs.data);}
   
   RDFTTYPE range(int start_value, int count)const

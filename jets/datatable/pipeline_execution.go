@@ -21,6 +21,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/inputregistry"
 	"github.com/artisoft-io/jetstore/jets/jetrules/rdf"
+	"github.com/artisoft-io/jetstore/jets/pipelinehold"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -255,6 +256,17 @@ func (ctx *DataTableContext) InsertPipelineExecutionStatus(dataTableAction *Data
 			}
 		}
 
+		// The pipeline hold (jets/pipelinehold): while it is on, a run that
+		// was to start waits as pending instead, whatever SkipThrottling
+		// says, and StartPendingTasks starts it once the hold is released.
+		// After the checks above, so a run refused there is refused under
+		// a hold too.
+		if !ctx.DevMode && status == "submitted" && pipelineHeld(context.Background()) {
+			log.Printf("Pipeline starts are on hold: session %s of %s waits as pending", sessionId, processName)
+			status = "pending"
+			dataTableAction.Data[irow]["status"] = status
+		}
+
 		// Check for pipeline throttling
 		fileKey, ok := dataTableAction.Data[irow]["file_key"].(string)
 		if !ok {
@@ -477,6 +489,13 @@ func (ctx *DataTableContext) StartPendingTasks() (err error) {
 	// to start.
 	if ctx.DevMode {
 		log.Printf("StartPendingTasks: dev mode starts no state machine; %d pending task(s) left pending", pendCount.Int64)
+		return
+	}
+
+	// The pipeline hold (jets/pipelinehold): every pending task stays pending
+	// until it is released. The timed-out update above still runs.
+	if pipelineHeld(context.Background()) {
+		log.Printf("StartPendingTasks: pipeline starts are on hold; %d pending task(s) left pending", pendCount.Int64)
 		return
 	}
 
@@ -757,6 +776,10 @@ var errDevModeNoStateMachine = errors.New("error: dev mode starts no state machi
 // startExecution starts a state machine; a variable so that a test can see
 // whether it is called.
 var startExecution = awsi.StartExecution
+
+// pipelineHeld reports whether pipeline starts are on hold; a variable so that
+// a test can hold them without Systems Manager.
+var pipelineHeld = pipelinehold.IsHeld
 
 // startStateMachine starts the task's state machine. **Never in dev mode**: a
 // workstation has no state machine of its own, and one with AWS credentials

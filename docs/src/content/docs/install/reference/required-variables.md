@@ -25,6 +25,8 @@ These are checked together and reported as a list before CDK is reached; any one
 | `JETS_CERT_ARN` | when `JETS_ELB_MODE=public` |
 | `JETS_ELB_INTERNET_FACING` | when `JETS_ELB_MODE=public`; must be exactly `true` or `false` |
 | `JETS_DB_MIN_CAPACITY`, `JETS_DB_MAX_CAPACITY`, `JETS_CPU_UTILIZATION_ALARM_THRESHOLD` | only if set — must parse as a float |
+| `JETS_DB_VERSION` | only if set — an engine version `major.minor`, such as `15.17` (`ParseDbVersion`, `cdk/jetstore_one/stack/db_version.go`) |
+| `JETS_DB_MAINTENANCE_WINDOW` | only if set — `ddd:hh24:mi-ddd:hh24:mi` in UTC, such as `sun:07:00-sun:07:30` (`ValidateMaintenanceWindow`, the same file) |
 | `EXTERNAL_BUCKETS` | only if set — a comma-separated list of bucket names, each refused if it is empty (two commas together, or one at either end), if it is `jetstore_bucket`, or if it is not a bucket name S3 accepts: 3 to 255 letters, digits, dots, hyphens or underscores, with no spaces, no `s3://` and no path (`ExternalBucketNames`, `cdk/jetstore_one/stack/stack_model.go`) |
 
 **`jetstore_bucket` is refused in `EXTERNAL_BUCKETS` because it is not a bucket.** In a pipeline
@@ -34,7 +36,9 @@ because a name with a space in it is not a bucket either.
 
 **Warnings, not failures**: no `JETS_DOMAIN_KEY_HASH_ALGO`/`JETS_DOMAIN_KEY_HASH_SEED` means domain
 keys are not hashed; setting exactly one of `JETS_STACK_ID` / `JETS_STACK_SUFFIX` is reported as
-probably unintended.
+probably unintended; and a database cluster whose engine version cannot be read (no
+`rds:DescribeDBClusters`) is reported, and `JETS_DB_VERSION` is declared as it is
+([Upgrade the database](/docs/install/how-to/upgrade-the-database/)).
 
 ## Required but *not* preflighted
 

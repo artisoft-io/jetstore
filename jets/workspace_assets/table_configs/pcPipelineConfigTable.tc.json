@@ -75,14 +75,6 @@
       "tooltip": "Pipeline description"
     },
     {
-      "name": "max_rete_sessions_saved",
-      "label": "Max Rete Session Saved",
-      "table": "pipeline_config",
-      "tooltip": "Max Rete Session Saved",
-      "isNumeric": true,
-      "isHidden": true
-    },
-    {
       "name": "injected_process_input_keys",
       "label": "Data Sources of Historical Data",
       "table": "pipeline_config",
@@ -158,20 +150,16 @@
         "columnIdx": 10
       },
       {
-        "stateKey": "max_rete_sessions_saved",
+        "stateKey": "injected_process_input_keys",
         "columnIdx": 11
       },
       {
-        "stateKey": "injected_process_input_keys",
+        "stateKey": "rule_config_json",
         "columnIdx": 12
       },
       {
-        "stateKey": "rule_config_json",
-        "columnIdx": 13
-      },
-      {
         "stateKey": "entity_rdf_type",
-        "columnIdx": 14
+        "columnIdx": 13
       }
     ]
   },

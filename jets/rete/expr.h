@@ -33,13 +33,60 @@ class ReteSession;
 // raise_exception records a rule-time error in the session as
 // (jets:iState jets:exception "msg"), as substring_of does
 // (expr_op_strings.h); the rule set carries on and the pipeline reports the
-// exception under its on_error policy. truth_of is v's truth when a rule tests
-// it: text is read with rdf::parse_bool, and text outside the accepted
-// spellings raises an exception and sets ok to false, which the caller turns
-// into a null result. Empty text is null, false with no exception.
+// exception under its on_error policy.
 // Defined in rete_session.cc, where ReteSession is complete.
 void raise_exception(ReteSession * rs, std::string const& msg);
-bool truth_of(ReteSession * rs, rdf::RdfAstType const& v, bool & ok);
+
+// Truth is how a rule reads a value as a bool, and TruthOf is the one function that reads
+// it, for a filter (truth_of), for each operand of `and` and `or`, and for `not`
+// (expr_op_logics.h), so the four read every value alike (2026-12-13; until then a filter
+// and `and`/`or` each had their own copy of one table, and `not` a third):
+//  - a number is True when it is not zero, a NaN included, and False when it is zero;
+//  - a named resource, a blank node, a date and a datetime are True;
+//  - text is read with rdf::parse_bool: its spellings of true are True and of false
+//    False; empty or blank text is Null, as null is (2026-12-13); any other text raises
+//    a jets:exception naming it and is Error;
+//  - null is Null.
+// A filter passes on True only. `and` and `or` read Null as not true, as False, and give
+// null on Error; `not` gives 0 for True, 1 for False, and null for Null and Error.
+enum class Truth { False, True, Null, Error };
+
+struct TruthOf: public boost::static_visitor<Truth>
+{
+  explicit TruthOf(ReteSession * rs): rs(rs) {}
+  Truth operator()(rdf::RDFNull const&)const{return Truth::Null;}
+  Truth operator()(rdf::LString const& v)const
+  {
+    switch(rdf::parse_bool(v.data)) {
+    case rdf::ParsedBool::True:  return Truth::True;
+    case rdf::ParsedBool::False: return Truth::False;
+    case rdf::ParsedBool::Null:  return Truth::Null;
+    default:
+      raise_exception(rs, "error: a rule tested text for truth: " + rdf::not_a_bool_message(v.data));
+      return Truth::Error;
+    }
+  }
+  // every other type as rdf::to_bool_visitor reads it
+  template<class T> Truth operator()(T const& v)const{return rdf::to_bool_visitor()(v) ? Truth::True : Truth::False;}
+  ReteSession * rs;
+};
+
+inline Truth
+truth_value(ReteSession * rs, rdf::RdfAstType const& v)
+{
+  return boost::apply_visitor(TruthOf(rs), v);
+}
+
+// truth_of is v's truth when a rule's filter tests it: true for Truth::True only. ok is
+// false for Truth::Error, text outside the spellings of a bool, whose exception TruthOf
+// raised, and the caller turns that into a null result.
+inline bool
+truth_of(ReteSession * rs, rdf::RdfAstType const& v, bool & ok)
+{
+  auto const t = truth_value(rs, v);
+  ok = t != Truth::Error;
+  return t == Truth::True;
+}
 
 // Utility function for operators that need to get a graph rdf::r_index.
 // A name the session does not hold maps to nullptr: a resource built by
@@ -158,16 +205,24 @@ inline constexpr bool op_reads_graph = std::is_base_of_v<ReadsGraph, Op>;
 
 // Marker base for a binary operator visitor whose left operand may decide its result:
 // `and` and `or`. Such a visitor has a static member
-//     std::optional<rdf::RdfAstType> left_decides(rdf::RdfAstType const& lhs)
+//     std::optional<rdf::RdfAstType> left_decides(ReteSession * rs, rdf::RdfAstType const& lhs)
 // that returns the result when the left operand decides it, whatever the right operand
 // is, and nullopt otherwise. ExprBinaryOp then does not evaluate the right operand
 // (expr_impl.h), so a right operand that would throw, or record a jets:exception, is
 // guarded by a left operand that decides. It must return exactly what the visitor gives
-// for that left operand and any right one: skipping the right operand changes no result.
+// for that left operand and any right one, and record what the visitor records for the
+// left operand: skipping the right operand changes no result. rs is where a left operand
+// that is text outside the spellings of a bool records its jets:exception (2026-12-11).
 struct ShortCircuits {};
 
 template<class Op>
 inline constexpr bool op_short_circuits = std::is_base_of_v<ShortCircuits, Op>;
+
+// Whether any of the types is rdf::RDFNull. The catch-all of an operator that gives null
+// for a null operand, null in, null out, tests it before throwing on a type it does not
+// take (2026-12-11, for the binary string operators and the aggregates).
+template<class... T>
+inline constexpr bool any_null_v = (std::is_same_v<T, rdf::RDFNull> or ...);
 
 // Utility class for operator visitor that don't need to register callbacks
 // for truth maintenance
@@ -182,133 +237,6 @@ struct NoCallbackNeeded
 
 // Implementation Classes
 // ======================================================================================
-// ExprConjunction
-// --------------------------------------------------------------------------------------
-class ExprConjunction: public ExprBase {
- public:
-  using ExprBase::ExprDataType;
-  using data_type = std::vector<ExprBasePtr>;
-
-  // ExprConjunction(data_type v): ExprBase(), data_(std::move(v)) {}
-  explicit ExprConjunction(data_type const&v): ExprBase(), data_(v) {}
-  explicit ExprConjunction(data_type &&v): ExprBase(), data_(std::forward<data_type>(v)) {}
-  virtual ~ExprConjunction() {}
-
-  int
-  register_callback(ReteSession * rete_session, int vertex)const override
-  {
-    for(auto const& item: this->data_) {
-      item->register_callback(rete_session, vertex);
-    }
-    return 0;
-  }
-
-  bool
-  mints_resource()const override
-  {
-    for(auto const& item: this->data_) {
-      if(item->mints_resource()) return true;
-    }
-    return false;
-  }
-
-  bool
-  reads_graph()const override
-  {
-    for(auto const& item: this->data_) {
-      if(item->reads_graph()) return true;
-    }
-    return false;
-  }
-
-  ExprDataType
-  eval(ReteSession * rete_session, BetaRow const* beta_row)const override;
-
-  std::ostream & 
-  describe(std::ostream & out)const override
-  {
-    out << "conjunction("<< this->key << ")";
-    return out;
-  }
-
- private:
-  
-  data_type data_;
-};
-inline ExprBasePtr 
-create_expr_conjunction(typename ExprConjunction::data_type const&v)
-{
-  return std::make_shared<ExprConjunction>(v);
-}
-inline ExprBasePtr 
-create_expr_conjunction(typename ExprConjunction::data_type &&v)
-{
-  return std::make_shared<ExprConjunction>(std::forward<typename ExprConjunction::data_type>(v));
-}
-
-// ExprDisjunction
-// --------------------------------------------------------------------------------------
-class ExprDisjunction: public ExprBase {
- public:
-  using ExprBase::ExprDataType;
-  using data_type = std::vector<ExprBasePtr>;
-
-  explicit ExprDisjunction(data_type const&v): ExprBase(), data_(v) {}
-  explicit ExprDisjunction(data_type &&v): ExprBase(), data_(std::forward<data_type>(v)) {}
-  virtual ~ExprDisjunction() {}
-
-  int
-  register_callback(ReteSession * rete_session, int vertex)const override
-  {
-    for(auto const& item: this->data_) {
-      item->register_callback(rete_session, vertex);
-    }
-    return 0;
-  }
-
-  bool
-  mints_resource()const override
-  {
-    for(auto const& item: this->data_) {
-      if(item->mints_resource()) return true;
-    }
-    return false;
-  }
-
-  bool
-  reads_graph()const override
-  {
-    for(auto const& item: this->data_) {
-      if(item->reads_graph()) return true;
-    }
-    return false;
-  }
-
-  // defined in expr_impl.h
-  ExprDataType
-  eval(ReteSession * rete_session, BetaRow const* beta_row)const override;
-
-  std::ostream & 
-  describe(std::ostream & out)const override
-  {
-    out << "disjunction("<< this->key << ")";
-    return out;
-  }
-
- private:
-  data_type data_;
-};
-inline ExprBasePtr 
-create_expr_disjunction(typename ExprDisjunction::data_type const&v)
-{
-  return std::make_shared<ExprDisjunction>(v);
-}
-inline ExprBasePtr 
-create_expr_disjunction(typename ExprDisjunction::data_type &&v)
-{
-  return std::make_shared<ExprDisjunction>(std::forward<typename ExprDisjunction::data_type>(v));
-}
-
 // ExprCst
 // --------------------------------------------------------------------------------------
 class ExprCst: public ExprBase {

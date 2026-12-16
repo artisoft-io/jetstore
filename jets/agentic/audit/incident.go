@@ -44,10 +44,10 @@ import (
 // two files are separate, and corrected because *no write path* now reads as a
 // claim about the package rather than about the file.
 
-// The thirteen loci, mirroring `IncidentLocus` in model.py and the
+// The fourteen loci, mirroring `IncidentLocus` in model.py and the
 // CHECK the DDL generates from it: nine positions in a run's execution record,
 // then two in a feed's deliveries, then a job's failure, then a run whose main
-// input held no records. Named constants for the same reason the
+// input held no records, then an error a run's status update reported. Named constants for the same reason the
 // approval states are: a vocabulary written as string literals is a typo away
 // from a filter that silently matches nothing.
 const (
@@ -64,6 +64,7 @@ const (
 	LocusDeliveryDepartsProfile         = "delivery_departs_profile"
 	LocusJobFailed                      = "job_failed"
 	LocusMainInputEmpty                 = "main_input_empty"
+	LocusRunErrorReported               = "run_error_reported"
 )
 
 // IncidentLoci is the vocabulary in its defined order, which is the order the
@@ -71,7 +72,7 @@ const (
 // delivery loci come after the run loci because the vocabulary is appended to
 // and never renumbered, not because a delivery fails after a run: it precedes
 // one. The job locus comes after them for the same reason, and the empty main
-// input, a run position, after it. It is sent to
+// input and the reported error, run positions, after it. It is sent to
 // the screen rather than repeated there, on the same argument the transition set
 // is: the client's copy of a vocabulary is the copy that cannot be enforced.
 var IncidentLoci = []string{
@@ -82,6 +83,7 @@ var IncidentLoci = []string{
 	LocusDeliveryOverdue, LocusDeliveryDepartsProfile,
 	LocusJobFailed,
 	LocusMainInputEmpty,
+	LocusRunErrorReported,
 }
 
 // IncidentStatuses is `IncidentStatus`'s eleven values. **Three of them are

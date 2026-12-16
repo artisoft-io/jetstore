@@ -417,7 +417,7 @@ describe("the flows' action documents", () => {
     // what the Dart says — a `{}` literal, then the conversion that decodes it —
     // which is the start pipeline's finding again, that a lost composition needs no primitive.
     const steps = (pipelineConfig as ActionDocument).actions["pcAddPipelineConfigUF"]!.steps;
-    expect(steps.slice(1, 5).map((s) => (s.do === "set" ? [s.key, Object.keys(s.value)[0]] : s.do))).toEqual([
+    expect(steps.slice(0, 4).map((s) => (s.do === "set" ? [s.key, Object.keys(s.value)[0]] : s.do))).toEqual([
       ["merged_process_input_keys", "literal"],
       ["merged_process_input_keys", "fromKeyList"],
       ["injected_process_input_keys", "literal"],

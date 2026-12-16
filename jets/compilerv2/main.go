@@ -58,6 +58,15 @@ func main() {
 		log.Panic("Invalid argument(s)")
 	}
 
+	// compilerv2 does not update a workspace.db: refuse one that already holds
+	// the main rule file before the compile writes its json or the analysis's.
+	if *saveJson {
+		if err := compiler.CheckNewMainRuleFile(*basePath, *inputFileName); err != nil {
+			log.Println("**", err)
+			os.Exit(1)
+		}
+	}
+
 	jrCompiler := compiler.NewCompiler(*basePath, *inputFileName, false, *trace, *autoAddResources)
 	err := jrCompiler.Compile()
 	if err != nil {
@@ -71,18 +80,13 @@ func main() {
 	}
 	log.Println("** Compilation successful")
 	if len(*runOptions) > 0 {
+		// With -s, Analyze saves the analysis model itself, as the workspace
+		// compile relies on (compileWorkspaceV2).
 		analyzer := analyzer.NewAnalyzer(*basePath, *inputFileName, *runOptions, *dependencyPropertyName, *saveJson, jrCompiler)
 		err = analyzer.Analyze()
 		if err != nil {
 			log.Println("** FATAL ERROR during analysis:")
 			log.Fatal(err)
-		}
-		if *saveJson {
-			err := analyzer.SaveModel()
-			if err != nil {
-				log.Println("** ERROR saving analysis model:", err.Error())
-				log.Fatal(err)
-			}
 		}
 		log.Println("** Analysis successful")
 	}

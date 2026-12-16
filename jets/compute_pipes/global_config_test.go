@@ -173,6 +173,60 @@ func TestApplyGlobalConfigReadsTheRunsWorkspaceClientAndOrg(t *testing.T) {
 	}
 }
 
+// An empty $ORG is an organization, taken as given, and its client/organization
+// level is read: some clients' organizations are the empty string. An empty
+// $CLIENT names no client, so the registration's is used.
+func TestApplyGlobalConfigReadsAnEmptyOrgAndNotAnEmptyClient(t *testing.T) {
+	db := &globalConfigDB{
+		client: map[string]string{"c": `{"env": {"$L": "client c"}}`, "real": `{"env": {"$L": "client real"}}`},
+		org:    map[string]string{"c/o": `{"env": {"$L": "c/o"}}`, "real/": `{"env": {"$L": "real/ empty org"}}`, "c/": `{"env": {"$L": "c/ empty org"}}`},
+	}
+	for _, tc := range []struct {
+		name      string
+		env       map[string]any
+		wantArgs  []any
+		wantLevel string
+	}{
+		{"an empty $ORG is the organization", map[string]any{"$CLIENT": "real", "$ORG": ""}, []any{"ws", "real", ""}, "real/ empty org"},
+		{"an empty $ORG replaces the registration's", map[string]any{"$ORG": ""}, []any{"ws", "c", ""}, "c/ empty org"},
+		{"an empty $CLIENT is the registration's", map[string]any{"$CLIENT": "", "$ORG": "o"}, []any{"ws", "c", "o"}, "c/o"},
+		{"no $ORG is the registration's", map[string]any{"$CLIENT": ""}, []any{"ws", "c", "o"}, "c/o"},
+	} {
+		sp := &SchemaProviderSpec{Env: tc.env}
+		if err := applyGlobalConfig(context.Background(), db, "ws", "c", "o", sp); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !reflect.DeepEqual(db.args, tc.wantArgs) || sp.Env["$L"] != tc.wantLevel {
+			t.Errorf("%s: args %v, $L %v; want %v, %v", tc.name, db.args, sp.Env["$L"], tc.wantArgs, tc.wantLevel)
+		}
+	}
+}
+
+// A run whose client resolves to nothing is refused at its start, before the
+// levels are read, with a message naming the run's workspace and where the
+// client was looked for (runClientOrg). It was a warning until 2026-12-13.
+func TestApplyGlobalConfigRefusesARunWithNoClient(t *testing.T) {
+	db := &globalConfigDB{workspace: map[string]string{"ws": `{"env": {"$L": "ws"}}`}}
+	sp := &SchemaProviderSpec{Env: map[string]any{"$CLIENT": ""}}
+	err := applyGlobalConfig(context.Background(), db, "ws", "", "", sp)
+	if err == nil {
+		t.Fatal("a run with no client was not refused")
+	}
+	for _, want := range []string{`workspace "ws" has no client`, "$CLIENT", "input_registry.client"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, err)
+		}
+	}
+	if db.args != nil || len(sp.Env) != 1 {
+		t.Errorf("the levels of a refused run were read: args %v, env %v", db.args, sp.Env)
+	}
+
+	// A run with a client is not refused.
+	if err := applyGlobalConfig(context.Background(), db, "ws", "c", "", &SchemaProviderSpec{Env: map[string]any{}}); err != nil {
+		t.Errorf("a run with a client was refused: %v", err)
+	}
+}
+
 func TestValidateGlobalConfig(t *testing.T) {
 	for _, ok := range []string{"", "  ", `{}`, `{"comment": "why", "encoding": "latin1", "delimiter": 124,
 		"blank_field_markers": {"markers": ["NA"]}, "env": {"$X": 1, "$Y": "y"}}`} {
@@ -201,6 +255,69 @@ func TestValidateGlobalConfig(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("GlobalConfigKeys %v lacks %s", keys, k)
+		}
+	}
+}
+
+// A global configuration's env may not set what a run's start sets: the keys
+// it overwrites on every run (a global value does nothing), the keys it fills
+// only when unset (a global value would replace every run's own), and the keys
+// it sets for some runs only (a global value would apply to the others). Each
+// is refused by name, with why; other env entries are still accepted.
+func TestValidateGlobalConfigRefusesWhatARunsStartSets(t *testing.T) {
+	for key, why := range map[string]string{
+		"$DATE_FILE_KEY":          "set by every run's start",
+		"$YEAR":                   "set by every run's start",
+		"$MONTH":                  "set by every run's start",
+		"$DAY":                    "set by every run's start",
+		"${MONTH_PERIOD}":         "set by every run's start",
+		"${WEEK_PERIOD}":          "set by every run's start",
+		"${DAY_PERIOD}":           "set by every run's start",
+		"$INFER_BACKEND":          "set by every run's start",
+		"${TABLE_NAME}":           "set by every run's start",
+		"${SOURCE_TYPE}":          "set by every run's start",
+		"$FILE_KEY":               "set by every run's start",
+		"$SESSIONID":              "set by every run's start",
+		"$PROCESS_NAME":           "set by every run's start",
+		"$PATH_FILE_KEY":          "set by every run's start",
+		"$NAME_FILE_KEY":          "set by every run's start",
+		"$FULL_INPUT_FILE_KEY":    "set by every run's start",
+		"$INPUT_BUCKET":           "set by every run's start",
+		"$MAIN_SCHEMA_NAME":       "set by every run's start",
+		"$SHARD_ID":               "set by every run's start",
+		"$JETS_PARTITION_LABEL":   "set by every run's start",
+		"$MULTI_STEP_SHARDING":    "set by every run's start",
+		"multi_step_sharding":     "set by every run's start",
+		"${TOTAL_FILE_SIZE}":      "set by every run's start",
+		"total_file_size_bytes":   "set by every run's start",
+		"${TOTAL_FILE_SIZE_GB}":   "set by every run's start",
+		"total_file_size_gb":      "set by every run's start",
+		"$NBR_PARTITIONS":         "set by every run's start",
+		"nbr_partitions":          "set by every run's start",
+		"$MAIN_INPUT_ROW_COUNT":   "set by every run's start",
+		"main_input_row_count":    "set by every run's start",
+		"$CLIENT":                 "filled by the run's start only when no configuration sets it",
+		"$OBJECT_TYPE":            "filled by the run's start only when no configuration sets it",
+		"$ORG":                    "set by the run's start for some runs only",
+		"${REQUEST_ID}":           "set by the run's start for some runs only",
+		"$DOMAIN_TABLE_SESSIONID": "set by the run's start for some runs only",
+	} {
+		text := fmt.Sprintf(`{"encoding": "latin1", "env": {"$X": "x", %q: "v"}}`, key)
+		err := ValidateGlobalConfig(text)
+		if err == nil || !strings.Contains(err.Error(), key+" ("+why) {
+			t.Errorf("%s: %v, want an error naming %s and saying %q", text, err, key, why)
+		}
+	}
+	// Every such key is named, in order, in one error.
+	err := ValidateGlobalConfig(`{"env": {"$ORG": "o", "$CLIENT": "c", "$X": "x"}}`)
+	if err == nil || !strings.Contains(err.Error(), ": $CLIENT (") || !strings.Contains(err.Error(), "; $ORG (") ||
+		strings.Contains(err.Error(), "$X") {
+		t.Errorf("$CLIENT and $ORG: %v", err)
+	}
+	// A key that only resembles one is the configuration's own.
+	for _, ok := range []string{`{"env": {"$CLIENT_NAME": "c", "$DATE": "d", "${PERIOD}": 1}}`, `{"env": {}}`} {
+		if err := ValidateGlobalConfig(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
 		}
 	}
 }

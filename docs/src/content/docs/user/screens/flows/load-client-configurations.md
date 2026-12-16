@@ -5,7 +5,7 @@ kind: reference
 ---
 
 *Load Client Configurations* loads the configuration a workspace holds for its clients, their
-vendors, source configurations, mappings and pipeline configurations, into the installation's
+vendors, source configurations, mappings and pipeline entries, into the installation's
 database, where the screens and the pipelines read it. Use it after a client's configuration has
 changed in the workspace, for example after pulling a colleague's changes. See
 [The workspace and a client's configuration](/docs/user/concepts/workspaces/#the-workspace-and-a-clients-configuration).

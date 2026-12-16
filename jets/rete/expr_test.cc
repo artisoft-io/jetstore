@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 #include <memory>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -50,99 +51,6 @@ TEST(ExprTest, ExprBindedVar2Test) {
   xbv = create_expr_binded_var(1);
   EXPECT_TRUE( xbv->eval(nullptr, beta_row.get())==*r1 );
   EXPECT_FALSE( xbv->eval(nullptr, beta_row.get())==*r0 );
-}
-
-// ExprConjunction Test -----------------------------------------------------------------------
-TEST(ExprTest, ExprConjunctionTest) {
-  auto xtrue = create_expr_cst(rdf::RdfAstType(rdf::LInt32(1)));
-  EXPECT_TRUE(rdf::to_bool(xtrue->eval(nullptr, nullptr)));
-
-  ExprConjunction::data_type data;
-  auto conj = create_expr_conjunction(data);
-  EXPECT_FALSE(rdf::to_bool(conj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xtrue);
-  conj = create_expr_conjunction(data);
-  EXPECT_TRUE(rdf::to_bool(conj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xtrue);
-  data.push_back(xtrue);
-  conj = create_expr_conjunction(data);
-  EXPECT_TRUE(rdf::to_bool(conj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xtrue);
-  data.push_back(xtrue);
-  data.push_back(xtrue);
-  conj = create_expr_conjunction(data);
-  EXPECT_TRUE(rdf::to_bool(conj->eval(nullptr, nullptr)));
-
-  auto xfalse = create_expr_cst(rdf::RdfAstType(rdf::LInt32(0)));
-  data.clear();
-  data.push_back(xtrue);
-  data.push_back(xfalse);
-  data.push_back(xtrue);
-  conj = create_expr_conjunction(data);
-  EXPECT_FALSE(rdf::to_bool(conj->eval(nullptr, nullptr)));
-}
-
-// ExprDisjunction Test -----------------------------------------------------------------------
-TEST(ExprTest, ExprDisjunctionTest) {
-  auto xtrue = create_expr_cst(rdf::RdfAstType(rdf::LInt32(1)));
-  EXPECT_TRUE(rdf::to_bool(xtrue->eval(nullptr, nullptr)));
-
-  auto xfalse = create_expr_cst(rdf::RdfAstType(rdf::LInt32(0)));
-  EXPECT_FALSE(rdf::to_bool(xfalse->eval(nullptr, nullptr)));
-
-  ExprDisjunction::data_type data;
-  auto disj = create_expr_disjunction(data);
-  EXPECT_FALSE(rdf::to_bool(disj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xtrue);
-  disj = create_expr_disjunction(data);
-  EXPECT_TRUE(rdf::to_bool(disj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xtrue);
-  data.push_back(xtrue);
-  disj = create_expr_disjunction(data);
-  EXPECT_TRUE(rdf::to_bool(disj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xfalse);
-  disj = create_expr_disjunction(data);
-  EXPECT_FALSE(rdf::to_bool(disj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xfalse);
-  data.push_back(xtrue);
-  disj = create_expr_disjunction(data);
-  EXPECT_TRUE(rdf::to_bool(disj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xfalse);
-  data.push_back(xfalse);
-  data.push_back(xtrue);
-  disj = create_expr_disjunction(data);
-  EXPECT_TRUE(rdf::to_bool(disj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xfalse);
-  data.push_back(xtrue);
-  data.push_back(xfalse);
-  data.push_back(xtrue);
-  disj = create_expr_disjunction(data);
-  EXPECT_TRUE(rdf::to_bool(disj->eval(nullptr, nullptr)));
-
-  data.clear();
-  data.push_back(xfalse);
-  data.push_back(xfalse);
-  data.push_back(xfalse);
-  disj = create_expr_disjunction(data);
-  EXPECT_FALSE(rdf::to_bool(disj->eval(nullptr, nullptr)));
 }
 
 // AddVisitor Test -----------------------------------------------------------------------
@@ -517,13 +425,26 @@ TEST(ExprTest, TrimVisitor1Test) {
     rdf::RdfAstType(rdf::LString("1 123")) );
 }
 
-// TrimVisitor Test -----------------------------------------------------------------------
+// Expression Tests ------------------------------------------------------------------------
+// The terms joined by `and` (and_of) or `or` (or_of), right-nested: t0 and (t1 and t2).
+// Both short-circuit, so a term after the one that decides is not evaluated.
+template<class Op>
+ExprBasePtr
+fold_right(std::vector<ExprBasePtr> const& terms)
+{
+  ExprBasePtr e = terms.back();
+  for(auto i = terms.size() - 1; i-- > 0;) e = create_expr_binary_operator<Op>(0, terms[i], e);
+  return e;
+}
+ExprBasePtr and_of(std::vector<ExprBasePtr> const& terms) { return fold_right<AndVisitor>(terms); }
+ExprBasePtr or_of(std::vector<ExprBasePtr> const& terms) { return fold_right<OrVisitor>(terms); }
+
 TEST(ExprTest, Expression1Test) {
   // expression: ("(\\d)" regex ("Hello " + (1 + 2))) == "1" or
   // expression: ("(\\d)" regex (1 + 2)) == "2" or
   // expression: ("(\\d)" regex (1 + 2)) == "3"
   // The first branch should returns false
-  ExprConjunction::data_type data;
+  std::vector<ExprBasePtr> data;
   data.push_back(
     create_expr_binary_operator<EqVisitor>(0, 
       create_expr_binary_operator<RegexVisitor>(0, 
@@ -539,8 +460,8 @@ TEST(ExprTest, Expression1Test) {
       create_expr_cst(rdf::RdfAstType(rdf::LString("1")))
     )
   );
-  // The next would throw since Regex is used on an int argument
-  // but this test return false at first term since it's a conjunction
+  // The next would throw since Regex is used on an int argument,
+  // but the expression is false at its first term
   data.push_back(
     create_expr_binary_operator<EqVisitor>(0, 
       create_expr_binary_operator<RegexVisitor>(0, 
@@ -563,7 +484,7 @@ TEST(ExprTest, Expression1Test) {
       ), 
       create_expr_cst(rdf::RdfAstType(rdf::LString("3")))
   ));
-  auto conj = create_expr_conjunction(data);
+  auto conj = and_of(data);
   EXPECT_FALSE(rdf::to_bool(conj->eval(nullptr, nullptr)));
 }
 
@@ -572,7 +493,7 @@ TEST(ExprTest, Expression2Test) {
   // expression: ("(\\d)" regex (1 + 2)) == "2" or
   // expression: ("(\\d)" regex (1 + 2)) == "3"
   // The second branch will throw
-  ExprDisjunction::data_type data;
+  std::vector<ExprBasePtr> data;
   data.push_back(
     create_expr_binary_operator<EqVisitor>(0, 
       create_expr_binary_operator<RegexVisitor>(0, 
@@ -588,8 +509,8 @@ TEST(ExprTest, Expression2Test) {
       create_expr_cst(rdf::RdfAstType(rdf::LString("1")))
     )
   );
-  // The next would throw since Regex is used on an int argument
-  // but this test return false at first term since it's a conjunction
+  // The next throws, since regex is used on an int argument, and the first term
+  // did not decide
   data.push_back(
     create_expr_binary_operator<EqVisitor>(0, 
       create_expr_binary_operator<RegexVisitor>(0, 
@@ -612,7 +533,7 @@ TEST(ExprTest, Expression2Test) {
       ), 
       create_expr_cst(rdf::RdfAstType(rdf::LString("3")))
   ));
-  auto expr = create_expr_disjunction(data);
+  auto expr = or_of(data);
   BetaRow br;
   EXPECT_THROW(rdf::to_bool(expr->eval(nullptr, &br)), rete_exception);
 }
@@ -622,7 +543,7 @@ TEST(ExprTest, Expression3Test) {
   // expression: ("(\\d)" regex ("Hello " + (1 + 2))) == "2" or
   // expression: ("(\\d)" regex ("Hello " + (1 + 2))) == "3"
   // The last branch will return true
-  ExprDisjunction::data_type data;
+  std::vector<ExprBasePtr> data;
   data.push_back(
     create_expr_binary_operator<EqVisitor>(0, 
       create_expr_binary_operator<RegexVisitor>(0, 
@@ -638,8 +559,7 @@ TEST(ExprTest, Expression3Test) {
       create_expr_cst(rdf::RdfAstType(rdf::LString("1")))
     )
   );
-  // The next would throw since Regex is used on an int argument
-  // but this test return false at first term since it's a conjunction
+  // The second term is false too; the third decides
   data.push_back(
     create_expr_binary_operator<EqVisitor>(0, 
       create_expr_binary_operator<RegexVisitor>(0, 
@@ -668,7 +588,7 @@ TEST(ExprTest, Expression3Test) {
       ), 
       create_expr_cst(rdf::RdfAstType(rdf::LString("3")))
   ));
-  auto expr = create_expr_disjunction(data);
+  auto expr = or_of(data);
   EXPECT_TRUE(rdf::to_bool(expr->eval(nullptr, nullptr)));
 }
 }   // namespace

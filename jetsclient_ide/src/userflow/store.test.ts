@@ -373,7 +373,7 @@ describe("pipelineConfigUF against the shipping registry", () => {
     expect(
       escapeReferences(loaded.flow, loaded.actions).filter((r) => r.kind === "queries"),
     ).toEqual([
-      { kind: "queries", name: "processInputRdfTypes", at: "/actions/pcAddPipelineConfigUF/steps/6" },
+      { kind: "queries", name: "processInputRdfTypes", at: "/actions/pcAddPipelineConfigUF/steps/5" },
     ]);
   });
 

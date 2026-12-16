@@ -173,7 +173,14 @@ for a run that completed, and starts the pipelines that were waiting as `pending
 (`StartPendingTasks`). When the run's outputs are usable, it registers the process's output tables
 (`output_tables` of `process_config`) in `input_registry` (`RegisterDomainTables`,
 `jets/datatable/register_domain_table.go`), so the pipelines that read those tables can start: one
-pipeline's output is how the next one is triggered.
+pipeline's output is how the next one is triggered. **A registration the database refuses fails the
+status update** (since 2026-12-14; it was logged and ignored before): the run's status is already
+recorded and its notification sent, but the session is not written to `session_registry`, and the
+Step Functions execution ends failed. The failure is also a row of
+[`reported_event`](/docs/developer/workspace/system-tables/#table-reported_event), since the run's
+status reads `completed`; the status update reports there what it went on past as well (a run manifest
+not written, pending pipelines not started). An output the session already registered is left as it
+is, so a status update run again registers nothing twice.
 
 Every state catches any failure (`MkCatchProps`) and routes it to the same status-update Lambda with
 the error, so a failed run is recorded as failed rather than ending silently.

@@ -12,9 +12,10 @@ import (
 )
 
 // The nine predicates over the execution record, the two over a feed's
-// deliveries, the one over a job's row, and the one over a run's main input.
-// Each is a method on Classifier returning exactly one Finding, and
-// Classify calls all thirteen in Loci's order.
+// deliveries, the one over a job's row, the one over a run's main input, and
+// the one over what JetStore reported for the run. Each is a method on
+// Classifier returning exactly one Finding, and Classify calls all fourteen in
+// Loci's order.
 //
 // # What each can and cannot distinguish is in the code rather than beside it
 //
@@ -64,7 +65,7 @@ func Default() Classifier {
 // Ref is the classifier_ref written on every finding.
 func (c Classifier) Ref() string { return fmt.Sprintf("triage@%d", c.Generation) }
 
-// Classify returns one Finding per locus, in Loci's order, always thirteen of
+// Classify returns one Finding per locus, in Loci's order, always fourteen of
 // them. See the package comment for why it does not return only the hits.
 func (c Classifier) Classify(ev *Evidence) *Report {
 	r := &Report{SessionId: ev.SessionId}
@@ -82,6 +83,7 @@ func (c Classifier) Classify(ev *Evidence) *Report {
 		c.deliveryDepartsProfile(ev),
 		c.jobFailed(ev),
 		c.mainInputEmpty(ev),
+		c.runErrorReported(ev),
 	}
 	ev.judgeEmptyInput(r.Findings)
 	ev.judgeDeletedRun(r.Findings)

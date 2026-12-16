@@ -55,7 +55,11 @@ func literalDeclaration[V interface{ GetText() string }](ctx literalStmt[V], quo
 
 // namedResourceDeclaration is the resource `resource name = "value";` declares,
 // a volatile resource when the value starts with _0:, and a symbol when the value
-// is a keyword. Nil when there is no value, which declares nothing.
+// is a keyword. Nil when the parse left out a part of it, which the parser has
+// reported. A string value that is empty, "" or "_0:", gives a resource with an
+// empty value, which names nothing: the listener refuses it where it is written,
+// and the collector does not record it (an empty volatile_resource is refused
+// the same way).
 func namedResourceDeclaration(ctx *parser.NamedResourceStmtContext) *rete.ResourceNode {
 	if ctx.GetResCtx() == nil || ctx.GetResName() == nil {
 		return nil
@@ -74,8 +78,10 @@ func namedResourceDeclaration(ctx *parser.NamedResourceStmtContext) *rete.Resour
 	case ctx.GetResCtx().GetKws() != nil:
 		value = ctx.GetResCtx().GetKws().GetText()
 		typ = "symbol"
-	}
-	if len(value) == 0 {
+		if len(value) == 0 {
+			return nil
+		}
+	default:
 		return nil
 	}
 	return &rete.ResourceNode{Type: typ, Id: id, Value: value}
@@ -96,7 +102,7 @@ func volatileResourceDeclaration(ctx *parser.VolatileResourceStmtContext) *rete.
 
 // declarationCollector records the first declaration of each name in the buffer,
 // with the file it is written in. A declaration the listener refuses (an empty
-// volatile resource, a bool that is not one) is not recorded, so the listener
+// resource or volatile resource, a bool that is not one) is not recorded, so the listener
 // reports it where it is written and nowhere else.
 type declarationCollector struct {
 	*parser.BaseJetRuleListener
@@ -175,7 +181,9 @@ func (d *declarationCollector) ExitBooleanLiteralStmt(ctx *parser.BooleanLiteral
 }
 
 func (d *declarationCollector) ExitNamedResourceStmt(ctx *parser.NamedResourceStmtContext) {
-	d.add(namedResourceDeclaration(ctx))
+	if r := namedResourceDeclaration(ctx); r != nil && len(r.Value) > 0 {
+		d.add(r)
+	}
 }
 
 func (d *declarationCollector) ExitVolatileResourceStmt(ctx *parser.VolatileResourceStmtContext) {

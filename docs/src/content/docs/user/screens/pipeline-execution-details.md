@@ -8,7 +8,7 @@ kind: reference
 step the run reached, with its status, its error if it had one, and how many records it read and
 wrote. Open it to find the step where a run stopped, or where records went missing.
 
-A run is a sequence of steps, in the order its pipeline definition lists them: first the sharding
+A run is a sequence of steps, in the order its pipeline configuration lists them: first the sharding
 step, which splits the input across workers, then the steps after it. A row names its step twice, by
 its position in that list (*Step Index*) and by what it reads (*Step Id*). A step runs on one or more
 shards at once; each shard is a row here. See [What happens in a run](/docs/user/concepts/pipelines-and-sessions/#what-happens-in-a-run).

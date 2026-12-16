@@ -34,6 +34,7 @@ import (
 	"os"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
+	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -74,6 +75,9 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 	if err := dec.Decode(&schemaDef); err != nil {
 		return fmt.Errorf("error while decoding jstore schema: %v", err)
 	}
+	if err = checkNewConstraints(dbpool, schemaDef); err != nil {
+		return err
+	}
 	for i := range schemaDef {
 		log.Println("Got schema for", schemaDef[i].SchemaName, ".", schemaDef[i].TableName)
 		if schemaDef[i].Deleted {
@@ -86,6 +90,9 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 			return fmt.Errorf("error while migrating jetstore schema: %v", err)
 		}
 	}
+	if err = validateChecks(dbpool, schemaDef); err != nil {
+		return err
+	}
 	if err = syncColumnDefaults(ctx, dbpool, schemaDef); err != nil {
 		return err
 	}
@@ -94,6 +101,65 @@ func MigrateSystemTables(ctx context.Context, dbpool *pgxpool.Pool) error {
 	log.Println("Installing jetsapi.agent_audit (agentic audit store)")
 	if err = audit.InstallSchema(ctx, dbpool); err != nil {
 		return err
+	}
+	return nil
+}
+
+// checkNewConstraints counts, before any table is changed, the rows that each
+// CHECK constraint the migration adds would refuse. A constraint that some rows
+// violate is added NOT VALID (MarkCheckNotValid), so that the migration goes on
+// and the apiserver starts: rows written from then on are checked, and the
+// rows already there are not. A warning names the table, the constraint, the
+// count of rows and the query that finds them; validateChecks validates the
+// constraint at a later migration, once no row violates it.
+//
+// Until 2026-12-14 such a row stopped the migration before it changed any
+// table, and the apiserver, which migrates at its first start of a release,
+// did not start; the error was seen only in its log. The first CHECK
+// constraints, which keep an empty client out of the tables whose client names
+// a client, came on 2026-12-13.
+func checkNewConstraints(dbpool *pgxpool.Pool, schemaDef []schema.TableDefinition) error {
+	for i := range schemaDef {
+		violations, err := schemaDef[i].NewCheckViolations(dbpool)
+		if err != nil {
+			return fmt.Errorf("while checking the constraints the migration adds: %v", err)
+		}
+		for _, v := range violations {
+			schemaDef[i].MarkCheckNotValid(v.Constraint.Name)
+			log.Printf("WARNING: %s; the migration adds the constraint NOT VALID: rows written from now on are "+
+				"checked, these are not. Find them with SELECT * FROM %s WHERE NOT (%s), then correct or delete "+
+				"them; a later migration validates the constraint once none is left", v, v.Table, v.Expression)
+		}
+	}
+	return nil
+}
+
+// validateChecks validates each CHECK constraint a table carries NOT VALID
+// that no row violates any more (ValidateChecks), and warns of each that some
+// rows still violate.
+func validateChecks(dbpool *pgxpool.Pool, schemaDef []schema.TableDefinition) error {
+	for i := range schemaDef {
+		remaining, err := schemaDef[i].ValidateChecks(dbpool)
+		if err != nil {
+			return err
+		}
+		for _, v := range remaining {
+			message := fmt.Sprintf("constraint %s of %s is NOT VALID: %d row(s) violate it (%s). Find them with "+
+				"SELECT * FROM %s WHERE NOT (%s), then correct or delete them; a later migration validates the "+
+				"constraint once none is left", v.Constraint.Name, v.Table, v.Rows, v.Constraint.Definition,
+				v.Table, v.Expression)
+			log.Printf("WARNING: %s", message)
+			// Recorded as well as logged, once per migration while it lasts: the
+			// table exists by now, since every table was updated above.
+			reportedevent.ReportOrLog(context.Background(), dbpool, reportedevent.Event{
+				Severity: reportedevent.SeverityWarning,
+				Source:   reportedevent.SourceMigrateDb,
+				Code:     reportedevent.CheckConstraintNotValid,
+				Message:  message,
+				Details: map[string]any{"table": v.Table, "constraint": v.Constraint.Name,
+					"expression": v.Expression, "rows": v.Rows},
+			})
+		}
 	}
 	return nil
 }

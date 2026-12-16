@@ -138,9 +138,9 @@ compile the workspace.
 
 **Saving checks the file first.** A JSON file that does not parse is refused before it is sent. The
 server then checks the file types it knows, such as user flows, table documents, SQL scripts,
-pipeline definitions and the guide's `workspace_docs.json`, and refuses a save that would break them,
-saying why. A pipeline definition (`.pc.json`) is refused only for what would stop the pipeline when
-it starts, whatever the run: a value the definition's format cannot hold, no `cluster_config`, an
+pipeline configurations and the guide's `workspace_docs.json`, and refuses a save that would break them,
+saying why. A pipeline configuration (`.pc.json`) is refused only for what would stop the pipeline when
+it starts, whatever the run: a value the configuration's format cannot hold, no `cluster_config`, an
 output table column whose `rdf_type` is not in the
 [closed list of column types](/docs/developer/compute-pipes/output-tables/#column-types), or a check
 the start makes of the whole definition before any step runs (an empty conditional step, a
@@ -161,7 +161,7 @@ same reasons when `reports/config.json` runs it. A SQL file under `runbooks/` is
 a statement no runbook step may run, such as `BEGIN`, `COMMIT`, `SET ROLE` or `COPY`.
 
 **A save can succeed with warnings.** A check may find something that does not stop the file working
-but that you should know about: in a pipeline definition, every key the pipeline does not know and so
+but that you should know about: in a pipeline configuration, every key the pipeline does not know and so
 ignores (a misspelt setting is one that silently does not apply), an output table column with no
 `rdf_type`, which creating the table needs, and a `cluster_config.kill_switch_min` of 15 or more,
 which can never stop a node of a step that runs on a Lambda, because the Lambda's 15-minute timeout

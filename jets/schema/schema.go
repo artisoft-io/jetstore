@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,7 +27,23 @@ type TableDefinition struct {
 	Indexes          []IndexDefinition      `json:"indexes"`
 	TableConstraints []ConstraintDefinition `json:"tableConstraints"`
 	Deleted          bool                   `json:"deleted"`
+	// notValid names the CHECK constraints UpdateTable adds NOT VALID
+	// (MarkCheckNotValid).
+	notValid map[string]bool
 }
+
+// MarkCheckNotValid makes UpdateTable add the CHECK constraint name NOT VALID:
+// rows written from then on are checked, the rows already in the table are
+// not. A migration marks a new constraint that rows already violate
+// (MigrateSystemTables, jets/migratedb), and ValidateChecks validates it at a
+// later migration, once no row violates it.
+func (tableDefinition *TableDefinition) MarkCheckNotValid(name string) {
+	if tableDefinition.notValid == nil {
+		tableDefinition.notValid = make(map[string]bool)
+	}
+	tableDefinition.notValid[name] = true
+}
+
 type ColumnDefinition struct {
 	ColumnName  string `json:"columnName"`
 	Description string `json:"description"`
@@ -43,9 +60,34 @@ type IndexDefinition struct {
 	IndexDef  string `json:"indexDef"`
 	Deleted   bool   `json:"deleted"`
 }
+
+// ConstraintDefinition is a table constraint, a UNIQUE or a CHECK constraint,
+// as the whole clause that declares it: `CONSTRAINT name UNIQUE (a, b)` or
+// `CONSTRAINT name CHECK (expression)`. Name must be the clause's name, since a
+// migration finds the constraints a table already carries by name.
+//
+// The two kinds differ when the definition no longer declares one the table
+// carries: UpdateTable drops a UNIQUE constraint, as it always has, and leaves a
+// CHECK constraint in place, so that one created by anything other than the
+// schema is not dropped by it. CHECK constraints are read and added since
+// 2026-12-13; before, GetTableSchema read only the UNIQUE ones, so a declared
+// CHECK constraint would have been added again by every migration, and failed.
 type ConstraintDefinition struct {
 	Name       string `json:"name"`
 	Definition string `json:"definition"`
+}
+
+// checkConstraintDef matches a CHECK constraint's definition, and
+// checkConstraintExpr one that is `CONSTRAINT name CHECK (expression)` and
+// nothing after it, with its expression.
+var (
+	checkConstraintDef  = regexp.MustCompile(`(?is)^\s*CONSTRAINT\s+("[^"]+"|\S+)\s+CHECK\b`)
+	checkConstraintExpr = regexp.MustCompile(`(?is)^\s*CONSTRAINT\s+("[^"]+"|\S+)\s+CHECK\s*\((.*)\)\s*$`)
+)
+
+// IsCheck is whether the constraint is a CHECK constraint.
+func (c *ConstraintDefinition) IsCheck() bool {
+	return checkConstraintDef.MatchString(c.Definition)
 }
 
 func GetTableSchema(dbpool *pgxpool.Pool, schema string, table string) (*TableDefinition, error) {
@@ -105,11 +147,12 @@ func GetTableSchema(dbpool *pgxpool.Pool, schema string, table string) (*TableDe
 	}
 	rows.Close()
 
-	// Get the UNIQUE CONSTRAINT definitions
+	// Get the UNIQUE and CHECK CONSTRAINT definitions (CHECK since 2026-12-13),
+	// each as the clause that declares it.
 	result.TableConstraints = make([]ConstraintDefinition, 0)
 	rows, err = dbpool.Query(context.Background(),
 		`SELECT
-		con.conname
+		con.conname, 'CONSTRAINT ' || quote_ident(con.conname) || ' ' || pg_get_constraintdef(con.oid)
 		FROM
 			pg_catalog.pg_constraint con
 			INNER JOIN pg_catalog.pg_class rel ON rel.oid = con.conrelid
@@ -117,13 +160,13 @@ func GetTableSchema(dbpool *pgxpool.Pool, schema string, table string) (*TableDe
 		WHERE
 			nsp.nspname = $1
 			AND rel.relname = $2
-			AND con.contype = 'u'`, schema, table)
+			AND con.contype IN ('u', 'c')`, schema, table)
 	if err != nil {
-		return nil, fmt.Errorf("while getting definition of table's unique constraints: table %s in schema %s", table, schema)
+		return nil, fmt.Errorf("while getting definition of table's unique and check constraints: table %s in schema %s", table, schema)
 	}
 	for rows.Next() { // Iterate and fetch the records from result cursor
 		var cdef ConstraintDefinition
-		rows.Scan(&cdef.Name)
+		rows.Scan(&cdef.Name, &cdef.Definition)
 		result.TableConstraints = append(result.TableConstraints, cdef)
 	}
 	rows.Close()
@@ -477,12 +520,19 @@ func (tableDefinition *TableDefinition) UpdateTable(dbpool *pgxpool.Pool, existi
 			isFirst = false
 			buf.WriteString("\nADD ")
 			buf.WriteString(constaint.Definition)
+			if tableDefinition.notValid[constaint.Name] {
+				buf.WriteString(" NOT VALID")
+			}
 			buf.WriteString(" ")
 		}
 	}
-	// Drop removed constraints
+	// Drop removed constraints, UNIQUE ones only: a CHECK constraint the
+	// definition does not declare is left in place (ConstraintDefinition).
 	for i := range existingSchema.TableConstraints {
 		constaint := &existingSchema.TableConstraints[i]
+		if constaint.IsCheck() {
+			continue
+		}
 		foundIt := false
 		for i := range tableDefinition.TableConstraints {
 			if constaint.Name == tableDefinition.TableConstraints[i].Name {
@@ -527,6 +577,144 @@ func (tableDefinition *TableDefinition) UpdateTable(dbpool *pgxpool.Pool, existi
 		return fmt.Errorf("error while updating table schema: %v", err)
 	}
 	return nil
+}
+
+// CheckViolation is a CHECK constraint that a migration would add to an
+// existing table, and the number of the table's rows that violate it.
+type CheckViolation struct {
+	Table      string // schema.table
+	Constraint ConstraintDefinition
+	Expression string // the constraint's expression; the rows are those WHERE NOT (Expression)
+	Rows       int64
+}
+
+func (v CheckViolation) String() string {
+	return fmt.Sprintf("%d row(s) of %s violate constraint %s (%s)",
+		v.Rows, v.Table, v.Constraint.Name, v.Constraint.Definition)
+}
+
+// NewCheckViolations is, for each CHECK constraint of the definition that the
+// existing table does not carry yet, the number of the table's rows that
+// violate it, when that is not 0. A table that does not exist, or is deleted,
+// has none.
+//
+// UpdateTable adds such a constraint in the one ALTER TABLE statement that
+// brings the table to its definition, so a violating row fails that statement
+// and leaves the table as it was. A migration of several tables calls this for
+// every table first (MigrateSystemTables, jets/migratedb), so that a violation
+// stops it before any table is changed rather than part way through.
+//
+// A row violates a CHECK constraint when its expression is false, not when it
+// is NULL, so the rows counted are those where NOT (expression) is true.
+func (tableDefinition *TableDefinition) NewCheckViolations(dbpool *pgxpool.Pool) ([]CheckViolation, error) {
+	if dbpool == nil {
+		return nil, errors.New("error: dbpool required")
+	}
+	if tableDefinition.Deleted {
+		return nil, nil
+	}
+	var checks []ConstraintDefinition
+	for _, c := range tableDefinition.TableConstraints {
+		if c.IsCheck() {
+			checks = append(checks, c)
+		}
+	}
+	if len(checks) == 0 {
+		return nil, nil
+	}
+	exists, err := DoesTableExists(dbpool, tableDefinition.SchemaName, tableDefinition.TableName)
+	if err != nil || !exists {
+		return nil, err
+	}
+	existing, err := GetTableSchema(dbpool, tableDefinition.SchemaName, tableDefinition.TableName)
+	if err != nil {
+		return nil, err
+	}
+	carried := make(map[string]bool, len(existing.TableConstraints))
+	for _, c := range existing.TableConstraints {
+		carried[c.Name] = true
+	}
+	table := pgx.Identifier{tableDefinition.SchemaName, tableDefinition.TableName}.Sanitize()
+	var violations []CheckViolation
+	for _, c := range checks {
+		if carried[c.Name] {
+			continue
+		}
+		m := checkConstraintExpr.FindStringSubmatch(c.Definition)
+		if m == nil {
+			// NOT VALID, or another clause after the expression: not one a
+			// migration can count, and a NOT VALID one checks no existing row.
+			continue
+		}
+		expr := m[2]
+		var n int64
+		err = dbpool.QueryRow(context.Background(),
+			fmt.Sprintf("SELECT count(*) FROM %s WHERE NOT (%s)", table, expr)).Scan(&n)
+		if err != nil {
+			return nil, fmt.Errorf("while counting the rows of %s that violate constraint %s: %v", table, c.Name, err)
+		}
+		if n > 0 {
+			violations = append(violations, CheckViolation{
+				Table: tableDefinition.SchemaName + "." + tableDefinition.TableName, Constraint: c, Expression: expr, Rows: n})
+		}
+	}
+	return violations, nil
+}
+
+// ValidateChecks validates each CHECK constraint of the definition that the
+// table carries NOT VALID (MarkCheckNotValid) and that no row violates any
+// more, and returns the others, each with the number of rows that still
+// violate it. A constraint a table carries NOT VALID checks the rows written
+// since it was added; validated, it is an ordinary constraint.
+func (tableDefinition *TableDefinition) ValidateChecks(dbpool *pgxpool.Pool) ([]CheckViolation, error) {
+	if dbpool == nil {
+		return nil, errors.New("error: dbpool required")
+	}
+	if tableDefinition.Deleted {
+		return nil, nil
+	}
+	ctx := context.Background()
+	rows, err := dbpool.Query(ctx, `SELECT con.conname
+		FROM pg_catalog.pg_constraint con
+			INNER JOIN pg_catalog.pg_class rel ON rel.oid = con.conrelid
+			INNER JOIN pg_catalog.pg_namespace nsp ON nsp.oid = connamespace
+		WHERE nsp.nspname = $1 AND rel.relname = $2 AND con.contype = 'c' AND NOT con.convalidated`,
+		tableDefinition.SchemaName, tableDefinition.TableName)
+	if err != nil {
+		return nil, fmt.Errorf("while reading the constraints of %s.%s that are not valid: %v",
+			tableDefinition.SchemaName, tableDefinition.TableName, err)
+	}
+	notValidated, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("while reading the constraints of %s.%s that are not valid: %v",
+			tableDefinition.SchemaName, tableDefinition.TableName, err)
+	}
+	table := pgx.Identifier{tableDefinition.SchemaName, tableDefinition.TableName}.Sanitize()
+	var remaining []CheckViolation
+	for _, c := range tableDefinition.TableConstraints {
+		if !slices.Contains(notValidated, c.Name) {
+			continue
+		}
+		m := checkConstraintExpr.FindStringSubmatch(c.Definition)
+		if m == nil {
+			continue
+		}
+		var n int64
+		err = dbpool.QueryRow(ctx, fmt.Sprintf("SELECT count(*) FROM %s WHERE NOT (%s)", table, m[2])).Scan(&n)
+		if err != nil {
+			return nil, fmt.Errorf("while counting the rows of %s that violate constraint %s: %v", table, c.Name, err)
+		}
+		if n > 0 {
+			remaining = append(remaining, CheckViolation{
+				Table: tableDefinition.SchemaName + "." + tableDefinition.TableName, Constraint: c, Expression: m[2], Rows: n})
+			continue
+		}
+		stmt := fmt.Sprintf("ALTER TABLE %s VALIDATE CONSTRAINT %s", table, pgx.Identifier{c.Name}.Sanitize())
+		if _, err = dbpool.Exec(ctx, stmt); err != nil {
+			return nil, fmt.Errorf("while validating constraint %s of %s: %v", c.Name, table, err)
+		}
+	}
+	return remaining, nil
 }
 
 // uniqueIndexDef matches an index definition that declares a unique index,

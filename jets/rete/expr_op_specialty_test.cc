@@ -3,6 +3,8 @@
 #include <string>
 #include <memory>
 
+#include <sstream>
+
 #include <gtest/gtest.h>
 
 #include "../rdf/rdf_types.h"
@@ -266,49 +268,75 @@ TEST_F(ExprOpSpecialtyTest, MinMaxOfConfigMissingTheEntityProperty) {
   }
 }
 
-// An operand that is not an existing resource, 2026-11-14: a name no resource of the
-// session or the rule base has. min_of and max_of gave null for it, silently; they throw
-// now, as sorted_head, sum_values and join_values did, with the same message.
+// An operand the session does not hold, 2026-12-13: a name no resource of the session or
+// the rule base has, which an expression can build (create_resource("x")) and no triple
+// can hold. It reads as a resource with no triple: a subject with no values, a property
+// naming none, so the aggregate is null, and sorted_head, whose right operand must be a
+// configuration, throws its configuration error, as for a configuration with none of
+// its properties. sorted_head checks its configuration before its subject: with a
+// subject the session does not hold, it is null only when the configuration is valid
+// (shValid below), and throws the configuration error otherwise (2026-12-13; until then
+// it was null whatever the configuration). Until 2026-12-13 all five threw "Invalid argument for <op>, lhs and rhs
+// must be existing resources", which failed the session, while a blank-node subject the
+// session does not hold was null; min_of and max_of gave null until 2026-11-14.
 template<class Visitor>
-std::string operand_error(ReteSession * rs, char const* lhs, char const* rhs)
+std::string operand_error(ReteSession * rs, rdf::RdfAstType lhs, char const* rhs)
 {
   Visitor op(rs, nullptr);
   try {
-    boost::apply_visitor(op, rdf::RdfAstType(rdf::NamedResource(lhs)),
-      rdf::RdfAstType(rdf::NamedResource(rhs)));
+    auto v = boost::apply_visitor(op, lhs, rdf::RdfAstType(rdf::NamedResource(rhs)));
+    if(v.which() == rdf::rdf_null_t) return "null";
+    std::ostringstream out;
+    out << v;
+    return out.str();
   } catch(jets::rete_exception const& e) {
     return e.what();
   }
-  return {};
 }
 
 TEST_F(ExprOpSpecialtyTest, AggregateOfAnUnknownResource) {
-  struct Operands { char const* lhs; char const* rhs; };
-  for(auto o: {Operands{"main1", "noSuchProperty"}, Operands{"noSuchEntity", "values"},
-               Operands{"noSuchEntity", "config1"}}) {
-    std::string what = std::string(o.lhs) + ", " + o.rhs;
-    auto rs = this->rete_session.get();
-    for(auto const& [op, err]: {
-          std::pair<std::string, std::string>{"min_of", operand_error<MinOfVisitor>(rs, o.lhs, o.rhs)},
-          {"max_of", operand_error<MaxOfVisitor>(rs, o.lhs, o.rhs)},
-          {"sorted_head", operand_error<SortedHeadVisitor>(rs, o.lhs, o.rhs)},
-          {"sum_values", operand_error<SumValuesVisitor>(rs, o.lhs, o.rhs)},
-          {"join_values", operand_error<JoinValuesVisitor>(rs, o.lhs, o.rhs)}}) {
-      EXPECT_NE(err.find("Invalid argument for "+op+", lhs and rhs must be existing resources"),
-        std::string::npos) << op << "(" << what << "): " << err;
-      EXPECT_NE(err.find(o.lhs), std::string::npos) << op << "(" << what << "): " << err;
-      EXPECT_NE(err.find(o.rhs), std::string::npos) << op << "(" << what << "): " << err;
-    }
+  {
+    // a valid sorted_head configuration
+    auto rmgr = this->rdf_session->rmgr();
+    auto const* jets = rmgr->jets();
+    auto sh = rmgr->create_resource("shValid");
+    this->rdf_session->insert(sh, jets->jets__entity_property, rmgr->create_resource("hasSupport"));
+    this->rdf_session->insert(sh, jets->jets__value_property, rmgr->create_resource("value"));
+    this->rdf_session->insert(sh, jets->jets__operator, std::string("<"));
   }
-  // A resource with no triple is an existing resource: the aggregate over nothing is
-  // null, as before
+  struct Operands { rdf::RdfAstType lhs; char const* rhs; bool sorted_head_null; };
+  for(auto const& o: {Operands{rdf::NamedResource("main1"), "noSuchProperty", false},
+                      Operands{rdf::NamedResource("noSuchEntity"), "values", false},
+                      Operands{rdf::NamedResource("noSuchEntity"), "config1", false},
+                      Operands{rdf::NamedResource("noSuchEntity"), "noSuchProperty", false},
+                      Operands{rdf::BlankNode(987654), "noSuchProperty", false},
+                      Operands{rdf::NamedResource("noSuchEntity"), "shValid", true},
+                      Operands{rdf::BlankNode(987654), "shValid", true}}) {
+    std::ostringstream what;
+    what << o.lhs << ", " << o.rhs;
+    auto rs = this->rete_session.get();
+    EXPECT_EQ(operand_error<MinOfVisitor>(rs, o.lhs, o.rhs), "null") << "min_of(" << what.str() << ")";
+    EXPECT_EQ(operand_error<MaxOfVisitor>(rs, o.lhs, o.rhs), "null") << "max_of(" << what.str() << ")";
+    EXPECT_EQ(operand_error<SumValuesVisitor>(rs, o.lhs, o.rhs), "null") << "sum_values(" << what.str() << ")";
+    EXPECT_EQ(operand_error<JoinValuesVisitor>(rs, o.lhs, o.rhs), "null") << "join_values(" << what.str() << ")";
+    auto sh = operand_error<SortedHeadVisitor>(rs, o.lhs, o.rhs);
+    if(o.sorted_head_null) EXPECT_EQ(sh, "null") << "sorted_head(" << what.str() << ")";
+    else EXPECT_NE(sh.find("Invalid config for sorted_head"), std::string::npos) << "sorted_head(" << what.str() << "): " << sh;
+  }
+  // A resource the session holds and no triple holds gives the same: the aggregate over
+  // nothing is null, and sorted_head's configuration error
   auto rmgr = this->rdf_session->rmgr();
   rmgr->create_resource("noTripleProperty");
-  MinOfVisitor min_op(this->rete_session.get(), nullptr);
-  MaxOfVisitor max_op(this->rete_session.get(), nullptr);
-  rdf::RdfAstType lhs(rdf::NamedResource("main1")), rhs(rdf::NamedResource("noTripleProperty"));
-  EXPECT_EQ(boost::apply_visitor(min_op, lhs, rhs), rdf::RdfAstType(rdf::RDFNull()));
-  EXPECT_EQ(boost::apply_visitor(max_op, lhs, rhs), rdf::RdfAstType(rdf::RDFNull()));
+  auto rs = this->rete_session.get();
+  rdf::RdfAstType main1(rdf::NamedResource("main1"));
+  EXPECT_EQ(operand_error<MinOfVisitor>(rs, main1, "noTripleProperty"), "null");
+  EXPECT_EQ(operand_error<MaxOfVisitor>(rs, main1, "noTripleProperty"), "null");
+  EXPECT_EQ(operand_error<SumValuesVisitor>(rs, main1, "noTripleProperty"), "null");
+  EXPECT_EQ(operand_error<JoinValuesVisitor>(rs, main1, "noTripleProperty"), "null");
+  EXPECT_NE(operand_error<SortedHeadVisitor>(rs, main1, "noTripleProperty").find("Invalid config for sorted_head"),
+    std::string::npos);
+  // and the operands it holds still aggregate
+  EXPECT_EQ(operand_error<SumValuesVisitor>(rs, main1, "values"), "60");
 }
 
 // sum_values and join_values read the same two properties, and refuse a literal the same

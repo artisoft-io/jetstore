@@ -440,90 +440,61 @@ struct GtVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeede
   BetaRow const* br;
 };
 
-// Whether v is a number other than zero, a NaN included, as `and` and `or` read one
-struct IsNonZeroNumber: public boost::static_visitor<bool>
+// The result of `and` or `or` once one operand's truth decides it, or of the right
+// operand's truth when it is the last to be read. Each operand is read by TruthOf
+// (expr.h), the function a filter and `not` read it with (2026-12-13): Null, null or
+// empty text, is not true; Error, text outside the spellings of a bool, makes the result
+// null. Until 2026-12-13 `and` and `or` read it with their own copy of the table, which
+// gave the same results. Its history: earlier on 2026-12-11 (jetstore#2829) `and` and
+// `or` read a resource, a blank node, a date and a datetime as not true, so a bare filter
+// [?x] on one passed alone and failed once the compiler joined it to another filter.
+// Before jetstore#2829 they read any text that was not empty as true, so "false" and
+// "false" was true, and gave false for any pair that was not two numbers or two texts, so
+// 1 or null, and 1 or "x", were false; a resource with a resource, and a date with a
+// date, were false too.
+inline RDFTTYPE
+logical_result(Truth t)
 {
-  template<class T> bool operator()(T const&)const{return false;}
-  bool operator()(rdf::LInt32  const& v)const{return v.data != 0;}
-  bool operator()(rdf::LUInt32 const& v)const{return v.data != 0;}
-  bool operator()(rdf::LInt64  const& v)const{return v.data != 0;}
-  bool operator()(rdf::LUInt64 const& v)const{return v.data != 0;}
-  bool operator()(rdf::LDouble const& v)const{return v.data != 0;}
-};
-inline bool
-is_number(RDFTTYPE const& v)
-{
-  switch(v.which()) {
-    case rdf::rdf_literal_int32_t:
-    case rdf::rdf_literal_uint32_t:
-    case rdf::rdf_literal_int64_t:
-    case rdf::rdf_literal_uint64_t:
-    case rdf::rdf_literal_double_t:
-      return true;
-    default:
-      return false;
+  switch(t) {
+  case Truth::True:  return rdf::True();
+  case Truth::Error: return rdf::Null();
+  default:           return rdf::False();
   }
 }
 
 // AndVisitor
 // --------------------------------------------------------------------------------------
-// The table: two numbers are true when both are not zero, two texts when both are not
-// empty, and anything else is false.
+// The table (2026-12-11): each operand is read by TruthOf, the left one first.
+// The result is 1 when both are true and 0 when one is not; an operand that is text
+// outside the spellings of a bool raises a jets:exception and the result is null.
 //
-// Short circuit (2026-12-10): the right operand is not evaluated when the left one
-// decides, which is when the table gives false whatever the right one is: a left operand
-// that is zero, empty text, null, a resource, a blank node, a date or a datetime. So
-// (is_literal ?x) and ((trim ?x) == "") no longer evaluates trim when ?x is not a
-// literal. The result is the table's in every case; only a right operand that threw, or
-// recorded a jets:exception, or minted a resource, behaves differently: it is not
-// evaluated. Until then both operands were evaluated.
+// Short circuit: the right operand is not evaluated when the left one decides, which is
+// when the left one is not true (the result is 0) or raised an exception (the result is
+// null, and only the left operand's exception is raised). So
+// (is_literal ?x) and ((trim ?x) == "") does not evaluate trim when ?x is not a literal.
+//
+// Until 2026-12-11 (since 2026-12-10, when the short circuit was added) the table read
+// two numbers by whether they were zero, two texts by whether they were empty, and gave
+// 0 for any other pair; the left operand decided when it was zero, empty text, or
+// neither a number nor text. Until 2026-12-10 both operands were always evaluated.
 struct AndVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded, public ShortCircuits
 {
   AndVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   AndVisitor(): rs(nullptr), br(nullptr) {} // for use by other operators
-  static std::optional<RDFTTYPE> left_decides(RDFTTYPE const& lhs)
+  static std::optional<RDFTTYPE> left_decides(ReteSession * rs, RDFTTYPE const& lhs)
   {
-    if(is_number(lhs)) {
-      if(boost::apply_visitor(IsNonZeroNumber(), lhs)) return std::nullopt;
-      return rdf::False();
-    }
-    if(auto const* text = boost::get<rdf::LString>(&lhs)) {
-      if(not text->data.empty()) return std::nullopt;
-    }
-    return rdf::False();
+    return decides(truth_value(rs, lhs));
   }
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {return rdf::False();};
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data and rhs.data};}
-
-  RDFTTYPE operator()(rdf::LString       lhs, rdf::LString       rhs)const{return rdf::LInt32{!lhs.data.empty() and !rhs.data.empty()};}
+  static std::optional<RDFTTYPE> decides(Truth left)
+  {
+    if(left == Truth::True) return std::nullopt;
+    return logical_result(left);
+  }
+  template<class T, class U> RDFTTYPE operator()(T const& lhs, U const& rhs)const
+  {
+    if(auto decided = decides(TruthOf(rs)(lhs))) return *std::move(decided);
+    return logical_result(TruthOf(rs)(rhs));
+  }
 
   ReteSession * rs;
   BetaRow const* br;
@@ -531,57 +502,37 @@ struct AndVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeed
 
 // OrVisitor
 // --------------------------------------------------------------------------------------
-// The table: two numbers are true when either is not zero, two texts when either is not
-// empty, and anything else is false, a number that is not zero with an operand that is
-// not a number included.
+// The table (2026-12-11): each operand is read by TruthOf, the left one first.
+// The result is 1 when either is true and 0 when neither is; an operand that is text
+// outside the spellings of a bool raises a jets:exception and the result is null.
 //
-// Short circuit (2026-12-10): the right operand is not evaluated when the left one
-// decides, which is when the table gives false whatever the right one is: a left operand
-// that is neither a number nor text (null, a resource, a blank node, a date, a
-// datetime). A left operand that is true does NOT decide: the table then gives true for a
-// right operand that is a number and false for one that is not, so the right operand is
-// still evaluated. The result is the table's in every case.
+// Short circuit: the right operand is not evaluated when the left one decides, which is
+// when the left one is true (the result is 1) or raised an exception (the result is
+// null, and only the left operand's exception is raised).
+//
+// Until 2026-12-11 (since 2026-12-10, when the short circuit was added) the table read
+// two numbers by whether either was not zero, two texts by whether either was not empty,
+// and gave 0 for any other pair, so 1 or null was 0; the left operand decided only when
+// it was neither a number nor text. Until 2026-12-10 both operands were always
+// evaluated.
 struct OrVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded, public ShortCircuits
 {
   OrVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   OrVisitor(): rs(nullptr), br(nullptr) {} // for use by other operators
-  static std::optional<RDFTTYPE> left_decides(RDFTTYPE const& lhs)
+  static std::optional<RDFTTYPE> left_decides(ReteSession * rs, RDFTTYPE const& lhs)
   {
-    if(is_number(lhs) or lhs.which() == rdf::rdf_literal_string_t) return std::nullopt;
-    return rdf::False();
+    return decides(truth_value(rs, lhs));
   }
-  template<class T, class U> RDFTTYPE operator()(T lhs, U rhs) const {return rdf::False();};
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt32        lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt32       lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LInt64        lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LUInt64       lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LInt32        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LUInt32       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LInt64        rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LUInt64       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-  RDFTTYPE operator()(rdf::LDouble       lhs, rdf::LDouble       rhs)const{return rdf::LInt32{lhs.data or rhs.data};}
-
-  RDFTTYPE operator()(rdf::LString       lhs, rdf::LString       rhs)const{return rdf::LInt32{!lhs.data.empty() or !rhs.data.empty()};}
+  static std::optional<RDFTTYPE> decides(Truth left)
+  {
+    if(left == Truth::False or left == Truth::Null) return std::nullopt;
+    return logical_result(left);
+  }
+  template<class T, class U> RDFTTYPE operator()(T const& lhs, U const& rhs)const
+  {
+    if(auto decided = decides(TruthOf(rs)(lhs))) return *std::move(decided);
+    return logical_result(TruthOf(rs)(rhs));
+  }
 
   ReteSession * rs;
   BetaRow const* br;
@@ -589,29 +540,24 @@ struct OrVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeede
 
 // NotVisitor
 // --------------------------------------------------------------------------------------
+// not is 0 for an operand TruthOf (expr.h) reads as true, 1 for one it reads as false,
+// and null for null, empty text, and text that is not a bool (whose exception TruthOf
+// raises). So not of a named resource, a blank node, a date or a datetime is 0
+// (2026-12-11): until then it threw "Invalid arguments for not" in a session's rule,
+// which failed the session, and was null with no row; not of null threw too until
+// 2026-12-11, and not of text, even "false", until 2026-10-11. Since 2026-12-13 it reads
+// the operand with TruthOf, the function a filter, `and` and `or` read it with, where it
+// had its own overload per type, which gave the same results.
 struct NotVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
   NotVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
   NotVisitor(): rs(nullptr), br(nullptr) {}
-  template<class T> RDFTTYPE operator()(T lhs) const {if(br==nullptr) return rdf::Null(); else RETE_EXCEPTION("Invalid arguments for not: ("<<lhs<<")");};
-
-  RDFTTYPE operator()(rdf::LInt32  lhs)const{return rdf::LInt32{boost::numeric_cast<int32_t>(not lhs.data)};}
-  RDFTTYPE operator()(rdf::LUInt32 lhs)const{return rdf::LInt32{boost::numeric_cast<int32_t>(not lhs.data)};}
-  RDFTTYPE operator()(rdf::LInt64  lhs)const{return rdf::LInt32{boost::numeric_cast<int32_t>(not lhs.data)};}
-  RDFTTYPE operator()(rdf::LUInt64 lhs)const{return rdf::LInt32{boost::numeric_cast<int32_t>(not lhs.data)};}
-  RDFTTYPE operator()(rdf::LDouble lhs)const{return rdf::LInt32{boost::numeric_cast<int32_t>(not lhs.data)};}
-  // Text is read as a bool. It raised "Invalid arguments for not" until
-  // 2026-10-11, even for "false". Empty text is null; text outside the accepted
-  // spellings raises a jets:exception; both give null.
-  RDFTTYPE operator()(rdf::LString lhs)const
+  template<class T> RDFTTYPE operator()(T const& v)const
   {
-    switch(rdf::parse_bool(lhs.data)) {
-    case rdf::ParsedBool::True:  return rdf::LInt32{0};
-    case rdf::ParsedBool::False: return rdf::LInt32{1};
-    case rdf::ParsedBool::Null:  return rdf::Null();
-    default:
-      raise_exception(rs, "error: a rule tested text for truth: " + rdf::not_a_bool_message(lhs.data));
-      return rdf::Null();
+    switch(TruthOf(rs)(v)) {
+    case Truth::True:  return rdf::False();
+    case Truth::False: return rdf::True();
+    default:           return rdf::Null();
     }
   }
 

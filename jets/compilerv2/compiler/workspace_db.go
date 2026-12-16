@@ -6,7 +6,9 @@ package compiler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 
@@ -70,6 +72,51 @@ func NewWorkspaceDB(ctx context.Context, basePath string) (*WorkspaceDB, error) 
 		return nil, fmt.Errorf("failed to load source file mapping: %w", err)
 	}
 	return w, nil
+}
+
+// ErrWorkspaceDBHoldsMain is what CheckNewMainRuleFile's refusal wraps.
+var ErrWorkspaceDBHoldsMain = errors.New("compilerv2 does not update a workspace.db")
+
+// CheckNewMainRuleFile refuses to save mainRuleFileName into basePath's
+// workspace.db when that database already records it as a main rule file.
+// compilerv2 does not update a workspace.db: SaveJetRuleModel refuses such a
+// file too, but only after the model's json is written, so a save checks
+// here first and writes nothing when refused. The database is opened read-only
+// and only when it exists, so the check creates and changes nothing. A file the
+// database records only as one another main rule file includes is not refused:
+// SaveJetRuleModel makes it a main rule file, as the workspace compile needs.
+func CheckNewMainRuleFile(basePath, mainRuleFileName string) error {
+	dbPath := fmt.Sprintf("%s/workspace.db", basePath)
+	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("while checking %s: %w", dbPath, err)
+	}
+	db, err := sql.Open("sqlite3", "file:"+dbPath+"?mode=ro")
+	if err != nil {
+		return fmt.Errorf("while opening %s: %w", dbPath, err)
+	}
+	defer db.Close()
+	var tables int
+	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspace_control'`).Scan(&tables)
+	if err != nil {
+		return fmt.Errorf("while reading %s: %w", dbPath, err)
+	}
+	if tables == 0 {
+		return nil
+	}
+	var mains int
+	err = db.QueryRow(`SELECT count(*) FROM workspace_control WHERE source_file_name = ? AND coalesce(is_main, 0) = 1`,
+		mainRuleFileName).Scan(&mains)
+	if err != nil {
+		return fmt.Errorf("while reading %s: %w", dbPath, err)
+	}
+	if mains > 0 {
+		return fmt.Errorf("%w: %s already holds main rule file %s; save it into a new workspace.db "+
+			"(move or remove that one first), or compile the workspace with compile_workspace, which builds its workspace.db afresh",
+			ErrWorkspaceDBHoldsMain, dbPath, mainRuleFileName)
+	}
+	return nil
 }
 
 // SetIncludedFiles names the files the main rule file includes, directly or

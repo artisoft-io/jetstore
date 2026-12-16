@@ -6,15 +6,18 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 )
 
-// The parquet and fixed-width readers read a merge channel's file
-// (FileName.ReadChannel) with that channel's settings, as the csv reader does,
-// and its rows carry the file's columns only: the columns added to the main
-// input's rows (from the file's key, and the main input's added columns) are the
-// main input's. Until 2026-11-29 both read every file with the main input
-// channel's settings (pipes_config[0].input_channel).
+// The parquet and fixed-width readers read the main input's file with the main
+// input channel's settings, and add the main input's columns to its rows (from
+// the file's key, and the main input's added columns). A merge channel's file
+// (FileName.ReadChannel) is read by the csv reader only (loadMergeInput), so
+// these two refuse one: from 2026-11-29 to 2026-12-13 each carried a branch
+// reading it with the merge channel's settings, which nothing reached, and a
+// merge channel in another format than csv is refused at the start
+// (validateMergeChannelFormats).
 
 // readChannelTestContext is a node whose main input channel samples one row in
 // 3, reads snappy and adds two columns to its rows: one from the file's key and
@@ -40,7 +43,7 @@ func mergeReadChannel(format string) *InputChannelConfig {
 		SamplingRate: 2, SamplingMaxCount: 3}
 }
 
-func TestTheParquetReaderReadsWithTheChannelsSettings(t *testing.T) {
+func TestTheParquetReaderReadsTheMainInputOnly(t *testing.T) {
 	path := parquetFileOfNamedRows(t, "b", 7)
 	read := func(readChannel *InputChannelConfig) ([][]any, error) {
 		cpCtx := readChannelTestContext("parquet")
@@ -51,7 +54,7 @@ func TestTheParquetReaderReadsWithTheChannelsSettings(t *testing.T) {
 		defer f.Close()
 		ch := make(chan []any, 20)
 		_, err = cpCtx.ReadParquetFileV2(&FileName{LocalFileName: path, ReadChannel: readChannel,
-			InFileKeyInfo: FileKeyInfo{key: "stage/part=p7/part0001"}}, f, 4, nil, nil, nil, ch)
+			InFileKeyInfo: FileKeyInfo{key: "stage/part=p7/part0001"}}, f, 4, nil, nil, ch)
 		close(ch)
 		var rows [][]any
 		for row := range ch {
@@ -60,19 +63,19 @@ func TestTheParquetReaderReadsWithTheChannelsSettings(t *testing.T) {
 		return rows, err
 	}
 
-	// The merge channel's file: its sampling, its columns only.
-	want := [][]any{{"b", "0"}, {"b", "2"}, {"b", "4"}}
-	if rows, err := read(mergeReadChannel("parquet")); err != nil || !reflect.DeepEqual(rows, want) {
-		t.Errorf("a merge channel's file: read %v, %v; want %v", rows, err, want)
+	// A merge channel's file is refused, before any row.
+	if rows, err := read(mergeReadChannel("parquet")); err == nil || len(rows) > 0 ||
+		!strings.Contains(err.Error(), "merge channel 'merge_in'") {
+		t.Errorf("a merge channel's file: read %v, %v; want a refusal naming the channel", rows, err)
 	}
 	// The main input's file: the main input channel's sampling, and its added columns.
-	want = [][]any{{"b", "0", "p7", nil}, {"b", "3", "p7", nil}, {"b", "6", "p7", nil}}
+	want := [][]any{{"b", "0", "p7", nil}, {"b", "3", "p7", nil}, {"b", "6", "p7", nil}}
 	if rows, err := read(nil); err != nil || !reflect.DeepEqual(rows, want) {
 		t.Errorf("the main input's file: read %v, %v; want %v", rows, err, want)
 	}
 }
 
-func TestTheFixedWidthReaderReadsWithTheChannelsSettings(t *testing.T) {
+func TestTheFixedWidthReaderReadsTheMainInputOnly(t *testing.T) {
 	var data bytes.Buffer
 	for i := range 7 {
 		fmt.Fprintf(&data, "b%03d\n", i)
@@ -82,8 +85,7 @@ func TestTheFixedWidthReaderReadsWithTheChannelsSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The merge channel's file: uncompressed (the main input channel reads
-	// snappy), its sampling, its columns only.
+	// A merge channel's file is refused, before any row.
 	cpCtx := readChannelTestContext("fixed_width")
 	ch := make(chan []any, 20)
 	_, _, err = cpCtx.ReadFixedWidthFile(&FileName{ReadChannel: mergeReadChannel("fixed_width"),
@@ -94,8 +96,7 @@ func TestTheFixedWidthReaderReadsWithTheChannelsSettings(t *testing.T) {
 	for row := range ch {
 		rows = append(rows, row)
 	}
-	want := [][]any{{"b", "000"}, {"b", "002"}, {"b", "004"}}
-	if err != nil || !reflect.DeepEqual(rows, want) {
-		t.Errorf("a merge channel's file: read %v, %v; want %v", rows, err, want)
+	if err == nil || len(rows) > 0 || !strings.Contains(err.Error(), "merge channel 'merge_in'") {
+		t.Errorf("a merge channel's file: read %v, %v; want a refusal naming the channel", rows, err)
 	}
 }

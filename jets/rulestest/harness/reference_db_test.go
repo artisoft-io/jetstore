@@ -132,9 +132,9 @@ func TestReferenceTableOnTestWs(t *testing.T) {
 	}
 	u := "jet_rules/unit_tests/ref/"
 	files := map[string]string{
-		u + "ref_test.jr":        refRules,
-		u + "lines.csv":          refLinesCsv,
-		u + "ref.tst.json":       refTest(),
+		u + "ref_test.jr":       refRules,
+		u + "lines.csv":         refLinesCsv,
+		u + "ref.tst.json":      refTest(),
 		"lookups/ref/pairs.csv": refPairsCsv,
 		"lookups/ref/names.csv": "CODE,NAME\nZZ001,First code\nZZ004,Fourth code\n",
 	}
@@ -267,8 +267,8 @@ func TestReferenceDbPerRuleSetAndPerTest(t *testing.T) {
 		u + "lines.csv":     "jets:key,rdf:type,ref:code\nl1,ref:Line,C1\nl2,ref:Line,C9\n",
 		u + "free.tst.json": perRuleSetTest("reads no reference table", u+"ref_free.jr", "", []any{
 			map[string]any{"s": "l1", "p": "ref:name", "o": "C1"}}),
-		u + "reader.tst.json":       perRuleSetTest("the default reference database", u+"ref_reader.jr", "", named),
-		u + "reader_own.tst.json":   perRuleSetTest("its own reference database", u+"ref_reader.jr", "own_reference.db", named),
+		u + "reader.tst.json":     perRuleSetTest("the default reference database", u+"ref_reader.jr", "", named),
+		u + "reader_own.tst.json": perRuleSetTest("its own reference database", u+"ref_reader.jr", "own_reference.db", named),
 		u + "reader_empty.tst.json": perRuleSetTest("an empty reference table", u+"ref_reader.jr", "empty_reference.db", []any{
 			count0("l1", "ref:name"), count0("l2", "ref:name")}),
 		"lookups/ref/code_names.csv": "CODE,NAME\nC1,First code\nC2,Second code\n",

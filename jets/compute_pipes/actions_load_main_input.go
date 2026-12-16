@@ -188,9 +188,24 @@ func (cpCtx *ComputePipesContext) loadMainInput(computePipesInputCh chan []any,
 							&localInFile, fileHd, castToRdfTxtTypeFncs, reorderColumnsOnRead, computePipesInputCh, badRowChannel)
 
 					case "parquet", "parquet_select":
+						if inputSchemaCh != nil {
+							// The node's first file of a sharding step: the main input's
+							// columns are resolved from its schema, which is then handed
+							// to StartComputePipes, and the casts built from them, before
+							// any row is read (parquet_main_input.go).
+							if err = cpCtx.resolveParquetMainInput(&localInFile, fileHd, inputSchemaCh); err != nil {
+								return
+							}
+							inputSchemaCh = nil
+							if len(mainInputDomainClass) > 0 {
+								castToRdfTxtTypeFncs, err = BuildCastToRdfTxtFunctions(mainInputDomainClass, mainInput.InputColumns)
+								if err != nil {
+									return
+								}
+							}
+						}
 						count, err = cpCtx.ReadParquetFileV2(
-							&localInFile, fileHd, readBatchSize, castToRdfTxtTypeFncs, inputSchemaCh, reorderColumnsOnRead, computePipesInputCh)
-						inputSchemaCh = nil
+							&localInFile, fileHd, readBatchSize, castToRdfTxtTypeFncs, reorderColumnsOnRead, computePipesInputCh)
 						badRowCount = 0
 
 					case "fixed_width":

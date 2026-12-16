@@ -1,6 +1,6 @@
 ---
 title: Pipelines and sessions
-description: Process configurations, pipeline configurations and runs, how a run starts, what its status means, and why the session is what JetStore traces and deletes by.
+description: Process configurations, pipeline entries and runs, how a run starts, what its status means, and why the session is what JetStore traces and deletes by.
 kind: explanation
 sidebar:
   order: 6
@@ -10,27 +10,39 @@ A **pipeline** reads registered inputs, processes them in steps, and writes data
 Three things go into making one run, each owned by someone different, and every run writes under a
 **session id** of its own.
 
-## Process, pipeline configuration, run
+## Process, pipeline entry, run
 
 | | What it says | Owned by | `CI` example |
 |---|---|---|---|
-| **Process configuration** | what the process does: its pipeline definition, the classes it reads and the tables it writes | the workspace | `Patient_Profile_Template` runs `pipes_config/patient_profile_template.pc.json`, reads `hc:Eligibility`, `hc:MedicalClaim` and `hc:PharmacyClaim`, and writes `cintel:Patient_Profile` |
-| **Pipeline configuration** | which of a client's data the process reads, its rule settings, and whether it starts by itself | the client's configuration | for `CI`: the `hc:Eligibility` table as its main input, the two claims tables merged in over a six-period lookback, and it starts automatically |
-| **Run** (pipeline execution) | one execution of a pipeline configuration, on particular inputs | nobody: it is a record | one row on Home's *Pipelines Status* tab, with its status and session id |
+| **Process configuration** | what the process does: its pipeline configuration, the classes it reads and the tables it writes | the workspace | `Patient_Profile_Template` runs `pipes_config/patient_profile_template.pc.json`, reads `hc:Eligibility`, `hc:MedicalClaim` and `hc:PharmacyClaim`, and writes `cintel:Patient_Profile` |
+| **Pipeline entry** | which of a client's data the process reads, its rule settings, and whether it starts by itself; made in the *Pipeline Configuration* flow | the client's configuration | for `CI`: the `hc:Eligibility` table as its main input, the two claims tables merged in over a six-period lookback, and it starts automatically |
+| **Run** (pipeline execution) | one execution of a pipeline entry, on particular inputs | nobody: it is a record | one row on Home's *Pipelines Status* tab, with its status and session id |
 
 The process is defined once, in the workspace, by the Knowledge Engineer, in
-`process_config/base__workspace_init_db.sql`. Each client then has its own pipeline configurations
-for it, made in the *Pipeline Configuration* flow, and each pipeline configuration can run many times.
+`process_config/base__workspace_init_db.sql`. Each client then has its own pipeline entries for it,
+made in the *Pipeline Configuration* flow, and each pipeline entry can run many times.
 
-**A word on names.** *Pipeline configuration* means the client's row described above, which is what
-the *Pipeline Configuration* flow edits. The `.pc.json` file in the workspace's `pipes_config/` is the
-process's **pipeline definition**: the steps a run goes through. Developers call it the compute pipes
-configuration, and its every field is in the
-[pipeline configuration reference](/docs/developer/reference/generated/pipeline-configuration/).
+A process may also set env variables for every one of its runs, in its `env_json` (see
+[the process configuration](/docs/developer/workspace/system-tables/#table-process_config)). Where that
+sits among the other places a run's settings come from, the workspace's, a client's and a vendor's
+global configuration, the pipeline configuration, the schema event and the source configuration, is
+in [Global configuration settings](/docs/user/concepts/global-configuration/).
+
+**A word on names.** A **pipeline entry** is the client's row described above, the one the
+*Pipeline Configuration* flow makes and edits; the flow's screens still call it a pipeline
+configuration (*Select a Pipeline Configuration*), and its table is `pipeline_config`. The `.pc.json`
+file in the workspace's `pipes_config/` is the process's **pipeline configuration**: the steps a run
+goes through. Developers also call it the compute pipes configuration, and its every field is in the
+[pipeline configuration reference](/docs/developer/reference/generated/pipeline-configuration/). All
+three guides keep to these two names. Until 2026-12-13 this page called the
+client's row the *pipeline configuration* and the `.pc.json` the *pipeline definition*: before
+2026-12-11 the rest of the User and Installation Guides used *pipeline configuration* for either, and
+from 2026-12-11 they kept to this page's two names while the Developer's Guide went on calling the
+`.pc.json` a pipeline configuration.
 
 ## Inputs: main, merged and lookback
 
-A pipeline configuration names a **main input**, and may name **merged inputs** read beside it. Each
+A pipeline entry names a **main input**, and may name **merged inputs** read beside it. Each
 input is a source of data: a client's file source, or a data table another pipeline wrote.
 
 `CI`'s `Map_Eligibility` reads one input, the eligibility files of `D1`. `Patient_Profile_Template`
@@ -42,9 +54,9 @@ from a history of claims, not from one month's.
 ## How a run starts
 
 - **By hand**, with *Start Pipeline* on Home's *Pipelines Status* tab, or the *Start Pipeline* flow:
-  choose the pipeline configuration, then its main input from the input registry. This needs the
+  choose the pipeline entry, then its main input from the input registry. This needs the
   `run_pipelines` capability.
-- **By itself**, when its pipeline configuration is marked automated and all its inputs are
+- **By itself**, when its pipeline entry is marked automated and all its inputs are
   registered for the same period. A registered file can start a pipeline, and so can the output of
   another run, which is how pipelines chain.
 
@@ -57,7 +69,7 @@ and starts when others finish.
 
 ## What happens in a run
 
-The pipeline definition says what each step does. Most runs **shard** their input: they split it
+The pipeline configuration says what each step does. Most runs **shard** their input: they split it
 across several workers, by domain key, so that one member's records all go to the same worker. The
 mapping pipelines read each row, apply the source mapping, and write the mapped table.
 `Patient_Profile_Template` sorts and merges each member's eligibility and claims, hands each member's

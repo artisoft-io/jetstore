@@ -179,12 +179,6 @@ func (s *Spec) check() error {
 		return fmt.Errorf("invalid bench spec: legacy.%s: true asks for a LEGACY retraction behaviour: %s; remove it or set it to false",
 			on[0], rulestest.LegacyRetractionDeleted)
 	}
-	for i, rc := range s.JetrulesConfig.RuleConfig {
-		if rulestest.SetsNoTruthMainOnExist(rc) {
-			return fmt.Errorf("invalid bench spec: jetrules_config.rule_config[%d] sets %s, which turned off truth maintenance on exist and exist_not filters: %s; remove it",
-				i, rulestest.NoTruthMainOnExist, rulestest.LegacyRetractionDeleted)
-		}
-	}
 	if s.InputDir != nil {
 		if s.InputDir.Path == "" {
 			return errors.New("invalid bench spec: input_dir.path is required")
