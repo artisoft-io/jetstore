@@ -769,18 +769,22 @@ row is for the agent layer, and for anyone who queries the database rather than 
 | `secret_rotation_failed` | error | `apiserver` | The secrets rotated and an apiserver task did not reload them: the API secret, the database connection, the restricted logins or the encryption key. It tries again every hour, and reports each failure, until it reloads them. |
 | `session_deletions_failed` | error | `apiserver` | A run of the user deletions stopped before it finished; the sessions it did not reach stay queued in `session_deletion`. |
 | `workspace_status_not_written` | error | `apiserver` | A workspace compile or client configuration load finished after its request was answered, and its status was not written to `workspace_registry`, which still reads in progress. |
-| `secret_rotation_step_failed` | error | `rotate_secret` | A step of a secret's rotation failed in the secret rotation Lambda, so the secret did not rotate; Secrets Manager tries again. `details` names the secret's role (`database`, `api`, `admin_password`, `encryption_key`) and name, the step (`createSecret`, `setSecret`, `testSecret`, `finishSecret`), the version, the error, and `revert`: for a failed test of the database secret whether its password was restored (`restored`), had never been changed (`nothing_to_revert`) or could not be restored (`failed`, with `revert_error`), otherwise `not_attempted`. No secret value is written. See [Rotate secrets](/docs/install/how-to/rotate-secrets/#when-a-rotation-fails). |
+| `secret_rotation_step_failed` | error | `rotate_secret` | A step of a secret's rotation failed in the secret rotation Lambda, so the secret did not rotate; Secrets Manager tries again. Since 2026-12-17 the failure is also a failed job, `rotate_secret` (`datatable.RecordJobFailure`), and the row carries that job's `session_id`. `details` names the secret's role (`database`, `api`, `admin_password`, `encryption_key`) and name, the step (`createSecret`, `setSecret`, `testSecret`, `finishSecret`), the version, the error, and `revert`: for a failed test of the database secret whether its password was restored (`restored`), had never been changed (`nothing_to_revert`) or could not be restored (`failed`, with `revert_error`), otherwise `not_attempted`. No secret value is written. See [Rotate secrets](/docs/install/how-to/rotate-secrets/#when-a-rotation-fails). |
 | `startup_step_failed` | warning | `apiserver` | A step of the apiserver's start it went on past (`details.step`): stashing the workspace files, registering the active workspace, syncing the overrides from the database, or sweeping the work a stopped apiserver left running. |
 
 - **`client`**, **`session_id`** and **`pipeline_execution_status_key`** name the run, where there is
-  one; a migration's, the apiserver's and the secret rotation's events have none. **`message`** is the sentence the log carries, and
+  one; a migration's and the apiserver's events have none, and the secret rotation's carry the session
+  of the failed job it also records, with no client. **`message`** is the sentence the log carries, and
   **`details`** the particulars as a JSON object (the table, the constraint, the count).
 
 Shadow triage reads a run's errors, not its warnings, at the locus **run_error_reported** (see
 [Incidents](/docs/user/screens/incidents/#an-error-reported-for-a-run-that-completed)), so a
-run that reports one raises an incident. **An event with no run raises none**: triage reads a
-session's events, so a migration's, the apiserver's and the secret rotation's events are read by a
-query, not by the agent layer. A run's events are deleted with its session. A write that does not land (a database not yet
+run that reports one raises an incident. **An event with no session raises none**: triage reads a
+session's events, so a migration's and the apiserver's events are read by a query, not by the agent
+layer. A component whose failure the agent layer must see records it as a failed job as well
+(`datatable.RecordJobFailure`), as the secret rotation Lambda does since 2026-12-17: the job raises an
+incident at *Job failed*, and its event, under the job's session, raises no second one, because a
+job's session is read at that locus only. A session's events are deleted with it. A write that does not land (a database not yet
 migrated) is logged, and never fails the step that reports it. To see what was reported lately:
 
 ```sql

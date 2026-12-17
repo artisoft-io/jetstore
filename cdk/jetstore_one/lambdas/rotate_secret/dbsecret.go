@@ -22,16 +22,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
+	"github.com/artisoft-io/jetstore/jets/dbutils"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// connectTimeout bounds a login, so that a database that does not answer
-// fails the step well inside the Lambda's three minutes.
-const connectTimeout = 20 * time.Second
 
 // dsnOf is the connection string of a database secret's value. A variable so
 // that the tests point it at their scratch database.
@@ -76,7 +72,9 @@ func withPassword(value, password string) (string, error) {
 }
 
 // connect opens a pool with the database secret's value and logs in, closing
-// the pool when the login fails.
+// the pool when the login fails (dbutils.OpenPool, whose timeout,
+// dbutils.OpenPoolTimeout, fails a database that does not answer well inside
+// the Lambda's three minutes).
 func connect(ctx context.Context, credentials string) (*pgxpool.Pool, error) {
 	if _, err := parseDbCredentials(credentials); err != nil {
 		return nil, err
@@ -85,17 +83,7 @@ func connect(ctx context.Context, credentials string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		return nil, err
-	}
-	pctx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	if err = pool.Ping(pctx); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	return pool, nil
+	return dbutils.OpenPool(ctx, dsn)
 }
 
 // logsIn reports whether the database secret's value logs in, and why not.

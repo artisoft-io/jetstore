@@ -67,9 +67,9 @@ func newRotation(sm secretStore, event *RotateSecretEvent) *rotation {
 	return r
 }
 
-// rotate runs the event's step. A step that fails is reported in
-// jetsapi.reported_event (report.go) and its error returned, so Secrets
-// Manager records the failure and tries again; a report that cannot be
+// rotate runs the event's step. A step that fails is recorded as a failed job
+// and in jetsapi.reported_event (report.go) and its error returned, so
+// Secrets Manager records the failure and tries again; a record that cannot be
 // written is logged and changes nothing the step returns.
 func rotate(ctx context.Context, sm secretStore, event RotateSecretEvent) (err error) {
 	r := newRotation(sm, &event)

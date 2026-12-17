@@ -75,22 +75,35 @@ secret at a time, and wait for `finishSecret` before the next.
 
 ## When a rotation fails
 
-A failed step is written to the Lambda's log and, since 2026-12-17, to
-[`jetsapi.reported_event`](/docs/developer/workspace/system-tables/#table-reported_event), source
-`rotate_secret`, code `secret_rotation_step_failed`: one row per failed attempt, for any of the four
-secrets and at any step, naming the secret's role and name, the step, the version, the error and, for
-the database secret's test, how the revert ended. No secret value is written. The row is written with
-the database secret's current value, or its pending one when the database secret is the one
-rotating; when neither logs in, the log is the only record. The step still fails, so Secrets Manager
-records the failure:
+A failed step is written to the Lambda's log and, since 2026-12-17, to the database twice, for any of
+the four secrets and at any step, once per failed attempt:
+
+- **as a failed job**, `rotate_secret`, with no client: one row on Home's *Pipelines Status* at status
+  *failed*, under a session of its own, whose failure details name the secret's role and name, the step,
+  the version, the error and, for the database secret's test, how the revert ended. Shadow triage reads
+  it as it reads any job's failure, and raises an incident at
+  [*Job failed*](/docs/user/screens/incidents/#a-jobs-failure): a rotation that keeps failing is one
+  incident, which stays open until someone gives it a verdict.
+- **as a row of [`jetsapi.reported_event`](/docs/developer/workspace/system-tables/#table-reported_event)**,
+  source `rotate_secret`, code `secret_rotation_step_failed`, with the same particulars as JSON, under
+  the failed job's session. Triage reads only *Job failed* on a job's session, so the row raises no
+  second incident; it is there for a query, and it is deleted with the session.
+
+No secret value is written to either. Both are written with the database secret's current value, or
+its pending one when the database secret is the one rotating; when neither logs in, the log is the
+only record. The step still fails, so Secrets Manager records the failure:
 
 ```sql
-SELECT created_at, message, details->>'step' AS step, details->>'revert' AS revert
+SELECT created_at, session_id, message, details->>'step' AS step, details->>'revert' AS revert
 FROM jetsapi.reported_event WHERE source = 'rotate_secret' ORDER BY created_at DESC
 ```
 
 The stack's `SecretRotationLambdaErrors` alarm fires on the same failures, and on a timeout, which
-leaves no row; see [Stack components](/docs/install/reference/stack-components/#operations).
+leaves no row. **A rotation that fails before the Lambda runs**, because Secrets Manager could not
+invoke it, leaves neither a row nor an `Errors` datapoint; since 2026-12-17 the stack's
+`secretRotationFailed` EventBridge rule sends Secrets Manager's `RotationFailed` events to the alarm
+topic, when `JETS_SNS_ALARM_TOPIC_ARN` is set and the account has a CloudTrail trail logging. See
+[Stack components](/docs/install/reference/stack-components/#operations).
 
 **A failed rotation leaves its `AWSPENDING` version**, and Secrets Manager reattempts that version
 at the next scheduled rotation, or at once with `rotate-secret`. Nothing needs cleaning up by hand:
@@ -107,9 +120,12 @@ first failed attempt; once the fixed Lambda is deployed, the next rotation appli
 ## How a rotation reaches the running processes
 
 **The apiserver** keeps the database connection, the token-signing key and the encryption key in
-memory. `SecretsRotated` reloads them: it reads the current API secret and encryption key, and closes
-and reopens the database pool from the database secret, then reopens the restricted logins' pools,
-which copy its connection settings. It runs:
+memory. `SecretsRotated` reloads them: it reads the current API secret and encryption key, opens a
+new database pool from the database secret and logs in with it, and only then closes the old one,
+then reopens the restricted logins' pools, which copy its connection settings. A new pool that does
+not log in is refused and the old one kept, and the reload is reported as failed; until 2026-12-17 it
+was swapped in, because the pool was opened with `pgxpool.New`, which does not log in, and the old
+pool was closed. It runs:
 
 - **within the hour**, from the background task `listenAndServe` starts, which reads
   `MAX(last_update)` from `jetsapi.secret_rotation` every hour and calls `SecretsRotated` when it is
@@ -130,7 +146,8 @@ So, after a rotation:
 **The Lambdas** that open the database through `NewDbConnection` (`lambdas/dbc/db_connection.go`:
 status update, run reports, register key, the cpipes starters and nodes, the API gateway Lambda)
 check `jetsapi.secret_rotation` at most every five minutes, and reopen their connection when it shows
-a later rotation or the check fails with *password authentication failed*.
+a later rotation or the check fails with *password authentication failed*. The new connection logs in
+before the old one is closed; one that does not is refused, the old one kept, and the call fails.
 
 **Tasks that start after a rotation** (a compute pipes or run-reports task, the scheduled detection
 task) read the current value when they start.

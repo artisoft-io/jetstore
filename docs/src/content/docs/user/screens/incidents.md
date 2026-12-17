@@ -225,8 +225,9 @@ run's session. Shadow triage reads it at its own locus, **Run error reported**.
 
 ### A job's failure
 
-Not everything that fails is a pipeline run. JetStore's own jobs, such as the purge of old sessions
-and the registration of files as they arrive, and a workspace's custom Lambdas, record a failure as a
+Not everything that fails is a pipeline run. JetStore's own jobs, such as the purge of old sessions,
+the registration of files as they arrive and the rotation of the stack's secrets (`rotate_secret`, with
+no client), and a workspace's custom Lambdas, record a failure as a
 row of its own: a status of *failed* under a session reserved for the failure, with no pipeline
 entry and no input, and the job's error as its failure details. Shadow triage reads such a
 row at one locus, **Job failed**, and the incident names the job.
