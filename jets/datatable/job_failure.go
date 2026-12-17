@@ -3,11 +3,12 @@ package datatable
 // Recording a job's failure.
 //
 // A job is work JetStore runs that is not a pipeline: the purge Lambda, the
-// register keys Lambda, a workspace's custom Lambda. Until this file such a
-// failure was written to the job's log and nowhere else, so nothing that reads
-// the run record, the Pipelines Status screen or the agentic triage, could see
-// it. A workspace's custom Lambda that did record one wrote a failed run under a
-// fixed, shared session id, so every failure of every job read as one session.
+// register keys Lambda, the secret rotation Lambda, a workspace's custom
+// Lambda. Until this file such a failure was written to the job's log and
+// nowhere else, so nothing that reads the run record, the Pipelines Status
+// screen or the agentic triage, could see it. A workspace's custom Lambda that
+// did record one wrote a failed run under a fixed, shared session id, so every
+// failure of every job read as one session.
 //
 // RecordJobFailure writes one failed pipeline_execution_status row under a
 // session of its own, registered like any other, so the row shows on the
@@ -38,6 +39,10 @@ const (
 	// JobRegisterKeys is the register keys Lambda, which registers the files
 	// that arrive in the bucket (cdk/jetstore_one/lambdas/register_keys).
 	JobRegisterKeys = "register_keys"
+	// JobRotateSecret is the secret rotation Lambda, a failed step of any of
+	// the four secrets' rotations (cdk/jetstore_one/lambdas/rotate_secret).
+	// It serves no client.
+	JobRotateSecret = "rotate_secret"
 )
 
 const (

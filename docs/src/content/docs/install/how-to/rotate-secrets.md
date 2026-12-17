@@ -75,17 +75,26 @@ secret at a time, and wait for `finishSecret` before the next.
 
 ## When a rotation fails
 
-A failed step is written to the Lambda's log and, since 2026-12-17, to
-[`jetsapi.reported_event`](/docs/developer/workspace/system-tables/#table-reported_event), source
-`rotate_secret`, code `secret_rotation_step_failed`: one row per failed attempt, for any of the four
-secrets and at any step, naming the secret's role and name, the step, the version, the error and, for
-the database secret's test, how the revert ended. No secret value is written. The row is written with
-the database secret's current value, or its pending one when the database secret is the one
-rotating; when neither logs in, the log is the only record. The step still fails, so Secrets Manager
-records the failure:
+A failed step is written to the Lambda's log and, since 2026-12-17, to the database twice, for any of
+the four secrets and at any step, once per failed attempt:
+
+- **as a failed job**, `rotate_secret`, with no client: one row on Home's *Pipelines Status* at status
+  *failed*, under a session of its own, whose failure details name the secret's role and name, the step,
+  the version, the error and, for the database secret's test, how the revert ended. Shadow triage reads
+  it as it reads any job's failure, and raises an incident at
+  [*Job failed*](/docs/user/screens/incidents/#a-jobs-failure): a rotation that keeps failing is one
+  incident, which stays open until someone gives it a verdict.
+- **as a row of [`jetsapi.reported_event`](/docs/developer/workspace/system-tables/#table-reported_event)**,
+  source `rotate_secret`, code `secret_rotation_step_failed`, with the same particulars as JSON, under
+  the failed job's session. Triage reads only *Job failed* on a job's session, so the row raises no
+  second incident; it is there for a query, and it is deleted with the session.
+
+No secret value is written to either. Both are written with the database secret's current value, or
+its pending one when the database secret is the one rotating; when neither logs in, the log is the
+only record. The step still fails, so Secrets Manager records the failure:
 
 ```sql
-SELECT created_at, message, details->>'step' AS step, details->>'revert' AS revert
+SELECT created_at, session_id, message, details->>'step' AS step, details->>'revert' AS revert
 FROM jetsapi.reported_event WHERE source = 'rotate_secret' ORDER BY created_at DESC
 ```
 

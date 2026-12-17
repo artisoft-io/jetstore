@@ -27,7 +27,8 @@ import (
 //   - rotate.go: the four steps, reading and writing Secrets Manager through
 //     secretStore;
 //   - dbsecret.go: what the steps do in the database, given secret values;
-//   - report.go: a failed step reported in jetsapi.reported_event.
+//   - report.go: a failed step recorded as a failed job and in
+//     jetsapi.reported_event.
 
 var (
 	jetsDnsSecret           string = os.Getenv("JETS_DSN_SECRET")

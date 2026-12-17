@@ -1,19 +1,35 @@
 package main
 
-// A failed step reported in jetsapi.reported_event (jets/reportedevent), for
-// each of the four secrets and at every step. Until 2026-12-17 a failed
-// rotation was in the Lambda's log and in Secrets Manager's rotation status
-// only, and the database secret's rotation failed every week from at least
-// September to December without anyone reading either.
+// A failed step recorded in the database, for each of the four secrets and at
+// every step, twice:
 //
-// The row is written with the database secret's current value or, when the
+//   - as a failed job (datatable.RecordJobFailure, job rotate_secret, no
+//     client): one failed pipeline_execution_status row under a session of its
+//     own. This is what the agent layer reads: shadow triage raises an
+//     incident at its job_failed locus, one per condition however many times
+//     the step fails, and the row shows on Pipeline Status. Since 2026-12-17
+//     (JM-814);
+//   - as a row of jetsapi.reported_event (jets/reportedevent), source
+//     rotate_secret, code secret_rotation_step_failed, with the particulars as
+//     JSON, under the job's session when the job was recorded. On a job's
+//     session triage reads job_failed only, so the event raises no second
+//     incident; it is there for a query, and is deleted with the session.
+//
+// Until 2026-12-17 a failed rotation was in the Lambda's log and in Secrets
+// Manager's rotation status only, and the database secret's rotation failed
+// every week from at least September to December without anyone reading
+// either.
+//
+// Both are written with the database secret's current value or, when the
 // database secret is the one rotating, its pending value: a failed rotation
 // may have left either one as the working password. When neither logs in the
-// log line is the whole of the signal. A report never changes what the step
-// returns, so Secrets Manager still records the failure and tries again.
+// log line is the whole of the signal. Neither ever changes what the step
+// returns, so Secrets Manager still records the failure and tries again, and
+// one that is not written is logged and does not stop the other.
 //
-// No secret value is reported or logged: every value the invocation read is
-// replaced by [redacted] in the message, the details and the error returned.
+// No secret value is recorded or logged: every value the invocation read is
+// replaced by [redacted] in the message, the details, the job's failure
+// details and the error returned.
 
 import (
 	"context"
@@ -24,10 +40,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
 )
 
-// reportTimeout bounds writing the report, which may log in twice.
+// reportTimeout bounds writing the report, which may log in twice and then
+// writes the job's failure and the event.
 const reportTimeout = 45 * time.Second
 
 const redacted = "[redacted]"
@@ -99,9 +117,28 @@ func (r *rotation) reportedEvent(stepErr error) reportedevent.Event {
 	}
 }
 
-// report writes the row reporting stepErr, with the first database
-// credential that logs in: the current value of the database secret, then the
-// pending one when the database secret is rotating.
+// jobFailure is the failed job recording e, the event reportedEvent made of
+// the step's error: its message, the secret's role and version, and how the
+// database password's revert ended when one was tried. Every part is redacted.
+func (r *rotation) jobFailure(e reportedevent.Event) datatable.JobFailure {
+	lines := []string{e.Message,
+		fmt.Sprintf("secret role %s, version %s", r.role, r.event.ClientRequestToken)}
+	if r.revert != "" {
+		lines = append(lines, "the database password's revert: "+r.revert)
+	}
+	if revertErr, ok := e.Details["revert_error"].(string); ok {
+		lines = append(lines, "the revert failed: "+revertErr)
+	}
+	return datatable.JobFailure{
+		Job:     datatable.JobRotateSecret,
+		Details: r.redact(strings.Join(lines, "\n")),
+	}
+}
+
+// report records the failure of the step, as a failed job and as a reported
+// event under the job's session, with the first database credential that
+// logs in: the current value of the database secret, then the pending one
+// when the database secret is rotating.
 func (r *rotation) report(ctx context.Context, stepErr error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportTimeout)
 	defer cancel()
@@ -126,10 +163,17 @@ func (r *rotation) report(ctx context.Context, stepErr error) {
 			continue
 		}
 		e := r.reportedEvent(stepErr)
+		sessionId, err := datatable.RecordJobFailure(ctx, pool, r.jobFailure(e))
+		if err != nil {
+			log.Printf("The failure was not recorded as a failed job: %s", r.redact(err.Error()))
+		} else {
+			log.Printf("Recorded the failure as a failed job under session %s", sessionId)
+			e.SessionId = sessionId
+		}
 		reportedevent.ReportOrLog(ctx, pool, e)
 		pool.Close()
 		return
 	}
-	log.Printf("The failure was not reported in jetsapi.reported_event, no database credential logs in: %s",
+	log.Printf("The failure was not recorded in the database, no database credential logs in: %s",
 		r.redact(strings.Join(reasons, "; ")))
 }
