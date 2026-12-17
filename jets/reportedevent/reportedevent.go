@@ -46,6 +46,9 @@ const (
 	// watcher, the user deletions it runs after replying, the steps of its
 	// start, and the workspace actions it finishes after replying.
 	SourceApiServer = "apiserver"
+	// The secret rotation Lambda (cdk/jetstore_one/lambdas/rotate_secret),
+	// for the four secrets it rotates and every step of a rotation.
+	SourceRotateSecret = "rotate_secret"
 )
 
 // The event codes in use.
@@ -75,6 +78,14 @@ const (
 	// secret, the database connection, the restricted logins or the
 	// encryption key). An error.
 	SecretRotationFailed = "secret_rotation_failed"
+	// A step of a secret's rotation failed in the rotation Lambda
+	// (createSecret, setSecret, testSecret or finishSecret), so the secret was
+	// not rotated; details name the secret's role and name, the step, the
+	// version and, for the database secret's test, whether the password was
+	// reverted. Secrets Manager tries the rotation again. An error. Not
+	// secret_rotation_failed, which is the apiserver not reloading secrets that
+	// did rotate.
+	SecretRotationStepFailed = "secret_rotation_step_failed"
 	// A run of the user deletions queued in session_deletion stopped before
 	// it finished; the sessions it did not reach stay queued. An error.
 	SessionDeletionsFailed = "session_deletions_failed"

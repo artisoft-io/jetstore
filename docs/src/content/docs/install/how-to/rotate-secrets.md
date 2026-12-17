@@ -9,7 +9,7 @@ sidebar:
 This guide is written from the code it describes, not from a run in an account: the secrets and their
 schedules in `cdk/jetstore_one` (`BuildSecrets` and `AddSecretRotationSchedules` in
 `stack/build_secrets.go`, the database secret in `NewJetstoreOneStack`, `jetstore_one.go`), the
-rotation Lambda (`cdk/jetstore_one/lambdas/rotate_secret/main.go`), and what reads a rotation:
+rotation Lambda (`cdk/jetstore_one/lambdas/rotate_secret/`), and what reads a rotation:
 `SecretsRotated` (`jets/apiserver/secrets_rotated.go`) and its callers in `jets/apiserver/server.go`
 and `jets/apiserver/api_users.go`, and the Lambdas' connection helper
 (`cdk/jetstore_one/lambdas/dbc/db_connection.go`).
@@ -23,7 +23,7 @@ task is given the database secret's value, as `JETS_DSN_JSON_VALUE`, when it sta
 
 | Secret (construct id) | Holds | Environment variable | Rotation's effect |
 |---|---|---|---|
-| `rdsSecret` | the database's `postgres` user, as JSON: host, port, user name, password | `JETS_DSN_SECRET` | `ALTER USER ... PASSWORD` in the database, then a test connection with the new value; reverted if the test fails |
+| `rdsSecret` | the database's `postgres` user, as JSON: host, port, user name, password | `JETS_DSN_SECRET` | `ALTER USER ... PASSWORD` in the database, unless the new value already logs in, then a test connection with the new value; if the test fails after the password changed, the old password is put back |
 | `apiSecret` | the key that signs and checks sign-in tokens (15 characters) | `AWS_API_SECRET` | none in the database |
 | `adminPwdSecret` | the password of the administrator, `JETS_ADMIN_EMAIL` (15 characters) | `AWS_JETS_ADMIN_PWD_SECRET` | the administrator's password hash in `jetsapi.users` is replaced |
 | `encryptionKeySecret` | the key that encrypts users' git tokens (32 characters, no punctuation) | `JETS_ENCRYPTION_KEY_SECRET` | every git token in `jetsapi.users` is decrypted with the old key and encrypted with the new one; one that cannot be decrypted is skipped and logged |
@@ -54,10 +54,14 @@ them.
   rotate.
 
 The Lambda runs Secrets Manager's four steps. `createSecret` stores a new random value as
-`AWSPENDING`; `setSecret` applies it in the database, as the table above says; `testSecret` connects
-with a pending database secret and runs `SELECT NOW()`; `finishSecret` makes the new value
-`AWSCURRENT` and records the rotation in `jetsapi.secret_rotation` (`RecordSecretRotation`). That
-last row is how the running processes find out.
+`AWSPENDING`, or keeps the one a failed rotation left there; `setSecret` applies it in the database,
+as the table above says; `testSecret` logs in with a pending database secret and runs `SELECT NOW()`;
+`finishSecret` makes the new value `AWSCURRENT` and records the rotation in `jetsapi.secret_rotation`
+(`recordSecretRotation`). That last row is how the running processes find out.
+
+**When `testSecret` fails for the database secret**, the Lambda logs in with the pending value. If it
+logs in, `setSecret` changed the password, and the Lambda puts the `AWSCURRENT` value's password back.
+If it does not, the password was never changed and there is nothing to put back; the log says so.
 
 ## Rotate a secret now
 
@@ -68,6 +72,37 @@ aws secretsmanager rotate-secret --secret-id <secret name>
 Then watch the Lambda's log group, `SecretRotationLambdaLogGroup` in the stack: each step logs
 *RotateSecret Lambda Called for secret ... at step ...*, and an error names its step. Rotate one
 secret at a time, and wait for `finishSecret` before the next.
+
+## When a rotation fails
+
+A failed step is written to the Lambda's log and, since 2026-12-17, to
+[`jetsapi.reported_event`](/docs/developer/workspace/system-tables/#table-reported_event), source
+`rotate_secret`, code `secret_rotation_step_failed`: one row per failed attempt, for any of the four
+secrets and at any step, naming the secret's role and name, the step, the version, the error and, for
+the database secret's test, how the revert ended. No secret value is written. The row is written with
+the database secret's current value, or its pending one when the database secret is the one
+rotating; when neither logs in, the log is the only record. The step still fails, so Secrets Manager
+records the failure:
+
+```sql
+SELECT created_at, message, details->>'step' AS step, details->>'revert' AS revert
+FROM jetsapi.reported_event WHERE source = 'rotate_secret' ORDER BY created_at DESC
+```
+
+The stack's `SecretRotationLambdaErrors` alarm fires on the same failures, and on a timeout, which
+leaves no row; see [Stack components](/docs/install/reference/stack-components/#operations).
+
+**A failed rotation leaves its `AWSPENDING` version**, and Secrets Manager reattempts that version
+at the next scheduled rotation, or at once with `rotate-secret`. Nothing needs cleaning up by hand:
+`createSecret` keeps the pending value, and `setSecret` applies it if it does not already log in.
+
+**From 2026-06-10 to 2026-12-17 the database secret could not rotate.** When JetStore moved to pgx v5,
+`pgxpool.Connect`, which logs in, became `pgxpool.New`, which does not. So `setSecret`'s check that
+the pending value already logs in opened a connection pool and never connected, it always passed, and the
+password was never changed; `testSecret` then failed to log in, and the revert, which logged in with the
+`AWSPREVIOUS` value, failed too. The database kept its `AWSCURRENT` password, so nothing else broke.
+On a stack deployed between those dates the database secret may have an `AWSPENDING` version from the
+first failed attempt; once the fixed Lambda is deployed, the next rotation applies it.
 
 ## How a rotation reaches the running processes
 
