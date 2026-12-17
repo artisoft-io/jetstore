@@ -120,9 +120,12 @@ first failed attempt; once the fixed Lambda is deployed, the next rotation appli
 ## How a rotation reaches the running processes
 
 **The apiserver** keeps the database connection, the token-signing key and the encryption key in
-memory. `SecretsRotated` reloads them: it reads the current API secret and encryption key, and closes
-and reopens the database pool from the database secret, then reopens the restricted logins' pools,
-which copy its connection settings. It runs:
+memory. `SecretsRotated` reloads them: it reads the current API secret and encryption key, opens a
+new database pool from the database secret and logs in with it, and only then closes the old one,
+then reopens the restricted logins' pools, which copy its connection settings. A new pool that does
+not log in is refused and the old one kept, and the reload is reported as failed; until 2026-12-17 it
+was swapped in, because the pool was opened with `pgxpool.New`, which does not log in, and the old
+pool was closed. It runs:
 
 - **within the hour**, from the background task `listenAndServe` starts, which reads
   `MAX(last_update)` from `jetsapi.secret_rotation` every hour and calls `SecretsRotated` when it is
@@ -143,7 +146,8 @@ So, after a rotation:
 **The Lambdas** that open the database through `NewDbConnection` (`lambdas/dbc/db_connection.go`:
 status update, run reports, register key, the cpipes starters and nodes, the API gateway Lambda)
 check `jetsapi.secret_rotation` at most every five minutes, and reopen their connection when it shows
-a later rotation or the check fails with *password authentication failed*.
+a later rotation or the check fails with *password authentication failed*. The new connection logs in
+before the old one is closed; one that does not is refused, the old one kept, and the call fails.
 
 **Tasks that start after a rotation** (a compute pipes or run-reports task, the scheduled detection
 task) read the current value when they start.

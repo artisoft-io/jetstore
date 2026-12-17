@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/datatable"
@@ -43,10 +45,10 @@ func TestASecretRotationIsSeenOnlyOnceReloaded(t *testing.T) {
 	}
 }
 
-// replacePool opens the new pool before closing the old: a dsn that does not
-// open keeps the old pool. One that opens becomes the server's and the runbook
+// replacePool opens the new pool and logs in before closing the old: a dsn
+// that does not open, or does not log in, keeps the old pool. One that opens becomes the server's and the runbook
 // executor's, and the old pool is closed.
-func TestReplacePoolKeepsTheOldPoolUntilTheNewOneOpens(t *testing.T) {
+func TestReplacePoolKeepsTheOldPoolUntilTheNewOneLogsIn(t *testing.T) {
 	base := purgetest.DB(t, "apiserver_replace_pool")
 	old, err := pgxpool.New(context.Background(), base.Config().ConnString())
 	if err != nil {
@@ -64,6 +66,26 @@ func TestReplacePoolKeepsTheOldPoolUntilTheNewOneOpens(t *testing.T) {
 	}
 	if server.dbpool != old || old.Ping(context.Background()) != nil {
 		t.Fatal("a pool that did not open left the server without its old pool")
+	}
+
+	// A dsn that parses and whose password does not log in, as a database
+	// secret's current value that is not the database's password: until
+	// JM-816 it opened, since pgxpool.New connects to nothing, and replaced
+	// the old pool.
+	u, err := url.Parse(base.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(base.Config().ConnConfig.User, "not-the-password")
+	err = server.replacePool(u.String())
+	if err == nil || !strings.Contains(err.Error(), "password authentication failed") {
+		t.Fatalf("a password that does not log in: %v", err)
+	}
+	if strings.Contains(err.Error(), "not-the-password") {
+		t.Errorf("the error quotes the password: %v", err)
+	}
+	if server.dbpool != old || old.Ping(context.Background()) != nil || exec.Pool() != old {
+		t.Fatal("a pool that does not log in replaced the old pool")
 	}
 
 	if err := server.replacePool(base.Config().ConnString()); err != nil {
