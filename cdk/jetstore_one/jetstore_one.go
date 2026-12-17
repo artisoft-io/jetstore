@@ -53,9 +53,10 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	}
 	stack := awscdk.NewStack(scope, &id, &sprops)
 	var alarmAction awscloudwatch.IAlarmAction
+	var alarmTopic awssns.ITopic
 	if os.Getenv("JETS_SNS_ALARM_TOPIC_ARN") != "" {
-		alarmAction = awscloudwatchactions.NewSnsAction(awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"),
-			props.SnsAlarmTopicArn))
+		alarmTopic = awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"), props.SnsAlarmTopicArn)
+		alarmAction = awscloudwatchactions.NewSnsAction(alarmTopic)
 	}
 
 	// ---------------------------------------
@@ -531,6 +532,10 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// Add an Errors alarm on each Lambda that runs unattended, once every Lambda is built
 	jsComp.AddLambdaErrorAlarms(stack, alarmAction, props)
 
+	// Send Secrets Manager's RotationFailed events to the alarm topic, when there is one: a
+	// rotation that fails before the rotation Lambda runs has no Errors datapoint
+	jetstorestack.AddSecretRotationFailedRule(stack, alarmTopic, props)
+
 	// Add the RDS alerts
 	jetstorestack.AddRdsAlarms(stack, jsComp.RdsCluster, alarmAction, props)
 
@@ -728,7 +733,8 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_s3_EDI_ERROR_PREFIX (optional) where a rejected one goes with its report, default replace '/input' with '/edi_error'
 // JETS_EDI_MAX_FILE_MB (optional, default 2048) the size above which the pre-processor refuses a file unread
 // JETS_SNS_ALARM_TOPIC_ARN (optional but recommended, sns topic every alarm sends to, the Lambda Errors
-//   alarms included; unset, the alarms exist and notify nobody)
+//   alarms included, and the target of the secretRotationFailed EventBridge rule, which only exists
+//   when it is set; unset, the alarms exist and notify nobody)
 // JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY (optional, path to handler code for sqs register key lambda)
 // JETS_API_GATEWAY_LAMBDA_ENTRY (optional, path to handler code for api gateway lambda)
 // JETS_API_GATEWAY_EXEC_ROLE_NAME (optional, exec role of api gateway, required when api gateway is deployed)

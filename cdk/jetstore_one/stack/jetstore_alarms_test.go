@@ -177,3 +177,72 @@ func keys(m map[string]map[string]any) []string {
 	sort.Strings(out)
 	return out
 }
+
+func rotationRulesIn(t *testing.T, template assertions.Template) map[string]map[string]any {
+	t.Helper()
+	found := template.FindResources(jsii.String("AWS::Events::Rule"), nil)
+	out := map[string]map[string]any{}
+	for id, resource := range *found {
+		props, _ := (*resource)["Properties"].(map[string]any)
+		out[id] = props
+	}
+	return out
+}
+
+// With an alarm topic, one rule matches Secrets Manager's RotationFailed entries and sends them
+// to the topic with a role of its own, since an imported topic's policy cannot be changed here.
+func TestSecretRotationFailedRuleWithTopic(t *testing.T) {
+	app := awscdk.NewApp(nil)
+	stack := awscdk.NewStack(app, jsii.String("RuleTestStack"), &awscdk.StackProps{
+		Env: &awscdk.Environment{Account: jsii.String("111111111111"), Region: jsii.String("us-east-2")},
+	})
+	topic := awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"), jsii.String(testAlarmTopicArn))
+	AddSecretRotationFailedRule(stack, topic, &JetstoreOneStackProps{StackSuffix: "Two"})
+
+	template := assertions.Template_FromStack(stack, nil)
+	rules := rotationRulesIn(t, template)
+	if len(rules) != 1 {
+		t.Fatalf("got %d rules, want 1", len(rules))
+	}
+	for _, props := range rules {
+		if props["Name"] != "secretRotationFailedTwo" || props["State"] != "ENABLED" {
+			t.Errorf("rule name %v, state %v", props["Name"], props["State"])
+		}
+		pattern, _ := props["EventPattern"].(map[string]any)
+		detail, _ := pattern["detail"].(map[string]any)
+		if !reflect.DeepEqual(pattern["source"], []any{"aws.secretsmanager"}) ||
+			!reflect.DeepEqual(pattern["detail-type"], []any{"AWS Service Event via CloudTrail"}) ||
+			!reflect.DeepEqual(detail["eventSource"], []any{"secretsmanager.amazonaws.com"}) ||
+			!reflect.DeepEqual(detail["eventName"], []any{"RotationFailed"}) || len(detail) != 2 {
+			t.Errorf("event pattern %v", pattern)
+		}
+		targets, _ := props["Targets"].([]any)
+		if len(targets) != 1 {
+			t.Fatalf("targets %v", targets)
+		}
+		target, _ := targets[0].(map[string]any)
+		if target["Arn"] != testAlarmTopicArn || target["RoleArn"] == nil {
+			t.Errorf("target %v, want the topic, with a role", target)
+		}
+	}
+	// The role may be assumed by EventBridge and may publish to the topic.
+	template.HasResourceProperties(jsii.String("AWS::IAM::Role"), map[string]any{
+		"AssumeRolePolicyDocument": map[string]any{"Statement": []any{map[string]any{
+			"Action": "sts:AssumeRole", "Effect": "Allow",
+			"Principal": map[string]any{"Service": "events.amazonaws.com"}}}},
+	})
+	template.HasResourceProperties(jsii.String("AWS::IAM::Policy"), map[string]any{
+		"PolicyDocument": map[string]any{"Statement": []any{map[string]any{
+			"Action": "sns:Publish", "Effect": "Allow", "Resource": testAlarmTopicArn}}},
+	})
+}
+
+// Without an alarm topic there is no rule: it would notify nobody.
+func TestSecretRotationFailedRuleWithoutTopic(t *testing.T) {
+	app := awscdk.NewApp(nil)
+	stack := awscdk.NewStack(app, jsii.String("RuleTestStack"), nil)
+	AddSecretRotationFailedRule(stack, nil, &JetstoreOneStackProps{})
+	if rules := rotationRulesIn(t, assertions.Template_FromStack(stack, nil)); len(rules) != 0 {
+		t.Errorf("got %d rules without a topic, want none", len(rules))
+	}
+}

@@ -436,6 +436,46 @@ Rotates all four secrets.
   **Set `JETS_SNS_ALARM_TOPIC_ARN`.** Without it these alarms, like the others, exist and change
   state in the CloudWatch console but notify nobody, and a failure that left no row in the database
   is then seen only by someone reading the Lambda's log.
+- **Secret rotation failures** (`AddSecretRotationFailedRule`, `jetstore_alarms.go`, since
+  2026-12-17): an EventBridge rule on the default bus, `secretRotationFailed` plus the stack suffix,
+  that sends each `RotationFailed` event Secrets Manager logs to the alarm topic. It is built only
+  when `JETS_SNS_ALARM_TOPIC_ARN` is set. It is for a rotation that fails before
+  `SecretRotationLambda` runs (Secrets Manager unable to invoke it, for a permission, throttling or a
+  deleted function), which leaves no row in the database and no `Errors` datapoint. A step that fails
+  inside the Lambda also fails the rotation, so it notifies twice, by this rule and by
+  `SecretRotationLambdaErrors`. What AWS's documentation settles, and what it does not:
+
+  - `RotationFailed` is an entry Secrets Manager writes to CloudTrail *when rotation fails*, with
+    detail-type `AWS Service Event via CloudTrail`
+    ([CloudTrail entries for Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/cloudtrail_log_entries.html));
+    the events Secrets Manager sends to EventBridge itself are `Secret Label Updated` only
+    ([Secret event notifications](https://docs.aws.amazon.com/secretsmanager/latest/userguide/secret-event-notifications.html)).
+    The rule matches `source` `aws.secretsmanager`, that detail-type, `eventSource`
+    `secretsmanager.amazonaws.com` and `eventName` `RotationFailed`.
+  - **It needs a CloudTrail trail that is logging in the account.** An event with a CloudTrail
+    detail-type reaches EventBridge only then
+    ([AWS service events delivered via AWS CloudTrail](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail.html)),
+    and on a best-effort basis
+    ([AWS Secrets Manager events](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-secretsmanager.html)).
+    The stack creates no trail; `aws cloudtrail describe-trails` and `get-trail-status` say whether
+    the account has one.
+  - **It is not narrowed to the stack's four secrets.** The documentation names no field of the
+    entry that holds the secret, and a pattern on a field the event does not carry matches nothing
+    without a word. A rotation failure of any secret in the account and region is sent; the message
+    is the whole event, which names the secret.
+  - The documentation does not list what causes a `RotationFailed`; that a Lambda Secrets Manager
+    could not invoke raises one is a reading of *when rotation fails*. The CloudTrail console's
+    *Event history* keeps 90 days of events, so a stack whose rotations failed shows the entries:
+    filter on event name `RotationFailed`.
+
+  **The topic is imported, so the stack does not change its policy.** The rule's target publishes
+  with an IAM role of its own, which the stack creates and grants `sns:Publish` on the topic
+  (EventBridge accepts a role or a resource-based policy for an SNS target,
+  [Using resource-based policies for Amazon EventBridge](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-use-resource-based.html)).
+  For a topic in the stack's account, without encryption, nothing else is needed. The topic's owner
+  must allow more in two cases: **a topic encrypted with a customer managed KMS key** needs that
+  key's policy to let the role use the key (`kms:GenerateDataKey*` and `kms:Decrypt`), and **a topic
+  in another account** needs a statement in its policy allowing the role `sns:Publish`.
 - **Bastion host**: built only when `BASTION_HOST_KEYPAIR_NAME` is set. Public subnet, SSH from
   `Peer_AnyIpv4()`, allowed to reach Aurora on 5432. Tagged PHI/PII `false`.
 - **Tagging**: `JETS_TAG_NAME_PHI` / `_PII` / `_DESCRIPTION` enable per-resource tags;

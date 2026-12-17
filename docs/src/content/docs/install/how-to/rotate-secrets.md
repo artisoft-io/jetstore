@@ -99,7 +99,11 @@ FROM jetsapi.reported_event WHERE source = 'rotate_secret' ORDER BY created_at D
 ```
 
 The stack's `SecretRotationLambdaErrors` alarm fires on the same failures, and on a timeout, which
-leaves no row; see [Stack components](/docs/install/reference/stack-components/#operations).
+leaves no row. **A rotation that fails before the Lambda runs**, because Secrets Manager could not
+invoke it, leaves neither a row nor an `Errors` datapoint; since 2026-12-17 the stack's
+`secretRotationFailed` EventBridge rule sends Secrets Manager's `RotationFailed` events to the alarm
+topic, when `JETS_SNS_ALARM_TOPIC_ARN` is set and the account has a CloudTrail trail logging. See
+[Stack components](/docs/install/reference/stack-components/#operations).
 
 **A failed rotation leaves its `AWSPENDING` version**, and Secrets Manager reattempts that version
 at the next scheduled rotation, or at once with `rotate-secret`. Nothing needs cleaning up by hand:
