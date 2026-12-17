@@ -330,7 +330,9 @@ Rotates all four secrets.
   `VpcEndpointsSg` + `RdsAccessSg`; private subnets. 128 MB / 3 min.
 - **Security**: `RotateImmediatelyOnUpdate: false` on every schedule, so a stack update does not
   rotate credentials underneath running tasks.
-- **Integrations**: Secrets Manager, Aurora.
+- **Integrations**: Secrets Manager, Aurora. A failed step is also written to
+  `jetsapi.reported_event` (source `rotate_secret`); see
+  [Rotate secrets](/docs/install/how-to/rotate-secrets/#when-a-rotation-fails).
 
 ## Private REST API and API Gateway Lambda (optional)
 
