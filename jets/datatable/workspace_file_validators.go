@@ -13,6 +13,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/edi/segmented"
+	"github.com/artisoft-io/jetstore/jets/hub/control/allowed"
 	"github.com/artisoft-io/jetstore/jets/optstats"
 	"github.com/artisoft-io/jetstore/jets/run_reports/directives"
 	"github.com/artisoft-io/jetstore/jets/runbook"
@@ -139,6 +140,14 @@ import (
 // files only, which would leave the row unreachable); it refuses the save,
 // and reports what segmented.ValidateLayout finds as well. A layout's author
 // checks it with the edi_layout command, which runs the same checks.
+//
+// **The seventeenth row, `hub/allowed_requests.json` (2026-12-20), is scoped
+// to that one file**, as `reports/config.json` is: the runbooks a hub may
+// request of this stack (jets/hub/control/allowed), checked with the decoder
+// the spoke's poll reads it with, so a list the poll would refuse, and refuse
+// every request while it stands, does not save. No section lists it: what a
+// hub may ask of a stack is its operator's decision, made in the workspace
+// repository rather than in the IDE.
 var workspaceFileValidators = []struct {
 	suffix string
 	// applies, when set, narrows the row to the files it returns true for,
@@ -166,6 +175,13 @@ var workspaceFileValidators = []struct {
 	{".sql", isRunbookSQL, validateRunbookSQL, nil},
 	{".sql", isReportsSQL, sqlscript.ValidateScript, reportsSQLFindings},
 	{segmented.LayoutSuffix, nil, segmented.ValidateInWorkspace, nil},
+	{path.Base(allowed.FileName), isHubAllowedRequests, allowed.Validate, nil},
+}
+
+// isHubAllowedRequests is the hub's allowed list, hub/allowed_requests.json,
+// and no other file of that name.
+func isHubAllowedRequests(fileName string) bool {
+	return path.Clean(strings.ReplaceAll(fileName, "\\", "/")) == allowed.FileName
 }
 
 // inWorkspaceCheck is a row's check of a file against the rest of the

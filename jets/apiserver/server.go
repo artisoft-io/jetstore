@@ -18,6 +18,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/datatable/git"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
+	"github.com/artisoft-io/jetstore/jets/hub/control"
 	hubingest "github.com/artisoft-io/jetstore/jets/hub/ingest"
 	"github.com/artisoft-io/jetstore/jets/hub/publish"
 	"github.com/artisoft-io/jetstore/jets/migratedb"
@@ -756,6 +757,11 @@ func listenAndServe() error {
 	// and never stops the apiserver.
 	publish.Start(context.Background(), server.dbpool)
 
+	// jets/hub/control: a spoke's poll for its hub's requests, and a hub's
+	// intake of its spokes' acks and results, each started only when its
+	// settings are set (JETS_HUB_POLL_INTERVAL_MIN, JETS_HUB_ENABLED).
+	control.Start(context.Background(), runbookExec)
+
 	// Check workspace version, compile workspace if needed
 	err = server.checkWorkspaceVersion()
 	if err != nil {
@@ -894,6 +900,15 @@ func listenAndServe() error {
 		AllowedHeaders: "Content-Type, Authorization"}
 	server.Router.HandleFunc("/runbook", runbookOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/runbook", jsonh(corsh(authh(server.DoRunbookAction)))).Methods("POST")
+
+	// jets/hub/control: a hub's requests to its spokes (api_hub_request.go).
+	// authh validates the token only; the hub_request capability is checked
+	// inside DoHubRequestAction, which answers 404 on a stack that is not a hub.
+	hubRequestOptions := OptionConfig{Origin: "",
+		AllowedMethods: "POST, OPTIONS",
+		AllowedHeaders: "Content-Type, Authorization"}
+	server.Router.HandleFunc("/hubRequest", hubRequestOptions.options).Methods("OPTIONS")
+	server.Router.HandleFunc("/hubRequest", jsonh(corsh(authh(server.DoHubRequestAction)))).Methods("POST")
 
 	// Documentation session: sets the cookie that /docs/ requires (static_docs.go).
 	// Answers 204 with no body; jsonh is kept for authh's 401 body.

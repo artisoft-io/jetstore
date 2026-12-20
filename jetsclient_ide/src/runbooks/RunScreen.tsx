@@ -159,6 +159,9 @@ export function RunScreen({ api, pollMs = POLL_MS }: { api: ApiClient; pollMs?: 
     [load, report, setStatus],
   );
 
+  // For a run a hub requested: send the steps' rows with the hub's result.
+  const [sendRowsToHub, setSendRowsToHub] = useState(false);
+
   const release = useCallback(async () => {
     if (!run) return;
     const agreed = await prompts.confirm(
@@ -167,7 +170,7 @@ export function RunScreen({ api, pollMs = POLL_MS }: { api: ApiClient; pollMs?: 
     if (!agreed) return;
     setBusy(true);
     try {
-      const released = await runbooks.release(run.run_key);
+      const released = await runbooks.release(run.run_key, run.hub_requested === true && sendRowsToHub);
       setResult(released);
       setStatus(`Run ${run.run_key} released.`);
       setRun(await runbooks.getRun(run.run_key));
@@ -176,7 +179,7 @@ export function RunScreen({ api, pollMs = POLL_MS }: { api: ApiClient; pollMs?: 
     } finally {
       setBusy(false);
     }
-  }, [run, prompts, runbooks, report, setStatus]);
+  }, [run, prompts, runbooks, report, setStatus, sendRowsToHub]);
 
   const download = useCallback(async () => {
     if (!run) return;
@@ -267,6 +270,17 @@ export function RunScreen({ api, pollMs = POLL_MS }: { api: ApiClient; pollMs?: 
           >
             Abort
           </ActionButton>
+        )}
+        {terminal && !released && run.hub_requested === true && (
+          <label className="runbook-send-rows">
+            <input
+              type="checkbox"
+              checked={sendRowsToHub}
+              disabled={busy}
+              onChange={(e) => setSendRowsToHub(e.target.checked)}
+            />{" "}
+            Send the steps&apos; rows to the hub
+          </label>
         )}
         {terminal && !released && (
           <ActionButton

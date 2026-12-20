@@ -1,11 +1,13 @@
 package datatable
 
 import (
+	"path"
 	"strings"
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/edi/segmented"
+	"github.com/artisoft-io/jetstore/jets/hub/control/allowed"
 	"github.com/artisoft-io/jetstore/jets/workspace"
 )
 
@@ -26,6 +28,8 @@ import (
 var fileTypesNotShownInTheIde = map[string]string{
 	segmented.LayoutSuffix: "a segmented EDI layout is a file of the deployment and never of a workspace; " +
 		"its row refuses the save (2026-12-04)",
+	path.Base(allowed.FileName): "what a hub may request of this stack is its operator's decision, made in the " +
+		"workspace repository; the row checks a save made through the API (2026-12-20)",
 }
 
 // shownBy names a section whose Filters list a file of this type, or "".

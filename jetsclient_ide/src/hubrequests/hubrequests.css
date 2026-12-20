@@ -1,0 +1,49 @@
+/*
+ * Styles for the hub's requests screen, in a file of its own for the reason
+ * src/fleet/fleet.css gives: every colour is one of the app's custom
+ * properties, and nothing is added to a stylesheet this screen does not own.
+ */
+
+.hubreq-section {
+  margin: 0 0 18px;
+}
+
+.hubreq-heading {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 10px 6px;
+}
+
+.hubreq-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin: 0 10px;
+}
+
+.hubreq-form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  gap: 2px;
+}
+
+.hubreq-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.hubreq-table th,
+.hubreq-table td {
+  text-align: left;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.hubreq-steps {
+  margin: 0;
+  padding-left: 16px;
+}
