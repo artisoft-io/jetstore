@@ -448,6 +448,13 @@ func (ctx *DataTableContext) insertStatusRow(stmt string, row []any, inputSessio
 	return
 }
 
+// timeOutSubmittedSQL marks a run timed_out when it has stayed submitted longer
+// than $1 seconds, and sets its last_update to the time-out.
+const timeOutSubmittedSQL = `UPDATE jetsapi.pipeline_execution_status
+	SET (status, last_update) = ('timed_out', DEFAULT)
+	WHERE status = 'submitted'
+	  AND EXTRACT(EPOCH FROM AGE(NOW(), last_update)) > $1`
+
 func (ctx *DataTableContext) StartPendingTasks() (err error) {
 	// Get a lock on stateMachineName
 	// Get the tasks that are pending
@@ -455,12 +462,10 @@ func (ctx *DataTableContext) StartPendingTasks() (err error) {
 	// Update their status
 	// Start their state machine / pipeline
 	log.Println("StartPendingTasks Called")
-	// Identify timeout tasks
-	res, err := ctx.Dbpool.Exec(context.Background(),
-		`UPDATE jetsapi.pipeline_execution_status 
-		SET status = 'timed_out'
-		WHERE status = 'submitted'
-  	  AND EXTRACT(EPOCH FROM AGE(NOW(), last_update)) > $1`, 60*cpipesTimeoutMin)
+	// Identify timeout tasks. last_update moves to the time-out, as every other
+	// status change moves it, so the run shows as recently changed on Pipeline
+	// Status and its Duration runs to the time-out (TestStartPendingTasksTimesOut).
+	res, err := ctx.Dbpool.Exec(context.Background(), timeOutSubmittedSQL, 60*cpipesTimeoutMin)
 	if err != nil {
 		log.Println("Warning: while updating timed out tasks from pipeline_execution_status:", err)
 	}

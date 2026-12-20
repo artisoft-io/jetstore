@@ -711,7 +711,7 @@ The `status` is one of seven values, written as follows:
 |---|---|---|
 | `pending` | `InsertPipelineExecutionStatus` (`jets/datatable/pipeline_execution.go`) | the run is inserted while the installation's throttling limit is reached; `StartPendingTasks` starts it later |
 | `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started |
-| `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than the cpipes timeout |
+| `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than the cpipes timeout; `last_update` is set to the time-out, as every other status change sets it |
 | `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, a shard in `pipeline_execution_details` is `failed` or `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
 | `recovered` | `CoordinateWork`, in releases from before July 2024 in practice | a shard was `failed`, and the map that ran it was retried and succeeded; no run is recorded so now (see below) |
 | `errors` | `CoordinateWork`, in releases before 3.1.0 in practice | a shard was `errors`, which only the rules server and the loader wrote, both removed in release 3.1.0; no run is recorded so now (see below) |

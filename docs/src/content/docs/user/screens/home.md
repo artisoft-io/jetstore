@@ -54,7 +54,7 @@ is listed once, however many times it is retried; a purge that goes wrong is lis
 | Core Span | the days covered by the middle 98% of those dates, from the 1st percentile to the 99th: a feed that sends a few records far older than the rest has a long Input Span and a short Core Span. Like Input Span it is measured on the records as delivered, before the retain window drops any, so together they show how much more history a feed sent than the run kept; filled in when the run ends, and empty when Input Span is |
 | Skipped Steps | the steps the run passed over, in order, separated by ` \| `: each one's step index, name and step id, and why, `empty stage` when its input had no data, or `when false` when its `when` condition was not met. For example `3 Map and Sort Claims (claims.sharded): empty stage`. Empty when the run skipped no step |
 | User | who started the run |
-| Duration | from the run's start to its last update; for a run still going, so far |
+| Duration | from the run's start to its last update; for a run still going, so far; for a run that timed out, until it was declared `timed_out` |
 | Loaded At | when the run's row was last updated; the tab sorts on it |
 
 The tab has three rows of buttons. The first row acts on the whole table and needs no selection:
