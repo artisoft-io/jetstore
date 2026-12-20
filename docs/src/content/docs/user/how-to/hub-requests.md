@@ -52,9 +52,12 @@ A spoke starts nothing a hub asks until its workspace lists the runbook in
 {"runbooks": ["health_check", "monthly_counts"]}
 ```
 
-With no such file, or one that does not read, every request is refused. The file is saved like any
-other workspace file and checked on save; it is the workspace's decision, kept with its history, and
-is read again at every request.
+With no such file, or one that does not read, every request is refused. The file is the
+workspace's decision, kept with its history, and is read again at every request. Write it in the
+workspace's repository, or open it in the [Workspace IDE](/docs/user/screens/workspace-ide/), where
+a spoke lists it under **Hub Requests** (a stack that is not a spoke does not); **New file** with the
+path `hub/allowed_requests.json` makes it there. It is checked on save, and the IDE shows the save's
+warnings in the editor's banner.
 
 A save into the workspace also reads the runbooks the list names:
 
@@ -66,6 +69,15 @@ A save into the workspace also reads the runbooks the list names:
   Today such a step is refused when it runs and the run pauses (below), but **it would run
   unattended, with nobody to accept it, if the role were given `run_pipelines` or
   `workspace_ide`**. Read the warning before you widen the role.
+
+**The warning runs both ways.** Saving a runbook the list names, `runbooks/<name>.rb.json`, gives the
+same warning for each such step, at the step, so a step added to an allowed runbook is not missed. A
+runbook the list does not name, or a workspace with no list, gives none.
+
+**A list written in the repository is checked too.** When the spoke reads the list for a request, it
+makes the same check against the workspace and writes what it finds to the apiserver's log, one line
+each, starting `hub control: hub/allowed_requests.json, checked against the workspace:`. It writes
+them once, and again only when the list, or what the check finds, changes.
 
 An allowed run starts as the user `hub_control`, which cannot sign in. The spoke creates the user and
 its role, `hub_control`, when its poll first starts; a stack that does not poll has neither. The

@@ -55,7 +55,7 @@ rebuilt. The top bar's *Help* still opens this page. How a workspace writes its 
 
 The left panel lists the workspace's files by section: *Data Model*, *Jets Rules*, *Lookups*,
 *Pipes Config*, *User Flows*, *Table Configurations*, *Process Configuration*, *Reports*, *Runbooks*,
-*Documentation* and the others the workspace has, each file
+*Documentation*, *Hub Requests* on a spoke, and the others the workspace has, each file
 with its size. **Filter files** narrows the tree to the names that match.
 
 - **A file** opens in a tab of the editor.
@@ -74,6 +74,12 @@ A new page is added with **New file**, or uploaded, as any file is ([Adding file
 [Document a workspace](/docs/developer/how-to/document-a-workspace/).
 
 ![The Documentation section of jets_ws's file tree, with its customisation folder, index.md and workspace_docs.json, and index.md open in the editor, its front matter highlighted as YAML.](../../../../assets/screenshots/user/screens/workspace-ide/ide-documentation.png)
+
+**Hub Requests** is shown on a stack that is a spoke of a hub only, last in the tree. It lists
+`hub/allowed_requests.json`, the runbooks a hub may ask this stack to run, which is saved like any
+other file, and its save shows the warnings described in [Ask a spoke to run a
+runbook](/docs/user/how-to/hub-requests/#on-the-spoke-allow-the-runbooks-a-hub-may-request). On any
+other stack the section is not there, and the file cannot be added or saved from the IDE.
 
 ## Adding files
 

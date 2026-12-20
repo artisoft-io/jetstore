@@ -44,7 +44,9 @@ import { parseCompiledView, type CompiledViewDocument } from "./compiledView";
  * are the two ends now. `runbooks=` added 2026-11-06 (jetstore#2398), the
  * tenth section, with no compiled view. `docs=` added
  * 2026-11-13, the eleventh: the workspace's documentation pages, with no
- * compiled view.
+ * compiled view. `hub=` added 2026-12-20, the twelfth: the runbooks a hub may
+ * request of the stack, with no compiled view. The server sends it on a spoke
+ * only; the declaration names every heading it may send.
  *
  * **The Go side reads this array** (2026-11-14,
  * `TestTheIdeCarriesTheSameSectionDeclaration` in
@@ -64,6 +66,7 @@ export const SERVER_SECTION_DECLARATION = [
   "reports=",
   "runbooks=",
   "docs=",
+  "hub=",
   "",
 ].join("\n");
 
@@ -74,7 +77,7 @@ export const SERVER_SECTION_DECLARATION = [
  * `jetsclient/` on 2026-08-26. A section's filters are not in the declaration,
  * so adding `.mdx` to the `docs` section on 2026-11-13 moved neither copy.
  */
-export const EXPECTED_DECLARATION_CHECKSUM = "fnv1a32:1306f111";
+export const EXPECTED_DECLARATION_CHECKSUM = "fnv1a32:609206cf";
 
 /**
  * FNV-1a, 32 bit, over the UTF-8 bytes — the same function the Go and Dart sides

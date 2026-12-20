@@ -7,6 +7,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/artisoft-io/jetstore/jets/hub/transport"
 )
 
 // The Workspace IDE's section list, and the one fact about a section that the
@@ -79,11 +81,42 @@ type Section struct {
 	// CompiledView is the workspace.db view this section's heading shows, or
 	// NoCompiledView. See the type.
 	CompiledView CompiledView
+	// Shown, when set, reports whether this stack shows the section at all;
+	// unset, it always does. A section not shown is not in the tree, and its
+	// files are not listed (ListedInIde), so they cannot be added, saved from
+	// the IDE's tree or deleted there. Only the `hub` section sets it.
+	Shown func() bool
+}
+
+// shown reports whether this stack shows the section (Shown).
+func (s Section) shown() bool { return s.Shown == nil || s.Shown() }
+
+// IsSpoke reports whether this stack is a spoke of a hub: its spoke settings
+// are set and read (transport.SpokeSettingsFromEnv). Settings that do not
+// read are not a spoke here; the apiserver refuses them when it starts the
+// hub's loops.
+func IsSpoke() bool {
+	_, ok, err := transport.SpokeSettingsFromEnv()
+	return ok && err == nil
+}
+
+// ShownSections are the sections this stack shows, in display order: every
+// section of WorkspaceSections but those whose Shown says no.
+func ShownSections() []Section {
+	out := make([]Section, 0, len(WorkspaceSections))
+	for _, s := range WorkspaceSections {
+		if s.shown() {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // WorkspaceSections is the section list the apiserver emits, in display order.
 //
-// **Eleven sections since 2026-11-13, when `docs` was added; ten from
+// **Twelve sections since 2026-12-20, when `hub` was added, and the first that
+// a stack may not show** (Section.Shown): eleven since 2026-11-13, when `docs`
+// was added; ten from
 // 2026-11-06, when `runbooks` was added; nine from
 // 2026-10-27, when `provenance` was added.** It had been
 // eight from 2026-08-23, when `process_sequence` was removed and `table_configs`
@@ -259,6 +292,25 @@ var WorkspaceSections = []Section{
 		Dir: "docs", Label: "Documentation",
 		Filters: []string{".md", ".mdx", "workspace_docs.json"}, CompiledView: NoCompiledView,
 	},
+	{
+		// **Added 2026-12-20**: the runbooks a hub may request of this stack,
+		// `hub/allowed_requests.json` (jets/hub/control/allowed). The save path
+		// checked it from the day it was built, and warned of each step that
+		// would run unattended if the hub control role were widened, but no
+		// section listed it, so the warnings reached only a direct request. It
+		// was left out on purpose then, what a hub may ask of a stack being the
+		// operator's decision; it is listed now so that the decision is made
+		// where its warnings are shown.
+		//
+		// **Shown on a spoke only** (IsSpoke): the file means nothing on a
+		// stack that no hub asks anything of, and a stack that sets no hub
+		// setting sees the tree it saw before. The name is written out, as the
+		// `provenance` row writes its suffix, so that this package imports the
+		// hub's settings and not its control. Last, so the sections before it
+		// keep their order.
+		Dir: "hub", Label: "Hub Requests",
+		Filters: []string{"allowed_requests.json"}, CompiledView: NoCompiledView, Shown: IsSpoke,
+	},
 }
 
 // workspaceRootFiles are the two files listed at the tree's root rather than
@@ -425,7 +477,7 @@ func ListedInIde(filePath string) bool {
 		return strings.HasSuffix(strings.ToLower(cleaned), RootNoteSuffix)
 	}
 	name := path.Base(cleaned)
-	for _, s := range WorkspaceSections {
+	for _, s := range ShownSections() {
 		if !InDir(cleaned, s.Dir) {
 			continue
 		}
@@ -492,8 +544,8 @@ func (s Section) Visit(root, workspaceName string) (*WorkspaceNode, error) {
 }
 
 // BuildWorkspaceFileStructure returns the whole `workspace_file_structure`
-// payload for one workspace: every section of WorkspaceSections in order, then
-// the two root files, then the root's notes (visitRootNotes).
+// payload for one workspace: every section this stack shows (ShownSections) in
+// order, then the two root files, then the root's notes (visitRootNotes).
 //
 // It is a free function over a filesystem path rather than a method on the HTTP
 // context so that it can be tested against a workspace built in t.TempDir() —
@@ -501,7 +553,7 @@ func (s Section) Visit(root, workspaceName string) (*WorkspaceNode, error) {
 func BuildWorkspaceFileStructure(root, workspaceName string) ([]*WorkspaceNode, error) {
 	resultData := make([]*WorkspaceNode, 0, len(WorkspaceSections)+len(workspaceRootFiles))
 
-	for _, section := range WorkspaceSections {
+	for _, section := range ShownSections() {
 		node, err := section.Visit(root, workspaceName)
 		if err != nil {
 			return nil, err
@@ -548,6 +600,9 @@ func BuildWorkspaceFileStructure(root, workspaceName string) ([]*WorkspaceNode, 
 // declaration and a checksum of it, and this package's test carries the same
 // checksum; changing the table above fails the Go test, and updating the Go test
 // alone fails the Dart one.
+//
+// It declares every section, those a stack may not show (Section.Shown)
+// included: it is the set of headings the server may send.
 func SectionDeclaration() string {
 	out := make([]byte, 0, 256)
 	for _, s := range WorkspaceSections {
