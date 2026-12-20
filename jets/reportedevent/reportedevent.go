@@ -74,6 +74,11 @@ const (
 	// VALID: rows written since it was added are checked, those rows are
 	// not. Reported by every migration until no row violates it. A warning.
 	CheckConstraintNotValid = "check_constraint_not_valid"
+	// A unique index of a system table that the migration did not create,
+	// because rows hold the same value of it; details name the rows' values.
+	// Reported by every migration until none does, and the migration that
+	// finds none creates it. A warning.
+	UniqueIndexNotCreated = "unique_index_not_created"
 	// The secrets rotated and an apiserver task did not reload them (the API
 	// secret, the database connection, the restricted logins or the
 	// encryption key). An error.

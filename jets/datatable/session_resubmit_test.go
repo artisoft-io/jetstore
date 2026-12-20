@@ -87,7 +87,8 @@ func TestResubmitSessionsAsPendingCopiesTheRunsOnce(t *testing.T) {
 	if len(copies) != 1 {
 		t.Fatalf("pending copies after one press: %v, want one", copies)
 	}
-	want := map[string]any{"resubmitted": 1, "sessions": copies, "no_run": []string{"f1"}, "already_pending": []string{}}
+	want := map[string]any{"resubmitted": 1, "sessions": copies, "no_run": []string{"f1"}, "already_pending": []string{},
+		"remapped": []RemappedRun{}}
 	if !reflect.DeepEqual(*res, want) {
 		t.Errorf("answer %v, want %v", *res, want)
 	}
@@ -204,5 +205,121 @@ func TestResubmitAfterAClientConfigReloadFindsThePipeline(t *testing.T) {
 		JOIN jetsapi.pipeline_execution_status pe ON pe.pipeline_config_key = pc.key WHERE pe.session_id = $1)`,
 		copies[0]).Scan(&found); err != nil || !found {
 		t.Errorf("the resubmitted run names no pipeline after the reload (%v)", err)
+	}
+}
+
+// pipelineOf is the pipeline_config_key of session's run.
+func pipelineOf(t *testing.T, f *startFixture, session string) int {
+	t.Helper()
+	var key int
+	if err := f.pool.QueryRow(context.Background(), `SELECT pipeline_config_key
+		FROM jetsapi.pipeline_execution_status WHERE session_id = $1`, session).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// addPipeline adds a pipeline configuration of client c1 with key, for
+// process, on a new main process input of org, object_type and source_type,
+// and returns key.
+func addPipeline(t *testing.T, f *startFixture, key int, process, org, objectType, sourceType, table string) int {
+	t.Helper()
+	purgetest.Exec(t, f.pool, fmt.Sprintf(`INSERT INTO jetsapi.process_input
+		(client, org, object_type, table_name, source_type, entity_rdf_type, user_email)
+		VALUES ('c1', '%s', '%s', '%s', '%s', 'a:Claim', 'system')`, org, objectType, table, sourceType))
+	purgetest.Exec(t, f.pool, fmt.Sprintf(`INSERT INTO jetsapi.pipeline_config
+		(key, process_name, client, process_config_key, main_process_input_key, main_object_type, main_source_type, user_email)
+		VALUES (%d, '%s', 'c1', (SELECT key FROM jetsapi.process_config WHERE process_name = 'proc'),
+		        (SELECT max(key) FROM jetsapi.process_input), '%s', '%s', 'system')`, key, process, objectType, sourceType))
+	return key
+}
+
+// A run whose pipeline configuration was replaced, as a client configuration
+// loaded with new keys replaces it, is resubmitted with the configuration that
+// replaced it: the one of the run's client and process whose main process input
+// has the org, object_type and source_type of the run's main input. The answer
+// names both keys. A configuration of another process, or on another input, is
+// not taken for it, and a second press finds the pending copy.
+func TestResubmitSessionsAsPendingRemapsAReplacedPipeline(t *testing.T) {
+	f := newResubmitFixture(t)
+	runKey := 0
+	if err := f.pool.QueryRow(context.Background(), `SELECT key FROM jetsapi.pipeline_execution_status
+		WHERE session_id = 'm1'`).Scan(&runKey); err != nil {
+		t.Fatal(err)
+	}
+	purgetest.Exec(t, f.pool, `DELETE FROM jetsapi.pipeline_config WHERE key = 1`)
+	addPipeline(t, f, 7, "other_proc", "", "Claim", "file", "claim_table_other")
+	addPipeline(t, f, 8, "proc", "org2", "Claim", "file", "claim_table_org2")
+	addPipeline(t, f, 9, "proc", "", "Member", "file", "member_table")
+	addPipeline(t, f, 10, "proc", "", "Claim", "domain_table", "claim_table_dt")
+	replacement := addPipeline(t, f, 11, "proc", "", "Claim", "file", "claim_table_v2")
+
+	res, code, err := resubmit(f, "m1")
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("resubmit answered %d, %v", code, err)
+	}
+	copies := pendingCopies(t, f)
+	if len(copies) != 1 {
+		t.Fatalf("pending copies: %v, want one", copies)
+	}
+	if got := pipelineOf(t, f, copies[0]); got != replacement {
+		t.Errorf("the copy names pipeline configuration %d, want %d", got, replacement)
+	}
+	want := []RemappedRun{{SessionId: "m1", NewSessionId: copies[0], Run: runKey, From: 1, To: replacement}}
+	if !reflect.DeepEqual((*res)["remapped"], want) {
+		t.Errorf("remapped %v, want %v", (*res)["remapped"], want)
+	}
+
+	res, code, err = resubmit(f, "m1")
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("second resubmit answered %d, %v", code, err)
+	}
+	if got := pendingCopies(t, f); !reflect.DeepEqual(got, copies) {
+		t.Errorf("pending copies after a second press: %v, want %v", got, copies)
+	}
+	if !reflect.DeepEqual((*res)["already_pending"], []string{"m1"}) {
+		t.Errorf("second answer %v, want m1 already pending", *res)
+	}
+	// resubmit_pipeline's check still refuses it: it resubmits a run as recorded.
+	if err := CheckResubmittable(context.Background(), f.pool, "m1"); err == nil {
+		t.Error("CheckResubmittable accepted a run whose pipeline is gone")
+	}
+}
+
+// When none, or more than one, of the client's configurations could replace a
+// run's pipeline configuration, the resubmission is refused, naming the run,
+// what was matched, and the candidates, and writes nothing.
+func TestResubmitSessionsAsPendingRefusesAnUnresolvedPipeline(t *testing.T) {
+	for name, c := range map[string]struct {
+		replacements []int
+		want         string
+	}{
+		"none": {nil, "and no pipeline configuration of client c1, process proc, on a main input of " +
+			`org "", object_type "Claim" and source_type "file" replaces it`},
+		"two": {[]int{11, 12}, "and 2 pipeline configurations of client c1, process proc, on a main input of " +
+			`org "", object_type "Claim" and source_type "file" could replace it ([11 12])`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResubmitFixture(t)
+			var runKey int
+			if err := f.pool.QueryRow(context.Background(), `SELECT key FROM jetsapi.pipeline_execution_status
+				WHERE session_id = 'm1'`).Scan(&runKey); err != nil {
+				t.Fatal(err)
+			}
+			purgetest.Exec(t, f.pool, `DELETE FROM jetsapi.pipeline_config WHERE key = 1`)
+			addPipeline(t, f, 7, "other_proc", "", "Claim", "file", "claim_table_other")
+			for i, key := range c.replacements {
+				addPipeline(t, f, key, "proc", "", "Claim", "file", fmt.Sprintf("claim_table_%d", i))
+			}
+			_, code, err := resubmit(f, "m1")
+			prefix := fmt.Sprintf("run %d of session_id m1 names pipeline configuration 1, which no longer exists", runKey)
+			if code != http.StatusBadRequest || err == nil || !strings.Contains(err.Error(), prefix) ||
+				!strings.Contains(err.Error(), c.want) {
+				t.Errorf("answered %d, %v; want 400, %q and %q", code, err, prefix, c.want)
+			}
+			if got := pendingCopies(t, f); len(got) != 0 {
+				t.Errorf("a refused resubmission left pending runs %v", got)
+			}
+		})
 	}
 }
