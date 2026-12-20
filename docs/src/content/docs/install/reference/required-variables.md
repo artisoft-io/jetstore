@@ -91,7 +91,9 @@ Other conditional components behave the same way by design, and their absence is
 `RETENTION_DAYS` (purge data), `JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY` (SQS ingest),
 `JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY`, `DEPLOY_CPIPES_NATIVE`, `BASTION_HOST_KEYPAIR_NAME`,
 `JETS_AGENTIC_DETECT_HOUR_UTC` (the daily agentic detection task), `JETS_EDI_LAYOUTS_DIR` (the
-segmented EDI pre-processor Lambda). The two opt-outs,
+segmented EDI pre-processor Lambda), `JETS_HUB_ENABLED` and `JETS_HUB_BUCKET` (the
+[hub and its spokes](/docs/install/how-to/hub-and-spokes/), whose settings stop the synth when they
+are wrong). The two opt-outs,
 `JETS_SKIP_REPORTS_SM` and `JETS_VPC_ENDPOINTS_EXCLUDE`, remove components on purpose; see
 [Leaving out what an installation does not use](/docs/install/planning/multiple-stacks/#leaving-out-what-an-installation-does-not-use).
 

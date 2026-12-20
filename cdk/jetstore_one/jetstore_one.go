@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	jetstorestack "github.com/artisoft-io/jetstore/cdk/jetstore_one/stack"
+	hubtransport "github.com/artisoft-io/jetstore/jets/hub/transport"
 	awscdk "github.com/aws/aws-cdk-go/awscdk/v2"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awscloudwatch"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awscloudwatchactions"
@@ -349,6 +350,12 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	//	- AgenticDetectTaskDefinition, and its daily rule
 	jsComp.BuildAgenticDetect(scope, stack, props)
 
+	// Build the hub's bucket, its policy and its alarms, when JETS_HUB_ENABLED=true, and
+	// grant the apiserver its parent hub's bucket, when JETS_HUB_BUCKET is set
+	// ---------------------------------------------
+	//	- HubBucket, and HubUiEnvironment for BuildUiService
+	jsComp.BuildHub(scope, stack, props, alarmAction)
+
 	// Build JetStore general prupose Lambdas:
 	// ---------------------------------------------
 	//	- StatusUpdateLambda
@@ -652,6 +659,23 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 //	GET https://api.github.com/meta that lists GitHub's git CIDRs. Unauthenticated, that request is
 //	limited to 60 an hour per IP address, which a shared CI runner can exhaust; the synth then stops
 //	with GitHub's 403 message and when the limit resets. Its value is never logged.
+// JETS_HUB_ENABLED (optional, true makes the stack a hub of other stacks: the hub's bucket, its
+//	policy, its three alarms in the namespace JetStore/Hub; requires JETS_HUB_SPOKES_JSON). See
+//	stack/build_hub.go and jets/hub/transport, which reads and refuses every JETS_HUB_* setting.
+// JETS_HUB_SPOKES_JSON (required on a hub, [{"stack_id": "...", "account": "123456789012",
+//	"group": "..."}]: the spokes allowed to write, each account once)
+// JETS_HUB_SILENT_AFTER_MIN (optional on a hub, minutes without a batch before a spoke is silent,
+//	default 180)
+// JETS_HUB_FORWARD_KINDS (optional on a hub that is a spoke, the record kinds it forwards to its
+//	parent, comma-separated; unset forwards all)
+// JETS_HUB_STACK_ID, JETS_HUB_BUCKET (optional, together make the stack a spoke: its stack_id in its
+//	parent hub's fleet, and the parent's bucket, the HubBucketName output of the hub's stack)
+// JETS_HUB_BUCKET_REGION (optional on a spoke, the bucket's region when it is not AWS_REGION)
+// JETS_HUB_PUBLISH_INTERVAL_MIN, JETS_HUB_POLL_INTERVAL_MIN (optional on a spoke, turn on the
+//	publisher and the poll for requests, every so many minutes)
+// JETS_HUB_NO_ACO_DATA (optional on a spoke, true turns off small-count suppression; unset suppresses)
+//	Every JETS_HUB_* setting reaches the UI service's environment only when it is set; with none
+//	set the stack builds nothing for the hub. A wrong value stops the synth.
 // JETS_IMAGE_TAG (required)
 // CPIPES_IMAGE_TAG (required for cpipes server)
 // DEPLOY_CPIPES_NATIVE (optional, values: TRUE, 1, case-insensitive) builds cpipesNativeSM and its
@@ -949,6 +973,9 @@ func main() {
 	log.Println("env DOMAIN_TABLES_RETENTION_DAYS:", os.Getenv("DOMAIN_TABLES_RETENTION_DAYS"))
 	log.Println("env PURGE_DATA_SCHEDULED_HOUR_UTC:", os.Getenv("PURGE_DATA_SCHEDULED_HOUR_UTC"))
 	log.Println("env JETS_AGENTIC_DETECT_HOUR_UTC:", os.Getenv("JETS_AGENTIC_DETECT_HOUR_UTC"))
+	for _, name := range append(hubtransport.HubSettingNames(), hubtransport.SpokeSettingNames()...) {
+		log.Println("env "+name+":", os.Getenv(name))
+	}
 	log.Println("env TASK_MAX_CONCURRENCY:", os.Getenv("TASK_MAX_CONCURRENCY"))
 	log.Println("env JETS_DEFAULT_ERROR_REPORTING:", os.Getenv("JETS_DEFAULT_ERROR_REPORTING"))
 	log.Println("env JETS_DEFAULT_ERROR_MAX_COUNT:", os.Getenv("JETS_DEFAULT_ERROR_MAX_COUNT"))

@@ -550,3 +550,23 @@ to `jetsapi.remediation`), and ends with its attestation that nothing acted.
   Override a container's `command` to change the window, for example `["-since","720h"]`. Such a
   run records itself with trigger `command`.
 - **Integrations**: Aurora, EventBridge, CloudWatch Logs (`AgenticDetectContainerLogGroup`).
+
+## Hub bucket and the spoke grants (optional)
+
+The transport between a hub stack and its spokes (`stack/build_hub.go`); see
+[Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/).
+
+- **Deployment**: `JETS_HUB_ENABLED=true` with `JETS_HUB_SPOKES_JSON` makes the stack a hub;
+  `JETS_HUB_STACK_ID` with `JETS_HUB_BUCKET` makes it a spoke; both may be set. Unset or empty builds
+  nothing and passes nothing to the UI container; a wrong value stops the synth.
+- **On a hub**: one bucket (`HubBucket`), public access blocked, TLS enforced, SSE-S3, object
+  ownership *bucket owner enforced*, no lifecycle rule, retained on stack destroy. Its policy gives
+  each spoke's account `s3:PutObject` under its own `telemetry/`, `acks/` and `results/`, and
+  `s3:GetObject` and `s3:ListBucket` on its own `requests/`, and refuses a spoke's write that is not
+  conditional. Three alarms in the namespace `JetStore/Hub` (`hubSilentSpokes`, `hubFailedRuns`,
+  `hubFiringAlarms`, with the stack suffix), on the alarm topic.
+- **IAM**: the shared `EcsTaskRole` gets `s3:GetObject`, `s3:PutObject` and `s3:ListBucket` on the
+  hub's bucket on a hub; on a spoke, `s3:PutObject` on its own three folders of the parent's bucket,
+  `s3:GetObject` and `s3:ListBucket` on its own `requests/`, and `cloudwatch:DescribeAlarms` on the
+  account's alarms in its region. No delete on either side.
+- **UI container**: each `JETS_HUB_*` setting that is set, and on a hub `JETS_HUB_SELF_BUCKET`.
