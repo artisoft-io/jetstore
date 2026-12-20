@@ -141,7 +141,7 @@ const (
 // OtherTableColumns are the column names of the hub's other tables, in
 // order.
 var otherTableColumns = map[string][]string{
-	SpokeTable:         {"stack_id", "account", "group_name", "parent", "first_seen_at", "last_seen_at", "last_batch"},
+	SpokeTable:         {"stack_id", "account", "group_name", "parent", "first_seen_at", "last_seen_at", "last_batch", "registered_at", "removed_at"},
 	IngestRefusalTable: {"key", "batch", "sender", "refused_at", "refusal_class"},
 	RequestTable:       {"key", "request_id", "stack_id", "request_kind", "runbook", "parameters", "requested_by", "requested_at", "status"},
 }

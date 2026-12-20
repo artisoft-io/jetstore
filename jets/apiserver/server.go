@@ -18,6 +18,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/datatable/git"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
+	hubingest "github.com/artisoft-io/jetstore/jets/hub/ingest"
 	"github.com/artisoft-io/jetstore/jets/migratedb"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
@@ -742,6 +743,11 @@ func listenAndServe() error {
 	}
 	datatable.SetRunbookExecutor(runbookExec)
 	runbookExec.Start(context.Background())
+
+	// jets/hub/ingest: on a hub (JETS_HUB_ENABLED=true), the loop that reads the
+	// spokes' batches into the jetsapi.hub_* tables and writes the hub's alarm
+	// metrics. With the setting unset it starts nothing.
+	hubingest.Start(context.Background(), server.dbpool)
 
 	// Check workspace version, compile workspace if needed
 	err = server.checkWorkspaceVersion()

@@ -72,3 +72,29 @@ func TestLogMetricRefusesNoName(t *testing.T) {
 		t.Error("no error for an empty metric name")
 	}
 }
+
+// LogMetricIn writes the line LogMetric writes, in the namespace given; LogMetric's is
+// JetStore/Pipeline.
+func TestLogMetricInNamespace(t *testing.T) {
+	var buf bytes.Buffer
+	saved := metricOut
+	metricOut = &buf
+	defer func() { metricOut = saved }()
+	if err := LogMetricIn("JetStore/Hub", "SilentSpokes", nil, 3); err != nil {
+		t.Fatalf("LogMetricIn: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatalf("not one JSON line %q: %v", buf.String(), err)
+	}
+	d := doc["_aws"].(map[string]any)["CloudWatchMetrics"].([]any)[0].(map[string]any)
+	if d["Namespace"] != "JetStore/Hub" || doc["SilentSpokes"] != float64(3) {
+		t.Errorf("namespace %v, value %v; want JetStore/Hub, 3", d["Namespace"], doc["SilentSpokes"])
+	}
+	if !reflect.DeepEqual(d["Dimensions"], []any{[]any{}}) {
+		t.Errorf("Dimensions %v, want [[]]", d["Dimensions"])
+	}
+	if err := LogMetricIn("", "SilentSpokes", nil, 1); err == nil {
+		t.Error("LogMetricIn accepted an empty namespace")
+	}
+}

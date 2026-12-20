@@ -3,6 +3,7 @@ package transport
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,8 +111,9 @@ func TestHubSettings(t *testing.T) {
 			{"stack_id": "spoke-2", "account": "222222222222"}]`,
 	}))
 	want := HubSettings{
-		Spokes:      []Spoke{{"spoke-1", "111111111111", "Line of business A"}, {"spoke-2", "222222222222", ""}},
-		SilentAfter: DefaultSilentAfter,
+		Spokes:         []Spoke{{"spoke-1", "111111111111", "Line of business A"}, {"spoke-2", "222222222222", ""}},
+		SilentAfter:    DefaultSilentAfter,
+		IngestInterval: DefaultIngestInterval,
 	}
 	if err != nil || !ok || !reflect.DeepEqual(h, want) {
 		t.Fatalf("got %+v, %v, %v; want %+v", h, ok, err, want)
@@ -131,6 +133,22 @@ func TestHubSettings(t *testing.T) {
 	}
 }
 
+// The ingestion interval is 5 minutes when unset, and at most 15, the period of
+// the hub's alarms.
+func TestHubIngestInterval(t *testing.T) {
+	one := `[{"stack_id": "spoke-1", "account": "111111111111"}]`
+	for v, want := range map[string]time.Duration{"": 5 * time.Minute, "1": time.Minute, "15": 15 * time.Minute} {
+		h, ok, err := hubSettingsFrom(env(map[string]string{EnvHubEnabled: "true", EnvHubSpokesJSON: one,
+			EnvHubIngestIntervalMin: v}))
+		if err != nil || !ok || h.IngestInterval != want {
+			t.Errorf("%s=%q gave %v, %v, %v; want %v", EnvHubIngestIntervalMin, v, h.IngestInterval, ok, err, want)
+		}
+	}
+	if !slices.Contains(HubSettingNames(), EnvHubIngestIntervalMin) {
+		t.Errorf("HubSettingNames does not name %s, so the CDK would not pass it to the apiserver", EnvHubIngestIntervalMin)
+	}
+}
+
 func TestHubSettingsRefusals(t *testing.T) {
 	one := `[{"stack_id": "spoke-1", "account": "111111111111"}]`
 	for what, m := range map[string]map[string]string{
@@ -146,7 +164,13 @@ func TestHubSettingsRefusals(t *testing.T) {
 			EnvHubStackID: "mid-hub", EnvHubBucket: "parent-bucket"},
 		"a forward kind twice": {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubForwardKinds: "run_summary,run_summary",
 			EnvHubStackID: "mid-hub", EnvHubBucket: "parent-bucket"},
-		"a zero silent-after": {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubSilentAfterMin: "0"},
+		"a zero silent-after":           {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubSilentAfterMin: "0"},
+		"ingest interval and not a hub": {EnvHubIngestIntervalMin: "5"},
+		"a zero ingest interval":        {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubIngestIntervalMin: "0"},
+		"an ingest interval past the alarms' period": {EnvHubEnabled: "true", EnvHubSpokesJSON: one,
+			EnvHubIngestIntervalMin: "16"},
+		"an ingest interval that is not a number": {EnvHubEnabled: "true", EnvHubSpokesJSON: one,
+			EnvHubIngestIntervalMin: "5m"},
 		"a hub listing itself": {EnvHubEnabled: "true", EnvHubSpokesJSON: one,
 			EnvHubStackID: "spoke-1", EnvHubBucket: "parent-bucket"},
 	} {
