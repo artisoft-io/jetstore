@@ -24,6 +24,7 @@ detail.
 |---|---|
 | **Silent after** | How long a spoke may go without sending a batch before it is shown *silent*: the hub's `JETS_HUB_SILENT_AFTER_MIN`, 180 minutes when it is unset. If the server does not say its setting, the screen takes 180 minutes and says so. |
 | **Group** | Shows one group of spokes, or *All groups*. It narrows every section of the screen. |
+| **Show removed spokes** | Also shows the stacks out of the fleet, marked, in every section. Off when the screen opens. |
 | **Refresh** | Reads everything again. The screen does not refresh by itself. |
 
 **A spoke's group** is the `group` its entry in the hub's `JETS_HUB_SPOKES_JSON` gives it. A spoke
@@ -32,10 +33,17 @@ it reports through, shown *(its parent's)*. A spoke with no group up to the top 
 *(no group)*. **The group is changed in the deployment setting, not on the screen**: the hub reads
 the setting again on every cycle, so a group edited anywhere else would not last.
 
+**The fleet** is what the hub's alarms count: every spoke listed in `JETS_HUB_SPOKES_JSON`, and every
+stack that reports through one. A spoke dropped from the list is **removed**: the hub keeps its row
+and its records, but it and the stacks below it leave the fleet. A stack whose parent the hub does
+not know is **not in the fleet** either. By default the screen leaves both out of every section,
+as the alarms do; *Show removed spokes* shows them, marked.
+
 ## Spokes
 
-One row per spoke the hub knows, **each spoke nested under the hub it reports through** when it is a
-spoke of one of this hub's spokes. The heading counts the spokes shown and the silent ones.
+One row per spoke in the fleet, **each spoke nested under the hub it reports through** when it is a
+spoke of one of this hub's spokes. The heading counts the spokes shown, the silent ones and, when
+they are shown, the ones out of the fleet.
 
 | Column | What it shows |
 |---|---|
@@ -43,7 +51,7 @@ spoke of one of this hub's spokes. The heading counts the spokes shown and the s
 | **Group** | Its group, as above. |
 | **Parent** | The spoke of this hub its records come through; empty for a direct spoke. |
 | **Last seen** | When the hub stored its latest batch, in UTC, and how long ago by the hub's clock; *never* until its first batch. |
-| **Status** | *silent* when it has never sent a batch, or not for longer than the *Silent after* setting; *reporting* otherwise. |
+| **Status** | *silent* when its latest batch is older than the *Silent after* setting, or when it has never sent one and was listed longer ago than that; *never* when it has never sent a batch and is still within that time since it was listed, so a hub deployed before its spokes does not show them silent; *reporting* otherwise. *removed*, with the time it was found dropped, or *not in the fleet*, when it is shown out of the fleet. These are the rules of the hub's `SilentSpokes` alarm. |
 | **JetStore** | The JetStore release it runs. |
 | **Workspace**, **Version** | Its active workspace, and the version of it last compiled. |
 

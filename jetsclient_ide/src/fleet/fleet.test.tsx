@@ -21,7 +21,9 @@ import { FleetScreen } from "./FleetScreen";
 import {
   NO_GROUP,
   effectiveGroups,
+  fleetMembership,
   formatTime,
+  isSilent,
   rollout,
   spokeTree,
   type SpokeRow,
@@ -34,25 +36,36 @@ type Cell = string | null;
 /** Each table's rows, keyed by column name, as the hub's tables hold them. */
 const TABLES: Record<string, Record<string, Cell>[]> = {
   hub_spoke: [
-    { stack_id: "lob-a-hub", account: "111111111111", group_name: "Line A", parent: null, first_seen_at: "2026-12-01 08:00:00+00", last_seen_at: "2026-12-20 09:55:00+00", age_min: "5" },
+    { stack_id: "lob-a-hub", account: "111111111111", group_name: "Line A", parent: null, first_seen_at: "2026-12-01 08:00:00+00", last_seen_at: "2026-12-20 09:55:00+00", registered_at: "2026-12-01 07:00:00+00", removed_at: null, age_sec: "300.25", registered_age_sec: "1650000" },
     // Seen through lob-a-hub, so nothing seeds its group.
-    { stack_id: "lob-a-east", account: null, group_name: null, parent: "lob-a-hub", first_seen_at: "2026-12-01 08:00:00+00", last_seen_at: "2026-12-20 03:20:00+00", age_min: "400" },
-    { stack_id: "lob-b-prod", account: "222222222222", group_name: "Line B", parent: null, first_seen_at: "2026-12-01 08:00:00+00", last_seen_at: "2026-12-20 09:50:00.123+00", age_min: "10" },
-    { stack_id: "new-spoke", account: "333333333333", group_name: null, parent: null, first_seen_at: null, last_seen_at: null, age_min: null },
+    { stack_id: "lob-a-east", account: null, group_name: null, parent: "lob-a-hub", first_seen_at: "2026-12-01 08:00:00+00", last_seen_at: "2026-12-20 03:20:00+00", registered_at: "2026-12-01 08:00:00+00", removed_at: null, age_sec: "24000.5", registered_age_sec: "1640000" },
+    { stack_id: "lob-b-prod", account: "222222222222", group_name: "Line B", parent: null, first_seen_at: "2026-12-01 08:00:00+00", last_seen_at: "2026-12-20 09:50:00.123+00", registered_at: "2026-12-01 07:00:00+00", removed_at: null, age_sec: "600", registered_age_sec: "1650000" },
+    // Listed ten minutes ago and not heard from: within the grace, never seen and not silent.
+    { stack_id: "new-spoke", account: "333333333333", group_name: null, parent: null, first_seen_at: null, last_seen_at: null, registered_at: "2026-12-20 09:50:00+00", removed_at: null, age_sec: null, registered_age_sec: "600" },
+    // Listed five and a half hours ago and never heard from: silent.
+    { stack_id: "late-spoke", account: "444444444444", group_name: "Line B", parent: null, first_seen_at: null, last_seen_at: null, registered_at: "2026-12-20 04:30:00+00", removed_at: null, age_sec: null, registered_age_sec: "20000" },
+    // Dropped from JETS_HUB_SPOKES_JSON, with the stack below it.
+    { stack_id: "lob-c-old", account: "555555555555", group_name: "Line C", parent: null, first_seen_at: "2026-11-01 08:00:00+00", last_seen_at: "2026-12-19 09:00:00+00", registered_at: "2026-11-01 07:00:00+00", removed_at: "2026-12-19 10:00:00+00", age_sec: "90000", registered_age_sec: "4300000" },
+    { stack_id: "lob-c-sub", account: null, group_name: null, parent: "lob-c-old", first_seen_at: "2026-11-01 08:00:00+00", last_seen_at: "2026-12-19 09:00:00+00", registered_at: "2026-11-01 08:00:00+00", removed_at: null, age_sec: "90000", registered_age_sec: "4300000" },
+    // Below a stack the registry does not hold.
+    { stack_id: "stray", account: null, group_name: "Line A", parent: "gone", first_seen_at: "2026-12-20 08:00:00+00", last_seen_at: "2026-12-20 08:00:00+00", registered_at: "2026-12-20 08:00:00+00", removed_at: null, age_sec: "7200", registered_age_sec: "7200" },
   ],
   hub_fleet_state: [
     { origin: "lob-a-hub", jetstore_version: "2026.12.1", workspace_name: "ws_a", workspace_version: "12", observed_at: "2026-12-20 09:55:00+00" },
     { origin: "lob-a-east", jetstore_version: "2026.12.0", workspace_name: "ws_a", workspace_version: "11", observed_at: "2026-12-20 03:20:00+00" },
     { origin: "lob-b-prod", jetstore_version: "2026.12.1", workspace_name: "ws_b", workspace_version: "12", observed_at: "2026-12-20 09:50:00+00" },
+    { origin: "lob-c-old", jetstore_version: "2026.11.0", workspace_name: "ws_c", workspace_version: "9", observed_at: "2026-12-19 09:00:00+00" },
   ],
   hub_pipeline_run: [
     { origin: "lob-a-east", run_key: "42", client: "ClientX", org: "OrgX", process_name: "ProcessP", main_object_type: "TypeT", status: "failed", failure_class: "States.TaskFailed", failure_source: "cause_json", start_time: "2026-12-20 02:00:00+00", last_update: "2026-12-20 02:10:00+00", main_input_records_count: "1-10", dropped_records_count: "1-10" },
     { origin: "lob-b-prod", run_key: "7", client: "ClientY", org: null, process_name: "ProcessQ", main_object_type: "TypeU", status: "failed", failure_class: "States.Timeout", failure_source: "error_json", start_time: "2026-12-20 01:00:00+00", last_update: "2026-12-20 01:30:00+00", main_input_records_count: "5000", dropped_records_count: null },
+    { origin: "lob-c-old", run_key: "3", client: "ClientZ", org: null, process_name: "ProcessR", main_object_type: "TypeV", status: "failed", failure_class: "States.TaskFailed", failure_source: "cause_json", start_time: "2026-12-19 08:00:00+00", last_update: "2026-12-19 08:10:00+00", main_input_records_count: "12", dropped_records_count: null },
     { origin: "lob-b-prod", run_key: "8", client: "ClientY", org: null, process_name: "ProcessQ", main_object_type: "TypeU", status: "completed", failure_class: null, failure_source: null, start_time: "2026-12-20 03:00:00+00", last_update: "2026-12-20 03:30:00+00", main_input_records_count: "5000", dropped_records_count: null },
   ],
   hub_alarm_state: [
     { origin: "lob-a-hub", alarm_name: "jets-api-5xx", state: "ALARM", changed_at: "2026-12-20 09:00:00+00" },
     { origin: "lob-b-prod", alarm_name: "jets-db-cpu", state: "OK", changed_at: "2026-12-19 09:00:00+00" },
+    { origin: "lob-c-sub", alarm_name: "jets-api-5xx", state: "ALARM", changed_at: "2026-12-19 09:30:00+00" },
   ],
   hub_detection: [
     { origin: "lob-b-prod", detection_kind: "anomaly", run_key: "7", signal_type: "freshness", subject_type: "feed", observed_value: "2026-12-18", expected_min: "2026-12-19", expected_max: "2026-12-20", cause_category: null, locus: null, confidence: null, detected_at: "2026-12-20 04:00:00+00" },
@@ -193,10 +206,18 @@ describe("the screen", () => {
       "hub_pipeline_run",
       "hub_spoke",
     ]);
+    // Some stacks are out of the fleet, so every records read names the fleet.
+    const fleet = ["late-spoke", "lob-a-east", "lob-a-hub", "lob-b-prod", "new-spoke"];
     const runs = sent.find((r) => r.fromClauses[0]?.table === "hub_pipeline_run")!;
-    expect(runs.whereClauses).toEqual([{ table: "hub_pipeline_run", column: "status", values: ["failed"] }]);
+    expect(runs.whereClauses).toEqual([
+      { table: "hub_pipeline_run", column: "status", values: ["failed"] },
+      { table: "hub_pipeline_run", column: "origin", values: fleet },
+    ]);
     const alarms = sent.find((r) => r.fromClauses[0]?.table === "hub_alarm_state")!;
-    expect(alarms.whereClauses).toEqual([{ table: "hub_alarm_state", column: "state", values: ["ALARM"] }]);
+    expect(alarms.whereClauses).toEqual([
+      { table: "hub_alarm_state", column: "state", values: ["ALARM"] },
+      { table: "hub_alarm_state", column: "origin", values: fleet },
+    ]);
   });
 
   it("shows the spokes nested under their parent, with silence and versions", async () => {
@@ -205,6 +226,7 @@ describe("the screen", () => {
     await screen.findByTestId("spoke-lob-a-hub");
     const rows = within(section("spokes")).getAllByRole("row").slice(1);
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
+      "spoke-late-spoke",
       "spoke-lob-a-hub",
       "spoke-lob-a-east",
       "spoke-lob-b-prod",
@@ -224,12 +246,18 @@ describe("the screen", () => {
     expect(within(hub).getByText("reporting")).toBeTruthy();
     expect(within(hub).getByText("2026-12-20 09:55 UTC")).toBeTruthy();
 
+    // Never seen, within the grace: "never" in both columns, and not silent.
     const fresh = screen.getByTestId("spoke-new-spoke");
-    expect(within(fresh).getByText("never")).toBeTruthy();
-    expect(within(fresh).getByText("silent")).toBeTruthy();
+    expect(within(fresh).getAllByText("never")).toHaveLength(2);
+    expect(within(fresh).queryByText("silent")).toBeNull();
     expect(within(fresh).getByText(NO_GROUP)).toBeTruthy();
 
-    expect(within(section("spokes")).getByRole("heading").textContent).toBe("Spokes (4, 2 silent)");
+    // Never seen, past the grace: silent.
+    const late = screen.getByTestId("spoke-late-spoke");
+    expect(within(late).getByText("never")).toBeTruthy();
+    expect(within(late).getByText("silent")).toBeTruthy();
+
+    expect(within(section("spokes")).getByRole("heading").textContent).toBe("Spokes (5, 2 silent)");
     expect(screen.getByTestId("fleet-silent-after").textContent).toBe("Silent after 180 minutes");
   });
 
@@ -238,6 +266,8 @@ describe("the screen", () => {
     renderScreen(api);
     const east = await screen.findByTestId("spoke-lob-a-east");
     expect(within(east).getByText("reporting")).toBeTruthy();
+    // 333 minutes since it was listed, within a grace of 500.
+    expect(within(screen.getByTestId("spoke-late-spoke")).queryByText("silent")).toBeNull();
     cleanup();
 
     const { api: api2 } = await clientWith({ hub: true, capabilities: ["hub_view"] });
@@ -263,11 +293,13 @@ describe("the screen", () => {
       "Line A | 2026.12.0 | 1",
       "Line A | 2026.12.1 | 1",
       "Line B | 2026.12.1 | 1",
+      "Line B | not reported | 1",
     ]);
     expect(lines(workspace!)).toEqual([
       "(no group) | not reported | 1",
       "Line A | ws_a 11 | 1",
       "Line A | ws_a 12 | 1",
+      "Line B | not reported | 1",
       "Line B | ws_b 12 | 1",
     ]);
   });
@@ -305,6 +337,8 @@ describe("the screen", () => {
     const alarm = await screen.findByTestId("alarm-lob-a-hub-jets-api-5xx");
     expect(within(alarm).getByText("2026-12-20 09:00 UTC")).toBeTruthy();
     expect(screen.queryByTestId("alarm-lob-b-prod-jets-db-cpu")).toBeNull();
+    // A removed spoke's stack is out of the fleet, and so out of the alarms.
+    expect(screen.queryByTestId("alarm-lob-c-sub-jets-api-5xx")).toBeNull();
 
     const detections = within(section("detections")).getAllByRole("row").slice(1);
     expect(detections.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
@@ -327,6 +361,7 @@ describe("the screen", () => {
     renderScreen(api);
     await screen.findByTestId("run-lob-b-prod-7");
     const select = screen.getByLabelText("Group") as HTMLSelectElement;
+    // Line C is the removed spoke's, and is not offered.
     expect([...select.options].map((o) => o.textContent)).toEqual(["All groups", "Line A", "Line B", NO_GROUP]);
 
     sent.length = 0;
@@ -336,6 +371,7 @@ describe("the screen", () => {
 
     // The spokes and the rollout follow, the nested spoke with its parent.
     const spokes = within(section("spokes")).getAllByRole("row").slice(1);
+    // stray is in Line A and outside the fleet, so not shown.
     expect(spokes.map((r) => r.getAttribute("data-testid"))).toEqual(["spoke-lob-a-hub", "spoke-lob-a-east"]);
     expect(within(section("rollout")).queryByText("Line B")).toBeNull();
     expect(screen.getByTestId("alarm-lob-a-hub-jets-api-5xx")).toBeTruthy();
@@ -357,6 +393,51 @@ describe("the screen", () => {
   });
 });
 
+describe("removed spokes", () => {
+  it("leaves a removed spoke, the stacks below it and a stray out by default", async () => {
+    const { api } = await clientWith(ON_A_HUB);
+    renderScreen(api);
+    await screen.findByTestId("run-lob-a-east-42");
+    for (const id of ["lob-c-old", "lob-c-sub", "stray"]) expect(screen.queryByTestId(`spoke-${id}`)).toBeNull();
+    expect(within(section("rollout")).queryByText(/Line C/)).toBeNull();
+    expect(within(section("rollout")).queryByText("2026.11.0")).toBeNull();
+    expect(screen.queryByTestId("run-lob-c-old-3")).toBeNull();
+  });
+
+  it("shows them marked when asked, and counts none of them silent", async () => {
+    const { api, sent } = await clientWith(ON_A_HUB);
+    renderScreen(api);
+    await screen.findByTestId("run-lob-a-east-42");
+    sent.length = 0;
+    fireEvent.click(screen.getByLabelText("Show removed spokes"));
+    const old = await screen.findByTestId("spoke-lob-c-old");
+    expect(within(old).getByText("removed")).toBeTruthy();
+    expect(within(old).getByText("2026-12-19 10:00 UTC")).toBeTruthy();
+    const sub = screen.getByTestId("spoke-lob-c-sub");
+    expect(sub.getAttribute("data-depth")).toBe("1");
+    expect(within(sub).getByText("removed")).toBeTruthy();
+    expect(within(screen.getByTestId("spoke-stray")).getByText("not in the fleet")).toBeTruthy();
+    expect(within(section("spokes")).getByRole("heading").textContent).toBe("Spokes (8, 2 silent, 3 out of the fleet)");
+
+    const [jetstore] = within(section("rollout")).getAllByRole("table");
+    const lines = within(jetstore!)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => [...r.children].map((c) => c.textContent).join(" | "));
+    expect(lines).toContain("Line C (removed) | 2026.11.0 | 1");
+    expect(lines).toContain("Line A (not in the fleet) | not reported | 1");
+
+    // Every stack is in view, so the records are read whole.
+    await screen.findByTestId("run-lob-c-old-3");
+    expect(screen.getByTestId("alarm-lob-c-sub-jets-api-5xx")).toBeTruthy();
+    const runs = sent.find((r) => r.fromClauses[0]?.table === "hub_pipeline_run")!;
+    expect(runs.whereClauses).toEqual([{ table: "hub_pipeline_run", column: "status", values: ["failed"] }]);
+    expect([...(screen.getByLabelText("Group") as HTMLSelectElement).options].map((o) => o.textContent)).toContain(
+      "Line C",
+    );
+  });
+});
+
 describe("the model", () => {
   const spoke = (over: Partial<SpokeRow>): SpokeRow => ({
     stackId: "s",
@@ -365,7 +446,10 @@ describe("the model", () => {
     parent: null,
     firstSeenAt: null,
     lastSeenAt: null,
-    ageMin: null,
+    registeredAt: null,
+    removedAt: null,
+    ageSec: null,
+    registeredAgeSec: null,
     ...over,
   });
 
@@ -379,6 +463,39 @@ describe("the model", () => {
       spoke({ stackId: "y", parent: "x" }),
     ]);
     expect(Object.fromEntries(groups)).toEqual({ top: "G", mid: "G", leaf: "G", own: "H", x: NO_GROUP, y: NO_GROUP });
+  });
+
+  it("is silent by the alarm's rule: an old batch, or none since a registration older than the setting", () => {
+    const seen = { lastSeenAt: "2026-12-20 00:00:00+00" };
+    expect(isSilent(spoke({ ...seen, ageSec: 180 * 60 }), 180)).toBe(false);
+    expect(isSilent(spoke({ ...seen, ageSec: 180 * 60 + 0.5 }), 180)).toBe(true);
+    expect(isSilent(spoke({ registeredAgeSec: 180 * 60 }), 180)).toBe(false);
+    expect(isSilent(spoke({ registeredAgeSec: 180 * 60 + 0.5 }), 180)).toBe(true);
+    // No registration time: the alarm's comparison is null, so not silent.
+    expect(isSilent(spoke({}), 180)).toBe(false);
+  });
+
+  it("places a stack in the fleet through its direct spoke", () => {
+    const m = fleetMembership([
+      spoke({ stackId: "a" }),
+      spoke({ stackId: "a1", parent: "a" }),
+      spoke({ stackId: "r", removedAt: "2026-12-19 10:00:00+00" }),
+      spoke({ stackId: "r1", parent: "r" }),
+      spoke({ stackId: "r2", parent: "r1" }),
+      spoke({ stackId: "o", parent: "gone" }),
+      spoke({ stackId: "x", parent: "y" }),
+      spoke({ stackId: "y", parent: "x" }),
+    ]);
+    expect(Object.fromEntries(m)).toEqual({
+      a: "fleet",
+      a1: "fleet",
+      r: "removed",
+      r1: "removed",
+      r2: "removed",
+      o: "outside",
+      x: "outside",
+      y: "outside",
+    });
   });
 
   it("places every spoke once, a loop's members at the top", () => {

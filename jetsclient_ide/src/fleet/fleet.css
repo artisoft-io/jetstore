@@ -75,6 +75,24 @@
   background: var(--good-bg);
 }
 
+.pill.fleet-removed,
+.pill.fleet-not-in-the-fleet,
+.pill.fleet-never {
+  color: var(--ink-2);
+}
+
+/* A stack out of the fleet, shown only on request, reads as set aside. */
+.fleet-out {
+  opacity: 0.65;
+}
+
+.fleet-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
 .pill.fleet-silent {
   color: var(--crit);
   background: var(--crit-bg);

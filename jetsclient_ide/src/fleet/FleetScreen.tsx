@@ -8,6 +8,13 @@
  * every gated entry is (`shell/capabilities.tsx`), and the screen says which
  * capability is missing and reads nothing.
  *
+ * **The fleet is the alarms' fleet** (`countFleet`, jets/hub/ingest/registry.go):
+ * a direct spoke dropped from `JETS_HUB_SPOKES_JSON`, and every stack below it,
+ * is left out of every section, and so is a stack below no direct spoke, unless
+ * *Show removed spokes* is ticked, which shows them marked. A spoke never seen is
+ * *never*, and silent only once the silence time has passed since it was
+ * registered, as the `SilentSpokes` alarm counts it.
+ *
  * **Read-only.** A spoke's group comes from the hub's deployment setting,
  * `JETS_HUB_SPOKES_JSON`, which the ingestion seeds into `hub_spoke.group_name`;
  * a group edited here would be overwritten by the next cycle, so the screen does
@@ -25,13 +32,14 @@ import {
   DEFAULT_SILENT_AFTER_MIN,
   FleetApi,
   HUB_VIEW,
+  MEMBERSHIP_LABEL,
   RECENT_LIMIT,
   effectiveGroups,
+  fleetMembership,
   formatAge,
   formatTime,
   groupsOf,
   isSilent,
-  originsIn,
   rollout,
   spokeTree,
   type FleetData,
@@ -62,13 +70,33 @@ function Fleet({ api, silentAfterMin }: { api: ApiClient; silentAfterMin: number
   const [registry, setRegistry] = useState<{ spokes: SpokeRow[]; fleetStates: FleetStateRow[] } | null>(null);
   const [records, setRecords] = useState<Omit<FleetData, "spokes" | "fleetStates"> | null>(null);
   const [group, setGroup] = useState<string>(ALL_GROUPS);
+  const [showRemoved, setShowRemoved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [nonce, setNonce] = useState(0);
 
   const silentAfter = silentAfterMin ?? DEFAULT_SILENT_AFTER_MIN;
+  // Groups are inherited through every row, a removed parent's included.
   const groups = useMemo(() => effectiveGroups(registry?.spokes ?? []), [registry]);
-  const groupList = useMemo(() => groupsOf(groups), [groups]);
-  const origins = useMemo(() => originsIn(groups, group), [groups, group]);
+  const membership = useMemo(() => fleetMembership(registry?.spokes ?? []), [registry]);
+  const inView = useCallback(
+    (id: string) => showRemoved || membership.get(id) === "fleet",
+    [showRemoved, membership],
+  );
+  const viewSpokes = useMemo(() => (registry?.spokes ?? []).filter((s) => inView(s.stackId)), [registry, inView]);
+  const groupList = useMemo(
+    () => groupsOf(new Map(viewSpokes.map((s) => [s.stackId, groups.get(s.stackId) ?? ""]))),
+    [viewSpokes, groups],
+  );
+  // The records sections are narrowed on the server to the stacks in view: none
+  // when every registered stack is, which is the common case.
+  const origins = useMemo(() => {
+    const all = registry?.spokes ?? [];
+    if (group === ALL_GROUPS && viewSpokes.length === all.length) return null;
+    return viewSpokes
+      .filter((s) => group === ALL_GROUPS || groups.get(s.stackId) === group)
+      .map((s) => s.stackId)
+      .sort();
+  }, [registry, viewSpokes, groups, group]);
   // The serialised list keys the records read, so a re-read of the registry
   // that leaves the group's spokes as they were does not read them again.
   const originsKey = origins === null ? null : origins.join("\n");
@@ -112,8 +140,8 @@ function Fleet({ api, silentAfterMin }: { api: ApiClient; silentAfterMin: number
   }, [group, groupList, registry]);
 
   const shownSpokes = useMemo(
-    () => (registry?.spokes ?? []).filter((s) => group === ALL_GROUPS || groups.get(s.stackId) === group),
-    [registry, groups, group],
+    () => viewSpokes.filter((s) => group === ALL_GROUPS || groups.get(s.stackId) === group),
+    [viewSpokes, groups, group],
   );
   const stateOf = useMemo(
     () => new Map((registry?.fleetStates ?? []).map((s) => [s.origin, s])),
@@ -121,10 +149,12 @@ function Fleet({ api, silentAfterMin }: { api: ApiClient; silentAfterMin: number
   );
   const tree = useMemo(() => spokeTree(shownSpokes), [shownSpokes]);
   const lines = useMemo(
-    () => rollout(shownSpokes, registry?.fleetStates ?? [], groups),
-    [shownSpokes, registry, groups],
+    () => rollout(shownSpokes, registry?.fleetStates ?? [], groups, membership),
+    [shownSpokes, registry, groups, membership],
   );
-  const silentCount = shownSpokes.filter((s) => isSilent(s, silentAfter)).length;
+  const inFleet = (s: SpokeRow) => membership.get(s.stackId) === "fleet";
+  const silentCount = shownSpokes.filter((s) => inFleet(s) && isSilent(s, silentAfter)).length;
+  const outCount = shownSpokes.filter((s) => !inFleet(s)).length;
   const groupLabel = (origin: string | null) => (origin === null ? "" : (groups.get(origin) ?? ""));
 
   return (
@@ -148,6 +178,10 @@ function Fleet({ api, silentAfterMin }: { api: ApiClient; silentAfterMin: number
             ))}
           </select>
         </label>
+        <label className="fleet-toggle">
+          <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} />
+          Show removed spokes
+        </label>
         <button type="button" className="btn" onClick={() => setNonce((n) => n + 1)} disabled={busy}>
           Refresh
         </button>
@@ -157,7 +191,7 @@ function Fleet({ api, silentAfterMin }: { api: ApiClient; silentAfterMin: number
         <main className="main main-scroll fleet">
           <Section
             id="spokes"
-            title={`Spokes (${shownSpokes.length}, ${silentCount} silent)`}
+            title={`Spokes (${shownSpokes.length}, ${silentCount} silent${outCount > 0 ? `, ${outCount} out of the fleet` : ""})`}
             empty={registry !== null && shownSpokes.length === 0 ? "No spoke is registered." : null}
           >
             <table className="fleet-table">
@@ -177,9 +211,22 @@ function Fleet({ api, silentAfterMin }: { api: ApiClient; silentAfterMin: number
               <tbody>
                 {tree.map(({ spoke, depth }) => {
                   const state = stateOf.get(spoke.stackId);
-                  const silent = isSilent(spoke, silentAfter);
+                  const member = membership.get(spoke.stackId) ?? "fleet";
+                  const status =
+                    member !== "fleet"
+                      ? MEMBERSHIP_LABEL[member]
+                      : isSilent(spoke, silentAfter)
+                        ? "silent"
+                        : spoke.lastSeenAt === null
+                          ? "never"
+                          : "reporting";
                   return (
-                    <tr key={spoke.stackId} data-testid={`spoke-${spoke.stackId}`} data-depth={depth}>
+                    <tr
+                      key={spoke.stackId}
+                      data-testid={`spoke-${spoke.stackId}`}
+                      data-depth={depth}
+                      className={member === "fleet" ? undefined : "fleet-out"}
+                    >
                       <th scope="row" style={{ paddingLeft: `${10 + depth * 18}px` }}>
                         {depth > 0 && <span aria-hidden="true">↳ </span>}
                         {spoke.stackId}
@@ -197,14 +244,15 @@ function Fleet({ api, silentAfterMin }: { api: ApiClient; silentAfterMin: number
                         ) : (
                           <>
                             {formatTime(spoke.lastSeenAt)}
-                            {spoke.ageMin !== null && <div className="empty-sub">{formatAge(spoke.ageMin)} ago</div>}
+                            {spoke.ageSec !== null && <div className="empty-sub">{formatAge(spoke.ageSec)} ago</div>}
                           </>
                         )}
                       </td>
                       <td>
-                        <span className={`pill ${silent ? "fleet-silent" : "fleet-reporting"}`}>
-                          {silent ? "silent" : "reporting"}
-                        </span>
+                        <span className={`pill fleet-${status.replace(/ /g, "-")}`}>{status}</span>
+                        {member === "removed" && spoke.removedAt !== null && (
+                          <div className="empty-sub">{formatTime(spoke.removedAt)}</div>
+                        )}
                       </td>
                       <td>{state?.jetstoreVersion ?? ""}</td>
                       <td>{state?.workspaceName ?? ""}</td>

@@ -90,7 +90,7 @@ export function readPayload(
 // ---------------------------------------------------------------------------
 // The rows, one interface per table, in the order the columns are read.
 
-/** `jetsapi.hub_spoke`, the registry, with the minutes since its last batch. */
+/** `jetsapi.hub_spoke`, the registry, with the time since its last batch and its registration. */
 export interface SpokeRow {
   stackId: string;
   account: Cell;
@@ -98,8 +98,14 @@ export interface SpokeRow {
   parent: Cell;
   firstSeenAt: Cell;
   lastSeenAt: Cell;
-  /** Whole minutes from `last_seen_at` to the server's now; null when never seen. */
-  ageMin: number | null;
+  /** When the registry first wrote the row; null on a row written before the column. */
+  registeredAt: Cell;
+  /** When the ingestion found a direct spoke no longer listed; null while it is listed. */
+  removedAt: Cell;
+  /** Seconds from `last_seen_at` to the server's now; null when never seen. */
+  ageSec: number | null;
+  /** Seconds from `registered_at` to the server's now; null when it has none. */
+  registeredAgeSec: number | null;
 }
 
 const SPOKE_COLUMNS: ReadColumn[] = [
@@ -109,12 +115,14 @@ const SPOKE_COLUMNS: ReadColumn[] = [
   { column: "parent" },
   { column: "first_seen_at" },
   { column: "last_seen_at" },
-  // The server's clock, the one that wrote last_seen_at, rather than the
-  // browser's, so a skewed workstation does not call a spoke silent.
-  {
-    column: "age_min",
-    calculatedAs: "(floor(extract(epoch from (now() - hub_spoke.last_seen_at)) / 60))::bigint::text",
-  },
+  { column: "registered_at" },
+  { column: "removed_at" },
+  // The server's clock, the one that wrote last_seen_at and that the alarm
+  // counts by (`countFleet`, jets/hub/ingest/registry.go), rather than the
+  // browser's, so a skewed workstation does not call a spoke silent. Seconds
+  // with their fraction, so the comparison with the setting is the alarm's.
+  { column: "age_sec", calculatedAs: "(extract(epoch from (now() - hub_spoke.last_seen_at)))::text" },
+  { column: "registered_age_sec", calculatedAs: "(extract(epoch from (now() - hub_spoke.registered_at)))::text" },
 ];
 
 /** `jetsapi.hub_fleet_state`: one row per origin, its latest versions. */
@@ -246,7 +254,7 @@ function rowsOf(res: unknown): Cell[][] {
   return Array.isArray(rows) ? (rows as Cell[][]) : [];
 }
 
-function intOrNull(v: Cell): number | null {
+function numberOrNull(v: Cell): number | null {
   if (v === null || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
@@ -282,7 +290,10 @@ export class FleetApi {
         parent: r[3] ?? null,
         firstSeenAt: r[4] ?? null,
         lastSeenAt: r[5] ?? null,
-        ageMin: intOrNull(r[6] ?? null),
+        registeredAt: r[6] ?? null,
+        removedAt: r[7] ?? null,
+        ageSec: numberOrNull(r[8] ?? null),
+        registeredAgeSec: numberOrNull(r[9] ?? null),
       })),
       fleetStates: states.map((r) => ({
         origin: r[0] ?? "",
@@ -417,12 +428,6 @@ export function groupsOf(groups: Map<string, string>): string[] {
   return [...groups.values()].includes(NO_GROUP) ? [...named, NO_GROUP] : named;
 }
 
-/** The stack_ids in `group`, or null for every group. */
-export function originsIn(groups: Map<string, string>, group: string): string[] | null {
-  if (group === ALL_GROUPS) return null;
-  return [...groups.entries()].filter(([, g]) => g === group).map(([id]) => id).sort();
-}
-
 /** A spoke placed in the tree: its depth under the nearest shown ancestor. */
 export interface PlacedSpoke {
   spoke: SpokeRow;
@@ -465,10 +470,54 @@ export function spokeTree(spokes: SpokeRow[]): PlacedSpoke[] {
   return out;
 }
 
-/** Whether a spoke is silent: never seen, or seen longer ago than the setting. */
+/**
+ * Whether a spoke is silent, by the rule of the hub's `SilentSpokes` alarm
+ * (`countFleet`, jets/hub/ingest/registry.go): its last batch is older than the
+ * setting, or it has never sent one and was registered longer ago than the
+ * setting. A spoke never seen within that grace is not silent yet, so a hub
+ * deployed before its spokes does not show them all silent. Whether the spoke
+ * is in the fleet at all is `fleetMembership`'s question.
+ */
 export function isSilent(spoke: SpokeRow, silentAfterMin: number): boolean {
-  if (spoke.lastSeenAt === null) return true;
-  return spoke.ageMin !== null && spoke.ageMin > silentAfterMin;
+  const limit = silentAfterMin * 60;
+  if (spoke.lastSeenAt === null) return spoke.registeredAgeSec !== null && spoke.registeredAgeSec > limit;
+  return spoke.ageSec !== null && spoke.ageSec > limit;
+}
+
+/** Where a stack stands in the fleet. */
+export type Membership =
+  /** A direct spoke still listed, or a stack below one. */
+  | "fleet"
+  /** A direct spoke no longer in `JETS_HUB_SPOKES_JSON`, or a stack below one. */
+  | "removed"
+  /** Below no direct spoke: its parent is not in the registry, or its parents loop. */
+  | "outside";
+
+/**
+ * Each stack's membership, by the alarms' rule (`countFleet`): the fleet is
+ * every direct spoke (no `parent`) not removed, and every stack reached from one
+ * through `parent`. A stack below a removed spoke is removed with it; a stack
+ * below no direct spoke is outside the fleet, which the alarm does not count
+ * either.
+ */
+export function fleetMembership(spokes: SpokeRow[]): Map<string, Membership> {
+  const byId = new Map(spokes.map((s) => [s.stackId, s]));
+  const out = new Map<string, Membership>();
+  for (const s of spokes) {
+    const seen = new Set<string>();
+    let at: SpokeRow | undefined = s;
+    let m: Membership = "outside";
+    while (at !== undefined && !seen.has(at.stackId)) {
+      seen.add(at.stackId);
+      if (at.parent === null) {
+        m = at.removedAt === null ? "fleet" : "removed";
+        break;
+      }
+      at = byId.get(at.parent);
+    }
+    out.set(s.stackId, m);
+  }
+  return out;
 }
 
 /** One line of the rollout: how many spokes of a group run one version. */
@@ -477,6 +526,13 @@ export interface RolloutLine {
   value: string;
   spokes: number;
 }
+
+/** How a stack out of the fleet is marked. */
+export const MEMBERSHIP_LABEL: Readonly<Record<Membership, string>> = {
+  fleet: "",
+  removed: "removed",
+  outside: "not in the fleet",
+};
 
 /** What a spoke that has sent no fleet state runs, as the rollout says it. */
 export const NOT_REPORTED = "not reported";
@@ -490,12 +546,15 @@ export function rollout(
   spokes: SpokeRow[],
   states: FleetStateRow[],
   groups: Map<string, string>,
+  membership: Map<string, Membership> = new Map(),
 ): { jetstore: RolloutLine[]; workspace: RolloutLine[] } {
   const stateOf = new Map(states.map((s) => [s.origin, s]));
   const tally = (valueOf: (s: FleetStateRow | undefined) => string): RolloutLine[] => {
     const counts = new Map<string, RolloutLine>();
     for (const sp of spokes) {
-      const group = groups.get(sp.stackId) ?? NO_GROUP;
+      const m = membership.get(sp.stackId) ?? "fleet";
+      // A stack out of the fleet is counted apart, when it is shown at all.
+      const group = `${groups.get(sp.stackId) ?? NO_GROUP}${m === "fleet" ? "" : ` (${MEMBERSHIP_LABEL[m]})`}`;
       const value = valueOf(stateOf.get(sp.stackId));
       const key = `${group}\u0000${value}`;
       const line = counts.get(key) ?? { group, value, spokes: 0 };
@@ -531,9 +590,10 @@ export function formatTime(value: Cell): string {
   return `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-/** Minutes as the spokes table says them: `45 min`, `3 h 5 min`, `2 d 4 h`. */
-export function formatAge(minutes: number | null): string {
-  if (minutes === null) return "";
+/** Seconds as the spokes table says them, in whole minutes: `45 min`, `3 h 5 min`, `2 d 4 h`. */
+export function formatAge(seconds: number | null): string {
+  if (seconds === null) return "";
+  const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${Math.max(0, minutes)} min`;
   const h = Math.floor(minutes / 60);
   if (h < 48) return `${h} h ${minutes % 60} min`;
