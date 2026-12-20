@@ -61,11 +61,11 @@ func TestVocabulariesMatchTheirSource(t *testing.T) {
 	}
 }
 
+// stepTypes is jets/runbook's step vocabulary, in its order (runbook.StepTypes,
+// which TestStepTypesAreTheDecodersTypes holds to the decoder's stepFields).
 func stepTypes() []string {
 	var out []string
-	for _, s := range []runbook.StepType{runbook.StepQuery, runbook.StepDDL, runbook.StepAssert, runbook.StepWait,
-		runbook.StepRepeat, runbook.StepPause, runbook.StepManual, runbook.StepStartPending, runbook.StepStartPipeline,
-		runbook.StepPutSchemaEvent, runbook.StepCompile} {
+	for _, s := range runbook.StepTypes() {
 		out = append(out, string(s))
 	}
 	return out
