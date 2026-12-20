@@ -71,21 +71,16 @@ const ServiceUser = datatable.RunbookHubControlUser
 // (jets_init_db.sql).
 const RequestCapability = "hub_request"
 
-// lockClass is the first key of the control loops' advisory locks ("HBC"). It
-// is distinct from the other two-key locks of the repository (runbookLockClass,
-// "RBK", in jets/datatable; sessionLockClass, "SRG", in jets/sessionpurge) and
-// from the hub ingestion's, which is its own (jets/hub/ingest).
-const lockClass int32 = 0x48424300
+// lockClass is the first key of the control loops' advisory locks: the class
+// the hub's loops share ("HUB", lockClass in jets/hub/ingest), whose second
+// keys are 1 for the ingestion and 2 for the publisher.
+const lockClass int32 = 0x48554200
 
-// The second keys of the locks.
+// The second keys of the control loops' locks.
 const (
-	lockSpokePoll int32 = 1
-	lockHubIntake int32 = 2
+	lockSpokePoll int32 = 3
+	lockHubIntake int32 = 4
 )
-
-// IntakeInterval is how often a hub reads its spokes' acks and results. A
-// spoke answers at its own poll interval, so a shorter one buys nothing.
-const IntakeInterval = 2 * time.Minute
 
 // PoolFunc returns the apiserver's current pool: a secret rotation replaces
 // it (datatable.RunbookExecutor.Pool).
@@ -222,9 +217,9 @@ func start(ctx context.Context, exec *datatable.RunbookExecutor, newStore storeF
 		}
 		h := NewHub(exec.Pool, store, hubSettings.Spokes)
 		setHub(h)
-		go loop(ctx, "intake of acks and results", IntakeInterval, nil, h.Cycle)
+		go loop(ctx, "intake of acks and results", hubSettings.IngestInterval, nil, h.Cycle)
 		started.Intake = true
-		log.Printf("hub control: reading the acks and results of %d spoke(s) every %v", len(hubSettings.Spokes), IntakeInterval)
+		log.Printf("hub control: reading the acks and results of %d spoke(s) every %v", len(hubSettings.Spokes), hubSettings.IngestInterval)
 	}
 	return started
 }
