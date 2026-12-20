@@ -495,6 +495,38 @@ describe("the run screen", () => {
     expect(screen.getAllByRole("button", { name: "Accept" }).length).toBe(1);
   });
 
+  it("runs a preview a hub-requested run owes, as the person, before Accept", async () => {
+    const owed = { ...ddlAwaiting, preview: null, preview_owed: true };
+    const { api, actions } = await clientWith(
+      {
+        ...sessionsScript(),
+        get_run: { body: { run: runWith("paused", [queryDone, owed], { started_by: "hub_control" }) } },
+        preview: { body: { run: runWith("paused", [queryDone, ddlAwaiting], { started_by: "hub_control" }) } },
+      },
+      ["runbook_execute", "workspace_ide"],
+    );
+    renderAt(api, "/runbooks/run/12");
+    const panel = await screen.findByRole("region", { name: "Confirm make_scratch" });
+    // The statement is shown; the preview is owed, and Accept waits for it.
+    expect(within(panel).getByLabelText("Statement").textContent).toBe(ddlAwaiting.sql);
+    expect(within(panel).getByText(/The preview has not run/)).toBeTruthy();
+    expect((within(panel).getByRole("button", { name: "Accept" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(panel).getByRole("button", { name: "Deny" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(panel).getByRole("button", { name: "Run the preview" }));
+    await within(panel).findByText("DELETE 0");
+    expect(actions("preview")[0]!.body).toEqual({ action: "preview", run_key: 12, step_key: 103 });
+    expect((within(panel).getByRole("button", { name: "Accept" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(panel).queryByRole("button", { name: "Run the preview" })).toBeNull();
+  });
+
+  it("offers the owed preview only to a person who may preview it", async () => {
+    const owed = { ...ddlAwaiting, preview: null, preview_owed: true };
+    const { api } = await clientWith({ ...sessionsScript(), get_run: { body: { run: runWith("paused", [owed]) } } });
+    renderAt(api, "/runbooks/run/12");
+    const panel = await screen.findByRole("region", { name: "Confirm make_scratch" });
+    expect((within(panel).getByRole("button", { name: "Run the preview" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("accepts with the comment, and sends no actor", async () => {
     const { api, actions } = await clientWith({
       ...sessionsScript(),

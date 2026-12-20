@@ -54,6 +54,7 @@ type runbookOps interface {
 	GetRun(ctx context.Context, key int64) (*map[string]any, error)
 	Accept(ctx context.Context, actor string, key, stepKey int64, comment string) (*map[string]any, error)
 	Deny(ctx context.Context, actor string, key, stepKey int64, comment string) (*map[string]any, error)
+	Preview(ctx context.Context, actor string, key, stepKey int64) (*map[string]any, error)
 	Continue(ctx context.Context, actor string, key int64, stepKey *int64) (*map[string]any, error)
 	Skip(ctx context.Context, actor string, key int64, stepKey *int64) (*map[string]any, error)
 	Retry(ctx context.Context, actor string, key int64, stepKey *int64) (*map[string]any, error)
@@ -180,6 +181,8 @@ func runbookDispatch(ctx context.Context, ops runbookOps, a *RunbookAction, acto
 		check, call = needStep, func() (*map[string]any, error) { return ops.Accept(ctx, actor, a.RunKey, *a.StepKey, a.Comment) }
 	case "deny":
 		check, call = needStep, func() (*map[string]any, error) { return ops.Deny(ctx, actor, a.RunKey, *a.StepKey, a.Comment) }
+	case "preview":
+		check, call = needStep, func() (*map[string]any, error) { return ops.Preview(ctx, actor, a.RunKey, *a.StepKey) }
 	case "continue":
 		check, call = needRun, func() (*map[string]any, error) { return ops.Continue(ctx, actor, a.RunKey, a.StepKey) }
 	case "skip":

@@ -1132,7 +1132,7 @@ func TestRunbookTablesMigrate(t *testing.T) {
 		}
 	}
 	if n := f.count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'jetsapi'
-		AND table_name IN ('runbook_run', 'runbook_step_run')`); n != 16+28 {
+		AND table_name IN ('runbook_run', 'runbook_step_run')`); n != 16+29 {
 		t.Fatalf("the tables have %d columns", n)
 	}
 }

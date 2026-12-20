@@ -20,6 +20,10 @@ package datatable
 //     and runs as the person who accepted it, exactly as shown.
 //   - deny: the step is denied, the decision recorded, and the run stays
 //     paused.
+//   - preview: a ddl awaiting confirmation whose preview is owed (a run a hub
+//     requested reaches it as RunbookHubControlUser, who does not preview) is
+//     previewed as the person who asks, and stays awaiting confirmation.
+//     Accept is refused while a preview is owed.
 //   - continue: a pause step is completed. After a denied or failed step the
 //     run goes on to the next step and the denied or failed record stays as it
 //     is: **continue after a deny skips the denied step, and the denial stays in
@@ -380,6 +384,10 @@ func (e *RunbookExecutor) Accept(ctx context.Context, actor string, key, stepKey
 		if err != nil {
 			return err
 		}
+		if f.PreviewOwed {
+			return rbErr(http.StatusConflict,
+				"step %s's preview has not run; preview it before accepting it", f.StepID)
+		}
 		// Refused now rather than when it runs, where it is checked again.
 		if err = e.checkStepCapability(ctx, actor, runbook.StepType(f.Type)); err != nil {
 			return rbErr(http.StatusForbidden, "refused: %v", err)
@@ -414,6 +422,119 @@ func (e *RunbookExecutor) Deny(ctx context.Context, actor string, key, stepKey i
 		}
 		msg := fmt.Sprintf("%s: denied by %s", f.StepID, actor)
 		run.LastError = &msg
+		return nil
+	})
+}
+
+// Preview runs the owed preview of a ddl awaiting confirmation, as actor.
+//
+// A run a hub requested reaches a ddl with a preview as RunbookHubControlUser,
+// which does not hold workspace_ide and is given nothing more, so the executor
+// does not preview it (prepareConfirmation): the step awaits confirmation with
+// preview_owed. The person who opens the step previews it here, under the
+// check the executor makes of a ddl's actor (checkStepCapability, workspace_ide),
+// on the IDE login, rolled back, exactly as the executor previews one. The
+// statements are bound again and must be the ones the step shows. The step
+// stays awaiting confirmation, now with its preview; a preview that fails
+// fails the step, as the executor's does.
+//
+// The preview runs between two transactions on the run's row, not inside one,
+// as the executor's does: a person's Deny or Abort is not held behind it, and
+// Abort cancels it (the IDE connection carries the run's application name).
+func (e *RunbookExecutor) Preview(ctx context.Context, actor string, key, stepKey int64) (*map[string]any, error) {
+	type owed struct {
+		step  *runbook.Step
+		stmts []runbook.BoundStatement
+	}
+	var o owed
+	err := func() error {
+		tx, err := e.db().Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(context.Background())
+		run, err := loadRun(ctx, tx, key, true)
+		if err != nil {
+			return err
+		}
+		if err = runbookWorkspaceRefusal(run.WorkspaceName); err != nil {
+			return &RunbookError{Status: http.StatusBadRequest, Message: err.Error()}
+		}
+		steps, err := loadSteps(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		f, err := e.awaitingConfirmation(run, steps, stepKey)
+		if err != nil {
+			return err
+		}
+		if f.Type != string(runbook.StepDDL) || !f.PreviewOwed {
+			return rbErr(http.StatusConflict, "step %s has no preview owed", f.StepID)
+		}
+		if err = e.checkStepCapability(ctx, actor, runbook.StepDDL); err != nil {
+			return rbErr(http.StatusForbidden, "refused: preview: %v", err)
+		}
+		lr, err := run.pinned()
+		if err != nil {
+			return err
+		}
+		step := lr.Runbook.Step(f.StepID)
+		if step == nil {
+			return rbErr(http.StatusConflict, "step %s is not in the runbook", f.StepID)
+		}
+		text, ok := lr.Files[step.SQLPath(lr.Runbook.Runbook)]
+		if !ok {
+			return rbErr(http.StatusConflict, "step %s: its SQL file is missing", f.StepID)
+		}
+		env, err := buildEnv(run, lr.Runbook, steps)
+		if err != nil {
+			return rbErr(http.StatusConflict, "step %s: %v", f.StepID, err)
+		}
+		stmts, err := runbook.Bind(text, step, env)
+		if err != nil {
+			return rbErr(http.StatusConflict, "step %s: %v", f.StepID, err)
+		}
+		bound, _, sentText, err := boundJSON(stmts)
+		if err != nil {
+			return err
+		}
+		if f.SQL == nil || *f.SQL != sentText || !jsonEqual(bound, f.Bound) ||
+			f.SQLHash == nil || *f.SQLHash != sha256Of(text) {
+			return rbErr(http.StatusConflict,
+				"step %s: what would be previewed is not what the step shows (statements, bound values or SQL file changed); retry the step", f.StepID)
+		}
+		o = owed{step: step, stmts: stmts}
+		return nil
+	}()
+	if err != nil {
+		return nil, err
+	}
+	entries, perr := func() ([]previewEntry, error) {
+		sqlConn, err := e.userSQLConn(ctx, key, true)
+		if err != nil {
+			return nil, err
+		}
+		defer sqlConn.Close(context.Background())
+		return runDDL(ctx, sqlConn, o.stmts, o.step.TimeoutOrDefault(), true, nil)
+	}()
+	return e.control(ctx, key, func(tx pgx.Tx, run *rbRun, steps []*rbStep) error {
+		f, err := e.awaitingConfirmation(run, steps, stepKey)
+		if err != nil {
+			return err
+		}
+		if !f.PreviewOwed {
+			// Another person's preview was recorded first.
+			return nil
+		}
+		if perr != nil {
+			return e.failStep(ctx, tx, run, f, o.step, actor, "preview: "+pgErrorText(perr), false)
+		}
+		preview, _ := json.Marshal(entries)
+		if err = setStep(ctx, tx, f.Key, `preview = $1::jsonb, preview_owed = false`,
+			[]any{nilIfEmpty(preview)}, actor, "previewed", ""); err != nil {
+			return err
+		}
+		f.PreviewOwed = false
 		return nil
 	})
 }
