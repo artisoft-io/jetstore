@@ -22,37 +22,7 @@ var valueList = regexp.MustCompile(`^[^.]*?, one of: ([a-z_]+(?:, [a-z_]+)*)\.`)
 // the FailureSource constants of failure_details.go, read from its source so a
 // constant added there fails here until the description lists it.
 func TestTheFailureSourceDescriptionNamesEveryValue(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "failure_details.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var values []string
-	for _, d := range f.Decls {
-		g, ok := d.(*ast.GenDecl)
-		if !ok || g.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range g.Specs {
-			vs := spec.(*ast.ValueSpec)
-			for i, name := range vs.Names {
-				if !strings.HasPrefix(name.Name, "FailureSource") || i >= len(vs.Values) {
-					continue
-				}
-				lit, ok := vs.Values[i].(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					t.Fatalf("%s is not a string literal", name.Name)
-				}
-				v, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				values = append(values, v)
-			}
-		}
-	}
-	if len(values) < 8 {
-		t.Fatalf("read %d FailureSource values from failure_details.go, want 8 at least: %v", len(values), values)
-	}
+	values := failureSourceValues(t)
 
 	data, err := os.ReadFile(filepath.Join("..", "jets_schema.json"))
 	if err != nil {
@@ -94,4 +64,43 @@ func TestTheFailureSourceDescriptionNamesEveryValue(t *testing.T) {
 	if checked != 2 {
 		t.Errorf("checked %d failure_source columns, want pipeline_execution_status's and its archive's", checked)
 	}
+}
+
+// failureSourceValues reads the FailureSource constants of failure_details.go
+// from its source, so a constant added there is seen by every test that holds a
+// description to them.
+func failureSourceValues(t *testing.T) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "failure_details.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values []string
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range g.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "FailureSource") || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Fatalf("%s is not a string literal", name.Name)
+				}
+				v, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				values = append(values, v)
+			}
+		}
+	}
+	if len(values) < 8 {
+		t.Fatalf("read %d FailureSource values from failure_details.go, want 8 at least: %v", len(values), values)
+	}
+	return values
 }
