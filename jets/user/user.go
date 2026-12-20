@@ -40,6 +40,8 @@ type User struct {
 //  - user_admin: Administer users (update/users, delete/users), never the admin's own row
 //  - delete_session: Delete a session completely
 //  - pipeline_hold: Put pipeline starts on hold and release them (jets/pipelinehold)
+//  - hub_view: See a hub's fleet of spokes (jets/hub/contract)
+//  - hub_request: Propose a runbook run to a spoke from a hub (jets/hub/contract)
 // NOTE: role_capability table is initialized in jets_init_db.sql, which lists them all
 
 func NewUser(email string) *User {
