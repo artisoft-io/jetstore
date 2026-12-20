@@ -96,13 +96,13 @@ Every record travels in an envelope. A request, an ack and a runbook result are 
 | `detection_kind` | `enum`: `anomaly`, `hypothesis` | yes |  | An anomaly (jetsapi.anomaly) or a causal hypothesis (jetsapi.hypothesis). | A closed vocabulary. |
 | `detection_ref` | `ref` | yes |  | The SHA-256 of the spoke's anomaly_id or hypothesis_id, so the hub tells detections apart. | A digest; the id's text, which embeds a table name and a session id, is not sent. |
 | `run_key` | `integer` |  |  | The run the detection is about, when it is about one (the pipeline_run's run_key). | A serial number. |
-| `signal_type` | `enum`: `volume`, `freshness`, `schema`, `distribution`, `rule_breach`, `cost`, `duration`, `rejection_rate`, `cardinality`, `referential`, `step_regression`, `worker_stall`, `arrival` |  |  | An anomaly's signal (anomaly_signal_type). | The closed vocabulary of anomaly_signal_type_ck. |
-| `subject_type` | `enum`: `feed`, `pipeline`, `stage`, `run`, `table`, `column`, `worker`, `edge` |  |  | What an anomaly is about (anomaly_subject_type); its subject_ref, a name, is not sent. | The closed vocabulary of anomaly_subject_type_ck. |
+| `signal_type` | `open_enum`: `volume`, `freshness`, `schema`, `distribution`, `rule_breach`, `cost`, `duration`, `rejection_rate`, `cardinality`, `referential`, `step_regression`, `worker_stall`, `arrival` |  |  | An anomaly's signal (anomaly_signal_type). | The closed vocabulary of anomaly_signal_type_ck. |
+| `subject_type` | `open_enum`: `feed`, `pipeline`, `stage`, `run`, `table`, `column`, `worker`, `edge` |  |  | What an anomaly is about (anomaly_subject_type); its subject_ref, a name, is not sent. | The closed vocabulary of anomaly_subject_type_ck. |
 | `observed_value` | `value` |  | yes | An anomaly's observed value, when it is a number or a date (anomaly_observed_value). | A number or a delivery period's date, never prose; an integer from 1 to 10 is suppressed as a count. |
 | `expected_min` | `value` |  | yes | An anomaly's expected minimum, when it is a number or a date (anomaly_expected_min). | As observed_value; the expected basis, a sentence, is not sent. |
 | `expected_max` | `value` |  | yes | An anomaly's expected maximum, when it is a number or a date (anomaly_expected_max). | As observed_value; the deviation magnitude is not sent, because with an expected value it would give back a suppressed count. |
-| `cause_category` | `enum`: `source_delivery_failure`, `source_content_change`, `transport_failure`, `parse_failure`, `validation_breach`, `transformation_defect`, `infrastructure_failure`, `dependency_failure`, `capacity_or_cost_deviation`, `benign_variation` |  |  | A hypothesis's cause class (hypothesis.cause_category); null when it names none. | The closed vocabulary of hypothesis_cause_category_ck; the cause sentence and all evidence are not sent. |
-| `locus` | `enum`: `run_not_started`, `step_never_started`, `worker_not_terminated`, `worker_failed`, `sink_failed_under_completed_worker`, `rows_lost_silently`, `per_record_failures_reported`, `per_record_failures_unreportable`, `written_not_arrived`, `delivery_overdue`, `delivery_departs_profile`, `job_failed`, `main_input_empty`, `run_error_reported` |  |  | Where in the execution record a hypothesis was raised (hypothesis_locus). | The closed vocabulary of hypothesis_locus_ck. |
+| `cause_category` | `open_enum`: `source_delivery_failure`, `source_content_change`, `transport_failure`, `parse_failure`, `validation_breach`, `transformation_defect`, `infrastructure_failure`, `dependency_failure`, `capacity_or_cost_deviation`, `benign_variation` |  |  | A hypothesis's cause class (hypothesis.cause_category); null when it names none. | The closed vocabulary of hypothesis_cause_category_ck; the cause sentence and all evidence are not sent. |
+| `locus` | `open_enum`: `run_not_started`, `step_never_started`, `worker_not_terminated`, `worker_failed`, `sink_failed_under_completed_worker`, `rows_lost_silently`, `per_record_failures_reported`, `per_record_failures_unreportable`, `written_not_arrived`, `delivery_overdue`, `delivery_departs_profile`, `job_failed`, `main_input_empty`, `run_error_reported` |  |  | Where in the execution record a hypothesis was raised (hypothesis_locus). | The closed vocabulary of hypothesis_locus_ck. |
 | `confidence` | `number` |  |  | A hypothesis's confidence, from 0 to 1. | A number the ranker computes. |
 | `detected_at` | `timestamp` | yes |  | When the anomaly was detected, or the hypothesis's incident was. | A time of the platform. |
 
@@ -113,7 +113,7 @@ Every record travels in an envelope. A request, an ack and a runbook result are 
 | `request_id` | `id` | yes |  | The hub's request the run was started for. | An id the hub made. |
 | `runbook` | `token` | yes |  | The runbook's name, its file name without .rb.json. | A file name of the workspace, with no path. |
 | `run_key` | `integer` | yes |  | The run's key at the spoke (runbook_run.key). | A serial number. |
-| `status` | `enum`: `running`, `paused`, `completed`, `failed`, `aborted` | yes |  | The run's status (runbook_run.status). | The closed vocabulary of jets/runbook. |
+| `status` | `open_enum`: `running`, `paused`, `completed`, `failed`, `aborted` | yes |  | The run's status (runbook_run.status). | The closed vocabulary of jets/runbook. |
 | `started_at` | `timestamp` | yes |  | When the run started. | A time of the platform. |
 | `finished_at` | `timestamp` |  |  | When the run finished. | A time of the platform. |
 | `released_at` | `timestamp` | yes |  | When a person released the result. | A time of the platform. |
@@ -128,10 +128,10 @@ One execution of one step of a released runbook run, in `runbook_result`'s `step
 |---|---|---|---|---|---|
 | `step_id` | `token` | yes |  | The step's id in the runbook. | An identifier the runbook's author wrote. |
 | `iteration` | `integer` | yes |  | The repeat iteration, from 0. | A number. |
-| `type` | `enum`: `query`, `ddl`, `assert`, `wait`, `repeat`, `pause`, `manual`, `start_pending`, `start_pipeline`, `put_schema_event`, `compile` | yes |  | The step's type. | The closed vocabulary of jets/runbook. |
-| `status` | `enum`: `pending`, `running`, `waiting`, `awaiting_confirmation`, `awaiting_input`, `completed`, `failed`, `skipped`, `denied`, `interrupted` | yes |  | The step's status. | The closed vocabulary of jets/runbook. |
+| `type` | `open_enum`: `query`, `ddl`, `assert`, `wait`, `repeat`, `pause`, `manual`, `start_pending`, `start_pipeline`, `put_schema_event`, `compile` | yes |  | The step's type. | The closed vocabulary of jets/runbook. |
+| `status` | `open_enum`: `pending`, `running`, `waiting`, `awaiting_confirmation`, `awaiting_input`, `completed`, `failed`, `skipped`, `denied`, `interrupted` | yes |  | The step's status. | The closed vocabulary of jets/runbook. |
 | `row_count` | `count` |  | yes | Every row a query or wait step returned (runbook_step_run.row_count). | A count, suppressed from 1 to 10. |
-| `assert_outcome` | `enum`: `held`, `failed` |  |  | An assert step's outcome: held, or failed (which includes a condition that could not be evaluated); null for other steps. | A closed vocabulary; the assert's message is not sent. |
+| `assert_outcome` | `open_enum`: `held`, `failed` |  |  | An assert step's outcome: held, or failed (which includes a condition that could not be evaluated); null for other steps. | A closed vocabulary; the assert's message is not sent. |
 | `rows` | `rows` |  |  | The step's rows, null unless the person releasing the result chose to send them. | **The releaser's decision.** The releaser's decision, made with the rows in front of them; the only field not reviewed here. |
 
 ## request
@@ -139,7 +139,7 @@ One execution of one step of a released runbook run, in `runbook_result`'s `step
 | Field | Type | Required | Suppressed | Meaning | PHI review |
 |---|---|---|---|---|---|
 | `request_id` | `id` | yes |  | The request's id, made by the hub. | A time and random digits. |
-| `request_kind` | `enum`: `run_runbook`, `report_versions` | yes |  | What is asked: run_runbook, or report_versions (reserved). | A closed vocabulary. |
+| `request_kind` | `open_enum`: `run_runbook`, `report_versions` | yes |  | What is asked: run_runbook, or report_versions (reserved). | A closed vocabulary. |
 | `runbook` | `token` |  |  | The runbook to run, for run_runbook. | A file name of the spoke's workspace, with no path. |
 | `parameters` | `parameters` | yes |  | The runbook's parameters by name, as scalars or lists of scalars. | Flows from the hub to the spoke and holds what a hub user typed; nothing in it comes from a spoke. |
 | `requested_by_role` | `token` | yes |  | The role of the hub user who asked. | A role name; the hub keeps the user's email in jetsapi.hub_request. |
@@ -151,7 +151,7 @@ One execution of one step of a released runbook run, in `runbook_result`'s `step
 |---|---|---|---|---|---|
 | `request_id` | `id` | yes |  | The request answered. | An id the hub made. |
 | `outcome` | `enum`: `accepted`, `refused` | yes |  | Accepted or refused. | A closed vocabulary. |
-| `refusal_class` | `enum`: `malformed`, `unsupported_kind`, `unknown_runbook`, `invalid_parameters`, `already_running`, `not_permitted`, `failed_to_start` |  |  | Why a request was refused; null when it was accepted. | A closed vocabulary; no error message is sent. |
+| `refusal_class` | `open_enum`: `malformed`, `unsupported_kind`, `unknown_runbook`, `invalid_parameters`, `already_running`, `not_permitted`, `failed_to_start` |  |  | Why a request was refused; null when it was accepted. | A closed vocabulary; no error message is sent. |
 | `run_key` | `integer` |  |  | The runbook run the request started (runbook_run.key), null when refused. | A serial number. |
 | `acked_at` | `timestamp` | yes |  | When the spoke answered. | A time of the platform. |
 
@@ -161,7 +161,7 @@ One execution of one step of a released runbook run, in `runbook_result`'s `step
 |---|---|
 | `name` | 1 to 128 printable characters, none of them `/`, `@` or `=`, which every file key and every email carries |
 | `token` | 1 to 128 characters with no space, from `A-Z a-z 0-9 . _ - : + * $` |
-| `enum` | one value of the field's vocabulary |
+| `enum` | one value of the field's vocabulary; a reader refuses any other, so a value added to it is a new contract version, and the readers (the hubs, and the spokes for a request) are upgraded first |
 | `open_enum` | one value of the field's vocabulary when the record's origin sends it; a hub reads and forwards any `token`, so a hub on an older release accepts a value a newer release added to the vocabulary |
 | `commit` | a git commit's hex sha, 7 to 64 digits |
 | `stack_id` | a `stack_id`: a lowercase letter or digit, then up to 39 lowercase letters, digits and dashes |
