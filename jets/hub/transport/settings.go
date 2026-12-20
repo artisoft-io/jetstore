@@ -25,6 +25,8 @@ const (
 	EnvHubSilentAfterMin = "JETS_HUB_SILENT_AFTER_MIN"
 	// EnvHubForwardKinds, on a hub that is a spoke, lists the record kinds it forwards to its parent.
 	EnvHubForwardKinds = "JETS_HUB_FORWARD_KINDS"
+	// EnvHubIngestIntervalMin is how often, in minutes, the hub's ingestion reads its spokes' batches.
+	EnvHubIngestIntervalMin = "JETS_HUB_INGEST_INTERVAL_MIN"
 
 	// EnvHubStackID is the stack's stack_id in its parent hub's fleet.
 	EnvHubStackID = "JETS_HUB_STACK_ID"
@@ -47,7 +49,8 @@ const (
 
 // HubSettingNames are the hub's deployment settings, in the order of the spec.
 func HubSettingNames() []string {
-	return []string{EnvHubEnabled, EnvHubSpokesJSON, EnvHubSilentAfterMin, EnvHubForwardKinds}
+	return []string{EnvHubEnabled, EnvHubSpokesJSON, EnvHubSilentAfterMin, EnvHubForwardKinds,
+		EnvHubIngestIntervalMin}
 }
 
 // SpokeSettingNames are the spoke's deployment settings, in the order of the spec.
@@ -60,7 +63,18 @@ func SpokeSettingNames() []string {
 // counts it silent, when JETS_HUB_SILENT_AFTER_MIN is unset.
 const DefaultSilentAfter = 180 * time.Minute
 
-// maxIntervalMin bounds every setting in minutes: a week.
+// DefaultIngestInterval is how often the hub's ingestion runs when
+// JETS_HUB_INGEST_INTERVAL_MIN is unset.
+const DefaultIngestInterval = 5 * time.Minute
+
+// MaxIngestIntervalMin bounds JETS_HUB_INGEST_INTERVAL_MIN. The hub's alarms
+// read the largest count the ingestion wrote in a 15-minute period
+// (hubAlarmPeriod, cdk/jetstore_one/stack/build_hub.go), and missing data is not
+// breaching, so a cycle longer than the period would leave periods with no count
+// and let an alarm return to OK while its cause stands.
+const MaxIngestIntervalMin = 15
+
+// maxIntervalMin bounds every other setting in minutes: a week.
 const maxIntervalMin = 7 * 24 * 60
 
 // SpokeSettings are a spoke's settings.
@@ -105,6 +119,8 @@ type HubSettings struct {
 	// ForwardKinds, on a hub that is a spoke, are the record kinds it forwards to
 	// its parent; nil forwards every kind.
 	ForwardKinds []string
+	// IngestInterval is how often the ingestion reads the spokes' batches.
+	IngestInterval time.Duration
 }
 
 // SpokeSettingsFromEnv reads the spoke's settings now. ok is false when the stack
@@ -194,6 +210,9 @@ func hubSettingsFrom(getenv func(string) string) (HubSettings, bool, error) {
 		}
 	}
 	if h.SilentAfter, err = minutesFrom(getenv, EnvHubSilentAfterMin, DefaultSilentAfter); err != nil {
+		return HubSettings{}, false, err
+	}
+	if h.IngestInterval, err = boundedMinutesFrom(getenv, EnvHubIngestIntervalMin, DefaultIngestInterval, MaxIngestIntervalMin); err != nil {
 		return HubSettings{}, false, err
 	}
 	if v := getenv(EnvHubForwardKinds); v != "" {
@@ -300,13 +319,18 @@ func ParseForwardKinds(raw string) ([]string, error) {
 
 // minutesFrom reads a setting in whole minutes, 1 to a week; unset gives def.
 func minutesFrom(getenv func(string) string, name string, def time.Duration) (time.Duration, error) {
+	return boundedMinutesFrom(getenv, name, def, maxIntervalMin)
+}
+
+// boundedMinutesFrom reads a setting in whole minutes, 1 to max; unset gives def.
+func boundedMinutesFrom(getenv func(string) string, name string, def time.Duration, max int) (time.Duration, error) {
 	v := getenv(name)
 	if v == "" {
 		return def, nil
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 || n > maxIntervalMin {
-		return 0, fmt.Errorf("%s=%q is not a whole number of minutes from 1 to %d", name, v, maxIntervalMin)
+	if err != nil || n < 1 || n > max {
+		return 0, fmt.Errorf("%s=%q is not a whole number of minutes from 1 to %d", name, v, max)
 	}
 	return time.Duration(n) * time.Minute, nil
 }

@@ -668,6 +668,8 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 //	default 180)
 // JETS_HUB_FORWARD_KINDS (optional on a hub that is a spoke, the record kinds it forwards to its
 //	parent, comma-separated; unset forwards all)
+// JETS_HUB_INGEST_INTERVAL_MIN (optional on a hub, minutes between the ingestion's cycles, 1 to
+//	15, the hub's alarms' period; default 5)
 // JETS_HUB_STACK_ID, JETS_HUB_BUCKET (optional, together make the stack a spoke: its stack_id in its
 //	parent hub's fleet, and the parent's bucket, the HubBucketName output of the hub's stack)
 // JETS_HUB_BUCKET_REGION (optional on a spoke, the bucket's region when it is not AWS_REGION)

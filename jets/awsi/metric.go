@@ -31,6 +31,18 @@ var metricOut io.Writer = os.Stdout
 // metric without dimensions ("A DimensionSet MAY be empty", CloudWatch User Guide,
 // "Specification: Embedded metric format").
 func LogMetric(metricName string, dimensions map[string]string, count int) error {
+	return LogMetricIn(PipelineMetricNamespace, metricName, dimensions, count)
+}
+
+// LogMetricIn is LogMetric in the namespace given: the line is the same, the namespace is
+// namespace. The hub's ingestion writes its three counts in JetStore/Hub with it, from the
+// apiserver, whose standard output its ECS task sends to CloudWatch Logs with the awslogs
+// driver; CloudWatch Logs extracts a metric from a line of embedded metric format in any log
+// group, so there too it needs no permission and no call to CloudWatch.
+func LogMetricIn(namespace, metricName string, dimensions map[string]string, count int) error {
+	if namespace == "" {
+		return fmt.Errorf("LogMetric: no namespace")
+	}
 	if metricName == "" {
 		return fmt.Errorf("LogMetric: no metric name")
 	}
@@ -47,7 +59,7 @@ func LogMetric(metricName string, dimensions map[string]string, count int) error
 	doc["_aws"] = map[string]any{
 		"Timestamp": time.Now().UnixMilli(),
 		"CloudWatchMetrics": []map[string]any{{
-			"Namespace":  PipelineMetricNamespace,
+			"Namespace":  namespace,
 			"Dimensions": [][]string{keys},
 			"Metrics":    []map[string]string{{"Name": metricName, "Unit": "Count"}},
 		}},
