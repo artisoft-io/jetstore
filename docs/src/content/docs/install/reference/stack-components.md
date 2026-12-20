@@ -405,6 +405,21 @@ Rotates all four secrets.
 - **Alarms** (`jetstore_alarms.go`): pipeline failures (`autoLoaderFailed`, `autoServerFailed`), ELB
   target response time / 5XX / unhealthy hosts, and RDS disk queue depth, CPU (above
   `JETS_CPU_UTILIZATION_ALARM_THRESHOLD` percent, default 60), serverless capacity and freeable memory. Each fires an SNS action only when `JETS_SNS_ALARM_TOPIC_ARN` is set.
+- **Failed-run alarms** (`AddJetStoreAlarms`, `jetstore_alarms.go`): `autoLoaderFailed` and
+  `autoServerFailed`, each plus the stack suffix, fire when the status update records a run as
+  `failed`: `autoLoaderFailed` for a loader run (the `Jets_Loader` pipeline, which loads a file into
+  its staging table), `autoServerFailed` for every other pipeline run, whoever started it. Either
+  alarm goes to `ALARM` within the five-minute period the run fails in, on one failed run, and
+  returns to `OK` at the first period with none. The run's failure details are on the run, in the
+  UI. The status update Lambda writes the metric, a count of 1 in namespace `JetStore/Pipeline`
+  with no dimension, as a line of [embedded metric format](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format_Specification.html)
+  in its log, from which CloudWatch Logs extracts it; the Lambda needs no
+  `cloudwatch:PutMetricData`. The names reach the Lambda in `JETS_LOADER_FAILED_METRIC` and
+  `JETS_SERVER_FAILED_METRIC`. A metric not written is logged and the run's status is recorded all
+  the same. **Before 2026-12-19 neither alarm could fire**: their metrics were written by the loader
+  and the rules server, both removed in release 3.1.0, and even then with dimensions the alarms do
+  not name. A run that fails before the status update runs, or whose status update fails, raises
+  `StatusUpdateLambdaErrors` instead (below).
 - **Lambda error alarms** (`AddLambdaErrorAlarms`, `jetstore_alarms.go`): one alarm on the `Errors`
   metric of each Lambda that runs unattended and whose failure nothing else records, named
   `<field>Errors` plus the stack suffix (`PurgeDataLambdaErrors`, for one). It fires on any error:
@@ -438,7 +453,8 @@ Rotates all four secrets.
   is then seen only by someone reading the Lambda's log.
 - **Secret rotation failures** (`AddSecretRotationFailedRule`, `jetstore_alarms.go`, since
   2026-12-17): an EventBridge rule on the default bus, `secretRotationFailed` plus the stack suffix,
-  that sends each `RotationFailed` event Secrets Manager logs to the alarm topic. It is built only
+  that sends each `RotationFailed` event Secrets Manager logs for one of the stack's four secrets to
+  the alarm topic. It is built only
   when `JETS_SNS_ALARM_TOPIC_ARN` is set. It is for a rotation that fails before
   `SecretRotationLambda` runs (Secrets Manager unable to invoke it, for a permission, throttling or a
   deleted function), which leaves no row in the database and no `Errors` datapoint. A step that fails
@@ -451,7 +467,7 @@ Rotates all four secrets.
     the events Secrets Manager sends to EventBridge itself are `Secret Label Updated` only
     ([Secret event notifications](https://docs.aws.amazon.com/secretsmanager/latest/userguide/secret-event-notifications.html)).
     The rule matches `source` `aws.secretsmanager`, that detail-type, `eventSource`
-    `secretsmanager.amazonaws.com` and `eventName` `RotationFailed`.
+    `secretsmanager.amazonaws.com`, `eventName` `RotationFailed`, and the secret (below).
   - **It needs a CloudTrail trail that is logging in the account.** An event with a CloudTrail
     detail-type reaches EventBridge only then
     ([AWS service events delivered via AWS CloudTrail](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail.html)),
@@ -459,10 +475,13 @@ Rotates all four secrets.
     ([AWS Secrets Manager events](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-secretsmanager.html)).
     The stack creates no trail; `aws cloudtrail describe-trails` and `get-trail-status` say whether
     the account has one.
-  - **It is not narrowed to the stack's four secrets.** The documentation names no field of the
-    entry that holds the secret, and a pattern on a field the event does not carry matches nothing
-    without a word. A rotation failure of any secret in the account and region is sent; the message
-    is the whole event, which names the secret.
+  - **It matches the stack's four secrets only (since 2026-12-19)**, on
+    `detail.additionalEventData.SecretId`, each secret by its full ARN. The documentation names no
+    field of the entry that holds the secret, and a pattern on a field the event does not carry
+    matches nothing without a word, so until then the rule sent a rotation failure of any secret in
+    the account and region. A `RotationFailed` entry read from a deployed stack's CloudTrail event
+    history on 2026-12-17 names the secret's ARN in that field. The stack creates all four secrets,
+    so it holds their full ARNs and matches them exactly. The message is the whole event.
   - The documentation does not list what causes a `RotationFailed`; that a Lambda Secrets Manager
     could not invoke raises one is a reading of *when rotation fails*. The CloudTrail console's
     *Event history* keeps 90 days of events, so a stack whose rotations failed shows the entries:

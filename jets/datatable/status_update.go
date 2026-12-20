@@ -362,6 +362,9 @@ func (ca *StatusUpdate) CoordinateWork() error {
 		log.Printf("%s %s\n", sessionId, err)
 		return err
 	}
+	// The failed-run metric the stack's pipeline alarms watch, once the status is
+	// recorded (run_failed_metric.go)
+	ca.emitFailedRunMetric(sessionId, runStatus)
 
 	// The run manifest: what the run's document declared, and what the run
 	// wrote for each declaration.

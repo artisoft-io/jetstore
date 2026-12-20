@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awscloudwatch"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awscloudwatchactions"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslambda"
+	"github.com/aws/aws-cdk-go/awscdk/v2/awssecretsmanager"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssns"
 	"github.com/aws/jsii-runtime-go"
 )
@@ -189,15 +190,42 @@ func rotationRulesIn(t *testing.T, template assertions.Template) map[string]map[
 	return out
 }
 
-// With an alarm topic, one rule matches Secrets Manager's RotationFailed entries and sends them
-// to the topic with a role of its own, since an imported topic's policy cannot be changed here.
-func TestSecretRotationFailedRuleWithTopic(t *testing.T) {
+// newRuleTestStack returns a stack holding two secrets, the stack's own as the rule sees them.
+func newRuleTestStack(t *testing.T) (awscdk.Stack, []awssecretsmanager.ISecret) {
+	t.Helper()
 	app := awscdk.NewApp(nil)
 	stack := awscdk.NewStack(app, jsii.String("RuleTestStack"), &awscdk.StackProps{
 		Env: &awscdk.Environment{Account: jsii.String("111111111111"), Region: jsii.String("us-east-2")},
 	})
+	return stack, []awssecretsmanager.ISecret{
+		awssecretsmanager.NewSecret(stack, jsii.String("FirstSecret"), nil),
+		awssecretsmanager.NewSecret(stack, jsii.String("SecondSecret"), nil),
+	}
+}
+
+// refsTo is the logical ids of the stack's resources of type typ, sorted: a secret's ARN is
+// its Ref in the template.
+func refsTo(t *testing.T, template assertions.Template, typ string) []any {
+	t.Helper()
+	ids := []string{}
+	for id := range *template.FindResources(jsii.String(typ), nil) {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := []any{}
+	for _, id := range ids {
+		out = append(out, map[string]any{"Ref": id})
+	}
+	return out
+}
+
+// With an alarm topic, one rule matches Secrets Manager's RotationFailed entries for the
+// stack's secrets, by their ARNs on additionalEventData.SecretId, and sends them to the topic
+// with a role of its own, since an imported topic's policy cannot be changed here.
+func TestSecretRotationFailedRuleWithTopic(t *testing.T) {
+	stack, secrets := newRuleTestStack(t)
 	topic := awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"), jsii.String(testAlarmTopicArn))
-	AddSecretRotationFailedRule(stack, topic, &JetstoreOneStackProps{StackSuffix: "Two"})
+	AddSecretRotationFailedRule(stack, topic, secrets, &JetstoreOneStackProps{StackSuffix: "Two"})
 
 	template := assertions.Template_FromStack(stack, nil)
 	rules := rotationRulesIn(t, template)
@@ -213,8 +241,21 @@ func TestSecretRotationFailedRuleWithTopic(t *testing.T) {
 		if !reflect.DeepEqual(pattern["source"], []any{"aws.secretsmanager"}) ||
 			!reflect.DeepEqual(pattern["detail-type"], []any{"AWS Service Event via CloudTrail"}) ||
 			!reflect.DeepEqual(detail["eventSource"], []any{"secretsmanager.amazonaws.com"}) ||
-			!reflect.DeepEqual(detail["eventName"], []any{"RotationFailed"}) || len(detail) != 2 {
+			!reflect.DeepEqual(detail["eventName"], []any{"RotationFailed"}) || len(detail) != 3 {
 			t.Errorf("event pattern %v", pattern)
+		}
+		// The stack's secrets, each by its full ARN, and nothing else.
+		wantIds := refsTo(t, template, "AWS::SecretsManager::Secret")
+		if len(wantIds) != 2 {
+			t.Fatalf("the test stack has %d secrets, want 2", len(wantIds))
+		}
+		gotIds, _ := detail["additionalEventData"].(map[string]any)["SecretId"].([]any)
+		sort.Slice(gotIds, func(i, j int) bool {
+			return gotIds[i].(map[string]any)["Ref"].(string) < gotIds[j].(map[string]any)["Ref"].(string)
+		})
+		if !reflect.DeepEqual(gotIds, wantIds) ||
+			len(detail["additionalEventData"].(map[string]any)) != 1 {
+			t.Errorf("additionalEventData %v, want SecretId %v", detail["additionalEventData"], wantIds)
 		}
 		targets, _ := props["Targets"].([]any)
 		if len(targets) != 1 {
@@ -237,12 +278,66 @@ func TestSecretRotationFailedRuleWithTopic(t *testing.T) {
 	})
 }
 
-// Without an alarm topic there is no rule: it would notify nobody.
-func TestSecretRotationFailedRuleWithoutTopic(t *testing.T) {
-	app := awscdk.NewApp(nil)
-	stack := awscdk.NewStack(app, jsii.String("RuleTestStack"), nil)
-	AddSecretRotationFailedRule(stack, nil, &JetstoreOneStackProps{})
+// Without an alarm topic there is no rule: it would notify nobody. Nor without a secret: a
+// rule for no secret would match every one.
+func TestSecretRotationFailedRuleWithoutTopicOrSecrets(t *testing.T) {
+	stack, secrets := newRuleTestStack(t)
+	AddSecretRotationFailedRule(stack, nil, secrets, &JetstoreOneStackProps{})
 	if rules := rotationRulesIn(t, assertions.Template_FromStack(stack, nil)); len(rules) != 0 {
 		t.Errorf("got %d rules without a topic, want none", len(rules))
+	}
+	stack, _ = newRuleTestStack(t)
+	topic := awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"), jsii.String(testAlarmTopicArn))
+	AddSecretRotationFailedRule(stack, topic, nil, &JetstoreOneStackProps{})
+	if rules := rotationRulesIn(t, assertions.Template_FromStack(stack, nil)); len(rules) != 0 {
+		t.Errorf("got %d rules without a secret, want none", len(rules))
+	}
+}
+
+// The failed-run alarms watch the metrics the status update writes: namespace
+// JetStore/Pipeline, the names FailedRunMetricNames gives the status update Lambda (stack
+// suffix included), no dimension (the writer writes none), summed over five minutes, firing
+// on one failed run and sending to the topic.
+func TestFailedRunAlarms(t *testing.T) {
+	stack, _ := newAlarmTestStack(t)
+	action := awscloudwatchactions.NewSnsAction(awssns.Topic_FromTopicArn(stack,
+		jsii.String("JetStoreSnsAlarmTopic"), jsii.String(testAlarmTopicArn)))
+	props := &JetstoreOneStackProps{StackSuffix: "Two"}
+	AddJetStoreAlarms(stack, action, props)
+
+	loader, server := props.FailedRunMetricNames()
+	if *loader != "autoLoaderFailedTwo" || *server != "autoServerFailedTwo" {
+		t.Errorf("metric names %s, %s", *loader, *server)
+	}
+	found := assertions.Template_FromStack(stack, nil).FindResources(jsii.String("AWS::CloudWatch::Alarm"),
+		map[string]any{"Properties": map[string]any{"Namespace": "JetStore/Pipeline"}})
+	byMetric := map[string]map[string]any{}
+	for _, resource := range *found {
+		props, _ := (*resource)["Properties"].(map[string]any)
+		byMetric[props["MetricName"].(string)] = props
+	}
+	if len(byMetric) != 2 {
+		t.Fatalf("got failed-run alarms on %v, want two", byMetric)
+	}
+	for _, name := range []string{*loader, *server} {
+		props, ok := byMetric[name]
+		if !ok {
+			t.Errorf("no alarm on metric %s", name)
+			continue
+		}
+		if props["AlarmName"] != name {
+			t.Errorf("%s: AlarmName %v", name, props["AlarmName"])
+		}
+		if dims, ok := props["Dimensions"]; ok {
+			t.Errorf("%s: Dimensions %v, want none", name, dims)
+		}
+		if props["Period"] != float64(300) {
+			t.Errorf("%s: Period %v, want 300", name, props["Period"])
+		}
+		checkAnyError(t, name, props)
+		actions, _ := props["AlarmActions"].([]any)
+		if len(actions) != 1 || actions[0] != testAlarmTopicArn {
+			t.Errorf("%s: AlarmActions %v, want [%s]", name, actions, testAlarmTopicArn)
+		}
 	}
 }
