@@ -141,6 +141,11 @@ pool was closed. It runs:
 - **within the hour**, from the background task `listenAndServe` starts, which reads
   `MAX(last_update)` from `jetsapi.secret_rotation` every hour and calls `SecretsRotated` when it is
   later than the last one seen. The task does not run in dev mode.
+- **when a query fails with *no pg_hba.conf entry for host***: `GetLastSecretRotation` regenerates
+  the certificate and reopens the pool with the database secret's current value, read then (the
+  connection string the apiserver started with when it has no `JETS_DSN_SECRET`). Until 2026-12-19 it
+  reopened with the value read at start-up, which after a rotation of the database secret carries the
+  old password, so the reopening could not log in.
 - **at once, when a sign-in meets a rotated database password**: `Login` (`api_users.go`) calls
   `SecretsRotated` when reading the user fails with *password authentication failed*, and tries again.
 
