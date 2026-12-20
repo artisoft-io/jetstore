@@ -390,7 +390,8 @@ func TestMetricCounts(t *testing.T) {
 		f.through(f.env("leaf", run(1, "failed")), "spoke-a"),
 		f.through(f.env("leaf", alarm("errors", "ALARM")), "spoke-a"))
 	f.put("spoke-b", f.env("spoke-b", run(1, "running")))
-	// spoke-c never sends: it is silent.
+	// spoke-c never sends: it is silent once JETS_HUB_SILENT_AFTER_MIN has
+	// passed since the seed listed it, and not before.
 	want := func(what string, silent, failed, firing int) {
 		t.Helper()
 		rep := f.cycle()
@@ -404,8 +405,16 @@ func TestMetricCounts(t *testing.T) {
 			}
 		}
 	}
-	want("first cycle", 1, 2, 2)
-	want("no new batch", 1, 0, 2)
+	want("first cycle", 0, 2, 2)
+	if n := f.count("hub_spoke", "stack_id = 'spoke-c' AND last_seen_at IS NULL AND first_seen_at IS NULL AND registered_at > now() - interval '1 minute'"); n != 1 {
+		t.Error("the seed did not record when it listed spoke-c")
+	}
+	f.exec(`UPDATE jetsapi.hub_spoke SET registered_at = now() - interval '2 hours' WHERE stack_id = 'spoke-c'`)
+	want("no new batch, spoke-c listed two hours ago", 1, 0, 2)
+	f.cycle()
+	if n := f.count("hub_spoke", "stack_id = 'spoke-c' AND registered_at < now() - interval '1 hour'"); n != 1 {
+		t.Error("a later seed moved spoke-c's registered_at")
+	}
 
 	// A run sent again as failed is not a new failure; one that turns failed is.
 	f.put("spoke-a", f.env("spoke-a", run(1, "failed")), f.env("spoke-a", run(2, "failed")))

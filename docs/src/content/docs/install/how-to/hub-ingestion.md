@@ -31,7 +31,8 @@ Each cycle runs under a PostgreSQL advisory lock, so two apiserver tasks during 
 run it. It:
 
 1. **Updates the registry**, `jetsapi.hub_spoke`, from `JETS_HUB_SPOKES_JSON`: each direct spoke with
-   its account and its `group` as `group_name`. A spoke no longer in the list keeps its row, with
+   its account and its `group` as `group_name`, and, the first time it is listed, `registered_at`.
+   `first_seen_at` is the hub's first batch from it, null until then. A spoke no longer in the list keeps its row, with
    `removed_at` set, and its records stay. It is out of the fleet the alarms count, with every stack
    below it. Listing it again clears `removed_at`.
 2. **Reads each direct spoke's new batches**: the keys under `spokes/<stack_id>/telemetry/` after the
@@ -99,7 +100,7 @@ CloudWatch permission. The stack's three alarms (`hubSilentSpokes`, `hubFailedRu
 
 | Metric | Counts |
 |---|---|
-| `SilentSpokes` | The stacks of the fleet, direct spokes and the stacks below them, with no batch carrying their records within `JETS_HUB_SILENT_AFTER_MIN` (180 minutes when unset). **A spoke listed and never heard from is silent**: that is how a spoke whose publisher cannot reach the bucket shows |
+| `SilentSpokes` | The stacks of the fleet, direct spokes and the stacks below them, with no batch carrying their records within `JETS_HUB_SILENT_AFTER_MIN` (180 minutes when unset). **A spoke listed and never heard from is silent once that time has passed since it was listed** (`hub_spoke.registered_at`): that is how a spoke whose publisher cannot reach the bucket shows, and a hub deployed before its spokes does not alarm at once. The fleet screen calls a spoke never heard from silent from the start |
 | `FailedRuns` | The runs the cycle stored as `failed` that the hub did not already hold as failed: a run sent again unchanged is not counted twice |
 | `FiringAlarms` | The fleet's alarms whose latest reported state is `ALARM` |
 
@@ -126,7 +127,7 @@ LIMIT 50
 To see which stacks are silent, and since when:
 
 ```sql
-SELECT stack_id, parent, group_name, last_seen_at, removed_at
+SELECT stack_id, parent, group_name, registered_at, last_seen_at, removed_at
 FROM jetsapi.hub_spoke
 ORDER BY last_seen_at NULLS FIRST
 ```

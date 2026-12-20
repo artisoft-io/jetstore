@@ -87,9 +87,13 @@ func lastBatch(ctx context.Context, pool *pgxpool.Pool, spoke, prefix string) (s
 // whose latest state is ALARM. The fleet is every direct spoke still listed
 // and every stack below one, through hub_spoke.parent; a removed spoke and
 // the stacks below it are out of it. A stack is silent when the hub has stored
-// no batch carrying its records within silentAfter, or none at all: a spoke
-// listed and never heard from is silent, which is how a spoke whose publisher
-// cannot reach the bucket is found.
+// no batch carrying its records within silentAfter, or none at all within
+// silentAfter of its registration (registered_at, which the seed writes when it
+// first lists a spoke): a spoke listed and never heard from becomes silent,
+// which is how a spoke whose publisher cannot reach the bucket is found, and a
+// hub deployed before its spokes does not alarm at once. The fleet screen
+// (jetsclient_ide/src/fleet, isSilent) applies the same age, and calls a spoke
+// never seen silent from the start.
 func countFleet(ctx context.Context, pool *pgxpool.Pool, silentAfter time.Duration) (silent, firing int, err error) {
 	err = pool.QueryRow(ctx, `WITH RECURSIVE fleet(stack_id) AS (
 			SELECT stack_id FROM `+spokeTable+` WHERE parent IS NULL AND removed_at IS NULL
@@ -98,7 +102,8 @@ func countFleet(ctx context.Context, pool *pgxpool.Pool, silentAfter time.Durati
 		)
 		SELECT
 			(SELECT count(*) FROM `+spokeTable+` s JOIN fleet f USING (stack_id)
-				WHERE s.last_seen_at IS NULL OR s.last_seen_at < now() - $1::bigint * interval '1 second'),
+				WHERE s.last_seen_at < now() - $1::bigint * interval '1 second'
+					OR (s.last_seen_at IS NULL AND s.registered_at < now() - $1::bigint * interval '1 second')),
 			(SELECT count(*) FROM `+contract.Schema+`.`+contract.TableName(contract.KindAlarmState)+` a
 				JOIN fleet f ON a.origin = f.stack_id WHERE a.state = 'ALARM')`,
 		int64(silentAfter/time.Second)).Scan(&silent, &firing)
