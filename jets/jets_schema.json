@@ -4487,5 +4487,99 @@
         "definition": "CONSTRAINT hub_request_request_id_unique UNIQUE (request_id)"
       }
     ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "spoke_publish_state",
+    "description": "A spoke's hub publisher (jets/hub/publish): one row per stream it sends, with how far it has sent and the class of its last error. Spoke-side bookkeeping; nothing here is sent.",
+    "columns": [
+      {
+        "columnName": "stream",
+        "description": "What the row tracks: a record kind (fleet_state, pipeline_run, alarm_state, detection), or forward.<kind> for the records a hub that is also a spoke forwards to its parent.",
+        "dataType": "text",
+        "isPK": true,
+        "isNotNull": true
+      },
+      {
+        "columnName": "watermark",
+        "description": "The end of the last window sent: rows changed up to here have reached the parent's bucket. Advanced only after the batches of a cycle were written. Null for a stream with no window (fleet_state, alarm_state, detection).",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "last_batch",
+        "description": "The id of the last batch that carried a record of the stream.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "last_sent_at",
+        "description": "When a record of the stream last reached the parent's bucket.",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "last_error_class",
+        "description": "The class of the last cycle's error for the stream, null when the last cycle sent it: an error's class, never its text.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "last_error_at",
+        "description": "When last_error_class was recorded.",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "updated_at",
+        "description": "When a cycle last wrote the row.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "spoke_publish_ledger",
+    "description": "A spoke's hub publisher (jets/hub/publish): the alarms and detections it has sent, so it sends an alarm again when its state changes or a day has passed, and a detection once. Spoke-side bookkeeping; nothing here is sent.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "stream",
+        "description": "alarm_state or detection.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "item",
+        "description": "The alarm's name, or anomaly:<anomaly_id> or hypothesis:<hypothesis_id>.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "fingerprint",
+        "description": "For an alarm, its state and when it changed, as sent; empty for a detection.",
+        "dataType": "text",
+        "default": "''",
+        "isNotNull": true
+      },
+      {
+        "columnName": "item_at",
+        "description": "When the alarm changed state, or the detection was detected: a detection's row is dropped once this is past the publisher's horizon.",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "sent_at",
+        "description": "When the item last reached the parent's bucket.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "spoke_publish_ledger_item_unique",
+        "definition": "CONSTRAINT spoke_publish_ledger_item_unique UNIQUE (stream, item)"
+      }
+    ]
   }
 ]
