@@ -26,6 +26,8 @@ import type { ApiClient } from "../api/client";
 
 /** The capability the server requires for every action on `/runbook`. */
 export const RUNBOOK_EXECUTE = "runbook_execute";
+/** What a `ddl` step and its preview run under, as the person (`jets/datatable/runbook_executor.go`). */
+export const RUNBOOK_DDL = "workspace_ide";
 
 /** The endpoint's path. */
 export const RUNBOOK_ENDPOINT = "/runbook";
@@ -125,6 +127,12 @@ export interface StepRun {
   row_count?: number | null;
   truncated?: boolean;
   preview?: PreviewEntry[] | null;
+  /**
+   * A `ddl` awaiting confirmation whose preview has not run: a hub requested the
+   * run, and its user does not preview, so the person who opens the step runs it
+   * (`preview`). The server refuses Accept until it has.
+   */
+  preview_owed?: boolean;
   actor?: string | null;
   decision?: StepDecision | null;
   next_check_at?: string | null;
@@ -292,6 +300,14 @@ export class RunbooksApi {
     const payload: Record<string, unknown> = { action: decision, run_key: runKey, step_key: stepKey };
     if (comment.trim() !== "") payload["comment"] = comment;
     return this.runOf(await this.call(payload));
+  }
+
+  /**
+   * Run the owed preview of a `ddl` awaiting confirmation, as the session's
+   * person, rolled back. The step stays awaiting confirmation.
+   */
+  async preview(runKey: number, stepKey: number): Promise<Run> {
+    return this.runOf(await this.call({ action: "preview", run_key: runKey, step_key: stepKey }));
   }
 
   /** `continue`, `skip`, `retry` or `abort`, on the run or on one step of it. */

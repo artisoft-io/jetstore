@@ -54,6 +54,9 @@ func (f *fakeRunbookOps) Accept(_ context.Context, actor string, key, step int64
 func (f *fakeRunbookOps) Deny(_ context.Context, actor string, key, step int64, c string) (*map[string]any, error) {
 	return f.note("deny", actor, key, step, c)
 }
+func (f *fakeRunbookOps) Preview(_ context.Context, actor string, key, step int64) (*map[string]any, error) {
+	return f.note("preview", actor, key, step)
+}
 func (f *fakeRunbookOps) Continue(_ context.Context, actor string, key int64, step *int64) (*map[string]any, error) {
 	return f.note("continue", actor, key, step)
 }
@@ -95,6 +98,7 @@ func TestRunbookDispatchReachesEveryAction(t *testing.T) {
 		{`{"action":"get_run","run_key":7}`, `get_run [7]`},
 		{`{"action":"accept","run_key":7,"step_key":9,"comment":"ok"}`, `accept ["ke@x",7,9,"ok"]`},
 		{`{"action":"deny","run_key":7,"step_key":9}`, `deny ["ke@x",7,9,""]`},
+		{`{"action":"preview","run_key":7,"step_key":9}`, `preview ["ke@x",7,9]`},
 		{`{"action":"continue","run_key":7,"step_key":9}`, `continue ["ke@x",7,9]`},
 		{`{"action":"skip","run_key":7}`, `skip ["ke@x",7,null]`},
 		{`{"action":"retry","run_key":7,"step_key":9}`, `retry ["ke@x",7,9]`},
@@ -138,6 +142,7 @@ func TestRunbookDispatchRefusesMalformedRequests(t *testing.T) {
 		`{"action":"get_run"}`,
 		`{"action":"accept","run_key":7}`,
 		`{"action":"deny","step_key":9}`,
+		`{"action":"preview","run_key":7}`,
 		`{"action":"record","run_key":7}`,
 		`{"action":"release"}`,
 	} {

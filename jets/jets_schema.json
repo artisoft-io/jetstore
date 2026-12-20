@@ -3575,6 +3575,13 @@
         "dataType": "jsonb"
       },
       {
+        "columnName": "preview_owed",
+        "description": "True while a ddl awaiting confirmation has a preview that has not run: the run's actor was the hub control user, so the preview runs as the person who asks for it, before Accept.",
+        "dataType": "boolean",
+        "default": "false",
+        "isNotNull": true
+      },
+      {
         "columnName": "actor",
         "description": "Who the step ran as.",
         "dataType": "text"

@@ -59,6 +59,13 @@ package datatable
 // on_fail, so someone who holds the capability can retry it. There is no
 // service identity, and the admin is not used unless the admin is the person.
 //
+// **The one exception is a run a hub requested**, which starts as
+// RunbookHubControlUser (jets/hub/control). That user does not hold
+// workspace_ide, so a ddl with a preview is not previewed as it: the step
+// pauses for confirmation with its preview owed (preview_owed), and the
+// preview runs, with its capability check, as the person who asks for it
+// (Preview), before anyone may accept it.
+//
 // # What no step does
 //
 // No step calls a model, and none opens a connection other than to the
@@ -948,6 +955,10 @@ func (e *RunbookExecutor) startExecution(ctx context.Context, tx pgx.Tx, run *rb
 // start_pipeline's resolved row; a put_schema_event's event and key; a
 // compile's workspace. The step stays pending while a preview runs (a preview
 // rolls back, so a restart in the middle of one costs nothing but the preview).
+//
+// A ddl's preview is not run as RunbookHubControlUser, the actor of a run a hub
+// requested: the step awaits confirmation with its preview owed, and Preview
+// runs it as the person who asks.
 func (e *RunbookExecutor) prepareConfirmation(ctx context.Context, tx pgx.Tx, run *rbRun, lr *loadedRunbook,
 	act *rbStep, step *runbook.Step, actor string, env runbook.MapEnv) (bool, stepWork, error) {
 	switch step.Type {
@@ -967,6 +978,11 @@ func (e *RunbookExecutor) prepareConfirmation(ctx context.Context, tx pgx.Tx, ru
 		sqlHash := sha256Of(text)
 		if !step.Preview {
 			return true, nil, e.awaitConfirmation(ctx, tx, run, act, actor, sentText, sqlHash, statements, bound, nil)
+		}
+		if actor == RunbookHubControlUser {
+			// The hub control user holds no workspace_ide and is given none: the
+			// preview is owed, and runs as the person who opens the step.
+			return true, nil, e.awaitConfirmationOwingPreview(ctx, tx, run, act, actor, sentText, sqlHash, statements, bound)
 		}
 		if err = e.checkStepCapability(ctx, actor, step.Type); err != nil {
 			return true, nil, e.failStep(ctx, tx, run, act, step, actor, "refused: preview: "+err.Error(), true)
@@ -1032,6 +1048,18 @@ func nilIfEmpty(b []byte) any {
 
 func (e *RunbookExecutor) awaitConfirmation(ctx context.Context, tx pgx.Tx, run *rbRun, act *rbStep, actor,
 	sentText, sqlHash string, statements, bound, preview []byte) error {
+	return e.awaitConfirmationWith(ctx, tx, run, act, actor, sentText, sqlHash, statements, bound, preview, false)
+}
+
+// awaitConfirmationOwingPreview stops a ddl for confirmation with no preview
+// and its preview owed.
+func (e *RunbookExecutor) awaitConfirmationOwingPreview(ctx context.Context, tx pgx.Tx, run *rbRun, act *rbStep, actor,
+	sentText, sqlHash string, statements, bound []byte) error {
+	return e.awaitConfirmationWith(ctx, tx, run, act, actor, sentText, sqlHash, statements, bound, nil, true)
+}
+
+func (e *RunbookExecutor) awaitConfirmationWith(ctx context.Context, tx pgx.Tx, run *rbRun, act *rbStep, actor,
+	sentText, sqlHash string, statements, bound, preview []byte, previewOwed bool) error {
 	var sqlText, hash any
 	if sentText != "" {
 		sqlText = sentText
@@ -1040,8 +1068,10 @@ func (e *RunbookExecutor) awaitConfirmation(ctx context.Context, tx pgx.Tx, run 
 		hash = sqlHash
 	}
 	if err := setStep(ctx, tx, act.Key, `status = $1, sql = $2, sql_hash = coalesce($3, sql_hash),
-		statements = $4::jsonb, bound = $5::jsonb, preview = $6::jsonb, started_at = coalesce(started_at, now())`,
-		[]any{runbook.StepAwaitingConfirmation, sqlText, hash, nilIfEmpty(statements), nilIfEmpty(bound), nilIfEmpty(preview)},
+		statements = $4::jsonb, bound = $5::jsonb, preview = $6::jsonb, preview_owed = $7,
+		started_at = coalesce(started_at, now())`,
+		[]any{runbook.StepAwaitingConfirmation, sqlText, hash, nilIfEmpty(statements), nilIfEmpty(bound), nilIfEmpty(preview),
+			previewOwed},
 		actor, "awaiting_confirmation", ""); err != nil {
 		return err
 	}

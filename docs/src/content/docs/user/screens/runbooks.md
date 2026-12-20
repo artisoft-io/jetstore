@@ -103,6 +103,8 @@ the statement as it will be sent, the hash of its file, every bound parameter an
 the runbook asks for a preview, each statement's result from a trial run that was rolled back.
 **Accept** runs it, as you, in one transaction; **Deny** does not run it and leaves the run paused.
 A comment is recorded with either. **Skip**, in the bar, does not run it either and goes on.
+In a run a hub requested, the preview is owed rather than shown: **Run the preview** runs it as you,
+which needs `workspace_ide`, and **Accept** is offered once it has run.
 
 ![The confirmation panel of the create_probe step: its CREATE TABLE and INSERT statements, the file hash, the bound parameter probe_rows of 3, the rolled-back preview of both statements, a comment box, and the Accept and Deny buttons.](../../../../assets/screenshots/user/screens/runbooks/step-ddl-confirmation.png)
 

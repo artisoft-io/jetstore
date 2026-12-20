@@ -23,9 +23,11 @@ import (
 // The role holds runbook_execute and jetstore_read: what a query, a wait, an
 // assert, a pause, a manual step and a repeat need. A ddl, and a pipeline step
 // or a compile that asks for confirmation, wait for a person and run as the
-// person who accepts them. A start_pending step, a pipeline step or a compile
-// that does not ask, and a ddl with a preview, are refused for want of
-// run_pipelines or workspace_ide, and the run pauses for a person to retry it.
+// person who accepts them; a ddl with a preview waits with its preview owed,
+// which runs as the person who asks for it (datatable.RunbookExecutor.Preview),
+// so the role needs no workspace_ide. A start_pending step, and a pipeline step
+// or a compile that does not ask, are refused for want of run_pipelines or
+// workspace_ide, and the run pauses for a person to retry it.
 // A start adds back a capability of the two that is missing, and removes none
 // the installation added. jets_init_db.sql's withdrawn CTE only touches the
 // roles it seeds, so a deployment leaves this role's rows as they are.

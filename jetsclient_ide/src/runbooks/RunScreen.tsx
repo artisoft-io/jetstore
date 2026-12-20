@@ -40,6 +40,7 @@ import { useNavEntry } from "../shell/navEntry";
 import { useNotifications } from "../shell/notifications";
 import { usePrompts } from "../shell/prompts";
 import {
+  RUNBOOK_DDL,
   RUNBOOK_EXECUTE,
   RunbooksApi,
   TERMINAL,
@@ -402,6 +403,12 @@ export function RunScreen({ api, pollMs = POLL_MS }: { api: ApiClient; pollMs?: 
                       `Step ${step.step_id} recorded.`,
                     )
                   }
+                  onPreview={() =>
+                    void act(
+                      () => runbooks.preview(run.run_key, step.step_key),
+                      `Step ${step.step_id} previewed.`,
+                    )
+                  }
                 />
               ))}
             </ol>
@@ -433,6 +440,7 @@ function StepCard({
   controls,
   onDecide,
   onRecord,
+  onPreview,
 }: {
   step: StepRun;
   decl: StepDecl | null;
@@ -442,6 +450,7 @@ function StepCard({
   controls: RunControls | null;
   onDecide(decision: "accept" | "deny", comment: string): void;
   onRecord(values: Record<string, unknown>): void;
+  onPreview(): void;
 }) {
   const [showSql, setShowSql] = useState(false);
   const failed = step.status === "failed" || step.status === "denied" || step.status === "interrupted";
@@ -482,7 +491,14 @@ function StepCard({
       )}
 
       {controls?.decide && (
-        <Confirmation step={step} decl={decl} workspace={workspace} busy={busy} onDecide={onDecide} />
+        <Confirmation
+          step={step}
+          decl={decl}
+          workspace={workspace}
+          busy={busy}
+          onDecide={onDecide}
+          onPreview={onPreview}
+        />
       )}
 
       {controls?.record && (
@@ -547,7 +563,8 @@ function StepCard({
  *
  * For a `ddl` step that is the statement, every bound value, the file hash and
  * the preview: the project's safety rule is that the person sees the
- * statement before it runs as them.
+ * statement before it runs as them. A preview a hub-requested run owes
+ * (`preview_owed`) is run here, as the person, and *Accept* waits for it.
  */
 function Confirmation({
   step,
@@ -555,14 +572,17 @@ function Confirmation({
   workspace,
   busy,
   onDecide,
+  onPreview,
 }: {
   step: StepRun;
   decl: StepDecl | null;
   workspace: string;
   busy: boolean;
   onDecide(decision: "accept" | "deny", comment: string): void;
+  onPreview(): void;
 }) {
   const [comment, setComment] = useState("");
+  const owed = step.type === "ddl" && step.preview_owed === true;
 
   let what: ReactNode;
   switch (step.type) {
@@ -583,7 +603,19 @@ function Confirmation({
           )}
           {step.sql_hash && <p className="empty-sub">File hash {step.sql_hash}</p>}
           <BoundValues bound={step.bound} always />
-          <Preview preview={step.preview} />
+          {owed ? (
+            <div className="runbook-preview-owed" aria-label="Preview owed">
+              <p>
+                <strong>The preview has not run.</strong> A hub requested this run, and its user does not
+                preview statements: run the preview as you, rolled back, before you accept.
+              </p>
+              <ActionButton capability={RUNBOOK_DDL} className="btn" disabled={busy} onClick={onPreview}>
+                Run the preview
+              </ActionButton>
+            </div>
+          ) : (
+            <Preview preview={step.preview} />
+          )}
         </>
       );
       break;
@@ -655,7 +687,8 @@ function Confirmation({
         <ActionButton
           capability={RUNBOOK_EXECUTE}
           className="btn btn-primary"
-          disabled={busy}
+          disabled={busy || owed}
+          {...(owed ? { title: "Run the preview first" } : {})}
           onClick={() => onDecide("accept", comment)}
         >
           Accept
