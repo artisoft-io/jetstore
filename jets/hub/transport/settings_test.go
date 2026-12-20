@@ -1,0 +1,195 @@
+package transport
+
+import (
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// env is a getenv over a map, so a case states every setting it sets.
+func env(m map[string]string) func(string) string {
+	return func(name string) string { return m[name] }
+}
+
+// Every setting unset is off on both sides, which is every stack that has never
+// heard of the hub.
+func TestUnsetIsOff(t *testing.T) {
+	for _, name := range append(HubSettingNames(), SpokeSettingNames()...) {
+		t.Setenv(name, "placeholder")
+		os.Unsetenv(name)
+	}
+	if _, ok, err := HubSettingsFromEnv(); ok || err != nil {
+		t.Errorf("HubSettingsFromEnv with nothing set gave ok=%v, %v; want off", ok, err)
+	}
+	if _, ok, err := SpokeSettingsFromEnv(); ok || err != nil {
+		t.Errorf("SpokeSettingsFromEnv with nothing set gave ok=%v, %v; want off", ok, err)
+	}
+	// Set and empty is unset: the CDK has always passed unset variables as empty strings.
+	for _, name := range append(HubSettingNames(), SpokeSettingNames()...) {
+		t.Setenv(name, "")
+	}
+	if _, ok, err := HubSettingsFromEnv(); ok || err != nil {
+		t.Errorf("HubSettingsFromEnv with everything empty gave ok=%v, %v; want off", ok, err)
+	}
+	if _, ok, err := SpokeSettingsFromEnv(); ok || err != nil {
+		t.Errorf("SpokeSettingsFromEnv with everything empty gave ok=%v, %v; want off", ok, err)
+	}
+}
+
+// The settings are read when the function is called, not when the package loads.
+func TestSettingsAreReadWhenCalled(t *testing.T) {
+	t.Setenv(EnvHubStackID, "")
+	t.Setenv(EnvHubBucket, "")
+	if _, ok, _ := SpokeSettingsFromEnv(); ok {
+		t.Fatal("a spoke before the settings are set")
+	}
+	t.Setenv(EnvHubStackID, "spoke-1")
+	t.Setenv(EnvHubBucket, "hub-bucket")
+	if s, ok, err := SpokeSettingsFromEnv(); !ok || err != nil || s.StackID != "spoke-1" {
+		t.Fatalf("after setting them, SpokeSettingsFromEnv gave %+v, %v, %v", s, ok, err)
+	}
+}
+
+func TestSpokeSettings(t *testing.T) {
+	s, ok, err := spokeSettingsFrom(env(map[string]string{
+		EnvHubStackID: "spoke-1", EnvHubBucket: "hub-bucket.example", EnvHubBucketRegion: "us-west-2",
+		EnvHubPublishIntervalMin: "15", EnvHubPollIntervalMin: "5", EnvHubNoAcoData: "TRUE",
+	}))
+	want := SpokeSettings{StackID: "spoke-1", Bucket: "hub-bucket.example", BucketRegion: "us-west-2",
+		PublishInterval: 15 * time.Minute, PollInterval: 5 * time.Minute, NoAcoData: true}
+	if err != nil || !ok || s != want {
+		t.Fatalf("got %+v, %v, %v; want %+v", s, ok, err, want)
+	}
+	if r := s.Region("us-east-1"); r != "us-west-2" {
+		t.Errorf("Region gave %s, want the bucket's", r)
+	}
+
+	s, ok, err = spokeSettingsFrom(env(map[string]string{EnvHubStackID: "spoke-1", EnvHubBucket: "hub-bucket"}))
+	if err != nil || !ok || s.PublishInterval != 0 || s.PollInterval != 0 || s.NoAcoData || s.Region("us-east-1") != "us-east-1" {
+		t.Errorf("the two required settings alone gave %+v, %v, %v; want both loops off, suppression on, the stack's region", s, ok, err)
+	}
+}
+
+func TestSpokeSettingsRefusals(t *testing.T) {
+	base := func(extra map[string]string) map[string]string {
+		m := map[string]string{EnvHubStackID: "spoke-1", EnvHubBucket: "hub-bucket"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	for what, m := range map[string]map[string]string{
+		"a bucket and no stack_id":   {EnvHubBucket: "hub-bucket"},
+		"a stack_id and no bucket":   {EnvHubStackID: "spoke-1"},
+		"an interval and no spoke":   {EnvHubPublishIntervalMin: "15"},
+		"a region and no spoke":      {EnvHubBucketRegion: "us-west-2"},
+		"no-aco and no spoke":        {EnvHubNoAcoData: "true"},
+		"a malformed stack_id":       base(map[string]string{EnvHubStackID: "Spoke_1"}),
+		"a bucket with a scheme":     base(map[string]string{EnvHubBucket: "s3://hub-bucket"}),
+		"a bucket with a path":       base(map[string]string{EnvHubBucket: "hub-bucket/spokes"}),
+		"a malformed region":         base(map[string]string{EnvHubBucketRegion: "west"}),
+		"a zero interval":            base(map[string]string{EnvHubPublishIntervalMin: "0"}),
+		"a negative interval":        base(map[string]string{EnvHubPollIntervalMin: "-5"}),
+		"an interval with a unit":    base(map[string]string{EnvHubPollIntervalMin: "5m"}),
+		"an interval over a week":    base(map[string]string{EnvHubPublishIntervalMin: "10081"}),
+		"no-aco that is not a bool":  base(map[string]string{EnvHubNoAcoData: "yes"}),
+		"no-aco that is a near-miss": base(map[string]string{EnvHubNoAcoData: "ture"}),
+	} {
+		if s, ok, err := spokeSettingsFrom(env(m)); err == nil {
+			t.Errorf("%s: accepted, giving %+v, %v", what, s, ok)
+		}
+	}
+}
+
+func TestHubSettings(t *testing.T) {
+	h, ok, err := hubSettingsFrom(env(map[string]string{
+		EnvHubEnabled: "true",
+		EnvHubSpokesJSON: `[{"stack_id": "spoke-1", "account": "111111111111", "group": "Line of business A"},
+			{"stack_id": "spoke-2", "account": "222222222222"}]`,
+	}))
+	want := HubSettings{
+		Spokes:      []Spoke{{"spoke-1", "111111111111", "Line of business A"}, {"spoke-2", "222222222222", ""}},
+		SilentAfter: DefaultSilentAfter,
+	}
+	if err != nil || !ok || !reflect.DeepEqual(h, want) {
+		t.Fatalf("got %+v, %v, %v; want %+v", h, ok, err, want)
+	}
+
+	h, ok, err = hubSettingsFrom(env(map[string]string{
+		EnvHubEnabled: "true", EnvHubSpokesJSON: `[{"stack_id": "spoke-1", "account": "111111111111"}]`,
+		EnvHubSilentAfterMin: "60", EnvHubForwardKinds: "run_summary, alarm_state",
+		EnvHubStackID: "mid-hub", EnvHubBucket: "parent-bucket",
+	}))
+	if err != nil || !ok || h.SilentAfter != time.Hour || !reflect.DeepEqual(h.ForwardKinds, []string{"run_summary", "alarm_state"}) {
+		t.Errorf("a hub that is a spoke gave %+v, %v, %v", h, ok, err)
+	}
+
+	if _, ok, err := hubSettingsFrom(env(map[string]string{EnvHubEnabled: "false"})); ok || err != nil {
+		t.Errorf("JETS_HUB_ENABLED=false gave ok=%v, %v; want off", ok, err)
+	}
+}
+
+func TestHubSettingsRefusals(t *testing.T) {
+	one := `[{"stack_id": "spoke-1", "account": "111111111111"}]`
+	for what, m := range map[string]map[string]string{
+		"a hub with no spokes list":             {EnvHubEnabled: "true"},
+		"enabled that is not a bool":            {EnvHubEnabled: "yes", EnvHubSpokesJSON: one},
+		"a spokes list and not a hub":           {EnvHubSpokesJSON: one},
+		"silent-after and not a hub":            {EnvHubSilentAfterMin: "60"},
+		"forward kinds and not a hub":           {EnvHubForwardKinds: "run_summary"},
+		"forward kinds on a hub with no parent": {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubForwardKinds: "run_summary"},
+		"a malformed forward kind": {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubForwardKinds: "Run-Summary",
+			EnvHubStackID: "mid-hub", EnvHubBucket: "parent-bucket"},
+		"an empty forward kind": {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubForwardKinds: "run_summary,,alarm_state",
+			EnvHubStackID: "mid-hub", EnvHubBucket: "parent-bucket"},
+		"a forward kind twice": {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubForwardKinds: "run_summary,run_summary",
+			EnvHubStackID: "mid-hub", EnvHubBucket: "parent-bucket"},
+		"a zero silent-after": {EnvHubEnabled: "true", EnvHubSpokesJSON: one, EnvHubSilentAfterMin: "0"},
+		"a hub listing itself": {EnvHubEnabled: "true", EnvHubSpokesJSON: one,
+			EnvHubStackID: "spoke-1", EnvHubBucket: "parent-bucket"},
+	} {
+		if h, ok, err := hubSettingsFrom(env(m)); err == nil {
+			t.Errorf("%s: accepted, giving %+v, %v", what, h, ok)
+		}
+	}
+}
+
+func TestParseSpokesJSONRefusals(t *testing.T) {
+	for what, raw := range map[string]string{
+		"not JSON":                `spoke-1:111111111111`,
+		"an object, not an array": `{"stack_id": "spoke-1", "account": "111111111111"}`,
+		"an empty list":           `[]`,
+		"null":                    `null`,
+		"an unknown field":        `[{"stack_id": "spoke-1", "account": "111111111111", "acount": "x"}]`,
+		"text after the array":    `[{"stack_id": "spoke-1", "account": "111111111111"}] []`,
+		"no stack_id":             `[{"account": "111111111111"}]`,
+		"a malformed stack_id":    `[{"stack_id": "Spoke 1", "account": "111111111111"}]`,
+		"no account":              `[{"stack_id": "spoke-1"}]`,
+		"a short account":         `[{"stack_id": "spoke-1", "account": "11111111111"}]`,
+		"an account as a number":  `[{"stack_id": "spoke-1", "account": 111111111111}]`,
+		"an account with an arn":  `[{"stack_id": "spoke-1", "account": "arn:aws:iam::111111111111:root"}]`,
+		"a group with free text":  `[{"stack_id": "spoke-1", "account": "111111111111", "group": "a <b> group"}]`,
+		"a long group":            `[{"stack_id": "spoke-1", "account": "111111111111", "group": "` + strings.Repeat("g", 65) + `"}]`,
+		"a stack_id listed twice": `[{"stack_id": "spoke-1", "account": "111111111111"}, {"stack_id": "spoke-1", "account": "222222222222"}]`,
+		"an account listed twice": `[{"stack_id": "spoke-1", "account": "111111111111"}, {"stack_id": "spoke-2", "account": "111111111111"}]`,
+	} {
+		if got, err := ParseSpokesJSON(raw); err == nil {
+			t.Errorf("%s: accepted, giving %+v", what, got)
+		}
+	}
+}
+
+func TestValidateBucketName(t *testing.T) {
+	for _, ok := range []string{"abc", "hub-bucket", "hub.bucket.example", "a1-b2"} {
+		if err := ValidateBucketName(ok); err != nil {
+			t.Errorf("ValidateBucketName(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "ab", "Hub", "-hub", "hub-", "hub..bucket", "hub_bucket", "s3://hub", "hub/x", strings.Repeat("a", 64)} {
+		if err := ValidateBucketName(bad); err == nil {
+			t.Errorf("ValidateBucketName(%q) accepted it", bad)
+		}
+	}
+}
