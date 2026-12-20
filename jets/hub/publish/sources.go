@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/hub/contract"
@@ -57,22 +58,38 @@ func (p *Publisher) fleetStream(ctx context.Context, now time.Time) *stream {
 	return st
 }
 
-// runStream is the runs whose last_update is in (from, to]. The table's times
-// are timestamp without time zone, written in UTC: the bounds are compared as
-// UTC, and pgx reads the columns as UTC.
+// runStream is the runs whose last_update is after from that the ledger does
+// not hold as sent with the fields they have now: a run is sent when it first
+// appears, and again when a field sent changes (its status and last_update as
+// it ends, or its counts, which UpdateRunInputSummary writes after the status
+// without touching last_update). to is the cycle's start, where the stream's
+// watermark moves: the next cycle reads from runLookBack before it, so the
+// ledger's entries from before that are pruned. The table's times are
+// timestamp without time zone, written in UTC: from is compared as UTC, and
+// pgx reads the columns as UTC.
+//
+// The fingerprint is a digest of the columns read, computed by the database so
+// the ledger is compared where the rows are; nothing of it is sent.
 func (p *Publisher) runStream(ctx context.Context, now, from, to time.Time) *stream {
 	st := &stream{name: streamRuns}
-	if !to.After(from) {
-		return st
-	}
-	rows, err := p.DB.Query(ctx, `SELECT p.key, p.client, NULLIF(ir.org, ''), p.process_name, p.main_object_type,
-		  p.status, NULLIF(p.failure_class, ''), NULLIF(p.failure_source, ''), p.start_time, p.last_update,
-		  NULLIF(p.workspace_version, ''), p.main_input_records_count, p.dropped_records_count
-		FROM jetsapi.pipeline_execution_status p
-		LEFT JOIN jetsapi.input_registry ir ON ir.key = p.main_input_registry_key
-		WHERE p.last_update > ($1::timestamptz AT TIME ZONE 'UTC')
-		  AND p.last_update <= ($2::timestamptz AT TIME ZONE 'UTC')
-		ORDER BY p.last_update, p.key`, from, to)
+	rows, err := p.DB.Query(ctx, `SELECT r.key, r.client, r.org, r.process_name, r.main_object_type, r.status,
+		  r.failure_class, r.failure_source, r.start_time, r.last_update, r.workspace_version,
+		  r.main_input_records_count, r.dropped_records_count, r.fingerprint
+		FROM (
+		  SELECT p.key, p.client, NULLIF(ir.org, '') AS org, p.process_name, p.main_object_type, p.status,
+		    NULLIF(p.failure_class, '') AS failure_class, NULLIF(p.failure_source, '') AS failure_source,
+		    p.start_time, p.last_update, NULLIF(p.workspace_version, '') AS workspace_version,
+		    p.main_input_records_count, p.dropped_records_count,
+		    md5(row(p.client, ir.org, p.process_name, p.main_object_type, p.status, p.failure_class,
+		      p.failure_source, p.start_time, p.last_update, p.workspace_version, p.main_input_records_count,
+		      p.dropped_records_count)::text) AS fingerprint
+		  FROM jetsapi.pipeline_execution_status p
+		  LEFT JOIN jetsapi.input_registry ir ON ir.key = p.main_input_registry_key
+		  WHERE p.last_update > ($1::timestamptz AT TIME ZONE 'UTC')
+		) r
+		WHERE NOT EXISTS (SELECT 1 FROM `+LedgerTable+` l
+		  WHERE l.stream = '`+streamRuns+`' AND l.item = r.key::text AND l.fingerprint = r.fingerprint)
+		ORDER BY r.last_update, r.key`, from)
 	if err != nil {
 		st.errClass = ErrorClass(err)
 		return st
@@ -83,11 +100,10 @@ func (p *Publisher) runStream(ctx context.Context, now, from, to time.Time) *str
 		var client, process, objectType, status *string
 		var start, last *time.Time
 		var mainCount, droppedCount *int64
+		var fingerprint string
 		if err := rows.Scan(&r.RunKey, &client, &r.Org, &process, &objectType, &status, &r.FailureClass,
-			&r.FailureSource, &start, &last, &r.WorkspaceVersion, &mainCount, &droppedCount); err != nil {
-			st.errClass = ErrorClass(err)
-			st.envelopes = nil
-			return st
+			&r.FailureSource, &start, &last, &r.WorkspaceVersion, &mainCount, &droppedCount, &fingerprint); err != nil {
+			return failed(st, err)
 		}
 		if start == nil || last == nil {
 			// A required time missing: the contract would refuse the record.
@@ -104,13 +120,14 @@ func (p *Publisher) runStream(ctx context.Context, now, from, to time.Time) *str
 			r.DroppedRecordsCount = contract.CountOf(*droppedCount)
 		}
 		p.envelope(st, &r, now)
+		st.ledger = append(st.ledger, ledgerEntry{stream: streamRuns, item: strconv.FormatInt(r.RunKey, 10),
+			fingerprint: fingerprint, itemAt: r.LastUpdate})
 	}
 	if err := rows.Err(); err != nil {
-		st.errClass = ErrorClass(err)
-		st.envelopes = nil
-		return st
+		return failed(st, err)
 	}
-	st.windowEnd = &to
+	pruneBefore := to.Add(-runLookBack)
+	st.windowEnd, st.pruneBefore = &to, &pruneBefore
 	return st
 }
 
@@ -253,13 +270,14 @@ func (p *Publisher) detectionStream(ctx context.Context, now, since time.Time) *
 	if err := rows.Err(); err != nil {
 		return failed(st, err)
 	}
+	st.pruneBefore = &since
 	return st
 }
 
 // failed empties a stream that could not be read whole, and records why.
 func failed(st *stream, err error) *stream {
 	st.errClass = ErrorClass(err)
-	st.envelopes, st.ledger = nil, nil
+	st.envelopes, st.ledger, st.pruneBefore = nil, nil, nil
 	return st
 }
 

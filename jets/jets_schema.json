@@ -1555,7 +1555,7 @@
       },
       {
         "columnName": "failure_source",
-        "description": "Which arm of the status-update decoder produced failure_details: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured or none. A closed vocabulary, so the shape of the prose in failure_details is declared rather than guessed.",
+        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
         "dataType": "text"
       },
       {
@@ -2941,7 +2941,7 @@
       },
       {
         "columnName": "failure_source",
-        "description": "Which arm of the status-update decoder produced failure_details: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured or none. A closed vocabulary, so the shape of the prose in failure_details is declared rather than guessed.",
+        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
         "dataType": "text"
       },
       {
@@ -4502,7 +4502,7 @@
       },
       {
         "columnName": "watermark",
-        "description": "The end of the last window sent: rows changed up to here have reached the parent's bucket. Advanced only after the batches of a cycle were written. Null for a stream with no window (fleet_state, alarm_state, detection).",
+        "description": "The end of the last window sent: rows changed up to here have reached the parent's bucket. Advanced only after the batches of a cycle were written. For pipeline_run, the start of the last cycle that read the runs: the next reads again from a day before it, so a run whose status transaction committed late is still sent, and the ledger keeps the runs already sent from being sent again. Null for a stream with no window (fleet_state, alarm_state, detection).",
         "dataType": "timestamptz"
       },
       {
@@ -4537,7 +4537,7 @@
   {
     "schemaName": "jetsapi",
     "tableName": "spoke_publish_ledger",
-    "description": "A spoke's hub publisher (jets/hub/publish): the alarms and detections it has sent, so it sends an alarm again when its state changes or a day has passed, and a detection once. Spoke-side bookkeeping; nothing here is sent.",
+    "description": "A spoke's hub publisher (jets/hub/publish): the runs, alarms and detections it has sent, so it sends a run again when a field it sends changes, an alarm again when its state changes or a day has passed, and a detection once. Spoke-side bookkeeping; nothing here is sent.",
     "columns": [
       {
         "columnName": "key",
@@ -4546,26 +4546,26 @@
       },
       {
         "columnName": "stream",
-        "description": "alarm_state or detection.",
+        "description": "pipeline_run, alarm_state or detection.",
         "dataType": "text",
         "isNotNull": true
       },
       {
         "columnName": "item",
-        "description": "The alarm's name, or anomaly:<anomaly_id> or hypothesis:<hypothesis_id>.",
+        "description": "The run's key (pipeline_execution_status.key), the alarm's name, or anomaly:<anomaly_id> or hypothesis:<hypothesis_id>.",
         "dataType": "text",
         "isNotNull": true
       },
       {
         "columnName": "fingerprint",
-        "description": "For an alarm, its state and when it changed, as sent; empty for a detection.",
+        "description": "For a run, a digest of the columns it was sent from; for an alarm, its state and when it changed, as sent; empty for a detection.",
         "dataType": "text",
         "default": "''",
         "isNotNull": true
       },
       {
         "columnName": "item_at",
-        "description": "When the alarm changed state, or the detection was detected: a detection's row is dropped once this is past the publisher's horizon.",
+        "description": "The run's last_update, when the alarm changed state, or when the detection was detected: a run's row is dropped once this is a day before the last cycle, a detection's once it is past the publisher's horizon.",
         "dataType": "timestamptz"
       },
       {

@@ -81,7 +81,7 @@ func (s *Spoke) Wake() {
 // Cycle runs one cycle under the poll's advisory lock; it does nothing when
 // another task holds it.
 func (s *Spoke) Cycle(ctx context.Context) error {
-	_, err := withLock(ctx, s.pool(), lockSpokePoll, func() error {
+	_, err := withLock(ctx, s.pool(), transport.LockSpokePoll, func() error {
 		var errs []error
 		if err := s.recoverUnanswered(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("while answering the requests a stopped cycle left: %v", err))

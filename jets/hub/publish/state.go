@@ -14,7 +14,7 @@ const (
 	// StateTable has one row per stream: its watermark, its last batch, when it
 	// last sent, and the class of its last error.
 	StateTable = "jetsapi.spoke_publish_state"
-	// LedgerTable has the alarms and detections sent.
+	// LedgerTable has the runs, alarms and detections sent.
 	LedgerTable = "jetsapi.spoke_publish_ledger"
 )
 
@@ -41,7 +41,8 @@ func readStates(ctx context.Context, db *pgxpool.Pool) (map[string]state, error)
 	return out, rows.Err()
 }
 
-// ledgerEntry is an item sent: an alarm by name, or a detection by its id.
+// ledgerEntry is an item sent: a run by its key, an alarm by name, or a
+// detection by its id.
 type ledgerEntry struct {
 	stream, item, fingerprint string
 	itemAt                    time.Time
@@ -87,9 +88,11 @@ func recordFailure(ctx context.Context, db *pgxpool.Pool, streams []*stream, cla
 // recordSuccess records a cycle whose batches were all written, in one
 // transaction: each stream's watermark moves to its window's end unless it
 // could not be read, its last batch and sent time when it sent something, its
-// error class (null when none), and its ledger entries. Detections past the
-// horizon leave the ledger, since no cycle reads them again.
-func recordSuccess(ctx context.Context, db *pgxpool.Pool, streams []*stream, now, horizonStart time.Time) error {
+// error class (null when none), and its ledger entries. A stream read whole
+// drops its ledger entries from before pruneBefore, which no cycle reads again:
+// the runs from before the next cycle's look-back, the detections past the
+// horizon.
+func recordSuccess(ctx context.Context, db *pgxpool.Pool, streams []*stream, now time.Time) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err
@@ -132,10 +135,12 @@ func recordSuccess(ctx context.Context, db *pgxpool.Pool, streams []*stream, now
 				return err
 			}
 		}
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM `+LedgerTable+` WHERE stream = $1 AND item_at < $2`,
-		streamDetection, horizonStart); err != nil {
-		return err
+		if st.errClass == "" && st.pruneBefore != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+LedgerTable+` WHERE stream = $1 AND item_at < $2`,
+				st.name, *st.pruneBefore); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit(ctx)
 }

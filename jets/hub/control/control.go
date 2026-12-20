@@ -41,8 +41,9 @@
 // release hook (TestNothingStartsWithTheSettingsUnset).
 //
 // Each loop runs its cycles under a PostgreSQL advisory lock of its own
-// (lockClass), so two apiserver tasks during a rollout do not both run one,
-// and logs and goes on when the bucket cannot be reached.
+// (transport.LockClass with transport.LockSpokePoll or LockHubIntake), so two
+// apiserver tasks during a rollout do not both run one, and logs and goes on
+// when the bucket cannot be reached.
 package control
 
 import (
@@ -72,25 +73,15 @@ const ServiceUser = datatable.RunbookHubControlUser
 // (jets_init_db.sql).
 const RequestCapability = "hub_request"
 
-// lockClass is the first key of the control loops' advisory locks: the class
-// the hub's loops share ("HUB", lockClass in jets/hub/ingest), whose second
-// keys are 1 for the ingestion and 2 for the publisher.
-const lockClass int32 = 0x48554200
-
-// The second keys of the control loops' locks.
-const (
-	lockSpokePoll int32 = 3
-	lockHubIntake int32 = 4
-)
-
 // PoolFunc returns the apiserver's current pool: a secret rotation replaces
 // it (datatable.RunbookExecutor.Pool).
 type PoolFunc func() *pgxpool.Pool
 
-// withLock runs fn while this task holds the advisory lock (lockClass, id) on
-// a connection of its own, and does not run it when another task holds it. The
-// lock is released before the connection is closed (as the runbook executor's
-// releaseConn does), so the next cycle's try does not find it still held.
+// withLock runs fn while this task holds the advisory lock
+// (transport.LockClass, id) on a connection of its own, and does not run it
+// when another task holds it. The lock is released before the connection is
+// closed (as the runbook executor's releaseConn does), so the next cycle's try
+// does not find it still held.
 func withLock(ctx context.Context, pool *pgxpool.Pool, id int32, fn func() error) (ran bool, err error) {
 	c, err := pool.Acquire(ctx)
 	if err != nil {
@@ -101,12 +92,12 @@ func withLock(ctx context.Context, pool *pgxpool.Pool, id int32, fn func() error
 		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if ran {
-			_, _ = conn.Exec(cctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, lockClass, id)
+			_, _ = conn.Exec(cctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, transport.LockClass, id)
 		}
 		conn.Close(cctx)
 	}()
 	var locked bool
-	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1::int, $2::int)`, lockClass, id).Scan(&locked); err != nil {
+	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1::int, $2::int)`, transport.LockClass, id).Scan(&locked); err != nil {
 		return false, err
 	}
 	if !locked {

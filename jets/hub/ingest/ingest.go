@@ -61,15 +61,6 @@ const (
 // Metrics are the three metrics, in the order the hub's alarms list them.
 func Metrics() []string { return []string{MetricSilentSpokes, MetricFailedRuns, MetricFiringAlarms} }
 
-// lockClass and lockKey are the two keys of the cycle's advisory lock: "HUB"
-// and 1, the ingestion. Distinct from the other two-key locks of the
-// repository (runbookLockClass, "RBK", in jets/datatable; sessionLockClass,
-// "SRG", in jets/sessionpurge).
-const (
-	lockClass int32 = 0x48554200
-	lockKey   int32 = 1
-)
-
 // MaxBatchesPerSpoke bounds the batches one cycle reads from one spoke, so a
 // spoke with a backlog does not hold the others back: the rest are read at the
 // next cycles.
@@ -218,7 +209,7 @@ func (in *Ingestor) Cycle(ctx context.Context) (Report, error) {
 	}
 	defer func() { _ = lockTx.Rollback(context.Background()) }()
 	var locked bool
-	if err := lockTx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1::int, $2::int)`, lockClass, lockKey).Scan(&locked); err != nil {
+	if err := lockTx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1::int, $2::int)`, transport.LockClass, transport.LockIngest).Scan(&locked); err != nil {
 		return rep, fmt.Errorf("while taking the cycle's lock: %w", err)
 	}
 	if !locked {

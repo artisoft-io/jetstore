@@ -468,7 +468,7 @@ func TestCycleTwiceIngestsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1::int, $2::int)`, lockClass, lockKey); err != nil {
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1::int, $2::int)`, transport.LockClass, transport.LockIngest); err != nil {
 		t.Fatal(err)
 	}
 	f.put("spoke-a", f.env("spoke-a", run(2, "failed")))
@@ -480,7 +480,7 @@ func TestCycleTwiceIngestsOnce(t *testing.T) {
 	if len(f.metrics[MetricFailedRuns]) != written || f.count("hub_pipeline_run", "") != 1 {
 		t.Error("a cycle without the lock stored or wrote something")
 	}
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, lockClass, lockKey); err != nil {
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, transport.LockClass, transport.LockIngest); err != nil {
 		t.Fatal(err)
 	}
 	if rep := f.cycle(); rep.Stored != 1 {
