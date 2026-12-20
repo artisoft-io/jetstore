@@ -46,6 +46,16 @@ import (
 // would refuse is a new version. A value added to a FieldEnum's vocabulary is
 // one; a value added to a FieldOpenEnum's is not, since a decoder reads an open
 // enum as any token and only its origin's encoder holds it to the vocabulary.
+//
+// Four fields stay FieldEnum because their reader acts on the value rather
+// than storing, forwarding or showing it: envelope.kind names the record's
+// fields; detection.detection_kind decides the detection's other fields (the
+// crossChecks); ack.outcome moves the hub's request to accepted or refused
+// (jets/hub/control); and alarm_state.state is what the hub counts as a firing
+// alarm (transport.MetricFiringAlarms). A value added to one of them is a new version, and
+// its readers are upgraded first: the hubs, and the spokes for a new kind of
+// record a hub sends them.
+// TestEveryEnumIsOpenOrNamed holds that list.
 const ContractVersion = 1
 
 // Kind names a record kind. The vocabulary is closed: Kinds lists it.

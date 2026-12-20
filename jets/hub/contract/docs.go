@@ -99,7 +99,7 @@ person's decision.
 var fieldTypeDocs = map[FieldType]string{
 	FieldName:       "1 to 128 printable characters, none of them `/`, `@` or `=`, which every file key and every email carries",
 	FieldToken:      "1 to 128 characters with no space, from `A-Z a-z 0-9 . _ - : + * $`",
-	FieldEnum:       "one value of the field's vocabulary",
+	FieldEnum:       "one value of the field's vocabulary; a reader refuses any other, so a value added to it is a new contract version, and the readers (the hubs, and the spokes for a request) are upgraded first",
 	FieldOpenEnum:   "one value of the field's vocabulary when the record's origin sends it; a hub reads and forwards any `token`, so a hub on an older release accepts a value a newer release added to the vocabulary",
 	FieldCommit:     "a git commit's hex sha, 7 to 64 digits",
 	FieldStackID:    "a `stack_id`: a lowercase letter or digit, then up to 39 lowercase letters, digits and dashes",

@@ -281,6 +281,40 @@ func TestANewFailureSourceFromANewerSpokeIsStored(t *testing.T) {
 	}
 }
 
+// A batch from a spoke on a newer release, carrying detection values this
+// release does not know, is stored whole: a detection's signal, subject,
+// cause and locus are open enums.
+func TestNewDetectionValuesFromANewerSpokeAreStored(t *testing.T) {
+	f := newFixture(t, "hub_ingest_new_detection_values", spokeA)
+	hyp := &contract.Detection{DetectionKind: contract.DetectionHypothesis, DetectionRef: contract.RefOf("rca/42"),
+		RunKey: ptr(int64(42)), CauseCategory: ptr("parse_failure"), Locus: ptr("worker_failed"), Confidence: ptr(0.8),
+		DetectedAt: t0}
+	name := f.nextName()
+	data, err := contract.EncodeBatch(contract.Batch{BatchID: name, Envelopes: []contract.Envelope{
+		f.env("spoke-a", fleetState()), f.env("spoke-a", detection("detect.volume/42")), f.env("spoke-a", hyp)}},
+		contract.SuppressSmallCounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, value := range map[string]string{"signal_type": "volume", "subject_type": "run",
+		"cause_category": "parse_failure", "locus": "worker_failed"} {
+		old := `"` + field + `":"` + value + `"`
+		newer := bytes.Replace(data, []byte(old), []byte(`"`+field+`":"a_value_added_later"`), 1)
+		if bytes.Equal(newer, data) {
+			t.Fatalf("the batch carries no %s", old)
+		}
+		data = newer
+	}
+	key := f.putData("spoke-a", name, data)
+	rep := f.cycle()
+	if rep.Stored != 1 || rep.Envelopes != 3 || rep.Refused != 0 {
+		t.Fatalf("cycle %+v, want 1 batch of 3 stored", rep)
+	}
+	if n := f.count("hub_detection", "batch = $1 AND (signal_type = 'a_value_added_later' AND subject_type = 'a_value_added_later' OR cause_category = 'a_value_added_later' AND locus = 'a_value_added_later')", key); n != 2 {
+		t.Errorf("hub_detection holds %d detections with their new values, want 2", n)
+	}
+}
+
 // Each refused object lands in hub_ingest_refusal by its key, the spoke and a
 // class, and nothing of its content reaches the hub's tables.
 func TestRefusals(t *testing.T) {
