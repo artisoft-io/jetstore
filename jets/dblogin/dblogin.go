@@ -60,6 +60,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/artisoft-io/jetstore/jets/dbutils"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -336,7 +337,7 @@ func ensureLogin(ctx context.Context, tx pgx.Tx, group, login string) error {
 	case err != nil:
 		return fmt.Errorf("while reading the password of %s: %w", login, err)
 	}
-	verifier, err := scramVerifier(password)
+	verifier, err := ScramVerifier(password)
 	if err != nil {
 		return err
 	}
@@ -774,8 +775,8 @@ func withholdColumns(ctx context.Context, tx pgx.Tx, group, table string, secret
 }
 
 // Open opens a pool on the same server and database as base, connected as
-// group's login with the password in LoginTable, and checks it connects. Ensure
-// must have run.
+// group's login with the password in LoginTable, and checks it connects, within
+// openTimeout. Ensure must have run.
 func Open(ctx context.Context, base *pgxpool.Pool, group string, maxConns int32) (*pgxpool.Pool, error) {
 	login, err := LoginName(ctx, base, group)
 	if err != nil {
@@ -800,12 +801,20 @@ func Open(ctx context.Context, base *pgxpool.Pool, group string, maxConns int32)
 	if err != nil {
 		return nil, fmt.Errorf("while opening the %s login: %w", login, err)
 	}
-	if err = pool.Ping(ctx); err != nil {
+	pctx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
+	if err = pool.Ping(pctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("while connecting as %s: %w", login, err)
 	}
 	return pool, nil
 }
+
+// openTimeout bounds Open's login, as dbutils.OpenPool bounds its own, so that
+// a database that does not answer fails the caller rather than waiting on the
+// operating system's TCP timeout: the apiserver's callers pass
+// context.Background. A variable so that a test need not wait for it.
+var openTimeout = dbutils.OpenPoolTimeout
 
 // newPassword is 32 random bytes, URL-safe base64: ASCII, so SASLprep leaves it
 // as it is.
@@ -817,15 +826,34 @@ func newPassword() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// scramVerifier is the SCRAM-SHA-256 verifier PostgreSQL stores for password
+// ScramVerifier is the SCRAM-SHA-256 verifier PostgreSQL stores for password
 // (RFC 5802, RFC 7677), in the form ALTER ROLE ... PASSWORD accepts as already
-// encrypted: SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>.
-func scramVerifier(password string) (string, error) {
-	const iterations = 4096
+// encrypted: SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>, with
+// 4096 iterations and a random 16-byte salt, as PostgreSQL computes it. A
+// statement carrying it carries nothing a login can use, so a server log that
+// records the statement (log_statement ddl or all, or the statement of an
+// error, log_min_error_statement) does not record the password.
+//
+// The password must be ASCII. PostgreSQL normalises a password with SASLprep
+// before deriving its keys, and so do the clients (pgx, libpq); SASLprep leaves
+// ASCII as it is, so for ASCII the verifier computed here is the one the server
+// would compute. Rather than carry a SASLprep that might disagree with the
+// server's on some other character, the rest are refused, and the error quotes
+// nothing of the password.
+func ScramVerifier(password string) (string, error) {
+	for i := 0; i < len(password); i++ {
+		if password[i] >= 0x80 {
+			return "", errors.New("the password is not ASCII, so its SCRAM verifier would depend on SASLprep; refusing to compute it")
+		}
+	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("while generating a salt: %w", err)
 	}
+	return scramVerifierWithSalt(password, salt, 4096)
+}
+
+func scramVerifierWithSalt(password string, salt []byte, iterations int) (string, error) {
 	salted, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
 	if err != nil {
 		return "", fmt.Errorf("while deriving the password key: %w", err)

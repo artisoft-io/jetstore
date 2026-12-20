@@ -23,7 +23,7 @@ task is given the database secret's value, as `JETS_DSN_JSON_VALUE`, when it sta
 
 | Secret (construct id) | Holds | Environment variable | Rotation's effect |
 |---|---|---|---|
-| `rdsSecret` | the database's `postgres` user, as JSON: host, port, user name, password | `JETS_DSN_SECRET` | `ALTER USER ... PASSWORD` in the database, unless the new value already logs in, then a test connection with the new value; if the test fails after the password changed, the old password is put back |
+| `rdsSecret` | the database's `postgres` user, as JSON: host, port, user name, password | `JETS_DSN_SECRET` | `ALTER USER ... PASSWORD` in the database, with the password's SCRAM-SHA-256 verifier rather than the password (see below), unless the new value already logs in, then a test connection with the new value; if the test fails after the password changed, the old password is put back |
 | `apiSecret` | the key that signs and checks sign-in tokens (15 characters) | `AWS_API_SECRET` | none in the database |
 | `adminPwdSecret` | the password of the administrator, `JETS_ADMIN_EMAIL` (15 characters) | `AWS_JETS_ADMIN_PWD_SECRET` | the administrator's password hash in `jetsapi.users` is replaced |
 | `encryptionKeySecret` | the key that encrypts users' git tokens (32 characters, no punctuation) | `JETS_ENCRYPTION_KEY_SECRET` | every git token in `jetsapi.users` is decrypted with the old key and encrypted with the new one; one that cannot be decrypted is skipped and logged |
@@ -58,6 +58,17 @@ The Lambda runs Secrets Manager's four steps. `createSecret` stores a new random
 as the table above says; `testSecret` logs in with a pending database secret and runs `SELECT NOW()`;
 `finishSecret` makes the new value `AWSCURRENT` and records the rotation in `jetsapi.secret_rotation`
 (`recordSecretRotation`). That last row is how the running processes find out.
+
+**The database log never holds the database password.** Since 2026-12-19 the Lambda computes the
+password's SCRAM-SHA-256 verifier and sends that in the `ALTER USER` statement, both in `setSecret`
+and when it puts the old password back; PostgreSQL stores it as it is, and a login with the password
+checks against it. So a parameter group that sets `log_statement` to `ddl` or `all`, or the error log,
+which records a failing statement under the default `log_min_error_statement`, records the verifier,
+which cannot be used to log in. Before, the statement carried the password itself. The stack's own
+parameter group sets only `rds.force_ssl`, so `log_statement` is Aurora's default, `none`, unless
+someone has changed it. A password that is not ASCII is refused rather than sent (PostgreSQL
+normalises such a password before deriving the verifier); the passwords Secrets Manager generates for
+the stack are ASCII.
 
 **When `testSecret` fails for the database secret**, the Lambda logs in with the pending value. If it
 logs in, `setSecret` changed the password, and the Lambda puts the `AWSCURRENT` value's password back.
@@ -130,6 +141,11 @@ pool was closed. It runs:
 - **within the hour**, from the background task `listenAndServe` starts, which reads
   `MAX(last_update)` from `jetsapi.secret_rotation` every hour and calls `SecretsRotated` when it is
   later than the last one seen. The task does not run in dev mode.
+- **when a query fails with *no pg_hba.conf entry for host***: `GetLastSecretRotation` regenerates
+  the certificate and reopens the pool with the database secret's current value, read then (the
+  connection string the apiserver started with when it has no `JETS_DSN_SECRET`). Until 2026-12-19 it
+  reopened with the value read at start-up, which after a rotation of the database secret carries the
+  old password, so the reopening could not log in.
 - **at once, when a sign-in meets a rotated database password**: `Login` (`api_users.go`) calls
   `SecretsRotated` when reading the user fails with *password authentication failed*, and tries again.
 

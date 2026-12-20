@@ -1036,10 +1036,11 @@ func (server *Server) GetLastSecretRotation() (tm *time.Time, err error) {
 					log.Println(err)
 					return nil, err
 				}
-				// Reset the db connection: the new pool before the old is closed,
+				// Reset the db connection with the database secret's current
+				// value (reopenPool): the new pool before the old is closed,
 				// the runbook executor and the restricted logins with it
 				// (replacePool).
-				if err = server.replacePool(*dsn); err != nil {
+				if err = server.reopenPool(); err != nil {
 					err = fmt.Errorf("while re-opening db connection in GetLastSecretRotation: %v", err)
 					log.Println(err)
 					return nil, err

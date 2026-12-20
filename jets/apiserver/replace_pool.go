@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/dbutils"
 )
@@ -37,4 +38,39 @@ func (server *Server) replacePool(dsn string) error {
 		return fmt.Errorf("while re-opening the restricted database logins: %v", err)
 	}
 	return nil
+}
+
+// dsnFromSecret reads the connection string from the database secret's current
+// value. A variable so that the tests stand in for Secrets Manager.
+var dsnFromSecret = awsi.GetDsnFromSecret
+
+// reconnectDsn is the connection string to reconnect with: the database
+// secret's current value when the apiserver reads its credentials from a
+// secret (-awsDsnSecret or JETS_DSN_SECRET), which a rotation changes, and
+// otherwise the connection string it started with (-dsn, JETS_DSN_URI_VALUE or
+// JETS_DSN_JSON_VALUE), which nothing changes.
+func reconnectDsn() (string, error) {
+	if *awsDsnSecret == "" {
+		return *dsn, nil
+	}
+	d, err := dsnFromSecret(*awsDsnSecret, *usingSshTunnel, *dbPoolSize)
+	if err != nil {
+		return "", fmt.Errorf("while getting dsn from aws secret: %v", err)
+	}
+	return d, nil
+}
+
+// reopenPool replaces the server's pool with one on reconnectDsn
+// (replacePool), as the recovery from a pg_hba.conf error in
+// GetLastSecretRotation does. Until 2026-12-19 that recovery reopened with the
+// connection string read at start-up, which after a rotation of the database
+// secret carries the old password, so it could not log in: before replacePool
+// logged in first it swapped in a pool that failed every query, and since, it
+// kept the old pool and failed.
+func (server *Server) reopenPool() error {
+	d, err := reconnectDsn()
+	if err != nil {
+		return err
+	}
+	return server.replacePool(d)
 }

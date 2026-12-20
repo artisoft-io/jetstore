@@ -24,6 +24,7 @@ import (
 	"fmt"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
+	"github.com/artisoft-io/jetstore/jets/dblogin"
 	"github.com/artisoft-io/jetstore/jets/dbutils"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -166,27 +167,40 @@ func testDbConnection(ctx context.Context, pending string) error {
 	return nil
 }
 
-// alterPassword sets the password of creds.Username to creds.Password. ALTER
-// USER takes no bind parameters, so the user name is quoted as an identifier
-// and the password as a string literal (pgconn's EscapeString, which doubles
-// a quote and requires standard_conforming_strings, under which a backslash
-// is an ordinary character): any password is a literal, and none can end the
-// statement.
+// alterPassword sets the password of creds.Username to creds.Password. Both
+// setSecret and the revert of a failed testSecret change the password here.
+//
+// The statement carries the password's SCRAM-SHA-256 verifier
+// (dblogin.ScramVerifier), computed here, and not the password: PostgreSQL
+// stores a verifier given to ALTER USER ... PASSWORD as it is, whatever
+// password_encryption says, and a login with the password checks against it.
+// So the database log never holds the password, whether it records DDL
+// (log_statement ddl or all, which the stack's parameter group leaves at the
+// default, none) or the statement of an error (log_min_error_statement, whose
+// default, error, records a failing ALTER USER in any deployment). Until
+// 2026-12-19 the statement carried the password as a string literal.
+//
+// ALTER USER takes no bind parameters, so the user name is quoted as an
+// identifier; a verifier is base64, digits, '$' and ':', so it needs no
+// escaping in a string literal.
 func alterPassword(ctx context.Context, pool *pgxpool.Pool, creds dbCredentials) error {
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return err
+	stmt, err := passwordStatement(creds)
+	if err == nil {
+		_, err = pool.Exec(ctx, stmt)
 	}
-	defer conn.Release()
-	literal, err := conn.Conn().PgConn().EscapeString(creds.Password)
 	if err != nil {
-		return err
-	}
-	stmt := "ALTER USER " + pgx.Identifier{creds.Username}.Sanitize() + " PASSWORD '" + literal + "'"
-	if _, err = conn.Exec(ctx, stmt); err != nil {
 		return fmt.Errorf("while setting the password of database user %s: %v", creds.Username, err)
 	}
 	return nil
+}
+
+// passwordStatement is the ALTER USER statement alterPassword runs.
+func passwordStatement(creds dbCredentials) (string, error) {
+	verifier, err := dblogin.ScramVerifier(creds.Password)
+	if err != nil {
+		return "", err
+	}
+	return "ALTER USER " + pgx.Identifier{creds.Username}.Sanitize() + " PASSWORD '" + verifier + "'", nil
 }
 
 // recordSecretRotation records in jetsapi.secret_rotation that secret

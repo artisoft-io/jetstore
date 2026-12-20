@@ -64,9 +64,6 @@ var dsnOfMu sync.Mutex
 func newScratch(t *testing.T, initial string) *scratch {
 	t.Helper()
 	pool := purgetest.DB(t, "rotate")
-	// purgetest.DB writes source_period key 1 without its sequence, so the
-	// failed job's period (datatable.InsertSourcePeriod) would take key 1.
-	purgetest.Exec(t, pool, `SELECT setval(pg_get_serial_sequence('jetsapi.source_period', 'key'), 1)`)
 	database := pool.Config().ConnConfig.Database
 	role := dbtest.CreateRole(t, "rotator", "LOGIN SUPERUSER")
 	setPassword(t, pool, role, initial)

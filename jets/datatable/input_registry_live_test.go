@@ -28,9 +28,6 @@ func markInputOf(t *testing.T, pool *pgxpool.Pool, peKey int) {
 func TestMarkedInputIsNotResubmittedAndStillResolves(t *testing.T) {
 	pool := purgetest.DB(t, registryLiveDB)
 	ctx := context.Background()
-	// purgetest.DB writes source_period key 1, which seedRun's insert would
-	// meet on the column's sequence.
-	purgetest.Exec(t, pool, `SELECT setval(pg_get_serial_sequence('jetsapi.source_period', 'key'), 100)`)
 	peKey := seedRun(t, pool, "sess-marked", []string{"completed"})
 	purgetest.Exec(t, pool, `UPDATE jetsapi.input_registry ir SET schema_provider_json = '{"request_id":"r1"}'
 		FROM jetsapi.pipeline_execution_status pe WHERE pe.key = $1 AND ir.key = pe.main_input_registry_key`, peKey)
