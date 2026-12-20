@@ -158,6 +158,23 @@ type RunbookExecutor struct {
 	driving map[int64]bool
 	cancels map[int64]context.CancelFunc
 	wake    chan struct{}
+	// onRelease is called after a run a hub requested is released (Release).
+	onRelease func(runKey int64)
+}
+
+// SetReleaseHook sets the function Release calls, after its commit, for a run
+// a hub requested: the hub's control, which sends the result
+// (jets/hub/control). It must return quickly. Unset, nothing is called.
+func (e *RunbookExecutor) SetReleaseHook(fn func(runKey int64)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.onRelease = fn
+}
+
+func (e *RunbookExecutor) releaseHook() func(runKey int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.onRelease
 }
 
 // NewRunbookExecutor makes an executor; Start starts its driver.

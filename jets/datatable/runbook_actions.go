@@ -759,10 +759,22 @@ func (e *RunbookExecutor) Abort(ctx context.Context, actor string, key int64) (*
 	return res, nil
 }
 
+// ReleaseOptions are the choices a person makes when releasing a run.
+type ReleaseOptions struct {
+	// SendRowsToHub sends the steps' rows with the result a hub receives. It
+	// is false by default, and refused for a run no hub requested: only a run
+	// a hub requested is sent to the hub (jets/hub/control).
+	SendRowsToHub bool `json:"send_rows_to_hub"`
+}
+
 // Release marks a finished run released and answers its result. Releasing is
 // what lets the result leave the database; a second release answers the
-// same result and keeps the first releaser.
-func (e *RunbookExecutor) Release(ctx context.Context, actor string, key int64) (*map[string]any, error) {
+// same result and keeps the first releaser, and the first releaser's options.
+//
+// For a run a hub requested (started by RunbookHubControlUser), the release
+// also records whether its rows go to the hub, and tells the hub's control
+// (SetReleaseHook), which sends the result. No other run is sent anywhere.
+func (e *RunbookExecutor) Release(ctx context.Context, actor string, key int64, opts ReleaseOptions) (*map[string]any, error) {
 	tx, err := e.db().Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -777,6 +789,10 @@ func (e *RunbookExecutor) Release(ctx context.Context, actor string, key int64) 
 	default:
 		return nil, rbErr(http.StatusConflict, "run %d is %s; only a finished run is released", key, run.Status)
 	}
+	hubRequested := run.StartedBy == RunbookHubControlUser
+	if opts.SendRowsToHub && !hubRequested {
+		return nil, rbErr(http.StatusBadRequest, "run %d was not requested by a hub; only a hub's run sends rows to it", key)
+	}
 	if run.ReleasedBy == nil {
 		if _, err = tx.Exec(ctx, `UPDATE jetsapi.runbook_run SET released_by = $2, released_at = now(), updated_at = now()
 			WHERE key = $1`, key, actor); err != nil {
@@ -785,9 +801,20 @@ func (e *RunbookExecutor) Release(ctx context.Context, actor string, key int64) 
 		if err = auditStep(ctx, tx, run, nil, audit.EventApproval, "released", actor, ""); err != nil {
 			return nil, err
 		}
+		if hubRequested {
+			if _, err = tx.Exec(ctx, `UPDATE jetsapi.spoke_request_seen SET send_rows = $2 WHERE run_key = $1`,
+				key, opts.SendRowsToHub); err != nil {
+				return nil, fmt.Errorf("while recording the release for the hub: %v", err)
+			}
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+	if hubRequested {
+		if hook := e.releaseHook(); hook != nil {
+			hook(key)
+		}
 	}
 	return e.Export(ctx, key)
 }

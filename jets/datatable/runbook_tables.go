@@ -31,6 +31,11 @@ import (
 // also requires its own capability when it runs (runbookStepCapability).
 const RunbookExecuteCapability = "runbook_execute"
 
+// RunbookHubControlUser is the identity a run a hub requested starts as, on a
+// spoke (jets/hub/control, seeded by jets_init_db.sql). A run it started is the
+// only kind of run whose result is ever sent to a hub.
+const RunbookHubControlUser = "hub_control"
+
 // RunbookError is a refusal with the HTTP status it answers, and the findings
 // of a runbook that does not validate when that is the reason.
 type RunbookError struct {
@@ -305,6 +310,9 @@ func runView(r *rbRun, steps []*rbStep) map[string]any {
 		"released_by":    r.ReleasedBy,
 		"released_at":    timeOrNil(r.ReleasedAt),
 		"last_error":     r.LastError,
+		// A hub requested the run: its release may send its result, and its
+		// rows if the releaser chooses, to the hub.
+		"hub_requested": r.StartedBy == RunbookHubControlUser,
 	}
 	if steps != nil {
 		out := make([]map[string]any, 0, len(steps))

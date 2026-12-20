@@ -69,8 +69,8 @@ func (f *fakeRunbookOps) Abort(_ context.Context, actor string, key int64) (*map
 func (f *fakeRunbookOps) Record(_ context.Context, actor string, key, step int64, v map[string]json.RawMessage) (*map[string]any, error) {
 	return f.note("record", actor, key, step, v)
 }
-func (f *fakeRunbookOps) Release(_ context.Context, actor string, key int64) (*map[string]any, error) {
-	return f.note("release", actor, key)
+func (f *fakeRunbookOps) Release(_ context.Context, actor string, key int64, opts datatable.ReleaseOptions) (*map[string]any, error) {
+	return f.note("release", actor, key, opts)
 }
 func (f *fakeRunbookOps) Export(_ context.Context, key int64) (*map[string]any, error) {
 	return f.note("export", key)
@@ -101,7 +101,8 @@ func TestRunbookDispatchReachesEveryAction(t *testing.T) {
 		{`{"action":"abort","run_key":7}`, `abort ["ke@x",7]`},
 		{`{"action":"record","run_key":7,"step_key":9,"values":{"at":"2026-11-06T17:00:00Z"}}`,
 			`record ["ke@x",7,9,{"at":"2026-11-06T17:00:00Z"}]`},
-		{`{"action":"release","run_key":7}`, `release ["ke@x",7]`},
+		{`{"action":"release","run_key":7}`, `release ["ke@x",7,{"send_rows_to_hub":false}]`},
+		{`{"action":"release","run_key":7,"send_rows_to_hub":true}`, `release ["ke@x",7,{"send_rows_to_hub":true}]`},
 		{`{"action":"export","run_key":7}`, `export [7]`},
 	}
 	for _, c := range cases {
