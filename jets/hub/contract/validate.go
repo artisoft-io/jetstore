@@ -147,7 +147,9 @@ func validValueOf(f Field, val any) bool {
 	case FieldName:
 		s, ok := val.(string)
 		return ok && validName(s)
-	case FieldToken:
+	case FieldToken, FieldOpenEnum:
+		// An open enum's vocabulary is checked at its origin only
+		// (checkOriginVocabularies).
 		s, ok := val.(string)
 		return ok && tokenPattern.MatchString(s)
 	case FieldEnum:
@@ -384,6 +386,45 @@ func checkPath(kind Kind, origin string, path []string, sender string) error {
 	}
 	if sender != want {
 		return refuse(RefusedInvalidPath, ScopeEnvelope, "sender")
+	}
+	return nil
+}
+
+// checkOriginVocabularies refuses an open enum's value outside its vocabulary
+// in every envelope of tree (a batch, or one envelope, as scope says) that its
+// origin is encoding: one whose path is empty. It runs at encoding only, after
+// the shape check, so a spoke never sends a value its own code does not know,
+// while a decoder, and a hub forwarding a record it received, take any token:
+// a value added to a vocabulary on a newer release is read by an older hub,
+// and forwarded by it, as it was written.
+func checkOriginVocabularies(scope string, tree any) error {
+	var envs []any
+	switch scope {
+	case ScopeBatch:
+		envs, _ = tree.(map[string]any)["envelopes"].([]any)
+	case ScopeEnvelope:
+		envs = []any{tree}
+	}
+	for _, e := range envs {
+		env, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		if path, _ := env["path"].([]any); len(path) > 0 {
+			continue
+		}
+		var refused *Field
+		walk(ScopeEnvelope, env, func(f Field, obj map[string]any) {
+			if refused != nil || f.Type != FieldOpenEnum {
+				return
+			}
+			if s, ok := obj[f.Name].(string); ok && !slices.Contains(f.Vocabulary, s) {
+				refused = &f
+			}
+		})
+		if refused != nil {
+			return refuse(RefusedInvalidValue, refused.Scope, refused.Name)
+		}
 	}
 	return nil
 }

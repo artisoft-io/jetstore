@@ -12,7 +12,7 @@ import (
 // type that is not here and is not a scope's type fails the walk, so a new
 // nested struct cannot carry fields past the registry.
 var leafTypes = map[reflect.Type][]FieldType{
-	reflect.TypeOf(""):                    {FieldName, FieldToken, FieldEnum, FieldCommit, FieldStackID, FieldSender, FieldID, FieldRef},
+	reflect.TypeOf(""):                    {FieldName, FieldToken, FieldEnum, FieldOpenEnum, FieldCommit, FieldStackID, FieldSender, FieldID, FieldRef},
 	reflect.TypeOf(Kind("")):              {FieldEnum},
 	reflect.TypeOf(int(0)):                {FieldInteger},
 	reflect.TypeOf(int64(0)):              {FieldInteger},
@@ -158,8 +158,8 @@ func TestTheRegistryIsWellFormed(t *testing.T) {
 				t.Errorf("%s: its text holds a '|' or a newline, which breaks the reference page's table", key)
 			}
 		}
-		if (f.Type == FieldEnum) != (len(f.Vocabulary) > 0) {
-			t.Errorf("%s: a vocabulary belongs to an enum, and an enum needs one", key)
+		if (f.Type == FieldEnum || f.Type == FieldOpenEnum) != (len(f.Vocabulary) > 0) {
+			t.Errorf("%s: a vocabulary belongs to an enum or an open enum, and each needs one", key)
 		}
 		if (f.Type == FieldList) != (f.Of != "") {
 			t.Errorf("%s: Of belongs to a list, and a list needs one", key)

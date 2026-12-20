@@ -74,7 +74,7 @@ Every record travels in an envelope. A request, an ack and a runbook result are 
 | `main_object_type` | `name` | yes |  | The run's main object type (pipeline_execution_status.main_object_type). | A domain key of the workspace. |
 | `status` | `token` | yes |  | The run's status (pipeline_execution_status.status). | A status the platform sets. |
 | `failure_class` | `token` |  |  | The Step Functions error class of a failed run (pipeline_execution_status.failure_class). | An error type name the platform computes, with no space; failure_details, the prose beside it, is not sent. |
-| `failure_source` | `token` |  |  | Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself (pipeline_execution_status.failure_source). | A closed vocabulary of the platform (the FailureSource constants of jets/datatable). |
+| `failure_source` | `open_enum`: `lambda_error_message`, `ecs_stopped_reason`, `cause_text`, `plain_string`, `unstructured`, `none`, `node_error_message`, `job` |  |  | Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself (pipeline_execution_status.failure_source). | A closed vocabulary of the platform (the FailureSource constants of jets/datatable). |
 | `start_time` | `timestamp` | yes |  | When the run was submitted, in UTC. | A time of the platform; the input span's dates are not sent. |
 | `last_update` | `timestamp` | yes |  | When the run's status last changed, in UTC. | A time of the platform. |
 | `workspace_version` | `name` |  |  | The compiled workspace version the run was submitted under (pipeline_execution_status.workspace_version). | A version stamp the compile writes. |
@@ -162,6 +162,7 @@ One execution of one step of a released runbook run, in `runbook_result`'s `step
 | `name` | 1 to 128 printable characters, none of them `/`, `@` or `=`, which every file key and every email carries |
 | `token` | 1 to 128 characters with no space, from `A-Z a-z 0-9 . _ - : + * $` |
 | `enum` | one value of the field's vocabulary |
+| `open_enum` | one value of the field's vocabulary when the record's origin sends it; a hub reads and forwards any `token`, so a hub on an older release accepts a value a newer release added to the vocabulary |
 | `commit` | a git commit's hex sha, 7 to 64 digits |
 | `stack_id` | a `stack_id`: a lowercase letter or digit, then up to 39 lowercase letters, digits and dashes |
 | `stack_id_list` | a list of distinct `stack_id`s |

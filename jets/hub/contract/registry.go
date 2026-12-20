@@ -18,6 +18,12 @@ const (
 	FieldToken FieldType = "token"
 	// FieldEnum is one value of the field's Vocabulary.
 	FieldEnum FieldType = "enum"
+	// FieldOpenEnum is one value of the field's Vocabulary when its origin
+	// encodes it, and a FieldToken when it is decoded or forwarded. A hub on
+	// an older release then reads a value added to the vocabulary later, as it
+	// would read any token, rather than refusing the batch that carries it
+	// (checkOriginVocabularies).
+	FieldOpenEnum FieldType = "open_enum"
 	// FieldCommit is a git commit's hex sha, 7 to 64 digits.
 	FieldCommit FieldType = "commit"
 	// FieldStackID is a stack_id (ValidStackID).
@@ -52,7 +58,7 @@ const (
 
 // FieldTypes is every field type, in declaration order.
 func FieldTypes() []FieldType {
-	return []FieldType{FieldName, FieldToken, FieldEnum, FieldCommit, FieldStackID, FieldStackIDs, FieldSender,
+	return []FieldType{FieldName, FieldToken, FieldEnum, FieldOpenEnum, FieldCommit, FieldStackID, FieldStackIDs, FieldSender,
 		FieldID, FieldRef, FieldTimestamp, FieldInteger, FieldNumber, FieldCount, FieldValue, FieldParameters,
 		FieldRows, FieldList, FieldRecord}
 }
@@ -112,7 +118,9 @@ var scopeTypes = map[string]reflect.Type{
 
 // The closed vocabularies. Those copied from the agentic layer's CHECK
 // constraints (jets/agentic/audit/agent_audit.sql) and from jets/runbook are
-// held equal to their source by TestVocabulariesMatchTheirSource.
+// held equal to their source by TestVocabulariesMatchTheirSource;
+// vocabFailureSources, the FailureSource constants of jets/datatable, by
+// TestTheHubContractsFailureSourceNamesEveryValue, in that package.
 var (
 	vocabKinds = func() []string {
 		var out []string
@@ -127,6 +135,7 @@ var (
 	vocabSubjectTypes    = []string{"feed", "pipeline", "stage", "run", "table", "column", "worker", "edge"}
 	vocabCauseCategories = []string{"source_delivery_failure", "source_content_change", "transport_failure", "parse_failure", "validation_breach", "transformation_defect", "infrastructure_failure", "dependency_failure", "capacity_or_cost_deviation", "benign_variation"}
 	vocabLoci            = []string{"run_not_started", "step_never_started", "worker_not_terminated", "worker_failed", "sink_failed_under_completed_worker", "rows_lost_silently", "per_record_failures_reported", "per_record_failures_unreportable", "written_not_arrived", "delivery_overdue", "delivery_departs_profile", "job_failed", "main_input_empty", "run_error_reported"}
+	vocabFailureSources  = []string{"lambda_error_message", "ecs_stopped_reason", "cause_text", "plain_string", "unstructured", "none", "node_error_message", "job"}
 	vocabRunStatuses     = []string{"running", "paused", "completed", "failed", "aborted"}
 	vocabStepStatuses    = []string{"pending", "running", "waiting", "awaiting_confirmation", "awaiting_input", "completed", "failed", "skipped", "denied", "interrupted"}
 	vocabStepTypes       = []string{"query", "ddl", "assert", "wait", "repeat", "pause", "manual", "start_pending", "start_pipeline", "put_schema_event", "compile"}
@@ -214,7 +223,7 @@ var registry = []Field{
 	{Scope: string(KindPipelineRun), Name: "failure_class", Type: FieldToken,
 		Meaning: "The Step Functions error class of a failed run (pipeline_execution_status.failure_class).",
 		Review:  "An error type name the platform computes, with no space; failure_details, the prose beside it, is not sent."},
-	{Scope: string(KindPipelineRun), Name: "failure_source", Type: FieldToken,
+	{Scope: string(KindPipelineRun), Name: "failure_source", Type: FieldOpenEnum, Vocabulary: vocabFailureSources,
 		Meaning: "Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself (pipeline_execution_status.failure_source).",
 		Review:  "A closed vocabulary of the platform (the FailureSource constants of jets/datatable)."},
 	{Scope: string(KindPipelineRun), Name: "start_time", Type: FieldTimestamp, Required: true,

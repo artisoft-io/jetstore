@@ -43,7 +43,9 @@ import (
 
 // ContractVersion is the version this package encodes, and the only one it
 // decodes. A change to the registry that a decoder of the previous version
-// would refuse is a new version.
+// would refuse is a new version. A value added to a FieldEnum's vocabulary is
+// one; a value added to a FieldOpenEnum's is not, since a decoder reads an open
+// enum as any token and only its origin's encoder holds it to the vocabulary.
 const ContractVersion = 1
 
 // Kind names a record kind. The vocabulary is closed: Kinds lists it.
