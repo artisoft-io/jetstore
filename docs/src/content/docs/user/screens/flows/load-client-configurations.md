@@ -62,3 +62,12 @@ Each client's file loads whole or not at all. A file exported since release 4.1.
 its pipelines names an input or a process the installation does not have, and the log names each one
 missing (`process_input not found: ...` or `process_config not found: ...`): load the client or the
 workspace configuration that defines it first, then load again.
+
+**A file that would leave one of its pipelines reading another client's input loads nothing** (since
+2026-12-19), and the log names the pipeline, which of its inputs (main, merged or historical) and the
+other client's input (`a pipeline configuration may not read a process input of another client`). This
+is what a file exported before release 4.1.26 does on an installation where another client already holds
+one of its process input numbers, typically a new or a test installation loading several workspaces'
+files: its input is skipped and its pipeline would read the other client's files. Export the client's
+configuration again from the installation it came from, and load that file. *Load All Clients Config*
+stops at the first file refused, as at any other error.

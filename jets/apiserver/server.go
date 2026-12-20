@@ -755,6 +755,12 @@ func listenAndServe() error {
 		return fmt.Errorf("while calling checkDomainTablesVersion: %v", err)
 	}
 
+	// The pipeline configurations reading another client's process input, a
+	// warning each in jetsapi.reported_event. After the client scripts a new
+	// release may have run; never fatal, since an installation may hold such
+	// rows from before the save and the load refused them.
+	server.reportCrossClientPipelines()
+
 	// Check that the users table and admin user exists
 	err = server.initUsers()
 	if err != nil {

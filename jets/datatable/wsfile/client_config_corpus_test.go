@@ -6,7 +6,9 @@ package wsfile
 // base script run again, as the next release's deployment runs them, every
 // client is exported, and the exports are loaded into a new installation, after
 // jets_init_db.sql, and compared with the first load row by row, modulo serial
-// keys. The test logs counts: of the rows naming a process by a key no process
+// keys. The test logs counts: of the pipelines reading another client's
+// process input as loaded, and of the scripts the load check would refuse on a
+// new installation (jets/crossclient); of the rows naming a process by a key no process
 // has, before and after the second run of the base script (a base script may
 // delete the rows of the processes it removed); of the exports refused for a
 // reference to a row that does not exist; and of the rows compared.
@@ -26,6 +28,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/artisoft-io/jetstore/jets/crossclient"
 	"github.com/artisoft-io/jetstore/jets/sessionpurge/purgetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -104,6 +107,24 @@ func corpusRoundTrip(t *testing.T, i int, dir, outDir string) {
 	}
 
 	processStats(t, src, "as loaded")
+	crossClientStats(t, src, "as loaded")
+
+	// The same scripts loaded as update_db loads them since December 2026, the
+	// load check after each (crossclient.LoadCheck): the ones it refuses.
+	checked := purgetest.DB(t, fmt.Sprintf("corpus_checked_%d", i))
+	keysExec(t, checked, "jets_init_db.sql", keysInitDbScript(t))
+	keysExec(t, checked, "the base script", base)
+	refusedByCheck := 0
+	for _, name := range scripts {
+		if _, ok := failed[name]; ok {
+			continue
+		}
+		if err := loadChecked(t, checked, name, readFile(name)); err != nil {
+			refusedByCheck++
+			t.Logf("  %s is refused by the load check: %s", name, firstLine(err.Error()))
+		}
+	}
+	t.Logf("%d client scripts that load as they are are refused by the load check on a new installation", refusedByCheck)
 	keysExec(t, src, "jets_init_db.sql, again", keysInitDbScript(t))
 	keysExec(t, src, "the base script, again", base)
 	processStats(t, src, "after the next deployment")
@@ -225,6 +246,20 @@ func corpusRoundTrip(t *testing.T, i int, dir, outDir string) {
 	}
 	if len(diffs) > 0 {
 		t.Errorf("%d rows differ after the round trip", len(diffs))
+	}
+}
+
+// crossClientStats logs the pipelines that read a process input of another
+// client (jets/crossclient), each one.
+func crossClientStats(t *testing.T, pool *pgxpool.Pool, state string) {
+	t.Helper()
+	rows, err := crossclient.Find(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s: %d inputs of pipelines are another client's", state, len(rows))
+	for _, r := range rows {
+		t.Logf("  %s", r)
 	}
 }
 

@@ -1468,6 +1468,14 @@ func (ctx *DataTableContext) InsertRows(dataTableAction *DataTableAction, token 
 				return
 			}
 
+		case crossClientChecks[dataTableAction.FromClauses[0].Table]:
+			// No pipeline configuration reads another client's process input
+			// (pipeline_config_inputs.go).
+			if httpStatus, err = refuseCrossClientInputs(ctx.Dbpool, dataTableAction.FromClauses[0].Table,
+				dataTableAction.Data[irow]); err != nil {
+				return
+			}
+
 		case strings.HasSuffix(dataTableAction.FromClauses[0].Table, "user_git_profile"):
 			gitToken := dataTableAction.Data[irow]["git_token"]
 			if gitToken != nil && gitToken != "" {

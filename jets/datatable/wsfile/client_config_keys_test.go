@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/artisoft-io/jetstore/jets/crossclient"
 	"github.com/artisoft-io/jetstore/jets/dblogin"
 	"github.com/artisoft-io/jetstore/jets/dblogin/dblogintest"
 	"github.com/artisoft-io/jetstore/jets/sessionpurge/purgetest"
@@ -631,4 +632,118 @@ func TestExportOfAllClientsNamesTheRefusedAndWritesTheRest(t *testing.T) {
 			t.Errorf("the error lacks %q: %v", want, err)
 		}
 	}
+}
+
+// collidingClientScript is a client's script in the format written until
+// 2026-11-29, as the installation it comes from holds it: its inputs carry keys
+// 320670 and 320671, which another installation's client also holds, and its
+// pipeline names them as its main, merged and injected inputs.
+func collidingClientScript(client string) string {
+	return `
+DELETE FROM jetsapi."client_registry" WHERE "client" = '` + client + `';
+INSERT INTO jetsapi."client_registry" (client,details) VALUES ('` + client + `', 'a client') ON CONFLICT DO NOTHING;
+DELETE FROM jetsapi."process_input" WHERE "client" = '` + client + `';
+INSERT INTO jetsapi."process_input" (key,client,org,object_type,table_name,source_type,lookback_periods,entity_rdf_type,key_column,status,user_email) VALUES
+  (320670, '` + client + `', 'org1', 'Claim', '` + client + `_org1_Claim', 'file', 0, 'a:Claim', NULL, 'created', 'u@example.com'),
+  (320671, '` + client + `', 'org1', 'Member', '` + client + `_org1_Member', 'file', 0, 'a:Member', NULL, 'created', 'u@example.com')
+ON CONFLICT DO NOTHING;
+SELECT setval(pg_get_serial_sequence('jetsapi.process_input', 'key'), max(key)) FROM jetsapi.process_input;
+DELETE FROM jetsapi."pipeline_config" WHERE "client" = '` + client + `';
+INSERT INTO jetsapi."pipeline_config" (process_name,client,process_config_key,main_process_input_key,merged_process_input_keys,injected_process_input_keys,main_object_type,main_source_type,description,user_email) VALUES
+  ('Merge_A', '` + client + `', 502, 320670, '{320671}', '{320670}', 'Claim', 'file', 'merge', 'u@example.com')
+ON CONFLICT DO NOTHING;
+`
+}
+
+// loadChecked loads a script as update_db does: one statement batch, followed
+// in its transaction by the check that no pipeline reads another client's input.
+func loadChecked(t *testing.T, pool *pgxpool.Pool, what, script string) error {
+	t.Helper()
+	check, err := crossclient.LoadCheck(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(context.Background(), script+check)
+	return err
+}
+
+// Two installations whose clients' process inputs carry the same keys: their
+// scripts as they were written until 2026-11-29 cannot both load on one stack
+// (the second client's inputs are skipped as conflicts and its pipeline would
+// read the first client's, so its load is refused), and their exports, which
+// name the inputs by alternate key, load side by side, each pipeline on its own
+// client's inputs, and load again unchanged.
+func TestExportsOfTwoInstallationsWithCollidingKeysLoadOnOneStack(t *testing.T) {
+	sources := map[string]*pgxpool.Pool{}
+	exports := map[string]string{}
+	for i, client := range []string{"client_a", "client_b"} {
+		src := purgetest.DB(t, fmt.Sprintf("collide_src_%d", i))
+		t.Setenv("JETS_SCHEMA_FILE", filepath.Join(purgetest.JetsDir(), "jets_schema.json"))
+		keysExec(t, src, "jets_init_db.sql", keysInitDbScript(t))
+		keysExec(t, src, "the base script", keysBaseScript)
+		keysExec(t, src, client+"'s script", collidingClientScript(client))
+		sources[client] = src
+		exports[client] = keysExport(t, src, client)
+		if strings.Contains(exports[client], "320670") || strings.Contains(exports[client], "320671") {
+			t.Errorf("the export of %s names a process_input key:\n%s", client, exports[client])
+		}
+	}
+
+	// As they were written: the second is refused, naming the collision.
+	old := purgetest.DB(t, "collide_old")
+	keysExec(t, old, "jets_init_db.sql", keysInitDbScript(t))
+	keysExec(t, old, "the base script", keysBaseScript)
+	if err := loadChecked(t, old, "client_a's script", collidingClientScript("client_a")); err != nil {
+		t.Fatalf("client_a's script: %v", err)
+	}
+	err := loadChecked(t, old, "client_b's script", collidingClientScript("client_b"))
+	if err == nil || !strings.Contains(err.Error(), "(process Merge_A, client client_b) reads, as its main input, process_input 320670 of client client_a") {
+		t.Errorf("client_b's script, whose keys client_a holds: %v", err)
+	}
+
+	// As exported: both load, each pipeline on its own inputs.
+	dst := purgetest.DB(t, "collide_dst")
+	keysExec(t, dst, "jets_init_db.sql", keysInitDbScript(t))
+	keysExec(t, dst, "the base script", keysBaseScript)
+	for _, client := range []string{"client_a", "client_b"} {
+		if err := loadChecked(t, dst, client+"'s export", exports[client]); err != nil {
+			t.Fatalf("%s's export: %v", client, err)
+		}
+	}
+	check := func(when string) {
+		t.Helper()
+		if rows, err := crossclient.Find(context.Background(), dst); err != nil || len(rows) != 0 {
+			t.Errorf("%s: pipelines reading another client's input: %v (%v)", when, rows, err)
+		}
+		for client, src := range sources {
+			if d := diffSnapshots(clientConfigSnapshot(t, src, client), clientConfigSnapshot(t, dst, client)); len(d) > 0 {
+				t.Errorf("%s: %s differs from its installation:\n%s", when, client, strings.Join(d, "\n"))
+			}
+		}
+		var n int
+		if err := dst.QueryRow(context.Background(), `SELECT count(*) FROM jetsapi.pipeline_config pc
+			JOIN jetsapi.process_input m ON m.key = pc.main_process_input_key AND m.client = pc.client
+			JOIN jetsapi.process_input g ON g.key = pc.merged_process_input_keys[1] AND g.client = pc.client
+			JOIN jetsapi.process_input j ON j.key = pc.injected_process_input_keys[1] AND j.client = pc.client
+			WHERE pc.client IN ('client_a', 'client_b') AND cardinality(pc.merged_process_input_keys) = 1
+			  AND cardinality(pc.injected_process_input_keys) = 1`).Scan(&n); err != nil || n != 2 {
+			t.Errorf("%s: %d pipelines whose main, merged and injected inputs are their client's, want 2 (%v)", when, n, err)
+		}
+	}
+	check("after the first load")
+
+	// Loading both again changes nothing, keys included.
+	inputs, pipelines := inputKeys(t, dst), strings.Join(append(pipelineKeys(t, dst, "client_a"), pipelineKeys(t, dst, "client_b")...), "\n")
+	for _, client := range []string{"client_b", "client_a"} {
+		if err := loadChecked(t, dst, client+"'s export, again", exports[client]); err != nil {
+			t.Fatalf("%s's export, again: %v", client, err)
+		}
+	}
+	if got := inputKeys(t, dst); got != inputs {
+		t.Errorf("a second load changed the inputs' keys:\n%s\nwant\n%s", got, inputs)
+	}
+	if got := strings.Join(append(pipelineKeys(t, dst, "client_a"), pipelineKeys(t, dst, "client_b")...), "\n"); got != pipelines {
+		t.Errorf("a second load changed the pipelines' keys:\n%s\nwant\n%s", got, pipelines)
+	}
+	check("after the second load")
 }
