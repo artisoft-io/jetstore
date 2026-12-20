@@ -32,7 +32,7 @@ import (
 const RunbookExecuteCapability = "runbook_execute"
 
 // RunbookHubControlUser is the identity a run a hub requested starts as, on a
-// spoke (jets/hub/control, seeded by jets_init_db.sql). A run it started is the
+// spoke (jets/hub/control, created when its poll starts). A run it started is the
 // only kind of run whose result is ever sent to a hub.
 const RunbookHubControlUser = "hub_control"
 

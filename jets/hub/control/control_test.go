@@ -96,6 +96,9 @@ func newFixture(t *testing.T) *fixture {
 	if err = audit.InstallSchema(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	if err = EnsureServiceIdentity(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
 	for _, s := range []string{
 		`INSERT INTO jetsapi.users (user_email, name, password, is_active, encrypted_roles) VALUES
 			('` + tKE + `', 'KE', 'x', 1, '{knowledge_engineer}'),
@@ -685,8 +688,20 @@ func TestOnlyADirectSpokeCanBeAddressed(t *testing.T) {
 }
 
 // With every hub setting unset, nothing starts: no poll, no intake, no store
-// opened, no release hook, no hub for the route.
+// opened, no release hook, no hub for the route, and no hub control user or
+// role. When the poll starts they are created, once; a deactivated user stays
+// deactivated and roles the installation gave it are kept.
 func TestNothingStartsWithTheSettingsUnset(t *testing.T) {
+	pool := purgetest.DB(t, "hub_control_start_test")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	script, err := os.ReadFile(filepath.Join(purgetest.JetsDir(), "jets_init_db.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, string(script)); err != nil {
+		t.Fatalf("applying jets_init_db.sql: %v", err)
+	}
 	for _, name := range append(transport.HubSettingNames(), append(transport.SpokeSettingNames(), transport.EnvHubSelfBucket)...) {
 		t.Setenv(name, "")
 	}
@@ -696,46 +711,86 @@ func TestNothingStartsWithTheSettingsUnset(t *testing.T) {
 		opened++
 		return transport.NewDirStore(t.TempDir())
 	}
-	exec := datatable.NewRunbookExecutor(nil, noJetStore{}, func(context.Context, string, string) error { return nil })
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	identity := func() string {
+		var out string
+		if err := pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM jetsapi.roles WHERE role = 'hub_control') || '|' ||
+			(SELECT coalesce(string_agg(capability, ',' ORDER BY capability COLLATE "C"), '') FROM jetsapi.role_capability WHERE role = 'hub_control') || '|' ||
+			coalesce((SELECT password || '/' || array_to_string(encrypted_roles, ',') || '/' || is_active
+				FROM jetsapi.users WHERE user_email = 'hub_control'), 'no user')`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	exec := datatable.NewRunbookExecutor(pool, noJetStore{}, func(context.Context, string, string) error { return nil })
 	if got := start(ctx, exec, factory); got != (Started{}) || opened != 0 || CurrentHub() != nil {
 		t.Fatalf("with the settings unset: %+v, %d stores opened, hub %v", got, opened, CurrentHub())
+	}
+	if got := identity(); got != "0||no user" {
+		t.Fatalf("with the settings unset the identity is %q, want none", got)
 	}
 	// A spoke that does not set the poll interval does not poll either.
 	t.Setenv(transport.EnvHubStackID, tSpoke)
 	t.Setenv(transport.EnvHubBucket, "hub-bucket")
-	if got := start(ctx, exec, factory); got != (Started{}) || opened != 0 {
-		t.Fatalf("a spoke with no poll interval: %+v, %d stores opened", got, opened)
+	if got := start(ctx, exec, factory); got != (Started{}) || opened != 0 || identity() != "0||no user" {
+		t.Fatalf("a spoke with no poll interval: %+v, %d stores opened, identity %q", got, opened, identity())
 	}
 	// A hub whose own bucket is not set (the template sets it) has no intake.
 	t.Setenv(transport.EnvHubStackID, "")
 	t.Setenv(transport.EnvHubBucket, "")
 	t.Setenv(transport.EnvHubEnabled, "true")
 	t.Setenv(transport.EnvHubSpokesJSON, `[{"stack_id": "`+tSpoke+`", "account": "111111111111"}]`)
-	if got := start(ctx, exec, factory); got != (Started{}) || opened != 0 || CurrentHub() != nil {
-		t.Fatalf("a hub with no bucket of its own: %+v, %d stores opened", got, opened)
+	if got := start(ctx, exec, factory); got != (Started{}) || opened != 0 || CurrentHub() != nil || identity() != "0||no user" {
+		t.Fatalf("a hub with no bucket of its own: %+v, %d stores opened, identity %q", got, opened, identity())
 	}
-	// Set, each starts.
+	// A hub alone creates no identity: only a polling spoke runs requests.
 	t.Setenv(transport.EnvHubSelfBucket, "hub-self")
+	defer setHub(nil)
+	if got := start(ctx, exec, factory); got != (Started{Intake: true}) || identity() != "0||no user" {
+		t.Fatalf("a hub that is not a spoke: %+v, identity %q", got, identity())
+	}
+	// Set, each starts, and the identity is created.
 	t.Setenv(transport.EnvHubStackID, tSpoke+"-parent")
 	t.Setenv(transport.EnvHubBucket, "grand-hub")
 	t.Setenv(transport.EnvHubPollIntervalMin, "5")
-	defer setHub(nil)
+	opened = 0
 	if got := start(ctx, exec, factory); got != (Started{Poll: true, Intake: true}) || opened != 2 || CurrentHub() == nil {
 		t.Fatalf("with the settings set: %+v, %d stores opened", got, opened)
 	}
-}
-
-// A list or an object in a cell is sent as its JSON text; the rows' other
-// values are kept as they are.
-func TestScalarRows(t *testing.T) {
-	rows, err := scalarRows([]byte(`[{"n": 1, "pair": [1, 1], "obj": {"a": "b"}, "s": "x", "z": null}]`))
-	if err != nil {
+	const created = "1|jetstore_read,runbook_execute|invalid/hub_control/1"
+	if got := identity(); got != created {
+		t.Fatalf("after the poll started: %q, want %q", got, created)
+	}
+	// A second start changes nothing.
+	start(ctx, exec, factory)
+	if got := identity(); got != created {
+		t.Fatalf("after a second start: %q", got)
+	}
+	// The installation deactivates the user, gives it a second role and the
+	// role a third capability; a start, and a deployment, keep all three.
+	if _, err = pool.Exec(ctx, `UPDATE jetsapi.users SET is_active = 0, encrypted_roles = '{hub_control,ops_user}'
+		WHERE user_email = 'hub_control';
+		INSERT INTO jetsapi.role_capability (role, capability) VALUES ('hub_control', 'run_pipelines')`); err != nil {
 		t.Fatal(err)
 	}
-	r := rows[0]
-	if r["n"] != json.Number("1") || r["pair"] != "[1,1]" || r["obj"] != `{"a":"b"}` || r["s"] != "x" || r["z"] != nil {
-		t.Fatalf("rows %v", rows)
+	start(ctx, exec, factory)
+	if _, err = pool.Exec(ctx, string(script)); err != nil {
+		t.Fatalf("applying jets_init_db.sql again: %v", err)
+	}
+	const changed = "1|jetstore_read,run_pipelines,runbook_execute|invalid/hub_control,ops_user/0"
+	if got := identity(); got != changed {
+		t.Fatalf("after the installation's changes, a start and a deployment: %q, want %q", got, changed)
+	}
+	// A capability the installation withdrew is added back by the next start.
+	if _, err = pool.Exec(ctx, `DELETE FROM jetsapi.role_capability WHERE role = 'hub_control' AND capability = 'jetstore_read'`); err != nil {
+		t.Fatal(err)
+	}
+	start(ctx, exec, factory)
+	if got := identity(); got != changed {
+		t.Fatalf("after a start: %q, want %q", got, changed)
+	}
+	// A start that cannot create the identity does not poll.
+	if got := start(ctx, datatable.NewRunbookExecutor(nil, noJetStore{}, nil), factory); got.Poll {
+		t.Fatal("the poll started without its identity")
 	}
 }

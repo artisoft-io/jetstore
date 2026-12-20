@@ -56,8 +56,9 @@ With no such file, or one that does not read, every request is refused. The file
 other workspace file and checked on save; it is the workspace's decision, kept with its history, and
 is read again at every request.
 
-An allowed run starts as the user `hub_control`, which every stack has and which cannot sign in. It
-holds `runbook_execute` and `jetstore_read` only, so:
+An allowed run starts as the user `hub_control`, which cannot sign in. The spoke creates the user and
+its role, `hub_control`, when its poll first starts; a stack that does not poll has neither. The
+role holds `runbook_execute` and `jetstore_read` only, so:
 
 - a `query`, `wait`, `assert` or `manual` step runs, or waits, as it would for a person;
 - a `ddl` step, and a `start_pipeline`, `put_schema_event` or `compile` step that asks for
@@ -67,7 +68,8 @@ holds `runbook_execute` and `jetstore_read` only, so:
   person retries or skips it.
 
 To stop a spoke from starting anything a hub asks, empty its allowed list, or deactivate the
-`hub_control` user.
+`hub_control` user: a later start leaves it deactivated, and keeps any role you give it. A start adds
+back either of the role's two capabilities if it is missing, and removes none you add.
 
 ## On the spoke: release the result
 

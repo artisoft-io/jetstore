@@ -1,5 +1,5 @@
-// The hub control user (jets/hub/control), as jets_init_db.sql seeds it,
-// cannot sign in with any password, and its login cannot be registered by
+// The hub control user (jets/hub/control), as a spoke's poll creates it
+// (EnsureServiceIdentity), cannot sign in with any password, and its login cannot be registered by
 // anyone, while an ordinary user seeded beside it still signs in. Needs
 // JETS_TEST_DSN.
 package main
@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/datatable"
+	"github.com/artisoft-io/jetstore/jets/hub/control"
 	"github.com/artisoft-io/jetstore/jets/sessionpurge/purgetest"
 	"github.com/artisoft-io/jetstore/jets/user"
 	"go.uber.org/zap"
@@ -29,6 +30,9 @@ func TestTheHubControlUserCannotSignIn(t *testing.T) {
 	}
 	if _, err = pool.Exec(ctx, string(script)); err != nil {
 		t.Fatalf("applying jets_init_db.sql: %v", err)
+	}
+	if err = control.EnsureServiceIdentity(ctx, pool); err != nil {
+		t.Fatal(err)
 	}
 	const password = "a-test-password"
 	hash, err := user.Hash(password)

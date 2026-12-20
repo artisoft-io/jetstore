@@ -16,7 +16,7 @@
 //     hub/allowed_requests.json (package allowed). A runbook the list does not
 //     name is refused as not_permitted, and with no list every request is.
 //   - A run starts through the runbook executor's StartRun, as the hub control
-//     user (datatable.RunbookHubControlUser), a seeded user who cannot sign in
+//     user (datatable.RunbookHubControlUser), a user the poll creates (identity.go) who cannot sign in
 //     and holds runbook_execute and jetstore_read only. Each step checks its
 //     capability when it runs, as it does for a person, so a step that needs
 //     more pauses the run for a person.
@@ -37,7 +37,8 @@
 // **Off by default.** The spoke's poll starts when the stack is a spoke
 // (JETS_HUB_STACK_ID and JETS_HUB_BUCKET) and JETS_HUB_POLL_INTERVAL_MIN is
 // set; the hub's intake when JETS_HUB_ENABLED is true. With neither, Start
-// starts nothing and installs no release hook (TestNothingStartsWithTheSettingsUnset).
+// starts nothing, creates no user or role (identity.go) and installs no
+// release hook (TestNothingStartsWithTheSettingsUnset).
 //
 // Each loop runs its cycles under a PostgreSQL advisory lock of its own
 // (lockClass), so two apiserver tasks during a rollout do not both run one,
@@ -179,27 +180,39 @@ func Start(ctx context.Context, exec *datatable.RunbookExecutor) Started {
 
 type storeFactory func(ctx context.Context, bucket, region string) (transport.Store, error)
 
+// startPoll starts a spoke's poll for its hub's requests, when the spoke's
+// settings and its poll interval are set, after ensuring the identity its runs
+// start as.
+func startPoll(ctx context.Context, exec *datatable.RunbookExecutor, newStore storeFactory) bool {
+	spokeSettings, isSpoke, err := transport.SpokeSettingsFromEnv()
+	if err != nil {
+		log.Printf("hub control: the spoke's settings: %v; the poll for requests is not started", err)
+	}
+	if !isSpoke || spokeSettings.PollInterval <= 0 {
+		return false
+	}
+	store, err := newStore(ctx, spokeSettings.Bucket, spokeSettings.BucketRegion)
+	if err != nil {
+		log.Printf("hub control: the parent hub's bucket: %v; the poll for requests is not started", err)
+		return false
+	}
+	if err = EnsureServiceIdentity(ctx, exec.Pool()); err != nil {
+		log.Printf("hub control: the %s user: %v; the poll for requests is not started", ServiceUser, err)
+		return false
+	}
+	s := NewSpoke(exec.Pool, store, spokeSettings.StackID, exec)
+	exec.SetReleaseHook(func(int64) { s.Wake() })
+	go loop(ctx, "poll for requests", spokeSettings.PollInterval, s.wake, s.Cycle)
+	log.Printf("hub control: polling for requests every %v as spoke %s", spokeSettings.PollInterval, spokeSettings.StackID)
+	return true
+}
+
 func start(ctx context.Context, exec *datatable.RunbookExecutor, newStore storeFactory) Started {
 	var started Started
 	if exec == nil {
 		return started
 	}
-	spokeSettings, isSpoke, err := transport.SpokeSettingsFromEnv()
-	if err != nil {
-		log.Printf("hub control: the spoke's settings: %v; the poll for requests is not started", err)
-	}
-	if isSpoke && spokeSettings.PollInterval > 0 {
-		store, err := newStore(ctx, spokeSettings.Bucket, spokeSettings.BucketRegion)
-		if err != nil {
-			log.Printf("hub control: the parent hub's bucket: %v; the poll for requests is not started", err)
-		} else {
-			s := NewSpoke(exec.Pool, store, spokeSettings.StackID, exec)
-			exec.SetReleaseHook(func(int64) { s.Wake() })
-			go loop(ctx, "poll for requests", spokeSettings.PollInterval, s.wake, s.Cycle)
-			started.Poll = true
-			log.Printf("hub control: polling for requests every %v as spoke %s", spokeSettings.PollInterval, spokeSettings.StackID)
-		}
-	}
+	started.Poll = startPoll(ctx, exec, newStore)
 	hubSettings, isHub, err := transport.HubSettingsFromEnv()
 	if err != nil {
 		log.Printf("hub control: the hub's settings: %v; the intake of acks and results is not started", err)
