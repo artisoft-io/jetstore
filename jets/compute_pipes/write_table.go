@@ -76,7 +76,17 @@ func (wt *WriteTableSource) Next() bool {
 		return false
 	default:
 	}
-	wt.pending, ok = <-wt.source
+	// Wait for the next row or for done. Until 2026-12-19 this waited for the
+	// row alone, so a writer whose channel was never closed, because a stage
+	// upstream of it had hung after the step failed, held its COPY open, and the
+	// connection with it, until the process ended. On done the COPY ends as it
+	// does when done is seen above: with the rows already sent.
+	select {
+	case wt.pending, ok = <-wt.source:
+	case <-wt.done:
+		log.Println("*** WriteTableSource: write table source interrupted")
+		return false
+	}
 	if ok {
 		wt.count += 1
 	}
