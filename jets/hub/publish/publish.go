@@ -1,6 +1,6 @@
 // Package publish is a spoke's hub publisher: a loop in the apiserver that sends
 // the hub contract's telemetry (jets/hub/contract) to the stack's parent hub, as
-// batches under spokes/<stack_id>/telemetry/ in the parent's bucket
+// batches under spokes/<account>/<stack_id>/telemetry/ in the parent's bucket
 // (jets/hub/transport).
 //
 // It starts only when the stack is a spoke with a publish interval:
@@ -59,6 +59,9 @@ type Publisher struct {
 	DB      *pgxpool.Pool
 	Store   transport.Store
 	StackID string
+	// Account is the stack's own AWS account, JETS_HUB_SELF_ACCOUNT: with
+	// StackID, the prefix the batches are written under (transport.Address).
+	Account string
 	// JetstoreVersion and WorkspaceName are fleet_state's required fields:
 	// JETS_VERSION and WORKSPACE. A cycle where either is empty sends no
 	// fleet_state, and logs the refusal.
@@ -106,6 +109,10 @@ func FromEnv(ctx context.Context, db *pgxpool.Pool) (*Publisher, time.Duration, 
 	if !ok || s.PublishInterval == 0 {
 		return nil, 0, nil
 	}
+	addr, err := s.Address()
+	if err != nil {
+		return nil, 0, err
+	}
 	store, err := s3store.New(ctx, s.Bucket, s.BucketRegion)
 	if err != nil {
 		return nil, 0, fmt.Errorf("while opening the parent hub's bucket: %v", err)
@@ -113,7 +120,8 @@ func FromEnv(ctx context.Context, db *pgxpool.Pool) (*Publisher, time.Duration, 
 	p := &Publisher{
 		DB:              db,
 		Store:           store,
-		StackID:         s.StackID,
+		StackID:         addr.StackID,
+		Account:         addr.Account,
 		JetstoreVersion: os.Getenv("JETS_VERSION"),
 		WorkspaceName:   os.Getenv("WORKSPACE"),
 	}

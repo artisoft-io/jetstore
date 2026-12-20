@@ -92,8 +92,9 @@ func lastBatch(ctx context.Context, pool *pgxpool.Pool, spoke, prefix string) (s
 // first lists a spoke): a spoke listed and never heard from becomes silent,
 // which is how a spoke whose publisher cannot reach the bucket is found, and a
 // hub deployed before its spokes does not alarm at once. The fleet screen
-// (jetsclient_ide/src/fleet, isSilent) applies the same age, and calls a spoke
-// never seen silent from the start.
+// (jetsclient_ide/src/fleet, isSilent) applies the same rule, registered_at
+// included: a spoke never seen is shown silent once silentAfter has passed
+// since its registration, and not before.
 func countFleet(ctx context.Context, pool *pgxpool.Pool, silentAfter time.Duration) (silent, firing int, err error) {
 	err = pool.QueryRow(ctx, `WITH RECURSIVE fleet(stack_id) AS (
 			SELECT stack_id FROM `+spokeTable+` WHERE parent IS NULL AND removed_at IS NULL

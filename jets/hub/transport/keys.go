@@ -2,12 +2,19 @@
 // layout of the keys in the hub's bucket, a small Store over that bucket, and
 // the deployment settings of either side.
 //
-// The hub's bucket has one prefix per spoke:
+// The hub's bucket has one prefix per spoke, under the spoke's AWS account:
 //
-//	spokes/<stack_id>/telemetry/<batch>.json       the spoke writes: a batch of contract records
-//	spokes/<stack_id>/requests/<request_id>.json   the hub writes, the spoke reads: a request
-//	spokes/<stack_id>/acks/<request_id>.json       the spoke writes: its answer to a request
-//	spokes/<stack_id>/results/<request_id>.json    the spoke writes: a released result
+//	spokes/<account>/<stack_id>/telemetry/<batch>.json       the spoke writes: a batch of contract records
+//	spokes/<account>/<stack_id>/requests/<request_id>.json   the hub writes, the spoke reads: a request
+//	spokes/<account>/<stack_id>/acks/<request_id>.json       the spoke writes: its answer to a request
+//	spokes/<account>/<stack_id>/results/<request_id>.json    the spoke writes: a released result
+//
+// The account comes first so the bucket policy can grant every spoke its own
+// prefix in three statements, whatever the number of spokes: a statement's
+// resource names spokes/${aws:PrincipalAccount}/, which S3 fills in with the
+// account of the caller, and which the caller cannot choose. One account holds
+// at most one spoke (ParseSpokesJSON), so the account's prefix is the spoke's;
+// a key under it naming another stack_id is the hub's ingestion's to refuse.
 //
 // Nothing listens on a spoke: a spoke reaches its hub's bucket over its own
 // outbound connection and the hub only accepts writes into its bucket. No object
@@ -124,17 +131,52 @@ func NameTime(name string) (time.Time, error) {
 	return time.Parse(nameTimeLayout, name[:len(nameTimeLayout)])
 }
 
-// SpokePrefix is the prefix of every object of one spoke: spokes/<stack_id>/.
-func SpokePrefix(stackID string) (string, error) {
-	if err := ValidateStackID(stackID); err != nil {
-		return "", err
+// ValidateAccount refuses an account that is not a 12-digit AWS account id.
+func ValidateAccount(account string) error {
+	if !accountPattern.MatchString(account) {
+		return fmt.Errorf("account %q is not a 12-digit AWS account id", account)
 	}
-	return SpokesPrefix + stackID + "/", nil
+	return nil
 }
 
-// Prefix is the prefix of one folder of one spoke, to list: spokes/<stack_id>/<folder>/.
-func Prefix(stackID string, folder Folder) (string, error) {
-	p, err := SpokePrefix(stackID)
+// Address is where a spoke's objects are in its hub's bucket: its AWS account
+// and its stack_id. Both are needed, and a stack_id may be twelve digits, so
+// the two travel together rather than as two strings that could be swapped.
+type Address struct {
+	Account string
+	StackID string
+}
+
+// Validate refuses an address whose account or stack_id is malformed.
+func (a Address) Validate() error {
+	if err := ValidateAccount(a.Account); err != nil {
+		return err
+	}
+	return ValidateStackID(a.StackID)
+}
+
+func (a Address) String() string { return a.Account + "/" + a.StackID }
+
+// AccountPrefix is the prefix of every object under one account: spokes/<account>/.
+// It holds one spoke's prefix, and whatever else that account wrote.
+func AccountPrefix(account string) (string, error) {
+	if err := ValidateAccount(account); err != nil {
+		return "", err
+	}
+	return SpokesPrefix + account + "/", nil
+}
+
+// SpokePrefix is the prefix of every object of one spoke: spokes/<account>/<stack_id>/.
+func SpokePrefix(a Address) (string, error) {
+	if err := a.Validate(); err != nil {
+		return "", err
+	}
+	return SpokesPrefix + a.Account + "/" + a.StackID + "/", nil
+}
+
+// Prefix is the prefix of one folder of one spoke, to list: spokes/<account>/<stack_id>/<folder>/.
+func Prefix(a Address, folder Folder) (string, error) {
+	p, err := SpokePrefix(a)
 	if err != nil {
 		return "", err
 	}
@@ -145,8 +187,8 @@ func Prefix(stackID string, folder Folder) (string, error) {
 }
 
 // Key is the key of the object name in one folder of one spoke.
-func Key(stackID string, folder Folder, name string) (string, error) {
-	p, err := Prefix(stackID, folder)
+func Key(a Address, folder Folder, name string) (string, error) {
+	p, err := Prefix(a, folder)
 	if err != nil {
 		return "", err
 	}
@@ -157,29 +199,33 @@ func Key(stackID string, folder Folder, name string) (string, error) {
 }
 
 // TelemetryKey is the key of a telemetry batch.
-func TelemetryKey(stackID, batch string) (string, error) { return Key(stackID, Telemetry, batch) }
+func TelemetryKey(a Address, batch string) (string, error) { return Key(a, Telemetry, batch) }
 
 // RequestKey is the key of a request.
-func RequestKey(stackID, requestID string) (string, error) { return Key(stackID, Requests, requestID) }
+func RequestKey(a Address, requestID string) (string, error) { return Key(a, Requests, requestID) }
 
 // AckKey is the key of the spoke's answer to a request.
-func AckKey(stackID, requestID string) (string, error) { return Key(stackID, Acks, requestID) }
+func AckKey(a Address, requestID string) (string, error) { return Key(a, Acks, requestID) }
 
 // ResultKey is the key of the spoke's released result for a request.
-func ResultKey(stackID, requestID string) (string, error) { return Key(stackID, Results, requestID) }
+func ResultKey(a Address, requestID string) (string, error) { return Key(a, Results, requestID) }
 
 // ObjectKey is a key of the layout, split into its parts.
 type ObjectKey struct {
+	Account string
 	StackID string
 	Folder  Folder
 	// Name is the batch name or the request_id, without the .json suffix.
 	Name string
 }
 
+// Address is the key's spoke.
+func (k ObjectKey) Address() Address { return Address{Account: k.Account, StackID: k.StackID} }
+
 // ErrMalformedKey is the error ParseKey returns, wrapped, for a key outside the layout.
 var ErrMalformedKey = errors.New("not a key of the hub's layout")
 
-// ParseKey splits a key into its stack_id, folder and name, and refuses any key
+// ParseKey splits a key into its account, stack_id, folder and name, and refuses any key
 // the layout does not make. A listing returns every key under its prefix, and a
 // writer could put an object at any key its grant covers, so a reader parses
 // each listed key before it reads the object.
@@ -189,17 +235,17 @@ func ParseKey(key string) (ObjectKey, error) {
 		return ObjectKey{}, fmt.Errorf("%w: it does not start with %s", ErrMalformedKey, SpokesPrefix)
 	}
 	parts := strings.Split(rest, "/")
-	if len(parts) != 3 {
-		return ObjectKey{}, fmt.Errorf("%w: it is not spokes/<stack_id>/<folder>/<name>%s", ErrMalformedKey, objectSuffix)
+	if len(parts) != 4 {
+		return ObjectKey{}, fmt.Errorf("%w: it is not spokes/<account>/<stack_id>/<folder>/<name>%s", ErrMalformedKey, objectSuffix)
 	}
-	out := ObjectKey{StackID: parts[0], Folder: Folder(parts[1])}
-	if err := ValidateStackID(out.StackID); err != nil {
+	out := ObjectKey{Account: parts[0], StackID: parts[1], Folder: Folder(parts[2])}
+	if err := out.Address().Validate(); err != nil {
 		return ObjectKey{}, fmt.Errorf("%w: %v", ErrMalformedKey, err)
 	}
 	if !out.Folder.valid() {
-		return ObjectKey{}, fmt.Errorf("%w: %q is not a folder of a spoke's prefix", ErrMalformedKey, parts[1])
+		return ObjectKey{}, fmt.Errorf("%w: %q is not a folder of a spoke's prefix", ErrMalformedKey, parts[2])
 	}
-	name, ok := strings.CutSuffix(parts[2], objectSuffix)
+	name, ok := strings.CutSuffix(parts[3], objectSuffix)
 	if !ok {
 		return ObjectKey{}, fmt.Errorf("%w: it does not end with %s", ErrMalformedKey, objectSuffix)
 	}
@@ -210,8 +256,8 @@ func ParseKey(key string) (ObjectKey, error) {
 	return out, nil
 }
 
-// ValidateListPrefix refuses a prefix to list that is not spokes/, a spoke's
-// prefix, or one of a spoke's folders.
+// ValidateListPrefix refuses a prefix to list that is not spokes/, an
+// account's prefix, a spoke's prefix, or one of a spoke's folders.
 func ValidateListPrefix(prefix string) error {
 	if prefix == SpokesPrefix {
 		return nil
@@ -221,14 +267,19 @@ func ValidateListPrefix(prefix string) error {
 		return fmt.Errorf("%q is not a prefix of the hub's layout", prefix)
 	}
 	parts := strings.Split(strings.TrimSuffix(rest, "/"), "/")
-	if len(parts) > 2 {
+	if len(parts) > 3 {
 		return fmt.Errorf("%q is not a prefix of the hub's layout", prefix)
 	}
-	if err := ValidateStackID(parts[0]); err != nil {
+	if err := ValidateAccount(parts[0]); err != nil {
 		return fmt.Errorf("%q is not a prefix of the hub's layout: %v", prefix, err)
 	}
-	if len(parts) == 2 && !Folder(parts[1]).valid() {
-		return fmt.Errorf("%q is not a prefix of the hub's layout: %q is not a folder", prefix, parts[1])
+	if len(parts) >= 2 {
+		if err := ValidateStackID(parts[1]); err != nil {
+			return fmt.Errorf("%q is not a prefix of the hub's layout: %v", prefix, err)
+		}
+	}
+	if len(parts) == 3 && !Folder(parts[2]).valid() {
+		return fmt.Errorf("%q is not a prefix of the hub's layout: %q is not a folder", prefix, parts[2])
 	}
 	return nil
 }

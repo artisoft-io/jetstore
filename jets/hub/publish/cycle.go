@@ -205,7 +205,7 @@ func (p *Publisher) Cycle(ctx context.Context) (Result, error) {
 		}
 	}
 	for _, b := range batches {
-		key, err := transport.TelemetryKey(p.StackID, b.id)
+		key, err := transport.TelemetryKey(transport.Address{Account: p.Account, StackID: p.StackID}, b.id)
 		if err == nil {
 			err = p.Store.Put(ctx, key, b.data)
 		}

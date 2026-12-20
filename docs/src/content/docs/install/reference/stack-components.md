@@ -561,12 +561,18 @@ The transport between a hub stack and its spokes (`stack/build_hub.go`); see
   nothing and passes nothing to the UI container; a wrong value stops the synth.
 - **On a hub**: one bucket (`HubBucket`), public access blocked, TLS enforced, SSE-S3, object
   ownership *bucket owner enforced*, no lifecycle rule, retained on stack destroy. Its policy gives
-  each spoke's account `s3:PutObject` under its own `telemetry/`, `acks/` and `results/`, and
-  `s3:GetObject` and `s3:ListBucket` on its own `requests/`, and refuses a spoke's write that is not
-  conditional. Three alarms in the namespace `JetStore/Hub` (`hubSilentSpokes`, `hubFailedRuns`,
-  `hubFiringAlarms`, with the stack suffix), on the alarm topic.
-- **IAM**: the shared `EcsTaskRole` gets `s3:GetObject`, `s3:PutObject` and `s3:ListBucket` on the
-  hub's bucket on a hub; on a spoke, `s3:PutObject` on its own three folders of the parent's bucket,
-  `s3:GetObject` and `s3:ListBucket` on its own `requests/`, and `cloudwatch:DescribeAlarms` on the
-  account's alarms in its region. No delete on either side.
-- **UI container**: each `JETS_HUB_*` setting that is set, and on a hub `JETS_HUB_SELF_BUCKET`.
+  the spokes' accounts `s3:PutObject` under their own account's `spokes/<account>/*/telemetry/`,
+  `acks/` and `results/`, and `s3:GetObject` and `s3:ListBucket` on their own account's `requests/`,
+  in five statements whatever the number of spokes (`${aws:PrincipalAccount}`), and refuses any
+  write under `spokes/` that is not conditional. Three alarms in the namespace `JetStore/Hub`
+  (`hubSilentSpokes`, `hubFailedRuns`, `hubFiringAlarms`, with the stack suffix), on metrics with the
+  stack suffix, on the alarm topic.
+- **IAM**: on a hub or a spoke, the apiserver runs as its own `apiserverTaskRole`, to which every
+  policy of `EcsTaskRole` is attached as well; the other ECS tasks keep `EcsTaskRole`. The
+  apiserver's role gets, in `apiserverHubPolicy`, `s3:GetObject`, `s3:PutObject` and `s3:ListBucket` on the hub's bucket on a
+  hub; on a spoke, `s3:PutObject` on its own three folders of the parent's bucket, `s3:GetObject` and
+  `s3:ListBucket` on its own `requests/`, and `cloudwatch:DescribeAlarms` on the account's alarms in
+  its region. No delete on either side. `EcsTaskRole` gets none of these.
+- **UI container**: each `JETS_HUB_*` setting that is set; on a hub `JETS_HUB_SELF_BUCKET`, and
+  `JETS_HUB_METRIC_SUFFIX` when the stack has a suffix; on a spoke `JETS_HUB_SELF_ACCOUNT` and
+  `JETS_HUB_ALARM_NAMES`.

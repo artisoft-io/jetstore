@@ -7,8 +7,11 @@ sidebar:
 ---
 
 A spoke's **hub publisher** is a loop in its apiserver that sends the stack's telemetry to its parent
-hub, as batches of the hub contract's records written under `spokes/<stack_id>/telemetry/` in the
-parent's bucket. It is `jets/hub/publish`, and it reads and writes nothing else of the parent's bucket.
+hub, as batches of the hub contract's records written under `spokes/<account>/<stack_id>/telemetry/`
+in the parent's bucket, the account being the stack's own, which the stack passes its apiserver as
+`JETS_HUB_SELF_ACCOUNT`. It is `jets/hub/publish`, and it reads and writes nothing else of the
+parent's bucket. A spoke with no `JETS_HUB_SELF_ACCOUNT` (one whose template predates it) logs why
+and does not start.
 
 **It runs only on a spoke with a publish interval**: `JETS_HUB_STACK_ID`, `JETS_HUB_BUCKET` and
 `JETS_HUB_PUBLISH_INTERVAL_MIN` all set (see [Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/)). With
@@ -67,7 +70,7 @@ SELECT stream, watermark, last_batch, last_sent_at, last_error_class, last_error
 ```
 
 - `last_sent_at` is when a record of the stream last reached the bucket, and `last_batch` the batch
-  that carried it: its object is `spokes/<stack_id>/telemetry/<last_batch>.json`.
+  that carried it: its object is `spokes/<account>/<stack_id>/telemetry/<last_batch>.json`.
 - `watermark` is how far the windowed streams (`pipeline_run`, `forward.*`) have sent; for
   `pipeline_run` it is when the last cycle that read the runs started, and the next reads from a day
   before it. **It moves only after every batch of a cycle was written**, so a cycle that fails sends

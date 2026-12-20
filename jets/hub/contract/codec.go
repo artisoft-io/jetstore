@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// EncodeBatch encodes a batch for spokes/<stack_id>/telemetry/, applying
+// EncodeBatch encodes a batch for spokes/<account>/<stack_id>/telemetry/, applying
 // suppression first. It refuses a batch that does not satisfy the contract:
 // a field the registry does not name, a value of the wrong shape, a required
 // field empty, a control kind, envelopes from more than one sender, or no
@@ -81,7 +81,7 @@ func readTree(raw []byte) (any, error) {
 	return tree, nil
 }
 
-// DecodeBatch decodes a batch read from spokes/<stack_id>/telemetry/. It
+// DecodeBatch decodes a batch read from spokes/<account>/<stack_id>/telemetry/. It
 // refuses anything EncodeBatch would refuse, an unknown field at any depth, an
 // unknown kind and a contract version other than ContractVersion. An error is
 // an *Error, whose Class is what jetsapi.hub_ingest_refusal records.

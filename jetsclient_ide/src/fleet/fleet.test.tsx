@@ -72,7 +72,7 @@ const TABLES: Record<string, Record<string, Cell>[]> = {
     { origin: "lob-a-east", detection_kind: "hypothesis", run_key: "42", signal_type: null, subject_type: null, observed_value: null, expected_min: null, expected_max: null, cause_category: "upstream_data", locus: "job_failed", confidence: "0.8", detected_at: "2026-12-20 03:00:00+00" },
   ],
   hub_ingest_refusal: [
-    { batch: "spokes/lob-b-prod/telemetry/20261220T080000.000Z-ab12.json", sender: "lob-b-prod", refused_at: "2026-12-20 08:00:05+00", refusal_class: "unknown_field" },
+    { batch: "spokes/222222222222/lob-b-prod/telemetry/20261220T080000.000Z-ab12.json", sender: "lob-b-prod", refused_at: "2026-12-20 08:00:05+00", refusal_class: "unknown_field" },
   ],
 };
 
@@ -352,7 +352,7 @@ describe("the screen", () => {
       "Line B",
       "unknown_field",
       "2026-12-20 08:00 UTC",
-      "spokes/lob-b-prod/telemetry/20261220T080000.000Z-ab12.json",
+      "spokes/222222222222/lob-b-prod/telemetry/20261220T080000.000Z-ab12.json",
     ]);
   });
 

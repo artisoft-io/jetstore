@@ -24,7 +24,7 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		MemoryLimitMiB: jsii.Number(1024 * 4),
 		Cpu:            jsii.Number(1024),
 		ExecutionRole:  jsComp.EcsTaskExecutionRole,
-		TaskRole:       jsComp.EcsTaskRole,
+		TaskRole:       jsComp.ApiserverRole(), // its own on a hub or a spoke (build_hub.go)
 		RuntimePlatform: &awsecs.RuntimePlatform{
 			OperatingSystemFamily: awsecs.OperatingSystemFamily_LINUX(),
 			CpuArchitecture:       awsecs.CpuArchitecture_X86_64(),
@@ -37,6 +37,11 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		},
 		EphemeralStorageGiB: jsii.Number(40),
 	})
+	// On a hub or a spoke the role's grants are partly EcsTaskRole's policy, which the
+	// service's dependency on its own task role does not reach.
+	if jsComp.ApiserverTaskRole != nil {
+		jsComp.UiTaskDefinition.Node().AddDependency(jsComp.EcsTaskRole)
+	}
 
 	// Define the log group
 	uiContainerLogGroup := awslogs.NewLogGroup(stack, jsii.String("UiContainerLogGroup"), &awslogs.LogGroupProps{

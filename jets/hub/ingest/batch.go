@@ -38,12 +38,18 @@ const (
 	// ClassStoreRefused: a batch the database refused to store (a data
 	// exception or an integrity violation), which would be refused again.
 	ClassStoreRefused = "store_refused"
+	// ClassAccountMismatch: a key under a direct spoke's account that is not
+	// under the spoke's own prefix: it names another stack_id, or none. Only
+	// that account can have written it (the bucket policy), and the stack_id
+	// it names, if JETS_HUB_SPOKES_JSON lists it, has another account. The
+	// object is not read (sweepStrays).
+	ClassAccountMismatch = "account_mismatch"
 )
 
 // IngestClasses are the ingestion's own refusal classes.
 func IngestClasses() []string {
 	return []string{ClassMalformedKey, ClassTooLarge, ClassBatchIDMismatch, ClassWrongSender,
-		ClassOriginNotDescendant, ClassStoreRefused}
+		ClassOriginNotDescendant, ClassStoreRefused, ClassAccountMismatch}
 }
 
 // refusalTable is jetsapi.hub_ingest_refusal.
@@ -58,8 +64,9 @@ type runID struct {
 // ingestSpoke reads the spoke's batches after its last one, in order, at most
 // MaxBatchesPerSpoke of them. It returns at the first batch it cannot read or
 // store, leaving the spoke's last batch before it.
-func (in *Ingestor) ingestSpoke(ctx context.Context, spoke string, direct map[string]bool, rep *Report, failed map[runID]bool) error {
-	prefix, err := transport.Prefix(spoke, transport.Telemetry)
+func (in *Ingestor) ingestSpoke(ctx context.Context, s transport.Spoke, direct map[string]bool, rep *Report, failed map[runID]bool) error {
+	spoke := s.StackID
+	prefix, err := transport.Prefix(s.Address(), transport.Telemetry)
 	if err != nil {
 		return err
 	}
@@ -83,7 +90,7 @@ func (in *Ingestor) ingestSpoke(ctx context.Context, spoke string, direct map[st
 			}
 			read++
 			cursor = key
-			if err := in.ingestKey(ctx, spoke, key, direct, reg, rep, failed); err != nil {
+			if err := in.ingestKey(ctx, s.Address(), key, direct, reg, rep, failed); err != nil {
 				return err
 			}
 		}
@@ -96,10 +103,11 @@ func (in *Ingestor) ingestSpoke(ctx context.Context, spoke string, direct map[st
 // ingestKey reads, checks and stores one listed key, or records its refusal.
 // It returns an error only for what the next cycle may get past: the bucket or
 // the database not answering.
-func (in *Ingestor) ingestKey(ctx context.Context, spoke, key string, direct map[string]bool, reg registry,
+func (in *Ingestor) ingestKey(ctx context.Context, addr transport.Address, key string, direct map[string]bool, reg registry,
 	rep *Report, failed map[runID]bool) error {
+	spoke := addr.StackID
 	ok, err := transport.ParseKey(key)
-	if err != nil || ok.StackID != spoke || ok.Folder != transport.Telemetry {
+	if err != nil || ok.Address() != addr || ok.Folder != transport.Telemetry {
 		// The spoke's last batch does not move to a key outside the layout: one
 		// that sorted after every name the spoke will make would hide them all.
 		// The refusal is recorded once, however many cycles list the key.

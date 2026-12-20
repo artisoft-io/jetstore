@@ -35,10 +35,12 @@ run it. It:
    `first_seen_at` is the hub's first batch from it, null until then. A spoke no longer in the list keeps its row, with
    `removed_at` set, and its records stay. It is out of the fleet the alarms count, with every stack
    below it. Listing it again clears `removed_at`.
-2. **Reads each direct spoke's new batches**: the keys under `spokes/<stack_id>/telemetry/` after the
-   spoke's `last_batch`, in order, at most 500 a spoke a cycle. A batch name sorts by the time it was
-   made, and the spoke writes its batches one after the other, so the hub reads them in the order they
-   were sent.
+2. **Reads each direct spoke's new batches**: the keys under `spokes/<account>/<stack_id>/telemetry/`,
+   the account being the one `JETS_HUB_SPOKES_JSON` gives the spoke, after the spoke's `last_batch`, in
+   order, at most 500 a spoke a cycle. A batch name sorts by the time it was made, and the spoke writes
+   its batches one after the other, so the hub reads them in the order they were sent. Then it
+   **records, without reading them, the keys under the spoke's account that are not under its own
+   prefix** (`account_mismatch`, below), at most 100 on either side of the prefix a cycle.
 3. **Stores each batch it accepts in one transaction**: every record upserted into
    `jetsapi.hub_<kind>` on the table's identity (the origin and the record's subject, so a later record
    about the same run or alarm replaces the earlier one), the stacks below the spoke that it carries
@@ -79,6 +81,7 @@ is not read again; the spoke's later batches are read as usual.
 | `wrong_sender` | A record whose sender is not the spoke whose prefix it was under |
 | `origin_not_descendant` | A record whose origin is neither the spoke nor a stack below it: another direct spoke, this hub itself, a path through another direct spoke, or a stack the registry already holds below another parent |
 | `store_refused` | A batch the database refused to store, with a data exception or an integrity violation. The log names its SQLSTATE |
+| `account_mismatch` | A key under a direct spoke's account, `spokes/<account>/`, that is not under the spoke's own prefix: it names another `stack_id`, or none. Only that account can have written it, since the bucket policy lets an account write under its own account's prefix alone. The object is not read, the spoke's `last_batch` does not move, and it is recorded once, with the spoke as `sender` |
 
 The classes from `malformed` to `empty_batch` are the contract's (see
 [Hub contract](/docs/developer/reference/hub-contract/)); the others are the ingestion's own.
@@ -94,13 +97,18 @@ the list may reappear below another spoke without that.
 
 Each cycle writes one value of each metric in the namespace `JetStore/Hub`, with no dimension, as a
 line of CloudWatch embedded metric format on the apiserver's standard output (`awsi.LogMetricIn`).
-CloudWatch Logs extracts the metric from the apiserver's log group, so the ingestion needs no
-CloudWatch permission. The stack's three alarms (`hubSilentSpokes`, `hubFailedRuns`,
-`hubFiringAlarms`, each with the stack's suffix) fire when a count is 1 or more in a 15-minute period.
+**Each metric's name has the stack's `JETS_STACK_SUFFIX` appended**, which the stack passes the
+apiserver as `JETS_HUB_METRIC_SUFFIX` (`SilentSpokesTwo` on a stack whose suffix is `Two`; plain
+`SilentSpokes` on a stack with none), so two hub stacks in one account write and watch metrics of
+their own. The names come from `jets/hub/transport` (`HubMetrics`, `HubMetricName`), which the
+stack's alarms read too. CloudWatch Logs extracts the metric from the apiserver's log group, so the
+ingestion needs no CloudWatch permission. The stack's three alarms (`hubSilentSpokes`,
+`hubFailedRuns`, `hubFiringAlarms`, each with the stack's suffix) fire when a count is 1 or more in a
+15-minute period.
 
 | Metric | Counts |
 |---|---|
-| `SilentSpokes` | The stacks of the fleet, direct spokes and the stacks below them, with no batch carrying their records within `JETS_HUB_SILENT_AFTER_MIN` (180 minutes when unset). **A spoke listed and never heard from is silent once that time has passed since it was listed** (`hub_spoke.registered_at`): that is how a spoke whose publisher cannot reach the bucket shows, and a hub deployed before its spokes does not alarm at once. The fleet screen calls a spoke never heard from silent from the start |
+| `SilentSpokes` | The stacks of the fleet, direct spokes and the stacks below them, with no batch carrying their records within `JETS_HUB_SILENT_AFTER_MIN` (180 minutes when unset). **A spoke listed and never heard from is silent once that time has passed since it was listed** (`hub_spoke.registered_at`): that is how a spoke whose publisher cannot reach the bucket shows, and a hub deployed before its spokes does not alarm at once. The fleet screen applies the same rule |
 | `FailedRuns` | The runs the cycle stored as `failed` that the hub did not already hold as failed: a run sent again unchanged is not counted twice |
 | `FiringAlarms` | The fleet's alarms whose latest reported state is `ALARM` |
 
@@ -123,6 +131,9 @@ LIMIT 50
   than its hub: upgrade the hub.
 - **`malformed_key`** is an object written under the spoke's prefix by something other than its
   publisher.
+- **`account_mismatch`** with a silent spoke is almost always a spoke deployed with a
+  `JETS_HUB_STACK_ID` other than the one the hub lists for its account: the key names the
+  `stack_id` it used. Correct the spoke's setting, or the hub's list.
 
 To see which stacks are silent, and since when:
 

@@ -9,8 +9,12 @@
 //  1. The registry, jetsapi.hub_spoke, is brought in line with
 //     JETS_HUB_SPOKES_JSON: each direct spoke with its account and group, and
 //     a spoke no longer listed marked removed (removed_at). Nothing is deleted.
-//  2. For each direct spoke, the keys under spokes/<stack_id>/telemetry/ after
-//     its last batch (hub_spoke.last_batch) are read in order. Each is parsed
+//  2. For each direct spoke, the keys under spokes/<account>/<stack_id>/telemetry/ after
+//     its last batch (hub_spoke.last_batch) are read in order, the account being
+//     the one JETS_HUB_SPOKES_JSON gives the spoke. A key under that account
+//     naming another stack_id is refused (sweepStrays): the bucket policy lets
+//     an account write under its own account's prefix and nowhere else, so the
+//     account is who wrote the key, and only its own spoke's records are read. Each is parsed
 //     (transport.ParseKey), read, decoded (contract.DecodeBatch), and checked
 //     against the prefix it came from: every envelope's sender is the spoke, and
 //     every origin is the spoke or a stack below it. A batch that passes is
@@ -20,8 +24,10 @@
 //     the same. A batch is therefore stored once whatever the cycle that stops
 //     half way.
 //  3. SilentSpokes, FailedRuns and FiringAlarms are written in the namespace
-//     JetStore/Hub, with no dimension (awsi.LogMetricIn), the metrics of the
-//     alarms the CDK builds on a hub (hubAlarms, cdk/jetstore_one/stack/build_hub.go).
+//     JetStore/Hub, with no dimension (awsi.LogMetricIn), each with the stack's
+//     suffix appended (transport.HubMetricName, JETS_HUB_METRIC_SUFFIX): the
+//     metrics of the alarms the CDK builds on a hub (hubAlarms,
+//     cdk/jetstore_one/stack/build_hub.go), which read the same names.
 //
 // The loop logs, and never stops the apiserver, when the bucket or the
 // database cannot be reached: what it did not read it reads at the next cycle.
@@ -42,24 +48,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// MetricNamespace is the namespace of the hub's metrics, the one its alarms watch.
-const MetricNamespace = "JetStore/Hub"
+// MetricNamespace is the namespace of the hub's metrics, the one its alarms
+// watch. The names are transport's, which the CDK's alarms read too.
+const MetricNamespace = transport.HubMetricNamespace
 
-// The hub's metrics, one value of each a cycle, with no dimension. A spoke's
-// name is never in a metric: the alarm says how many, the fleet screen which.
+// The hub's metrics, one value of each a cycle, with no dimension
+// (transport.HubMetrics). Each is written under its name with the stack's
+// suffix appended (transport.HubMetricName).
 const (
-	// MetricSilentSpokes counts the stacks of the fleet, direct spokes and the
-	// stacks below them, with no batch within JETS_HUB_SILENT_AFTER_MIN.
-	MetricSilentSpokes = "SilentSpokes"
-	// MetricFailedRuns counts the runs the cycle stored as failed that the hub
-	// did not already hold as failed.
-	MetricFailedRuns = "FailedRuns"
-	// MetricFiringAlarms counts the fleet's alarms whose latest state is ALARM.
-	MetricFiringAlarms = "FiringAlarms"
+	MetricSilentSpokes = transport.MetricSilentSpokes
+	MetricFailedRuns   = transport.MetricFailedRuns
+	MetricFiringAlarms = transport.MetricFiringAlarms
 )
 
 // Metrics are the three metrics, in the order the hub's alarms list them.
-func Metrics() []string { return []string{MetricSilentSpokes, MetricFailedRuns, MetricFiringAlarms} }
+func Metrics() []string { return transport.HubMetrics() }
 
 // MaxBatchesPerSpoke bounds the batches one cycle reads from one spoke, so a
 // spoke with a backlog does not hold the others back: the rest are read at the
@@ -81,8 +84,11 @@ type Config struct {
 	// of another hub (JETS_HUB_STACK_ID), and empty otherwise. A record naming
 	// it as its origin or on its path would make a cycle, and is refused.
 	Self string
-	// PutMetric writes one value of a metric; nil writes it with
-	// awsi.LogMetricIn in MetricNamespace.
+	// MetricSuffix is the stack's suffix, JETS_HUB_METRIC_SUFFIX: each metric
+	// is written as transport.HubMetricName(metric, MetricSuffix).
+	MetricSuffix string
+	// PutMetric writes one value of a metric, under the name given, which has
+	// the suffix; nil writes it with awsi.LogMetricIn in MetricNamespace.
 	PutMetric func(name string, count int) error
 }
 
@@ -148,10 +154,11 @@ func Start(ctx context.Context, pool *pgxpool.Pool) bool {
 		return false
 	}
 	in := New(pool, Config{
-		Store:       store,
-		Spokes:      h.Spokes,
-		SilentAfter: h.SilentAfter,
-		Self:        os.Getenv(transport.EnvHubStackID),
+		Store:        store,
+		Spokes:       h.Spokes,
+		SilentAfter:  h.SilentAfter,
+		Self:         os.Getenv(transport.EnvHubStackID),
+		MetricSuffix: os.Getenv(transport.EnvHubMetricSuffix),
 	})
 	log.Printf("hub ingestion: started, every %v, for %d direct spoke(s)", h.IngestInterval, len(h.Spokes))
 	startLoop(ctx, in, h.IngestInterval)
@@ -231,7 +238,10 @@ func (in *Ingestor) Cycle(ctx context.Context) (Report, error) {
 			errs = append(errs, ctx.Err())
 			break
 		}
-		if err := in.ingestSpoke(ctx, s.StackID, direct, &rep, failed); err != nil {
+		if err := in.ingestSpoke(ctx, s, direct, &rep, failed); err != nil {
+			errs = append(errs, fmt.Errorf("spoke %s: %w", s.StackID, err))
+		}
+		if err := in.sweepStrays(ctx, s, &rep); err != nil {
 			errs = append(errs, fmt.Errorf("spoke %s: %w", s.StackID, err))
 		}
 	}
@@ -259,7 +269,7 @@ func (in *Ingestor) writeMetrics(ctx context.Context, rep *Report) error {
 		name  string
 		count int
 	}{{MetricSilentSpokes, rep.SilentSpokes}, {MetricFailedRuns, rep.FailedRuns}, {MetricFiringAlarms, rep.FiringAlarms}} {
-		if err := in.cfg.PutMetric(m.name, m.count); err != nil {
+		if err := in.cfg.PutMetric(transport.HubMetricName(m.name, in.cfg.MetricSuffix), m.count); err != nil {
 			errs = append(errs, fmt.Errorf("while writing the metric %s: %w", m.name, err))
 		}
 	}

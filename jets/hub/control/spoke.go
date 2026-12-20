@@ -59,15 +59,22 @@ type Spoke struct {
 	pool    PoolFunc
 	store   transport.Store
 	stackID string
+	// account is the spoke's own AWS account, the first segment of its keys.
+	account string
 	runner  Runner
 	now     func() time.Time
 	wake    chan struct{}
 }
 
-// NewSpoke returns the control of spoke stackID, reading requests from store.
-func NewSpoke(pool PoolFunc, store transport.Store, stackID string, runner Runner) *Spoke {
-	return &Spoke{pool: pool, store: store, stackID: stackID, runner: runner, now: time.Now,
-		wake: make(chan struct{}, 1)}
+// NewSpoke returns the control of the spoke at addr, reading requests from store.
+func NewSpoke(pool PoolFunc, store transport.Store, addr transport.Address, runner Runner) *Spoke {
+	return &Spoke{pool: pool, store: store, stackID: addr.StackID, account: addr.Account, runner: runner,
+		now: time.Now, wake: make(chan struct{}, 1)}
+}
+
+// address is where the spoke's objects are in its hub's bucket.
+func (s *Spoke) address() transport.Address {
+	return transport.Address{Account: s.account, StackID: s.stackID}
 }
 
 // Wake makes the poll run a cycle now: a run a hub requested was released.
@@ -107,7 +114,7 @@ func (s *Spoke) Cycle(ctx context.Context) error {
 
 func (s *Spoke) readRequests(ctx context.Context) error {
 	db := s.pool()
-	prefix, err := transport.Prefix(s.stackID, transport.Requests)
+	prefix, err := transport.Prefix(s.address(), transport.Requests)
 	if err != nil {
 		return err
 	}
@@ -143,7 +150,7 @@ func (s *Spoke) readRequests(ctx context.Context) error {
 // read as a request is refused as malformed.
 func (s *Spoke) readRequest(ctx context.Context, key string) error {
 	k, err := transport.ParseKey(key)
-	if err != nil || k.StackID != s.stackID || k.Folder != transport.Requests {
+	if err != nil || k.Address() != s.address() || k.Folder != transport.Requests {
 		// Not a key the hub's Propose makes: nothing to answer, since an ack
 		// is named by a request id.
 		log.Printf("hub control: a key under this spoke's requests is not a request's; skipped")
@@ -265,7 +272,7 @@ func (s *Spoke) answer(ctx context.Context, key, requestID string, req *contract
 	if err != nil {
 		return err
 	}
-	ackKey, err := transport.AckKey(s.stackID, requestID)
+	ackKey, err := transport.AckKey(s.address(), requestID)
 	if err != nil {
 		return err
 	}
@@ -410,7 +417,7 @@ func (s *Spoke) queueResults(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("run %d: %v", r.runKey, err)
 		}
-		key, err := transport.ResultKey(s.stackID, r.requestID)
+		key, err := transport.ResultKey(s.address(), r.requestID)
 		if err != nil {
 			return err
 		}

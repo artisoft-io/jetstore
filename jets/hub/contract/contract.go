@@ -170,7 +170,7 @@ type Envelope struct {
 	Record Record    `json:"record"`
 }
 
-// Batch is what a spoke writes under spokes/<stack_id>/telemetry/: telemetry
+// Batch is what a spoke writes under spokes/<account>/<stack_id>/telemetry/: telemetry
 // envelopes, all from one sender.
 type Batch struct {
 	BatchID   string     `json:"batch_id"`

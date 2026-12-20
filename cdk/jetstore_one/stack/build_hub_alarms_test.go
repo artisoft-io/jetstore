@@ -9,7 +9,6 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/assertions"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsec2"
 	awselb "github.com/aws/aws-cdk-go/awscdk/v2/awselasticloadbalancingv2"
-	"github.com/aws/aws-cdk-go/awscdk/v2/awsiam"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsrds"
 	"github.com/aws/jsii-runtime-go"
 )
@@ -27,13 +26,11 @@ func TestStackAlarmNamesNameEveryAlarm(t *testing.T) {
 		t.Setenv(transport.EnvHubStackID, "mid-hub")
 		t.Setenv(transport.EnvHubBucket, spokeBucket)
 		stack, jsComp := newAlarmTestStack(t)
-		jsComp.EcsTaskRole = awsiam.NewRole(stack, jsii.String("taskRole"), &awsiam.RoleProps{
-			AssumedBy: awsiam.NewServicePrincipal(jsii.String("ecs-tasks.amazonaws.com"), nil),
-		})
+		jsComp.EcsTaskRole = newSharedTaskRole(stack)
 		props := &JetstoreOneStackProps{StackSuffix: suffix, CpuUtilizationAlarmThreshold: jsii.Number(80),
 			DbMinCapacity: jsii.Number(0.5), DbMaxCapacity: jsii.Number(8)}
 		vpc := awsec2.NewVpc(stack, jsii.String("Vpc"), nil)
-		elb := awselb.NewApplicationLoadBalancer(stack, jsii.String("UiElb"), &awselb.ApplicationLoadBalancerProps{Vpc: vpc})
+		elb := awselb.NewApplicationLoadBalancer(stack, jsii.String(UiElbAlarmPrefix), &awselb.ApplicationLoadBalancerProps{Vpc: vpc})
 		rds := awsrds.NewDatabaseCluster(stack, jsii.String("pgCluster"), &awsrds.DatabaseClusterProps{
 			Engine: awsrds.DatabaseClusterEngine_AuroraPostgres(&awsrds.AuroraPostgresClusterEngineProps{
 				Version: awsrds.AuroraPostgresEngineVersion_VER_16_4(),
@@ -42,7 +39,7 @@ func TestStackAlarmNamesNameEveryAlarm(t *testing.T) {
 			Vpc:    vpc,
 		})
 		jsComp.BuildHub(stack, stack, props, nil)
-		AddElbAlarms(stack, "UiElb", elb, nil, props)
+		AddElbAlarms(stack, UiElbAlarmPrefix, elb, nil, props)
 		AddJetStoreAlarms(stack, nil, props)
 		jsComp.AddLambdaErrorAlarms(stack, nil, props)
 		AddRdsAlarms(stack, rds, nil, props)

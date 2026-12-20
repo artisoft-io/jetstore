@@ -118,7 +118,7 @@ var fieldTypeDocs = map[FieldType]string{
 }
 
 var scopeIntro = map[string]string{
-	ScopeBatch:      "A batch is one object under `spokes/<stack_id>/telemetry/`: telemetry envelopes, all from one sender.",
+	ScopeBatch:      "A batch is one object under `spokes/<account>/<stack_id>/telemetry/`: telemetry envelopes, all from one sender.",
 	ScopeEnvelope:   "Every record travels in an envelope. A request, an ack and a runbook result are one envelope per object.",
 	ScopeResultStep: "One execution of one step of a released runbook run, in `runbook_result`'s `steps`.",
 }

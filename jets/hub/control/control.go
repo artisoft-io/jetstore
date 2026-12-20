@@ -2,7 +2,7 @@
 // proposes a runbook run to one of its direct spokes, and the spoke decides.
 //
 // **Nothing listens on a spoke.** A hub writes a request into its own bucket,
-// under spokes/<stack_id>/requests/ (Hub.Propose). The spoke polls that prefix
+// under spokes/<account>/<stack_id>/requests/ (Hub.Propose). The spoke polls that prefix
 // over its own outbound connection (Spoke.Cycle), and answers each request
 // once, with an ack under acks/: accepted with the run it started, or refused
 // with a class. When a person at the spoke releases the run, the spoke writes
@@ -182,6 +182,11 @@ func startPoll(ctx context.Context, exec *datatable.RunbookExecutor, newStore st
 	if !isSpoke || spokeSettings.PollInterval <= 0 {
 		return false
 	}
+	addr, err := spokeSettings.Address()
+	if err != nil {
+		log.Printf("hub control: %v; the poll for requests is not started", err)
+		return false
+	}
 	store, err := newStore(ctx, spokeSettings.Bucket, spokeSettings.BucketRegion)
 	if err != nil {
 		log.Printf("hub control: the parent hub's bucket: %v; the poll for requests is not started", err)
@@ -191,7 +196,7 @@ func startPoll(ctx context.Context, exec *datatable.RunbookExecutor, newStore st
 		log.Printf("hub control: the %s user: %v; the poll for requests is not started", ServiceUser, err)
 		return false
 	}
-	s := NewSpoke(exec.Pool, store, spokeSettings.StackID, exec)
+	s := NewSpoke(exec.Pool, store, addr, exec)
 	exec.SetReleaseHook(func(int64) { s.Wake() })
 	go loop(ctx, "poll for requests", spokeSettings.PollInterval, s.wake, s.Cycle)
 	log.Printf("hub control: polling for requests every %v as spoke %s", spokeSettings.PollInterval, spokeSettings.StackID)

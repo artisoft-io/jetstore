@@ -31,7 +31,7 @@ person's decision.
 
 ## batch
 
-A batch is one object under `spokes/<stack_id>/telemetry/`: telemetry envelopes, all from one sender.
+A batch is one object under `spokes/<account>/<stack_id>/telemetry/`: telemetry envelopes, all from one sender.
 
 | Field | Type | Required | Suppressed | Meaning | PHI review |
 |---|---|---|---|---|---|
