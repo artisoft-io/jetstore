@@ -215,7 +215,7 @@ var registry = []Field{
 		Meaning: "The Step Functions error class of a failed run (pipeline_execution_status.failure_class).",
 		Review:  "An error type name the platform computes, with no space; failure_details, the prose beside it, is not sent."},
 	{Scope: string(KindPipelineRun), Name: "failure_source", Type: FieldToken,
-		Meaning: "Which arm of the status-update decoder produced the failure details (pipeline_execution_status.failure_source).",
+		Meaning: "Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself (pipeline_execution_status.failure_source).",
 		Review:  "A closed vocabulary of the platform (the FailureSource constants of jets/datatable)."},
 	{Scope: string(KindPipelineRun), Name: "start_time", Type: FieldTimestamp, Required: true,
 		Meaning: "When the run was submitted, in UTC.",
