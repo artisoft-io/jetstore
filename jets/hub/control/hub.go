@@ -228,7 +228,7 @@ func timeOrNil(t *time.Time) any {
 // advisory lock; it does nothing when another task holds it. A spoke whose
 // objects cannot be listed is logged and the others are read.
 func (h *Hub) Cycle(ctx context.Context) error {
-	_, err := withLock(ctx, h.pool(), lockHubIntake, func() error {
+	_, err := withLock(ctx, h.pool(), transport.LockHubIntake, func() error {
 		var errs []error
 		for _, s := range h.spokes {
 			for _, folder := range []transport.Folder{transport.Acks, transport.Results} {

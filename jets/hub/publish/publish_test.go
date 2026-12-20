@@ -484,7 +484,7 @@ func TestACycleIsSkippedWhileAnotherHoldsTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Release()
-	if _, err := other.Exec(ctx, `SELECT pg_advisory_lock($1::int, $2::int)`, lockClass, lockPublish); err != nil {
+	if _, err := other.Exec(ctx, `SELECT pg_advisory_lock($1::int, $2::int)`, transport.LockClass, transport.LockPublish); err != nil {
 		t.Fatal(err)
 	}
 	res, err := p.Cycle(ctx)
@@ -494,7 +494,7 @@ func TestACycleIsSkippedWhileAnotherHoldsTheLock(t *testing.T) {
 	if raws, _ := written(t, store); len(raws) != 0 {
 		t.Errorf("a skipped cycle wrote %d batches", len(raws))
 	}
-	if _, err := other.Exec(ctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, lockClass, lockPublish); err != nil {
+	if _, err := other.Exec(ctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, transport.LockClass, transport.LockPublish); err != nil {
 		t.Fatal(err)
 	}
 	if res, err := p.Cycle(ctx); err != nil || res.Skipped || len(res.Batches) != 1 {

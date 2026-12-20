@@ -8,7 +8,7 @@
 // (transport.SpokeSettingsFromEnv). With them unset Start starts nothing.
 //
 // Each cycle, under a PostgreSQL advisory lock so two apiserver tasks during a
-// rollout do not both run it (lockClass, lockPublish), it sends:
+// rollout do not both run it (transport.LockClass, transport.LockPublish), it sends:
 //
 //   - fleet_state, every cycle: the stack's versions, and the hub's heartbeat;
 //   - pipeline_run, for each run whose last_update is in the window since the

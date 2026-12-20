@@ -14,15 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The advisory lock a cycle holds: the two-key form, in the hub's class, "HUB"
-// then 0, beside runbookLockClass and sessionLockClass (jets/datatable,
-// jets/sessionpurge). Key 1 is the hub's ingestion (jets/hub/ingest, lockKey),
-// so a hub that is also a spoke runs both loops at once; the publisher is 2.
-const (
-	lockClass   int32 = 0x48554200
-	lockPublish int32 = 2
-)
-
 // windowLag keeps a window's end this far behind the database's clock. A row's
 // last_update or received_at is its writer's transaction time, so a
 // transaction that began before a window's end and commits after it would
@@ -227,7 +218,7 @@ func (p *Publisher) lock(ctx context.Context) (*pgx.Conn, bool, error) {
 	}
 	conn := c.Hijack()
 	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1::int, $2::int)`, lockClass, lockPublish).Scan(&locked); err != nil || !locked {
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1::int, $2::int)`, transport.LockClass, transport.LockPublish).Scan(&locked); err != nil || !locked {
 		closeConn(conn)
 		return nil, false, err
 	}
@@ -239,7 +230,7 @@ func (p *Publisher) lock(ctx context.Context) (*pgx.Conn, bool, error) {
 func unlock(conn *pgx.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, lockClass, lockPublish)
+	_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock($1::int, $2::int)`, transport.LockClass, transport.LockPublish)
 	conn.Close(ctx)
 }
 
