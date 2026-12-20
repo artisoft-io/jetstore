@@ -60,6 +60,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/artisoft-io/jetstore/jets/dbutils"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -774,8 +775,8 @@ func withholdColumns(ctx context.Context, tx pgx.Tx, group, table string, secret
 }
 
 // Open opens a pool on the same server and database as base, connected as
-// group's login with the password in LoginTable, and checks it connects. Ensure
-// must have run.
+// group's login with the password in LoginTable, and checks it connects, within
+// openTimeout. Ensure must have run.
 func Open(ctx context.Context, base *pgxpool.Pool, group string, maxConns int32) (*pgxpool.Pool, error) {
 	login, err := LoginName(ctx, base, group)
 	if err != nil {
@@ -800,12 +801,20 @@ func Open(ctx context.Context, base *pgxpool.Pool, group string, maxConns int32)
 	if err != nil {
 		return nil, fmt.Errorf("while opening the %s login: %w", login, err)
 	}
-	if err = pool.Ping(ctx); err != nil {
+	pctx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
+	if err = pool.Ping(pctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("while connecting as %s: %w", login, err)
 	}
 	return pool, nil
 }
+
+// openTimeout bounds Open's login, as dbutils.OpenPool bounds its own, so that
+// a database that does not answer fails the caller rather than waiting on the
+// operating system's TCP timeout: the apiserver's callers pass
+// context.Background. A variable so that a test need not wait for it.
+var openTimeout = dbutils.OpenPoolTimeout
 
 // newPassword is 32 random bytes, URL-safe base64: ASCII, so SASLprep leaves it
 // as it is.
