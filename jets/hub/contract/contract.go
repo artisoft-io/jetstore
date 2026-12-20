@@ -180,9 +180,10 @@ type Batch struct {
 var (
 	stackIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	// idPattern is a batch id's and a request id's: an RFC 3339 basic UTC
-	// timestamp with milliseconds, then 16 random hex digits, so ids sort by
-	// time and are safe in an object name.
-	idPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}\.[0-9]{3}Z-[0-9a-f]{16}$`)
+	// timestamp with milliseconds, then 12 random hex digits, so ids sort by
+	// time and are safe in an object name. It is the object name of
+	// jets/hub/transport (NewName), held equal by TestIDsAreTransportNames.
+	idPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}\.[0-9]{3}Z-[0-9a-f]{12}$`)
 )
 
 // ValidStackID reports whether s is a stack_id: ^[a-z0-9][a-z0-9-]{0,39}$.
@@ -192,10 +193,10 @@ func ValidStackID(s string) bool { return stackIDPattern.MatchString(s) }
 func ValidID(s string) bool { return idPattern.MatchString(s) }
 
 // NewID returns a batch id or a request id for the time now: its UTC time as
-// 20060102T150405.000Z, a dash, and 16 random hex digits. Ids made later sort
+// 20060102T150405.000Z, a dash, and 12 random hex digits. Ids made later sort
 // later, to the millisecond.
 func NewID(now time.Time) string {
-	var b [8]byte
+	var b [6]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// crypto/rand does not fail on the platforms JetStore runs on.
 		panic(fmt.Sprintf("hub contract: crypto/rand: %v", err))

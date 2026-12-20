@@ -166,7 +166,7 @@ One execution of one step of a released runbook run, in `runbook_result`'s `step
 | `stack_id` | a `stack_id`: a lowercase letter or digit, then up to 39 lowercase letters, digits and dashes |
 | `stack_id_list` | a list of distinct `stack_id`s |
 | `sender` | a `stack_id`, or empty for a request |
-| `id` | an id made of a UTC time, `20060102T150405.000Z`, a dash and 16 hex digits |
+| `id` | an id made of a UTC time, `20060102T150405.000Z`, a dash and 12 hex digits |
 | `ref` | 64 hex digits, the SHA-256 of an id |
 | `timestamp` | an RFC 3339 time, encoded in UTC |
 | `integer` | a JSON integer |

@@ -104,7 +104,7 @@ var fieldTypeDocs = map[FieldType]string{
 	FieldStackID:    "a `stack_id`: a lowercase letter or digit, then up to 39 lowercase letters, digits and dashes",
 	FieldStackIDs:   "a list of distinct `stack_id`s",
 	FieldSender:     "a `stack_id`, or empty for a request",
-	FieldID:         "an id made of a UTC time, `20060102T150405.000Z`, a dash and 16 hex digits",
+	FieldID:         "an id made of a UTC time, `20060102T150405.000Z`, a dash and 12 hex digits",
 	FieldRef:        "64 hex digits, the SHA-256 of an id",
 	FieldTimestamp:  "an RFC 3339 time, encoded in UTC",
 	FieldInteger:    "a JSON integer",
