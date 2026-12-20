@@ -59,6 +59,7 @@ any other spoke setting without both, stops the synth. The intervals are whole m
   `FiringAlarms`: each fires when its count is 1 or more in a 15-minute period, and sends to
   `JETS_SNS_ALARM_TOPIC_ARN` when it is set. Missing data is not breaching. No metric names a spoke;
   the hub's fleet screen says which.
+- **The ingestion**, which reads the spokes' batches and writes those counts: see [Read a hub's ingestion and alerts](/docs/install/how-to/hub-ingestion/).
 
 **On a spoke** (`buildSpokeSide`): the shared ECS task role may write its own `telemetry/`, `acks/`
 and `results/` in the parent's bucket, read and list its own `requests/`, and read the states of the

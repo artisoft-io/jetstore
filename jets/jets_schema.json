@@ -4340,7 +4340,7 @@
       },
       {
         "columnName": "parent",
-        "description": "The hub the spoke's records come through, a spoke of this hub; null for a direct spoke.",
+        "description": "The hub the spoke reports to, a spoke of this hub or a hub below one; null for a direct spoke.",
         "dataType": "text"
       },
       {
@@ -4357,6 +4357,11 @@
         "columnName": "last_batch",
         "description": "The key of the spoke's latest batch in the hub's bucket.",
         "dataType": "text"
+      },
+      {
+        "columnName": "removed_at",
+        "description": "When the ingestion found a direct spoke no longer in JETS_HUB_SPOKES_JSON, null while it is listed; a spoke reached through it is out of the fleet with it. Its row and its records are kept.",
+        "dataType": "timestamptz"
       }
     ]
   },
