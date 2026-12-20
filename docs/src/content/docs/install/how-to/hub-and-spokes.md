@@ -88,6 +88,8 @@ account write only when the bucket's policy and the spoke's own role both allow 
 
 **What the hub received** is on its [Fleet](/docs/user/screens/fleet/) screen.
 
+**To ask a spoke to run a runbook** from the hub, see [Ask a spoke to run a runbook](/docs/user/how-to/hub-requests/).
+
 **For a hub that is a spoke of another hub**, deploy the top of the tree first: each hub is a spoke
 of the one above it, and is listed there before it is deployed with that hub's bucket.
 

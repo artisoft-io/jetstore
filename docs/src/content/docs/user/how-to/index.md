@@ -26,6 +26,7 @@ see its screen page. To learn the tasks for the first time, start with the
 | [Manage users](/docs/user/how-to/manage-users/) | activate an account, give it roles, or delete it | `user_admin` |
 | [Hold pipeline starts](/docs/user/how-to/hold-pipeline-starts/) | stop pipelines from starting while the database is upgraded, and release them | `pipeline_hold` |
 | [Declare a feed profile](/docs/user/how-to/declare-a-feed-profile/) | say when a feed's deliveries are due and what it is judged against | `client_config` |
+| [Ask a spoke to run a runbook](/docs/user/how-to/hub-requests/) | from a hub, propose a runbook run to a spoke and read its released result | `hub_request` |
 
 [Users, roles and capabilities](/docs/user/concepts/users-and-capabilities/) says which roles grant
 each capability.
