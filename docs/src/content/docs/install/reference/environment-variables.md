@@ -82,6 +82,9 @@ environment.
 | `JETS_INFER_URL` | stack, when the infer service is built: `http://<load balancer>:<JETS_INFER_PORT>` | none | The inference server. Unset, the infer screen reports that the server is not part of the deployment (`jets/apiserver/api_infer_server.go`) |
 | `JETS_ECS_CLUSTER_NAME`, `JETS_INFER_SERVICE_NAME`, `JETS_INFER_ASG_NAME` | stack, when the infer service is built | none | What the start and stop actions scale (`jets/awsi/infer_server.go`) |
 | `JETS_AGENTIC_DETECT_TASK_DEFINITION_ARN`, `_CLUSTER`, `_SUBNETS`, `_SECURITY_GROUPS`, `_CONTAINERS`, `_HOUR_UTC` | stack, when the detection task is built | none | What the Detection screen needs to run the detection task (`jets/awsi/agentic_detect.go`) |
+| `JETS_HUB_ENABLED`, `JETS_HUB_SPOKES_JSON`, `JETS_HUB_SILENT_AFTER_MIN`, `JETS_HUB_FORWARD_KINDS` | stack, from the deploy environment, each only when it is set | off | The hub's settings: the stack is a hub of other stacks. See [Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/); `jets/hub/transport` (`HubSettingsFromEnv`) reads them |
+| `JETS_HUB_SELF_BUCKET` | stack, on a hub: the hub's bucket | none | The bucket the hub's spokes write to, which the stack creates |
+| `JETS_HUB_STACK_ID`, `JETS_HUB_BUCKET`, `JETS_HUB_BUCKET_REGION`, `JETS_HUB_PUBLISH_INTERVAL_MIN`, `JETS_HUB_POLL_INTERVAL_MIN`, `JETS_HUB_NO_ACO_DATA` | stack, from the deploy environment, each only when it is set | off | The spoke's settings: the stack reports to a parent hub (`SpokeSettingsFromEnv`, the same package) |
 | `JETSTORE_DEV_MODE` | not set by the stack | unset | Present, the apiserver runs in development mode and skips the workspace sync and compile at start; it runs pipelines locally and starts no state machine, leaving pending pipelines pending; and `update_db` skips the domain tables when the workspace is not compiled. Never set it on a deployment |
 
 ## update_db

@@ -8,7 +8,7 @@ sidebar:
 
 The *Source* column names the file in `cdk/jetstore_one/` that declares each output.
 
-Fifteen outputs, six unconditional and nine built only when the subsystem they describe is. Every
+Sixteen outputs, six unconditional and ten built only when the subsystem they describe is. Every
 `CfnOutput` in `cdk/jetstore_one` is listed here.
 They are the handles a second stack, an operator or an external integration needs; see
 [Deploy a second stack in a shared VPC](/docs/install/how-to/deploy-a-second-stack/) for the case that
@@ -55,6 +55,14 @@ Requires `JETS_AGENTIC_DETECT_HOUR_UTC` (`BuildAgenticDetect`, `stack/build_agen
 | Output | Value | Source |
 |---|---|---|
 | `AgenticDetectTaskDefinitionArn` | Task definition of the daily detection task (`anomaly_detect`, `feed_detect`, then `shadow_triage`), so the task can be run by hand between schedules | `stack/build_agentic_detect.go` |
+
+## Emitted on a hub
+
+Requires `JETS_HUB_ENABLED=true` (`BuildHub`, `stack/build_hub.go`).
+
+| Output | Value | Source |
+|---|---|---|
+| `HubBucketName` | The hub's bucket, which each spoke names in `JETS_HUB_BUCKET`; **retained on stack destroy** | `stack/build_hub.go` |
 
 ## Two things to know before consuming these
 

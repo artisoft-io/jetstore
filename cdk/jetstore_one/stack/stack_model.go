@@ -124,6 +124,12 @@ type JetStoreStackComponents struct {
 	// AgenticDetectUiEnvironment is what the apiserver needs to start that task; nil without it
 	AgenticDetectUiEnvironment map[string]*string
 
+	// HubBucket is nil unless JETS_HUB_ENABLED=true (build_hub.go)
+	HubBucket awss3.Bucket
+	// HubUiEnvironment is the hub and spoke settings the apiserver reads; nil when no
+	// JETS_HUB_* setting is set (build_hub.go)
+	HubUiEnvironment map[string]*string
+
 	UiTaskDefinition awsecs.FargateTaskDefinition
 	UiTaskContainer  awsecs.ContainerDefinition
 	EcsUiService     awsecs.FargateService

@@ -1,0 +1,99 @@
+---
+title: Deploy a hub and its spokes
+description: Make one JetStore stack the hub of others, each spoke sending it telemetry over S3 from its own account, and deploy them in the right order.
+kind: how-to
+sidebar:
+  order: 16
+---
+
+A **hub** is a JetStore stack that other JetStore stacks, its **spokes**, report to. Each spoke
+writes batches of telemetry, and answers to the hub's requests, into one S3 bucket in the hub's
+account, under a prefix of its own. Nothing listens on a spoke: a spoke reaches the hub's bucket over
+its own outbound connection, with its own task role, and the hub only accepts writes into its bucket.
+
+A hub may also be a spoke of another hub, so stacks can be grouped, by line of business for example,
+into a tree with one parent each.
+
+**Every setting on this page is off when it is unset.** A stack that sets none of them synthesises
+the template it synthesised before (`TestHubUnsetBuildsNothing`,
+`cdk/jetstore_one/stack/build_hub_test.go`). A wrong value stops the synth with a message naming the
+setting: both the synth and the apiserver read them through `jets/hub/transport`
+(`HubSettingsFromEnv`, `SpokeSettingsFromEnv`).
+
+## The settings
+
+| Setting | Side | Value |
+|---|---|---|
+| `JETS_HUB_ENABLED` | hub | `true` makes the stack a hub. `false`, or unset, does not; anything else stops the synth |
+| `JETS_HUB_SPOKES_JSON` | hub, required | The spokes allowed to write: `[{"stack_id": "lob-a-prod", "account": "123456789012", "group": "Line of business A"}]`. `group` is optional, and seeds the spoke's group on the hub. A `stack_id` or an account listed twice stops the synth |
+| `JETS_HUB_SILENT_AFTER_MIN` | hub | Minutes without a batch after which the hub counts a spoke silent; 180 when unset |
+| `JETS_HUB_FORWARD_KINDS` | a hub that is a spoke | The record kinds it forwards to its parent, comma-separated; unset forwards every kind. A hop may narrow what it forwards, never widen it |
+| `JETS_HUB_STACK_ID` | spoke, required | The stack's `stack_id` in its parent's list: 1 to 40 lower-case letters, digits and hyphens, starting with a letter or a digit |
+| `JETS_HUB_BUCKET` | spoke, required | The parent hub's bucket: the `HubBucketName` output of the hub's stack |
+| `JETS_HUB_BUCKET_REGION` | spoke | The bucket's region, when it is not the stack's own |
+| `JETS_HUB_PUBLISH_INTERVAL_MIN` | spoke | Turns the publisher on, every so many minutes |
+| `JETS_HUB_POLL_INTERVAL_MIN` | spoke | Turns the poll for the hub's requests on, every so many minutes |
+| `JETS_HUB_NO_ACO_DATA` | spoke | `true` turns off the suppression of small counts. Unset, or `false`, suppresses |
+
+`JETS_HUB_STACK_ID` and `JETS_HUB_BUCKET` make a stack a spoke together; one without the other, or
+any other spoke setting without both, stops the synth. The intervals are whole minutes, from 1 to
+10,080 (a week).
+
+## What each side builds
+
+**On a hub** (`stack/build_hub.go`, `buildHubSide`):
+
+- **The hub's bucket**, which blocks public access, refuses a request without TLS, encrypts with
+  S3's own keys (SSE-S3: a key of the hub's would need a grant per spoke) and has object ownership
+  *bucket owner enforced*, so every object a spoke writes belongs to the hub. It has no lifecycle
+  rule: how long the hub keeps what its spokes send is the hub operator's decision. It is
+  **retained** when the stack is deleted. Its name is the `HubBucketName` output.
+- **Its policy**: for each spoke, its account may write under `spokes/<stack_id>/telemetry/`,
+  `acks/` and `results/`, and may read and list under `spokes/<stack_id>/requests/`, and nothing
+  else. No spoke may delete, and a spoke's write is refused unless it is conditional
+  (`If-None-Match`), so no spoke can overwrite an object, its own included.
+- **The apiserver's grant**: the shared ECS task role may read, write and list the whole bucket,
+  and may not delete. The apiserver gets the hub's settings and `JETS_HUB_SELF_BUCKET`, the bucket's
+  name.
+- **Three alarms**, in the namespace `JetStore/Hub`, on `SilentSpokes`, `FailedRuns` and
+  `FiringAlarms`: each fires when its count is 1 or more in a 15-minute period, and sends to
+  `JETS_SNS_ALARM_TOPIC_ARN` when it is set. Missing data is not breaching. No metric names a spoke;
+  the hub's fleet screen says which.
+
+**On a spoke** (`buildSpokeSide`): the shared ECS task role may write its own `telemetry/`, `acks/`
+and `results/` in the parent's bucket, read and list its own `requests/`, and read the states of the
+account's CloudWatch alarms in its region (`cloudwatch:DescribeAlarms`), which the publisher
+reports. The apiserver gets the spoke's settings. Nothing else is built.
+
+Each setting reaches the apiserver only when it is set. **The ECS task role is shared by every ECS
+task of the stack** (the UI service, the run-reports and compute-pipes tasks, the detection task),
+so each of them holds these grants too.
+
+## Deploy them in order
+
+The bucket policy on the hub and the grant on the spoke are both needed: S3 lets a spoke in another
+account write only when the bucket's policy and the spoke's own role both allow it.
+
+1. **Choose each spoke's `stack_id`** and note its account. Two stacks in one account cannot both be
+   spokes of the same hub: the policy grants an account, so either could write the other's prefix.
+2. **Deploy the hub** with `JETS_HUB_ENABLED=true` and `JETS_HUB_SPOKES_JSON` listing every spoke.
+   Read `HubBucketName` from its outputs.
+3. **Deploy each spoke** with `JETS_HUB_STACK_ID`, `JETS_HUB_BUCKET` set to that name, and
+   `JETS_HUB_BUCKET_REGION` if the hub is in another region. Then set `JETS_HUB_PUBLISH_INTERVAL_MIN`
+   and `JETS_HUB_POLL_INTERVAL_MIN` to turn its loops on.
+4. **To add a spoke later**, add it to the hub's `JETS_HUB_SPOKES_JSON` and redeploy the hub first,
+   then deploy the spoke. A spoke deployed first is refused by S3 until the hub lists it.
+
+**For a hub that is a spoke of another hub**, deploy the top of the tree first: each hub is a spoke
+of the one above it, and is listed there before it is deployed with that hub's bucket.
+
+**The network.** The apiserver reaches S3 through the VPC's S3 gateway endpoint when the hub's bucket
+is in the stack's region, whatever its account. A bucket in another region is reached over the
+private subnets' outbound route, so a spoke whose hub is in another region needs a NAT gateway
+(`JETS_NBR_NAT_GATEWAY`).
+
+**The size of a fleet.** Each spoke adds three statements to the bucket's policy, and S3 limits a
+bucket policy to 20 KB. Measured on the synthesised template on 2026-12-20, a spoke with a 37-character
+`stack_id` costs about 1.2 KB of policy in the template's form, so one hub holds fifteen or more
+such spokes: somewhat more once CloudFormation has resolved the bucket's name, and more with short
+ids. A larger fleet is a tree of hubs.

@@ -140,6 +140,13 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		uiEnvironment[k] = v
 	}
 
+	// The hub and spoke settings, each only when the deployment sets it, and the hub's
+	// own bucket on a hub (build_hub.go). Absent otherwise: the apiserver's hub loops
+	// start only when their settings are set.
+	for k, v := range jsComp.HubUiEnvironment {
+		uiEnvironment[k] = v
+	}
+
 	// The session purge's settings, for the Session Registry's Preview Purge, which
 	// runs the purge Lambda's dry run in the apiserver: the same three the Lambda
 	// is given, from the same variables (purge_settings.go). Present whether or
