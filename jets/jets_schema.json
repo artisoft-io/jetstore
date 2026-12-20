@@ -1555,7 +1555,7 @@
       },
       {
         "columnName": "failure_source",
-        "description": "Which arm of the status-update decoder produced failure_details: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured or none. A closed vocabulary, so the shape of the prose in failure_details is declared rather than guessed.",
+        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
         "dataType": "text"
       },
       {
@@ -2941,7 +2941,7 @@
       },
       {
         "columnName": "failure_source",
-        "description": "Which arm of the status-update decoder produced failure_details: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured or none. A closed vocabulary, so the shape of the prose in failure_details is declared rather than guessed.",
+        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
         "dataType": "text"
       },
       {
