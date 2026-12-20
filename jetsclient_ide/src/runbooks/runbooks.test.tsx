@@ -801,6 +801,32 @@ describe("the run screen", () => {
     expect(screen.getByText(/2026-11-06T18:05:00Z by engineer@example.com/)).toBeTruthy();
   });
 
+  it("offers to send the rows to the hub only for a run a hub requested", async () => {
+    const result = { body: { result: { format: 1, runbook: "r", workspace: "jets_ws", run_key: 12, status: "completed" } } };
+    // A person's run: no checkbox, and the release sends no option.
+    const mine = runWith("completed", [queryDone], { finished_at: "2026-11-06T18:01:00Z" });
+    const first = await clientWith({ ...sessionsScript(), get_run: { body: { run: mine } }, release: result });
+    const view = renderAt(first.api, "/runbooks/run/12");
+    fireEvent.click(await screen.findByRole("button", { name: "Release" }));
+    await answerConfirm("OK");
+    await waitFor(() => expect(first.actions("release").length).toBe(1));
+    expect(screen.queryByLabelText(/rows to the hub/)).toBeNull();
+    expect(first.actions("release")[0]!.body).toEqual({ action: "release", run_key: 12 });
+    view.unmount();
+
+    // A hub's run: the checkbox, off by default, and sent when ticked.
+    const hubs = { ...mine, hub_requested: true, started_by: "hub_control" };
+    const second = await clientWith({ ...sessionsScript(), get_run: { body: { run: hubs } }, release: result });
+    renderAt(second.api, "/runbooks/run/12");
+    const box = (await screen.findByLabelText(/rows to the hub/)) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    await answerConfirm("OK");
+    await waitFor(() => expect(second.actions("release").length).toBe(1));
+    expect(second.actions("release")[0]!.body).toEqual({ action: "release", run_key: 12, send_rows_to_hub: true });
+  });
+
   it("downloads a released run's result through export", async () => {
     const done = runWith("completed", [queryDone], { released_at: "2026-11-06T18:05:00Z", released_by: "engineer@example.com" });
     const result = { format: 1, runbook: "example_health_check", workspace: "jets_ws", run_key: 12, status: "completed" };

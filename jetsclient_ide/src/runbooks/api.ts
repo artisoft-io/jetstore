@@ -150,6 +150,8 @@ export interface Run {
   released_by?: string | null;
   released_at?: string | null;
   last_error?: string | null;
+  /** A hub requested the run (`jets/hub/control`): its release sends a result to the hub. */
+  hub_requested?: boolean;
   steps?: StepRun[];
 }
 
@@ -310,9 +312,15 @@ export class RunbooksApi {
     );
   }
 
-  /** Release a finished run: the result may now leave the database. */
-  async release(runKey: number): Promise<RunResult> {
-    return this.resultOf(await this.call({ action: "release", run_key: runKey }));
+  /**
+   * Release a finished run: the result may now leave the database. For a run a
+   * hub requested, `sendRowsToHub` sends the steps' rows with the result the
+   * hub receives; it is never sent otherwise.
+   */
+  async release(runKey: number, sendRowsToHub = false): Promise<RunResult> {
+    const payload: Record<string, unknown> = { action: "release", run_key: runKey };
+    if (sendRowsToHub) payload["send_rows_to_hub"] = true;
+    return this.resultOf(await this.call(payload));
   }
 
   /** The result of a run already released. */
