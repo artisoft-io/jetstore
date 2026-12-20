@@ -336,7 +336,7 @@ func ensureLogin(ctx context.Context, tx pgx.Tx, group, login string) error {
 	case err != nil:
 		return fmt.Errorf("while reading the password of %s: %w", login, err)
 	}
-	verifier, err := scramVerifier(password)
+	verifier, err := ScramVerifier(password)
 	if err != nil {
 		return err
 	}
@@ -817,15 +817,34 @@ func newPassword() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// scramVerifier is the SCRAM-SHA-256 verifier PostgreSQL stores for password
+// ScramVerifier is the SCRAM-SHA-256 verifier PostgreSQL stores for password
 // (RFC 5802, RFC 7677), in the form ALTER ROLE ... PASSWORD accepts as already
-// encrypted: SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>.
-func scramVerifier(password string) (string, error) {
-	const iterations = 4096
+// encrypted: SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>, with
+// 4096 iterations and a random 16-byte salt, as PostgreSQL computes it. A
+// statement carrying it carries nothing a login can use, so a server log that
+// records the statement (log_statement ddl or all, or the statement of an
+// error, log_min_error_statement) does not record the password.
+//
+// The password must be ASCII. PostgreSQL normalises a password with SASLprep
+// before deriving its keys, and so do the clients (pgx, libpq); SASLprep leaves
+// ASCII as it is, so for ASCII the verifier computed here is the one the server
+// would compute. Rather than carry a SASLprep that might disagree with the
+// server's on some other character, the rest are refused, and the error quotes
+// nothing of the password.
+func ScramVerifier(password string) (string, error) {
+	for i := 0; i < len(password); i++ {
+		if password[i] >= 0x80 {
+			return "", errors.New("the password is not ASCII, so its SCRAM verifier would depend on SASLprep; refusing to compute it")
+		}
+	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("while generating a salt: %w", err)
 	}
+	return scramVerifierWithSalt(password, salt, 4096)
+}
+
+func scramVerifierWithSalt(password string, salt []byte, iterations int) (string, error) {
 	salted, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
 	if err != nil {
 		return "", fmt.Errorf("while deriving the password key: %w", err)
