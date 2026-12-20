@@ -593,8 +593,8 @@ database whatever keys that database has assigned:
   `rule_configv2` as a lookup of `process_config` by `process_name`.
 - Before each table whose rows hold such lookups, a `DO` block checks that every row they name exists.
   **A script naming a process input or a process the database does not have stops there**, with an
-  error naming each one missing, and loads nothing. A script naming another client's input loads after
-  that client's script; `update_db` loads them in the order of their file names.
+  error naming each one missing, and loads nothing. A script whose pipeline names another client's
+  input is refused (below; until 2026-12-19 it loaded once that client's script had).
 - **The export refuses a client one of whose rows names a key no row has** (a pipeline naming a
   process input that was deleted, say), naming the row and the key: such a reference has no alternate
   key to be written by. Correct or delete the row, then export again.
@@ -603,7 +603,45 @@ A script written before that date carries the keys of the database it was export
 loads as it always has. It loads correctly only into a database whose serial keys do not collide with
 those numbers: on a new installation `jets_init_db.sql` takes keys 1 and 2 for JetStore's own process
 inputs, and an input of the script with one of those keys is skipped by `ON CONFLICT DO NOTHING`
-without an error. The next export of the client writes the new form.
+without an error. The same happens when two installations' clients hold the same key and both
+scripts are loaded on one stack. The next export of the client writes the new form.
+
+**No pipeline configuration may read a process input of another client** (since 2026-12-19): a
+`pipeline_config` row whose `main_process_input_key`, `merged_process_input_keys` or
+`injected_process_input_keys` names a `process_input` row of another client. The query that finds
+them is written once, in `jets/crossclient`, and is used three times:
+
+- **The save refuses one.** The pipeline configuration flow's insert and update, and the process
+  input edit that may change an input's client (`update2/process_input`), answer 400 naming the
+  pipeline, the role (main, merged or injected) and the input (`refuseCrossClientInputs`,
+  `jets/datatable/pipeline_config_inputs.go`).
+- **The load refuses one.** `update_db` appends a `DO` block to every script it loads
+  (`crossclient.LoadCheck`), in the script's own transaction, so a script that leaves a pipeline reading
+  another client's input loads nothing, and the error names each one. That is what a script written
+  before 2026-11-29 does when a key it carries is another client's here: its input is skipped as a
+  conflict and its pipeline names the other client's. A pipeline that already read another client's
+  input before the load, and that the script leaves as it is, does not stop it; one the script writes
+  again does. Loading every client stops at the first script refused, as at any other error. A script
+  that committed its own transaction (none does) would be committed before the check runs.
+- **The apiserver's start reports the ones the database holds**, a warning each in
+  [`reported_event`](#table-reported_event) (`pipeline_reads_other_client_input`), and starts.
+
+JetStore's own clients, `Any` and `JetsA`, are clients like any other here: a client's pipeline naming
+one of their inputs is the key collision above, not a use of JetStore's loader. To find the rows by
+hand:
+
+```sql
+SELECT pc.key, pc.client, pc.process_name, r.role, pi.key AS input_key, pi.client AS input_client, pi.table_name
+FROM jetsapi.pipeline_config pc
+CROSS JOIN LATERAL (SELECT 'main' AS role, pc.main_process_input_key AS k
+  UNION ALL SELECT 'merged', unnest(pc.merged_process_input_keys)
+  UNION ALL SELECT 'injected', unnest(pc.injected_process_input_keys)) r
+JOIN jetsapi.process_input pi ON pi.key = r.k
+WHERE pi.client <> pc.client
+```
+
+Repair such a row by correcting the pipeline in the *Pipeline Configuration* flow, or by loading an
+export of its client written by the release that names inputs by alternate key.
 
 **Since release 4.1.27 the export can write every client at once.** The dialog's *All clients* sends
 the client `*` (`wsfile.AllClients`), and `SaveAllClientConfigs` exports each row of `client_registry`
@@ -805,7 +843,8 @@ row is for the agent layer, and for anyone who queries the database rather than 
 | `session_deletions_failed` | error | `apiserver` | A run of the user deletions stopped before it finished; the sessions it did not reach stay queued in `session_deletion`. |
 | `workspace_status_not_written` | error | `apiserver` | A workspace compile or client configuration load finished after its request was answered, and its status was not written to `workspace_registry`, which still reads in progress. |
 | `secret_rotation_step_failed` | error | `rotate_secret` | A step of a secret's rotation failed in the secret rotation Lambda, so the secret did not rotate; Secrets Manager tries again. Since 2026-12-17 the failure is also a failed job, `rotate_secret` (`datatable.RecordJobFailure`), and the row carries that job's `session_id`. `details` names the secret's role (`database`, `api`, `admin_password`, `encryption_key`) and name, the step (`createSecret`, `setSecret`, `testSecret`, `finishSecret`), the version, the error, and `revert`: for a failed test of the database secret whether its password was restored (`restored`), had never been changed (`nothing_to_revert`) or could not be restored (`failed`, with `revert_error`), otherwise `not_attempted`. No secret value is written. See [Rotate secrets](/docs/install/how-to/rotate-secrets/#when-a-rotation-fails). |
-| `startup_step_failed` | warning | `apiserver` | A step of the apiserver's start it went on past (`details.step`): stashing the workspace files, registering the active workspace, syncing the overrides from the database, or sweeping the work a stopped apiserver left running. |
+| `startup_step_failed` | warning | `apiserver` | A step of the apiserver's start it went on past (`details.step`): stashing the workspace files, registering the active workspace, syncing the overrides from the database, sweeping the work a stopped apiserver left running, or checking the pipeline configurations for another client's input (`cross_client_pipelines`). |
+| `pipeline_reads_other_client_input` | warning | `apiserver` | At the apiserver's start, one per input: a pipeline configuration reads a process input of another client ([above](#the-client-configuration-scripts)). `client` is the pipeline's; `details` names the pipeline (`pipeline_config_key`, `process_name`), the role (`input_role`: main, merged or injected) and the input (`process_input_key`, `input_client`, `input_org`, `input_object_type`, `input_table_name`, `input_source_type`). Reported at every start until the row is corrected (since 2026-12-19). |
 
 - **`client`**, **`session_id`** and **`pipeline_execution_status_key`** name the run, where there is
   one; a migration's and the apiserver's events have none, and the secret rotation's carry the session

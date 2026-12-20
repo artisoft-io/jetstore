@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
+	"github.com/artisoft-io/jetstore/jets/crossclient"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
 )
 
@@ -32,4 +34,27 @@ func (server *Server) report(severity, code string, details map[string]any, form
 func (server *Server) reportStartupStep(step string, err error, format string, args ...any) {
 	server.report(reportedevent.SeverityWarning, reportedevent.StartupStepFailed,
 		map[string]any{"step": step, "error": err.Error()}, format, args...)
+}
+
+// reportCrossClientPipelines records a warning for each pipeline configuration
+// that reads a process input of another client (crossclient.Report). A check
+// that could not be made is reported as a start-up step gone past.
+func (server *Server) reportCrossClientPipelines() {
+	pool := server.dbpool
+	if pool == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := crossclient.Report(ctx, pool, reportedevent.SourceApiServer)
+	if err != nil {
+		log.Println("Warning: the pipeline configurations were not checked for another client's process input:", err)
+		server.reportStartupStep("cross_client_pipelines", err,
+			"the pipeline configurations were not checked for another client's process input: %v", err)
+		return
+	}
+	if n > 0 {
+		log.Printf("Warning: %d process input(s) of pipeline configurations belong to another client; "+
+			"see jetsapi.reported_event, event_code %s", n, reportedevent.PipelineReadsOtherClientInput)
+	}
 }

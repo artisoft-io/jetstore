@@ -102,6 +102,11 @@ const (
 	// the workspace overrides from the database; details.step says which.
 	// A warning.
 	StartupStepFailed = "startup_step_failed"
+	// A pipeline configuration that reads a process input of another client
+	// (jets/crossclient), one event per input, reported at each apiserver
+	// start until the row is corrected. Client is the pipeline's. A warning:
+	// the apiserver starts, and the save and the load refuse new ones.
+	PipelineReadsOtherClientInput = "pipeline_reads_other_client_input"
 )
 
 // Event is one row of jetsapi.reported_event. Client, SessionId and PeKey are
