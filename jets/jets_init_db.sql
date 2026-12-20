@@ -22,6 +22,19 @@ INSERT INTO jetsapi.users (user_email, name, password, encrypted_roles) VALUES
 ON CONFLICT DO NOTHING 
 ;
 
+-- Define the hub control user: the identity a runbook run a hub requested starts
+-- as, on a spoke (jets/hub/control). It cannot sign in: its password is not a
+-- bcrypt hash, so every password is refused (Server.Login), and its login is not
+-- an email, so nobody can register it. It is active, because a step checks its
+-- person's capabilities and an inactive person holds none; deactivating it on the
+-- user admin screen stops every hub-requested run at its next step. Written once:
+-- a later application keeps its roles and its is_active as the installation set
+-- them. Nothing uses it on a stack that is not a spoke polling for requests.
+INSERT INTO jetsapi.users (user_email, name, password, encrypted_roles, is_active) VALUES
+  ('hub_control', 'hub control', 'invalid', '{hub_control}', 1)
+ON CONFLICT DO NOTHING
+;
+
 -- Initialize mapping function here
 TRUNCATE jetsapi.mapping_function_registry;
 INSERT INTO jetsapi.mapping_function_registry (function_name, is_argument_required) VALUES
@@ -61,7 +74,8 @@ INSERT INTO jetsapi.roles (role, details) VALUES
   ('client_advocate', 'Role to administer client configuration'),
   ('knowledge_engineer', 'Super user role to administer the JetStore workspace and client configuration'),
   ('designated_admin', 'Knowledge engineer who may also delete sessions and administer users'),
-  ('system_role', 'System role needed to start pipeline automatically')
+  ('system_role', 'System role needed to start pipeline automatically'),
+  ('hub_control', 'The hub control user''s role: the runbook runs a hub requests start as it')
 ON CONFLICT (role) DO UPDATE SET (details, last_update) = (EXCLUDED.details, DEFAULT)
   WHERE jetsapi.roles.details IS DISTINCT FROM EXCLUDED.details
 ;
@@ -124,6 +138,15 @@ ON CONFLICT (role) DO UPDATE SET (details, last_update) = (EXCLUDED.details, DEF
 --	                     capabilities and its own release still apply.
 --	                     Granted to designated_admin only (2026-12-20).
 -- Roles:
+--	- hub_control:       the hub control user's (above), on a spoke. runbook_execute and
+--	                     jetstore_read only: what a query, a wait, an assert, a pause, a manual
+--	                     step and a repeat need. A ddl, and a pipeline step or a compile that
+--	                     asks for confirmation, wait for a person and run as the person who
+--	                     accepts them. A start_pending step, a pipeline step or a compile that
+--	                     does not ask, and a ddl with a preview, are refused for want of
+--	                     run_pipelines or workspace_ide: the run pauses for a person to retry it.
+--	                     Grant more by giving the hub control user another role, not by
+--	                     adding a row here, which the next application removes (2026-12-20).
 --	- designated_admin:  every knowledge_engineer capability, plus delete_session, user_admin,
 --	                     pipeline_hold, hub_view and hub_request.
 --	                     COPIED ROWS, NOT INHERITANCE: there is no role hierarchy, so a capability
@@ -164,7 +187,9 @@ WITH seeded (role, capability) AS (VALUES
   ('designated_admin', 'pipeline_hold'),
   ('designated_admin', 'hub_view'),
   ('designated_admin', 'hub_request'),
-  ('system_role', 'run_pipelines')
+  ('system_role', 'run_pipelines'),
+  ('hub_control', 'runbook_execute'),
+  ('hub_control', 'jetstore_read')
 ),
 withdrawn AS (
   DELETE FROM jetsapi.role_capability rc

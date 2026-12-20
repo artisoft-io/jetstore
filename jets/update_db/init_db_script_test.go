@@ -97,11 +97,68 @@ func TestInitDbScriptAppliesTwiceAndKeepsAnInstallationRole(t *testing.T) {
 		t.Errorf("ops_user's details were not reseeded: %q %v", details, err)
 	}
 	var seeded int
-	if err := pool.QueryRow(bg, `SELECT count(*) FROM jetsapi.roles`).Scan(&seeded); err != nil || seeded != 6 {
-		t.Errorf("roles: %d (%v), want the five seeded and the installation's", seeded, err)
+	if err := pool.QueryRow(bg, `SELECT count(*) FROM jetsapi.roles`).Scan(&seeded); err != nil || seeded != 7 {
+		t.Errorf("roles: %d (%v), want the six seeded and the installation's", seeded, err)
 	}
 	var installed bool
 	if err := pool.QueryRow(bg, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'aws_s3')`).Scan(&installed); err != nil || installed {
 		t.Errorf("aws_s3 installed: %v %v", installed, err)
+	}
+}
+
+// The hub control user and its role (jets/hub/control) are seeded once: the
+// role with runbook_execute and jetstore_read only, the user active with a
+// password no sign-in can match. A later application leaves the installation's
+// changes to the user, and every other user, as they are.
+func TestInitDbScriptSeedsTheHubControlUserOnce(t *testing.T) {
+	pool := purgetest.DB(t, "init_db_hub_control_test")
+	bg := context.Background()
+	buf, err := os.ReadFile(filepath.Join(purgetest.JetsDir(), "jets_init_db.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(bg, `INSERT INTO jetsapi.users (user_email, name, password, is_active, encrypted_roles)
+		VALUES ('someone@example.test', 'S', 'h', 1, '{ops_user}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(bg, string(buf)); err != nil {
+		t.Fatalf("first application: %v", err)
+	}
+	if got := capabilitiesOf(t, pool, "hub_control"); got != "jetstore_read,runbook_execute" {
+		t.Fatalf("hub_control holds %q", got)
+	}
+	var password, roles string
+	var active int
+	if err := pool.QueryRow(bg, `SELECT password, array_to_string(encrypted_roles, ','), is_active
+		FROM jetsapi.users WHERE user_email = 'hub_control'`).Scan(&password, &roles, &active); err != nil {
+		t.Fatal(err)
+	}
+	if password != "invalid" || roles != "hub_control" || active != 1 {
+		t.Fatalf("the hub control user: %q %q %d", password, roles, active)
+	}
+	// The installation deactivates it and gives it a second role; another user
+	// is untouched by the script.
+	if _, err := pool.Exec(bg, `UPDATE jetsapi.users SET is_active = 0, encrypted_roles = '{hub_control,ops_user}'
+		WHERE user_email = 'hub_control'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(bg, string(buf)); err != nil {
+		t.Fatalf("second application: %v", err)
+	}
+	if err := pool.QueryRow(bg, `SELECT array_to_string(encrypted_roles, ','), is_active
+		FROM jetsapi.users WHERE user_email = 'hub_control'`).Scan(&roles, &active); err != nil {
+		t.Fatal(err)
+	}
+	if roles != "hub_control,ops_user" || active != 0 {
+		t.Errorf("the second application changed the hub control user: %q %d", roles, active)
+	}
+	var other string
+	if err := pool.QueryRow(bg, `SELECT password || '|' || array_to_string(encrypted_roles, ',') || '|' || is_active
+		FROM jetsapi.users WHERE user_email = 'someone@example.test'`).Scan(&other); err != nil || other != "h|ops_user|1" {
+		t.Errorf("an existing user changed: %q %v", other, err)
+	}
+	var n int
+	if err := pool.QueryRow(bg, `SELECT count(*) FROM jetsapi.users`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("%d users, want system, hub_control and the existing one (%v)", n, err)
 	}
 }

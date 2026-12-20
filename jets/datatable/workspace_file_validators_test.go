@@ -528,3 +528,26 @@ func TestSaveCheckRefusesWorkspaceDocsSettingsTheBuildWouldRefuse(t *testing.T) 
 		}
 	}
 }
+
+// The seventeenth row: the hub's allowed list saves only when the spoke's poll
+// could read it, and the row applies to that one file.
+func TestHubAllowedRequestsGoesThroughTheSavePath(t *testing.T) {
+	const good = `{"runbooks": ["health_check", "weekly_counts"]}`
+	if _, err := checkWorkspaceFile("hub/allowed_requests.json", good); err != nil {
+		t.Fatalf("a valid allowed list must save: %v", err)
+	}
+	for what, bad := range map[string]string{
+		"a name that is not a runbook's": `{"runbooks": ["../etc/passwd"]}`,
+		"a name listed twice":            `{"runbooks": ["a", "a"]}`,
+		"an unknown member":              `{"runbooks": [], "kinds": []}`,
+		"no runbooks member":             `{}`,
+	} {
+		if _, err := checkWorkspaceFile("hub/allowed_requests.json", bad); err == nil {
+			t.Errorf("%s must not save", what)
+		}
+	}
+	// Another file of the same name is not the list.
+	if _, err := checkWorkspaceFile("reports/allowed_requests.json", `{"anything": 1}`); err != nil {
+		t.Errorf("a file of the same name elsewhere is not checked as the list: %v", err)
+	}
+}

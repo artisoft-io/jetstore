@@ -4581,5 +4581,150 @@
         "definition": "CONSTRAINT spoke_publish_ledger_item_unique UNIQUE (stream, item)"
       }
     ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "spoke_request_seen",
+    "description": "A spoke's record of each request its hub sent it (jets/hub/control): one row per request id, written before the request is acted on, so no request is started twice. Holds no request parameter.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "request_id",
+        "description": "The request's id, the name of its object in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "object_key",
+        "description": "The request's object key in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "seen_at",
+        "description": "When the spoke first read the request.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "request_kind",
+        "description": "What was asked, when the request could be read: run_runbook or report_versions.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "runbook",
+        "description": "The runbook asked for, when the request names one.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "outcome",
+        "description": "accepted or refused, once the spoke has answered; null while it is being answered.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "refusal_class",
+        "description": "Why the request was refused (an ack refusal class of jets/hub/contract).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "run_key",
+        "description": "The runbook run the request started (runbook_run.key), when accepted.",
+        "dataType": "long"
+      },
+      {
+        "columnName": "send_rows",
+        "description": "Whether the person who released the run chose to send its steps' rows to the hub.",
+        "dataType": "boolean",
+        "default": "false",
+        "isNotNull": true
+      },
+      {
+        "columnName": "result_queued_at",
+        "description": "When the run's released result was put in the outbox (spoke_outbox).",
+        "dataType": "timestamptz"
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "spoke_request_seen_run_key_idx",
+        "indexDef": "INDEX spoke_request_seen_run_key_idx ON jetsapi.spoke_request_seen (run_key)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "spoke_request_seen_request_id_unique",
+        "definition": "CONSTRAINT spoke_request_seen_request_id_unique UNIQUE (request_id)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "spoke_outbox",
+    "description": "The objects a spoke's control writes to its hub's bucket (jets/hub/control), an ack or a released result each, kept until the put succeeds and retried at every poll; the body is cleared once it is put.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "object_key",
+        "description": "The object's key in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "kind",
+        "description": "ack or runbook_result.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "body",
+        "description": "The encoded envelope, as it is put; null once it has been put.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "created_at",
+        "description": "When the object was made.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "attempts",
+        "description": "How many puts were tried.",
+        "dataType": "int",
+        "default": "0",
+        "isNotNull": true
+      },
+      {
+        "columnName": "last_attempt_at",
+        "description": "When a put was last tried.",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "put_at",
+        "description": "When the put succeeded; null until it has.",
+        "dataType": "timestamptz"
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "spoke_outbox_pending_idx",
+        "indexDef": "INDEX spoke_outbox_pending_idx ON jetsapi.spoke_outbox (key) WHERE put_at IS NULL"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "spoke_outbox_object_key_unique",
+        "definition": "CONSTRAINT spoke_outbox_object_key_unique UNIQUE (object_key)"
+      }
+    ]
   }
 ]
