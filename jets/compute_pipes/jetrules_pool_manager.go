@@ -42,7 +42,17 @@ func (ctx *BuilderContext) NewJrPoolManager(
 
 	// Create a channel for the workers to report results
 	workersResultCh := make(chan JetrulesWorkerResult)
-	// Collect the results from all the workers
+	// Collect the results from all the workers.
+	//
+	// The collector reads every result until the pool closes workersResultCh,
+	// keeping the first error. A worker that fails reports to this unbuffered
+	// channel before it returns, so the collector must not stop at the first
+	// error: until 2026-12-19 it did, and a second worker that failed blocked on
+	// its report for ever. The pool then never finished, Finally never returned,
+	// the step's output and error channels were never closed, and their table
+	// writers held their COPY open until the Lambda timed out. Any bundle that
+	// fails every worker receiving it does this, an input row typed with a class
+	// that has no columns for one.
 	go func() {
 		var sessionCount int64
 		var errorCount int64
@@ -50,28 +60,37 @@ func (ctx *BuilderContext) NewJrPoolManager(
 		for workerResult := range workersResultCh {
 			sessionCount += workerResult.ReteSessionCount
 			errorCount += workerResult.ErrorsCount
-			if workerResult.Err != nil {
+			if workerResult.Err != nil && err == nil {
 				err = workerResult.Err
-				break
 			}
 		}
-		// Send out the collected result
-		select {
-		case jetrulesWorkerResultCh <- JetrulesWorkerResult{
+		if err != nil {
+			// Interrupt the whole process, there's been an error while executing
+			// rules. A failing worker has closed done already; the node's partial
+			// statistics, reported once the workers are done, have not.
+			// Avoid closing a closed channel
+			select {
+			case <-ctx.done:
+			default:
+				close(ctx.done)
+			}
+		}
+		// Send out the collected result. jetrulesWorkerResultCh is buffered and
+		// takes this one result, so the send is tried before done is looked at:
+		// done is closed by then when the step failed, and a select between the
+		// two would drop the error half the time.
+		result := JetrulesWorkerResult{
 			ReteSessionCount: sessionCount,
 			ErrorsCount:      errorCount,
-			Err:              err}:
-			if err != nil {
-				// Interrupt the whole process, there's been an error while executing rules
-				// Avoid closing a closed channel
-				select {
-				case <-ctx.done:
-				default:
-					close(ctx.done)
-				}
+			Err:              err}
+		select {
+		case jetrulesWorkerResultCh <- result:
+		default:
+			select {
+			case jetrulesWorkerResultCh <- result:
+			case <-ctx.done:
+				log.Printf("Collecting results from JrPoolWorkers interrupted")
 			}
-		case <-ctx.done:
-			log.Printf("Collecting results from JrPoolWorkers interrupted")
 		}
 		close(jetrulesWorkerResultCh)
 	}()
