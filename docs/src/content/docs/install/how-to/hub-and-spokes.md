@@ -84,6 +84,8 @@ account write only when the bucket's policy and the spoke's own role both allow 
 4. **To add a spoke later**, add it to the hub's `JETS_HUB_SPOKES_JSON` and redeploy the hub first,
    then deploy the spoke. A spoke deployed first is refused by S3 until the hub lists it.
 
+**What the hub received** is on its [Fleet](/docs/user/screens/fleet/) screen.
+
 **For a hub that is a spoke of another hub**, deploy the top of the tree first: each hub is a spoke
 of the one above it, and is listed there before it is deployed with that hub's bucket.
 

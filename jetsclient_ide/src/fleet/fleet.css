@@ -1,0 +1,87 @@
+/*
+ * Styles for the hub's fleet screen, in a file of its own for the reason
+ * src/incidents/incidents.css gives: every colour is one of the app's custom
+ * properties, so the theme follows through the cascade, and nothing is added to
+ * a stylesheet this screen does not own.
+ */
+
+.fleet-section {
+  margin: 0 0 18px;
+}
+
+.fleet-heading {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 10px 6px;
+}
+
+.fleet-note {
+  margin: 4px 10px;
+}
+
+.fleet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.fleet-table th,
+.fleet-table td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.fleet-table thead th {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--rule-2);
+}
+
+.fleet-table tbody th {
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.fleet-table caption:not(.sr-only) {
+  text-align: left;
+  font-size: 12px;
+  color: var(--ink-2);
+  padding: 0 10px 4px;
+}
+
+.fleet-rollout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  align-items: flex-start;
+}
+
+.fleet-rollout-table {
+  width: auto;
+  flex: 1 1 320px;
+}
+
+.fleet-ref {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.pill.fleet-reporting {
+  color: var(--good);
+  background: var(--good-bg);
+}
+
+.pill.fleet-silent {
+  color: var(--crit);
+  background: var(--crit-bg);
+}
+
+/* A wide table scrolls inside its own box at narrow widths rather than
+   pushing the page sideways. */
+.fleet-scroll {
+  overflow-x: auto;
+}

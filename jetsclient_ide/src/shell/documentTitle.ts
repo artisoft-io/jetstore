@@ -87,6 +87,7 @@ export const ROUTE_TITLES: ReadonlyArray<readonly [pattern: string, title: strin
   ["/incidents/:incidentId", "Incident"],
   ["/incidents/session/:session_id", "Session incidents"],
   ["/detection", "Detection"],
+  ["/fleet", "Fleet"],
   ["/runbooks", "Runbooks"],
   ["/workspaces/:workspace_name/runbooks", "Runbooks"],
   ["/runbooks/run/:run_key", "Runbook run"],
