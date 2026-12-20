@@ -50,18 +50,39 @@ func TestTheRealStacksApiGatewayRoleIsNamedVerbatim(t *testing.T) {
 }
 
 // With the API's entry set and the role's name unset, the API is skipped with a log
-// line, as before the name was checked; with the entry unset, there is no API at all.
+// line, and nothing of it is built: the template is the one a stack that sets nothing
+// gets, with no API Lambda, no log group for it, and no grant on LambdaExecutionRole from
+// the API's optional settings. Until 2026-12-20 the Lambda and its log group were built
+// before the name was read, and the grants added to the shared role.
 func TestTheRealStacksApiGatewayRoleNameUnset(t *testing.T) {
-	for what, set := range map[string]map[string]string{"the API's entry set": apiGatewayOn, "nothing set": nil} {
-		t.Run(what, func(t *testing.T) {
-			resources, _ := synthRealStack(t, set)
-			if roles := systemAccountRoles(resources); len(roles) != 0 {
-				t.Errorf("roles SystemAccountRole... %v, want none", roles)
+	nothing, nothingOut := synthRealStack(t, nil)
+	if roles := systemAccountRoles(nothing); len(roles) != 0 {
+		t.Errorf("nothing set: roles SystemAccountRole... %v, want none", roles)
+	}
+	if hasResourceOfType(nothing, "AWS::ApiGateway::RestApi") {
+		t.Error("nothing set: a REST API")
+	}
+	set := map[string]string{
+		"JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA":     "TRUE",
+		"JETS_API_GATEWAY_CODECOMMIT_REPO_ARN":    "arn:aws:codecommit:us-east-2:999999999999:a-repo",
+		"JETS_API_GATEWAY_LAMBDA_ASSUME_ROLE_ARN": "arn:aws:iam::111111111111:role/a-role",
+	}
+	for k, v := range apiGatewayOn {
+		set[k] = v
+	}
+	resources, outputs := synthRealStack(t, set)
+	for id, r := range resources {
+		for _, prefix := range []string{"ApiGatewayLambda", "ApiLambdaLogGroup", "ApiTestLambda", "TestLambdaExecutionRole", "SystemAccountRole"} {
+			if strings.HasPrefix(id, prefix) {
+				t.Errorf("the API's entry set and no role name: %s (%v)", id, r["Type"])
 			}
-			if hasResourceOfType(resources, "AWS::ApiGateway::RestApi") {
-				t.Error("a REST API")
-			}
-		})
+		}
+	}
+	if d := differing(t, nothing, resources); len(d) > 0 {
+		t.Errorf("the API's entry set and no role name: the template differs from a stack that sets nothing in %v", d)
+	}
+	if jsonText(t, nothingOut) != jsonText(t, outputs) {
+		t.Error("the API's entry set and no role name: the outputs differ from a stack that sets nothing")
 	}
 }
 

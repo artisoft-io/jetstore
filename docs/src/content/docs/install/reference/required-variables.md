@@ -93,6 +93,11 @@ so switching is a task-definition revision. Two things do not carry over:
 `JETS_API_GATEWAY_EXEC_ROLE_NAME` (`BuildApiLambdas`, `cdk/jetstore_one/stack/build_api_lambdas.go`). The deploy succeeds and
 the API simply is not there. If you expected an API, check for `JetsApiUrl` in the outputs rather
 than trusting the exit status.
+Nothing of the API is built in that case. **Until 2026-12-20 a missing
+`JETS_API_GATEWAY_EXEC_ROLE_NAME` was the exception**: with the entry set, the API's Lambda
+(`ApiGatewayLambda`) and its log group were built, and the API's optional grants added to the shared
+Lambda role, before the API was skipped. A stack deployed in that configuration loses that Lambda,
+its log group and those grants on its next deployment, which is intended: nothing called it.
 
 Other conditional components behave the same way by design, and their absence is normal:
 `RETENTION_DAYS` (purge data), `JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY` (SQS ingest),

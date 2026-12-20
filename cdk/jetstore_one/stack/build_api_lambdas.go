@@ -33,6 +33,17 @@ func (jsComp *JetStoreStackComponents) BuildApiLambdas(scope constructs.Construc
 		return
 	}
 
+	// The role's name is checked before anything is built, so that a stack with the entry and
+	// no name builds no resource of the API, the Lambda and its log group included.
+	roleName := os.Getenv("JETS_API_GATEWAY_EXEC_ROLE_NAME")
+	if len(roleName) == 0 {
+		log.Println("error: env JETS_API_GATEWAY_EXEC_ROLE_NAME is not set, cannot deploy api gateway")
+		return
+	}
+	if err := apiGatewayExecRoleName(roleName); err != nil {
+		log.Fatal("error: ", err)
+	}
+
 	//Check if deploy test lambda
 	deployTestLambda := false
 	dtl := strings.ToUpper(os.Getenv("JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA"))
@@ -134,15 +145,6 @@ func (jsComp *JetStoreStackComponents) BuildApiLambdas(scope constructs.Construc
 				jsii.String(assumeRoleArn),
 			},
 		}))
-	}
-
-	roleName := os.Getenv("JETS_API_GATEWAY_EXEC_ROLE_NAME")
-	if len(roleName) == 0 {
-		log.Println("error: env JETS_API_GATEWAY_EXEC_ROLE_NAME is not set, cannot deploy api gateway")
-		return
-	}
-	if err := apiGatewayExecRoleName(roleName); err != nil {
-		log.Fatal("error: ", err)
 	}
 
 	// Create system account IAM role to invoke API
