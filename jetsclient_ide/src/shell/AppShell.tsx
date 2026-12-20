@@ -85,6 +85,14 @@ export interface NavItem {
   label: string;
   /** When set, the item is hidden unless the user holds the capability. */
   capability?: string;
+  /**
+   * When true, the item is **absent** unless this stack is a hub (`User.hub`),
+   * and is then gated on `capability` like every other entry. Absent rather
+   * than disabled, unlike a missing capability: a stack that is not a hub has no
+   * such screen to offer, and its top bar is the one it had before the hub
+   * existed. The fleet screen's entry (`fleet/`).
+   */
+  hubOnly?: boolean;
 }
 
 /**
@@ -591,7 +599,7 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
           {nav.map((entry) =>
             isClientFilter(entry) ? (
               <ClientPicker key="client-filter" api={api} />
-            ) : (
+            ) : entry.hubOnly && !user.hub ? null : (
               <ShellNavItem key={entry.to} item={entry} claimed={claimedNavEntry} onReselect={reselect} />
             ),
           )}

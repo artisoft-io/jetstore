@@ -25,6 +25,8 @@ import { IncidentScreen } from "./incidents/IncidentScreen";
 import { IncidentsScreen } from "./incidents/IncidentsScreen";
 import { SessionIncidentsScreen } from "./incidents/SessionIncidentsScreen";
 import { DetectionScreen } from "./detection/DetectionScreen";
+import { HUB_VIEW } from "./fleet/api";
+import { FleetScreen } from "./fleet/FleetScreen";
 import { ProposalScreen } from "./proposals/ProposalScreen";
 import { ProposalsScreen } from "./proposals/ProposalsScreen";
 import { RUNBOOK_EXECUTE } from "./runbooks/api";
@@ -116,6 +118,9 @@ export const NAV: NavEntry[] = [
   // three routes below are this file's whole knowledge of them; the screens are
   // in `runbooks/`, and `/runbook` refuses every action without the capability.
   { to: "/runbooks", label: "Runbooks", capability: RUNBOOK_EXECUTE },
+  // The hub's fleet screen, in `fleet/`. Absent unless this stack is a hub
+  // (`hubOnly`), and then gated on `hub_view` like any other entry.
+  { to: "/fleet", label: "Fleet", capability: HUB_VIEW, hubOnly: true },
   /*
     The Flutter menu entry for `/queryTool` sits in
     `workspaceRegistryMenuEntries` and declares no capability of its own
@@ -313,6 +318,8 @@ export default function App() {
           <Route path="incidents/:incidentId" element={<IncidentScreen api={api} />} />
           <Route path="incidents/session/:session_id" element={<SessionIncidentsScreen api={api} />} />
           <Route path="detection" element={<DetectionScreen api={api} />} />
+          {/* The hub's fleet. Off a hub it answers as `NotFound` does. */}
+          <Route path="fleet" element={<FleetScreen api={api} />} />
           {/*
             Workspace runbooks. Two routes for the
             list, as the Workspace IDE has: the bare one picks a workspace, the

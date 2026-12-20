@@ -142,6 +142,19 @@ export interface User {
   customButtons: CustomButton[];
   devMode: boolean;
   /**
+   * Whether this stack is a hub (`JETS_HUB_ENABLED`), from the login response's
+   * `hub` (`jets/apiserver/hub_login.go`). False everywhere else, and when the
+   * server predates the key. The fleet screen and its entry exist only on a hub
+   * (`fleet/`).
+   */
+  hub: boolean;
+  /**
+   * A hub's `JETS_HUB_SILENT_AFTER_MIN`, the minutes without a batch after which
+   * a spoke is silent; `null` when the response does not carry a positive one,
+   * and the fleet screen then takes the default and says so.
+   */
+  hubSilentAfterMin: number | null;
+  /**
    * The git identity, for the git profile screen.
    *
    * It lives on the user rather than on the screen because that is where the
@@ -163,6 +176,8 @@ interface LoginResponse {
   dev_mode?: string;
   jetstore_version?: string;
   jetstore_git_sha?: string;
+  hub?: boolean;
+  hub_silent_after_min?: number;
   /** Served as written by the operator; parsed by `parseCustomButtons`. */
   custom_buttons?: unknown;
   /**
@@ -338,6 +353,11 @@ export class ApiClient {
       jetstoreGitSha: body.jetstore_git_sha ?? "",
       customButtons: parseCustomButtons(body.custom_buttons),
       devMode: body.dev_mode === "true",
+      hub: body.hub === true,
+      hubSilentAfterMin:
+        typeof body.hub_silent_after_min === "number" && body.hub_silent_after_min > 0
+          ? body.hub_silent_after_min
+          : null,
       gitProfile: {
         gitName: body.gitProfile?.git_name ?? "",
         gitEmail: body.gitProfile?.git_email ?? "",

@@ -108,6 +108,7 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 	if globalDevMode {
 		jetsUser.DevMode = "true"
 	}
+	hub, hubSilentAfterMin := hubLogin()
 	data := map[string]interface{}{
 		"name":             jetsUser.Name,
 		"user_email":       jetsUser.Email,
@@ -125,6 +126,10 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 		// JETS_CUSTOM_BUTTONS_CONFIG_JSON, parsed once and never failing the
 		// sign-in (custom_buttons.go). Always a list, empty when unconfigured.
 		"custom_buttons": customButtons(),
+		// Whether this stack is a hub (JETS_HUB_ENABLED), and its
+		// JETS_HUB_SILENT_AFTER_MIN; false and 0 elsewhere (hub_login.go).
+		"hub":                  hub,
+		"hub_silent_after_min": hubSilentAfterMin,
 	}
 	JSON(w, http.StatusOK, data)
 }
