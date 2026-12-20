@@ -133,8 +133,7 @@ func (cp *ComputePipesConfig) GetStepName(stepId int) string {
 // capped by MaxNbrPartitions.
 // [DefaultShardSizeMb] is the default value (in MB) when not specified at ClusterShardingSpec level.
 // [DefaultShardMaxSizeMb] is the default value (in MB) when not specified at ClusterShardingSpec level.
-// [DefaultShardSizeBy] is the default value (in bytes) when not specified at ClusterShardingSpec level.
-// [DefaultShardMaxSizeBy] is the default value (in bytes) when not specified at ClusterShardingSpec level.
+// [DefaultShardSizeBy] / [DefaultShardMaxSizeBy] are the default values (in bytes) when not specified at ClusterShardingSpec level.
 // NOTE: [ShardSizeMb] / [ShardMaxSizeMb] must be spefified for the sharding to take place.
 // [MultiStepShardingThresholds] is the number of partitions to trigger the use of multi step sharding.
 // When [MultiStepShardingThresholds] > 0 then [nbrPartitions] is sqrt(nbr of sharding nodes).
@@ -143,7 +142,8 @@ func (cp *ComputePipesConfig) GetStepName(stepId int) string {
 // Do not set [ShardingInfo] at configuration time, it will be ignored and replaced with the calculated values.
 // Note: Make sure that ClusterShardingSpec is in decreasing order of WhenTotalSizeGe.
 type ClusterSpec struct {
-	Comment                     string                `json:"comment,omitempty"` // free text for the reader; ignored by JetStore
+	SizeWithStageInputs         bool                  `json:"size_with_stage_inputs,omitzero"` // the stage inputs count in the sizing: stage_inputs_size.go
+	Comment                     string                `json:"comment,omitempty"`               // free text for the reader; ignored by JetStore
 	MaxNbrPartitions            int                   `json:"max_nbr_partitions,omitzero"`
 	MultiStepShardingThresholds int                   `json:"multi_step_sharding_thresholds,omitzero"`
 	DefaultShardSizeMb          float64               `json:"default_shard_size_mb,omitzero"`
