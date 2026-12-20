@@ -77,6 +77,17 @@ func GetSchemaProviderJsonFromPipelineKey(dbpool *pgxpool.Pool, peKey int) (stri
 // run: there is no pipeline to run again, and it is refused as such, before the
 // input checks, whose messages would be false for it.
 func CheckResubmittable(ctx context.Context, dbpool *pgxpool.Pool, sessionId string) error {
+	if err := checkResubmittableInput(ctx, dbpool, sessionId); err != nil {
+		return err
+	}
+	return CheckRunsPipelines(ctx, dbpool, sessionId)
+}
+
+// checkResubmittableInput is CheckResubmittable without its check of the
+// run's pipeline configuration (CheckRunsPipelines), which Resubmit as
+// Pending makes its own way: it resubmits a run whose configuration was
+// replaced with the one that replaced it (resolveReplacedPipelines).
+func checkResubmittableInput(ctx context.Context, dbpool *pgxpool.Pool, sessionId string) error {
 	var hasKey, registered bool
 	var configKey int
 	live, err := inputregistry.LiveRelation(ctx, dbpool)
@@ -102,7 +113,7 @@ func CheckResubmittable(ctx context.Context, dbpool *pgxpool.Pool, sessionId str
 		return fmt.Errorf("error: the input of session_id %s is no longer registered, "+
 			"it was purged after the retention period: load the file again to run it", sessionId)
 	}
-	return CheckRunsPipelines(ctx, dbpool, sessionId)
+	return nil
 }
 
 // CheckRunsPipelines refuses the runs of sessionId when one names a pipeline

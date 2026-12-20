@@ -78,6 +78,15 @@ The apiserver brings the database to the release at start, before it opens its p
 The release is recorded last, so a start that fails part-way repeats all of it at the next start.
 Any of these steps failing stops the apiserver; the reason is the last line of its log.
 
+Two kinds of schema change do not stop it when the data already there would refuse them: a CHECK
+constraint that rows violate is added `NOT VALID`, and a unique index that rows clash on, such as
+the one that keeps two clients from differing only in letter case, is not created. Each is a
+warning in the log and a row of `jetsapi.reported_event`, repeated by every later migration (the next
+release's first start) until the rows are corrected, when the migration validates the constraint or
+creates the index; see
+[A client is never empty](/docs/developer/workspace/system-tables/#a-client-is-never-empty) and
+[Table `client_registry`](/docs/developer/workspace/system-tables/#table-client_registry).
+
 An older image deployed over a newer database finds the database ahead of it and changes nothing.
 JetStore does not migrate down.
 

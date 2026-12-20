@@ -36,7 +36,7 @@ Reading needs `jetstore_read`; adding, purging and saving a global configuration
 
 | Field | Rule |
 |---|---|
-| **Client Name** | Required. A short name, up to 20 characters; it becomes part of the file keys and staging table names. |
+| **Client Name** | Required. A short name, up to 20 characters; it becomes part of the file keys and staging table names. Refused when it differs from an existing client's name only in letter case (`client_a` beside `Client_A`), naming that client, since a client's configuration script is found by its lower-cased name. |
 | **Client Details** | Optional notes, up to 80 characters. |
 
 **Add** creates the client, which then appears in the list.

@@ -295,6 +295,40 @@ Is a utility table defining Client identifiers for relating configuration inform
 processing results by client. Clients are uniquely defined using a `client` text identifier
 of at most 25 characters.
 
+**Since 2026-12-19 two clients may not differ only in letter case**, by a unique index
+`client_registry_lower_client_uidx` on `lower(client)`, declared in `jets/jets_schema.json`. A
+client's configuration script is found by its lower-cased name
+(`process_config/<client>_workspace_init_db.sql`), so `Client_A` and `client_a` would load, and a purge of
+either would name, the same script. *Add Client* refuses such a name with a 400 naming the existing
+client before the database does (`clientNameCaseClash`, `jets/datatable/client_name_case.go`); the
+same name in the same case still updates the client's details. A client configuration script that
+inserts one is refused by the index.
+
+**The migration that creates the index counts the names that clash on it first**
+(`checkNewUniqueIndexes`, `jets/migratedb/migrate.go`). With none, it creates the index. With some,
+it does not create it and goes on, so the apiserver starts; its log carries a warning naming the
+clashing names and the query that finds them, recorded as a row of
+[`reported_event`](#table-reported_event) (`unique_index_not_created`, the names in
+`details.clashes`):
+
+```text
+WARNING: 1 value(s) of (lower(client)) of jetsapi.client_registry are held by more than one row, so
+unique index client_registry_lower_client_uidx is not created: [Client_A, client_a]. Find them with SELECT *
+FROM "jetsapi"."client_registry" WHERE (lower(client)) IN (SELECT lower(client) FROM
+"jetsapi"."client_registry" WHERE (lower(client)) IS NOT NULL GROUP BY lower(client) HAVING count(*)
+> 1), then rename or delete all but one row of each; a later migration creates the index once none is
+left
+```
+
+Each later migration counts again, warns again while the names clash, and creates the index once
+they do not. Until then *Add Client* still refuses a new clash, and the clients already there keep
+working as before. To find them beforehand:
+
+```sql
+SELECT lower(client), string_agg(client, ', ') FROM jetsapi.client_registry
+GROUP BY lower(client) HAVING count(*) > 1;
+```
+
 Its `schema_provider_json`, like `client_org_registry`'s and `workspace_registry`'s, is a **global
 configuration**: a schema provider merged below each configuration of a run when the run starts
 (`applyGlobalConfig`, `jets/compute_pipes/global_config.go`). It is saved through the update
@@ -766,6 +800,7 @@ row is for the agent layer, and for anyone who queries the database rather than 
 | `run_input_summary_not_written` | warning | `status_update` | The run's main input count and span, shown on Pipeline Status, were not written. |
 | `pending_tasks_not_started` | warning | `status_update`, `apiserver` | The pipelines waiting as `pending` were not started by this status update, the apiserver's hourly start, or its start when the pipeline hold was released (`details.trigger`); the next one tries again. |
 | `check_constraint_not_valid` | warning | `migratedb` | A system table's CHECK constraint is `NOT VALID` because rows violate it (above); reported by every migration until none does. |
+| `unique_index_not_created` | warning | `migratedb` | A system table's unique index was not created because rows hold the same value of it, such as two clients differing only in letter case (see [`client_registry`](#table-client_registry)); `details.clashes` names the rows' values. Reported by every migration until none does, and that migration creates it. |
 | `secret_rotation_failed` | error | `apiserver` | The secrets rotated and an apiserver task did not reload them: the API secret, the database connection, the restricted logins or the encryption key. It tries again every hour, and reports each failure, until it reloads them. |
 | `session_deletions_failed` | error | `apiserver` | A run of the user deletions stopped before it finished; the sessions it did not reach stay queued in `session_deletion`. |
 | `workspace_status_not_written` | error | `apiserver` | A workspace compile or client configuration load finished after its request was answered, and its status was not written to `workspace_registry`, which still reads in progress. |

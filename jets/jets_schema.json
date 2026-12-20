@@ -274,6 +274,12 @@
         "description": "Global configuration of the client: a schema provider as JSON, the settings a source configuration's schema_provider_json may hold, applied to every pipeline run of the client. Overrides the workspace's (workspace_registry.schema_provider_json); a client organization's and every configuration of the run itself override it. NULL sets nothing"
       }
     ],
+    "indexes": [
+      {
+        "indexName": "client_registry_lower_client_uidx",
+        "indexDef": "UNIQUE INDEX client_registry_lower_client_uidx ON jetsapi.client_registry (lower(client))"
+      }
+    ],
     "tableConstraints": [
       {
         "name": "client_registry_client_not_empty",
