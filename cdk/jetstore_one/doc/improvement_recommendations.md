@@ -126,7 +126,15 @@ runs. It is a good pattern; the problem is that three classes of failure do not 
 
 `BuildApiLambdas` returns early — deploying successfully, with only a log line — when any of
 `JETS_API_GATEWAY_LAMBDA_ENTRY`, a resolved API Gateway VPC endpoint, or
-`JETS_API_GATEWAY_EXEC_ROLE_NAME` is missing (`build_api_lambdas.go:25`, `:31`, `:140`).
+`JETS_API_GATEWAY_EXEC_ROLE_NAME` is missing (the three early returns at the top of `BuildApiLambdas`).
+
+**Narrowed 2026-12-20**: the role's name is now read before anything is built. Until then, with the
+entry set and the name missing, the API's Lambda and its log group were built, and its optional grants
+(`JETS_API_GATEWAY_CODECOMMIT_REPO_ARN`, `JETS_API_GATEWAY_LAMBDA_ASSUME_ROLE_ARN`) added to the
+shared `LambdaExecutionRole`, before the return: a Lambda no API called.
+`TestTheRealStacksApiGatewayRoleNameUnset` (`jetstore_one_api_role_test.go`) holds that the
+template is now the one a stack that sets nothing gets. The failure is still a log line, so the
+recommendation below stands.
 
 **The intent signal already exists.** `JETS_API_GATEWAY_LAMBDA_ENTRY` being set means the operator
 wants the API; nothing else does. So the rule is straightforward:
