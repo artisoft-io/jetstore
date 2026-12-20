@@ -147,7 +147,10 @@ import (
 // the spoke's poll reads it with, so a list the poll would refuse, and refuse
 // every request while it stands, does not save. No section lists it: what a
 // hub may ask of a stack is its operator's decision, made in the workspace
-// repository rather than in the IDE.
+// repository rather than in the IDE. It reads the runbooks it names
+// (allowed.InWorkspace, 2026-12-20): a name with no runbook is refused, and a
+// step that would run unattended if the hub control role were widened is a
+// warning.
 var workspaceFileValidators = []struct {
 	suffix string
 	// applies, when set, narrows the row to the files it returns true for,
@@ -175,7 +178,7 @@ var workspaceFileValidators = []struct {
 	{".sql", isRunbookSQL, validateRunbookSQL, nil},
 	{".sql", isReportsSQL, sqlscript.ValidateScript, reportsSQLFindings},
 	{segmented.LayoutSuffix, nil, segmented.ValidateInWorkspace, nil},
-	{path.Base(allowed.FileName), isHubAllowedRequests, allowed.Validate, nil},
+	{path.Base(allowed.FileName), isHubAllowedRequests, allowed.Validate, allowed.InWorkspace},
 }
 
 // isHubAllowedRequests is the hub's allowed list, hub/allowed_requests.json,

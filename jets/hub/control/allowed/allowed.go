@@ -10,9 +10,20 @@
 // .rb.json; what each step of one may do is still checked, as the hub control
 // user, when it runs (jets/datatable/runbook_executor.go).
 //
-// The package imports nothing of JetStore but wsvalidate, so the workspace
-// save path's validator table (jets/datatable/workspace_file_validators.go) can
-// check the file with the decoder the poll uses (jets/hub/control).
+// The package imports nothing of JetStore but wsvalidate and jets/runbook, so
+// the workspace save path's validator table
+// (jets/datatable/workspace_file_validators.go) can check the file with the
+// decoder the poll uses (jets/hub/control).
+//
+// # Saved against the workspace
+//
+// The save also reads the runbooks the list names (InWorkspace). A name with no
+// runbooks/<name>.rb.json is refused: a hub's request for it would be refused
+// as unknown_runbook. And each step that needs more than the hub control role
+// holds (BeyondRole) and does not wait for a person's confirmation is a
+// warning: today the role does not hold what it needs, so the step is refused
+// when it runs and the run pauses for a person, but it would run unattended,
+// with nobody to accept it, if the role were given more.
 package allowed
 
 import (
@@ -21,10 +32,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"strings"
 
+	"github.com/artisoft-io/jetstore/jets/runbook"
 	"github.com/artisoft-io/jetstore/jets/wsvalidate"
 )
 
@@ -90,6 +105,71 @@ func Validate(content string) []wsvalidate.Finding {
 		return []wsvalidate.Finding{{Severity: wsvalidate.Error, Code: "hub_allowed_requests", Message: err.Error()}}
 	}
 	return nil
+}
+
+// BeyondRole is, for each step type that needs a capability the hub control
+// role (runbook_execute and jetstore_read, jets/hub/control's
+// serviceCapabilities) does not hold, the capability it needs when it runs: the
+// executor's runbookStepCapability (jets/datatable/runbook_executor.go), which
+// a test there holds this map to.
+var BeyondRole = map[runbook.StepType]string{
+	runbook.StepDDL:            "workspace_ide",
+	runbook.StepCompile:        "workspace_ide",
+	runbook.StepStartPending:   "run_pipelines",
+	runbook.StepStartPipeline:  "run_pipelines",
+	runbook.StepPutSchemaEvent: "run_pipelines",
+}
+
+// InWorkspace is the save path's check of the list against the workspace it is
+// saved into, whose root is workspace: a named runbook that does not exist is
+// refused, and each of a named runbook's steps that would run unattended if the
+// hub control role were widened is a warning. A runbook file that does not
+// decode is its own row's to refuse, and is passed over here.
+func InWorkspace(_, content string, workspace fs.FS) []wsvalidate.Finding {
+	l, err := Decode([]byte(content))
+	if err != nil {
+		return nil
+	}
+	var findings []wsvalidate.Finding
+	for i, name := range l.Runbooks {
+		ptr := fmt.Sprintf("/runbooks/%d", i)
+		file := path.Join(runbook.Dir, name+runbook.FileSuffix)
+		b, err := fs.ReadFile(workspace, file)
+		if errors.Is(err, fs.ErrNotExist) {
+			findings = append(findings, wsvalidate.Finding{Severity: wsvalidate.Error, Code: "hub_allowed_requests",
+				Path: ptr, Message: fmt.Sprintf("%q names no runbook of this workspace: %s does not exist", name, file)})
+			continue
+		}
+		if err != nil {
+			findings = append(findings, wsvalidate.Finding{Severity: wsvalidate.Error, Code: "hub_allowed_requests",
+				Path: ptr, Message: fmt.Sprintf("%q: %s cannot be read: %v", name, file, err)})
+			continue
+		}
+		rb, _ := runbook.Decode(b)
+		if rb == nil {
+			continue
+		}
+		rb.Walk(func(s, _ *runbook.Step) bool {
+			if c, ok := BeyondRole[s.Type]; ok && !s.ConfirmRequired() {
+				findings = append(findings, wsvalidate.Finding{Severity: wsvalidate.Warning, Code: "hub_allowed_requests",
+					Path: ptr, Message: unattended(name, s, c)})
+			}
+			return true
+		})
+	}
+	return findings
+}
+
+func unattended(name string, s *runbook.Step, capability string) string {
+	kind := string(s.Type)
+	if s.Confirm != nil && !*s.Confirm {
+		kind += ", confirm: false"
+	}
+	return strings.Join([]string{
+		fmt.Sprintf("runbook %s, step %s (%s), does not wait for a person's confirmation.", name, s.ID, kind),
+		fmt.Sprintf("A hub's request runs it as the hub control user, whose role does not hold %s, so it is refused and the run pauses for a person;", capability),
+		fmt.Sprintf("it would run unattended if the hub_control role were given %s.", capability),
+	}, " ")
 }
 
 // Read reads the list from a workspace's root. A workspace with no list gives

@@ -56,6 +56,17 @@ With no such file, or one that does not read, every request is refused. The file
 other workspace file and checked on save; it is the workspace's decision, kept with its history, and
 is read again at every request.
 
+A save into the workspace also reads the runbooks the list names:
+
+- **a name with no `runbooks/<name>.rb.json` is refused**, since a request for it would be refused
+  as `unknown_runbook`;
+- **a step that does not wait for a person and needs more than the `hub_control` role holds** is a
+  warning, one per step, naming the runbook and the step: a `start_pending` step, and a
+  `start_pipeline`, `put_schema_event` or `compile` step with `confirm: false`. The save goes ahead.
+  Today such a step is refused when it runs and the run pauses (below), but **it would run
+  unattended, with nobody to accept it, if the role were given `run_pipelines` or
+  `workspace_ide`**. Read the warning before you widen the role.
+
 An allowed run starts as the user `hub_control`, which cannot sign in. The spoke creates the user and
 its role, `hub_control`, when its poll first starts; a stack that does not poll has neither. The
 role holds `runbook_execute` and `jetstore_read` only, so:
@@ -63,9 +74,13 @@ role holds `runbook_execute` and `jetstore_read` only, so:
 - a `query`, `wait`, `assert` or `manual` step runs, or waits, as it would for a person;
 - a `ddl` step, and a `start_pipeline`, `put_schema_event` or `compile` step that asks for
   confirmation, **waits for a person on the spoke** to accept it, and runs as that person;
+- a `ddl` step with a preview waits too, **with its preview owed**: `hub_control` does not preview
+  statements, so the person who opens the step on the [Runbooks](/docs/user/screens/runbooks/)
+  screen selects **Run the preview**, which runs it as them (they need `workspace_ide`) and rolls it
+  back. **Accept** is offered once the preview has run; **Deny** at any time;
 - a step that needs more than `hub_control` holds without asking for confirmation (`start_pending`,
-  a pipeline step with `confirm: false`, a `ddl` with a preview) fails, and the run pauses until a
-  person retries or skips it.
+  a pipeline step or a `compile` with `confirm: false`) fails, and the run pauses until a person
+  retries or skips it.
 
 To stop a spoke from starting anything a hub asks, empty its allowed list, or deactivate the
 `hub_control` user: a later start leaves it deactivated, and keeps any role you give it. A start adds
