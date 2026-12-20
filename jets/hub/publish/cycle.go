@@ -14,11 +14,29 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// windowLag keeps a window's end this far behind the database's clock. A row's
-// last_update or received_at is its writer's transaction time, so a
-// transaction that began before a window's end and commits after it would
-// otherwise land behind the watermark and never be sent.
+// windowLag keeps a forwarded stream's window end this far behind the
+// database's clock. A hub_<kind> row's received_at is the ingestion's
+// transaction time, so a transaction that began before a window's end and
+// commits after it would otherwise land behind the watermark and never be
+// forwarded. That transaction is the ingestion's store of one batch
+// (jets/hub/ingest, Ingestor.store), so it is short.
 const windowLag = 2 * time.Minute
+
+// runLookBack is how far behind the last cycle's start a cycle reads runs
+// again. A run's last_update is the column default, now(), so its writer's
+// transaction start; a run whose transaction outlasts a cycle commits with a
+// last_update the cycle has passed. Such a run is read by the next cycle as
+// long as its transaction was shorter than runLookBack, and the ledger
+// (LedgerTable, stream pipeline_run) keeps a run already sent from being sent
+// again until a field sent changes. The writers are single statements in
+// autocommit (updateStatus, StartPendingTasks's and UpdateRunInputSummary's
+// updates in jets/datatable, RecordJobFailure's insert), except
+// insertStatusRow and the resubmit copy, whose transaction waits for the
+// input session's advisory lock (sessionpurge.LockSession) while a deletion
+// of that session holds it. A day is far longer than any of them, and the
+// cost is a cycle's read of a day's runs by pipeline_execution_status's
+// last_update index, of which it sends only those that changed.
+const runLookBack = 24 * time.Hour
 
 // horizon bounds what a first cycle sends, and the detections the publisher
 // considers: a stack that turns the publisher on sends the last week, not its
@@ -102,11 +120,14 @@ func sortedKeys[V any](m map[string]V) []string {
 type stream struct {
 	name      string
 	envelopes []contract.Envelope
-	// windowEnd is set for a stream read by window: its watermark moves there
-	// when the cycle's batches are written.
+	// windowEnd is set for a stream read by window, or by look-back: its
+	// watermark moves there when the cycle's batches are written.
 	windowEnd *time.Time
 	// ledger is written when the cycle's batches are written.
 	ledger []ledgerEntry
+	// pruneBefore is set for a stream read whole whose ledger entries before
+	// it no cycle reads again: they are deleted when the ledger is written.
+	pruneBefore *time.Time
 	// errClass is set when the stream could not be read: it is recorded, and
 	// its watermark stays.
 	errClass string
@@ -147,9 +168,16 @@ func (p *Publisher) Cycle(ctx context.Context) (Result, error) {
 		}
 		return windowEnd.Add(-horizon)
 	}
+	// Runs are read from runLookBack before the last cycle that read them, and
+	// never from further back than the horizon: the first cycle, or one after
+	// the publisher was stopped for a week, sends the last week.
+	runsFrom := dbNow.Add(-horizon)
+	if s, ok := states[streamRuns]; ok && s.watermark != nil && s.watermark.Add(-runLookBack).After(runsFrom) {
+		runsFrom = s.watermark.Add(-runLookBack)
+	}
 
 	streams := []*stream{p.fleetStream(ctx, now)}
-	streams = append(streams, p.runStream(ctx, now, windowStart(streamRuns), windowEnd))
+	streams = append(streams, p.runStream(ctx, now, runsFrom, dbNow))
 	streams = append(streams, p.alarmStream(ctx, now))
 	streams = append(streams, p.detectionStream(ctx, now, dbNow.Add(-horizon)))
 	if p.Forward != nil {
@@ -193,7 +221,7 @@ func (p *Publisher) Cycle(ctx context.Context) (Result, error) {
 			res.Sent[name] += n
 		}
 	}
-	if err := recordSuccess(ctx, p.DB, streams, now, dbNow.Add(-horizon)); err != nil {
+	if err := recordSuccess(ctx, p.DB, streams, now); err != nil {
 		// The batches are written; the next cycle sends the same window again,
 		// and the hub upserts what it receives twice.
 		return res, err

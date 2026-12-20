@@ -24,7 +24,7 @@ contract's encoder, which refuses a field the contract does not name and replace
 | Kind | What | When |
 |---|---|---|
 | `fleet_state` | The JetStore release (`JETS_VERSION`), the workspace and its latest compiled version and commit | Every cycle: it is the hub's heartbeat |
-| `pipeline_run` | Each run of `jetsapi.pipeline_execution_status`, narrowed: its key, client, the org of its main input, process, object type, status, failure class and source, times, workspace version and two counts | When the run's `last_update` changes, so a run is sent as it starts and again as it ends; the hub keeps the latest |
+| `pipeline_run` | Each run of `jetsapi.pipeline_execution_status`, narrowed: its key, client, the org of its main input, process, object type, status, failure class and source, times, workspace version and two counts | When the run first appears and whenever one of those fields changes, so a run is sent as it starts, again as it ends, and again when its counts are written; the hub keeps the latest |
 | `alarm_state` | Each of this stack's CloudWatch alarms: its name, state, and when the state began | When its state changes, and every alarm at least once a day |
 | `detection` | Each anomaly and causal hypothesis of the agentic layer: its kinds, closed vocabularies and numbers, and a digest of its id | Once |
 
@@ -35,8 +35,10 @@ evidence. An anomaly's value is sent when it is a decimal, or a date on a delive
 be one member's.
 
 **How often.** Every `JETS_HUB_PUBLISH_INTERVAL_MIN` minutes, starting a minute after the apiserver
-starts. A run is sent once its change is two minutes old, so a status written by a transaction still
-open at the end of a cycle's window is in the next one. The first cycle sends the last seven days;
+starts. Each cycle reads again the runs changed since a day before the previous cycle, and sends
+those it has not sent as they are now. So a run whose status was written by a transaction still open
+when a cycle ran is sent by the next one, provided the transaction lasted less than a day. The first
+cycle sends the last seven days, and so does a cycle after the publisher was stopped for longer;
 detections older than seven days are not sent.
 
 **A record the contract refuses is dropped**, and the apiserver's log names its kind and the
@@ -66,9 +68,10 @@ SELECT stream, watermark, last_batch, last_sent_at, last_error_class, last_error
 
 - `last_sent_at` is when a record of the stream last reached the bucket, and `last_batch` the batch
   that carried it: its object is `spokes/<stack_id>/telemetry/<last_batch>.json`.
-- `watermark` is how far the windowed streams (`pipeline_run`, `forward.*`) have sent. **It moves only
-  after every batch of a cycle was written**, so a cycle that fails sends the same window again next
-  time; the hub keeps one row per record, so nothing is counted twice.
+- `watermark` is how far the windowed streams (`pipeline_run`, `forward.*`) have sent; for
+  `pipeline_run` it is when the last cycle that read the runs started, and the next reads from a day
+  before it. **It moves only after every batch of a cycle was written**, so a cycle that fails sends
+  the same window again next time; the hub keeps one row per record, so nothing is counted twice.
 - `last_error_class` is null when the last cycle sent the stream. Otherwise it is a class, never an
   error's text:
 
@@ -80,12 +83,14 @@ SELECT stream, watermark, last_batch, last_sent_at, last_error_class, last_error
 | `not_configured` | `alarm_state` only: the apiserver has no `JETS_HUB_ALARM_NAMES` (a stack deployed before it) |
 | `source_absent` | `detection` only: the agentic layer's tables are not installed |
 
-`jetsapi.spoke_publish_ledger` holds the alarms and detections sent, so an alarm is sent again only
-when it changes or a day has passed, and a detection once. To send every alarm again at the next
-cycle:
+`jetsapi.spoke_publish_ledger` holds the runs, alarms and detections sent, so a run is sent again
+only when a field it sends changes, an alarm when it changes or a day has passed, and a detection
+once. A run's entry holds a digest of what was sent, never its values, and is dropped a day after
+the run last changed. To send every alarm again at the next cycle, or every run of the last day:
 
 ```sql
 DELETE FROM jetsapi.spoke_publish_ledger WHERE stream = 'alarm_state';
+DELETE FROM jetsapi.spoke_publish_ledger WHERE stream = 'pipeline_run';
 ```
 
 **When two apiserver tasks run**, during a rollout, one of them runs each cycle: the cycle holds a

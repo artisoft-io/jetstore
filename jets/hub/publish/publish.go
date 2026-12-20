@@ -11,10 +11,12 @@
 // rollout do not both run it (transport.LockClass, transport.LockPublish), it sends:
 //
 //   - fleet_state, every cycle: the stack's versions, and the hub's heartbeat;
-//   - pipeline_run, for each run whose last_update is in the window since the
-//     stream's watermark, read as UTC, with org from the run's main input's
-//     input_registry row; a run is sent again when it changes, and the hub
-//     upserts it;
+//   - pipeline_run, for each run whose last_update is after the last cycle's
+//     start less a day (runLookBack), read as UTC, with org from the run's main
+//     input's input_registry row, unless the ledger holds it as sent with the
+//     fields it has now: so a run whose status transaction committed after a
+//     cycle passed it is sent by the next, and a run is sent again only when a
+//     field sent changes; the hub upserts it;
 //   - alarm_state, for the stack's own alarms (JETS_HUB_ALARM_NAMES, which the
 //     CDK sets), when an alarm's state changes and every alarm at least once a
 //     day; never the state reason;
@@ -30,11 +32,11 @@
 // encoder refuses is dropped and logged by its kind and refusal class, so one
 // bad row cannot hold the others back.
 //
-// A watermark, and the ledger of alarms and detections sent, advance only after
-// every batch of the cycle was written. A cycle that cannot reach the bucket logs
-// it and records the error's class (never its text, which could quote data) in
-// jetsapi.spoke_publish_state, and the next cycle sends the window again. Nothing
-// here stops the apiserver.
+// A watermark, and the ledger of runs, alarms and detections sent, advance only
+// after every batch of the cycle was written. A cycle that cannot reach the
+// bucket logs it and records the error's class (never its text, which could
+// quote data) in jetsapi.spoke_publish_state, and the next cycle sends the
+// window again. Nothing here stops the apiserver.
 package publish
 
 import (

@@ -23,6 +23,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -265,8 +266,8 @@ func TestEachKindIsBuiltAndNothingElseIsSent(t *testing.T) {
 		t.Error("no count was suppressed")
 	}
 
-	// The next cycle sends the heartbeat, and nothing already sent: the runs are
-	// behind the watermark, the detections in the ledger, the alarm unchanged.
+	// The next cycle sends the heartbeat, and nothing already sent: the runs and
+	// the detections are in the ledger, the alarm is unchanged.
 	if _, err := p.Cycle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -283,9 +284,6 @@ func TestEachKindIsBuiltAndNothingElseIsSent(t *testing.T) {
 	// again; an alarm unchanged for a day is sent again.
 	purgetest.Exec(t, pool, `UPDATE jetsapi.pipeline_execution_status SET status = 'completed',
 		last_update = (now() AT TIME ZONE 'UTC') - interval '3 minutes' WHERE key = 10`)
-	// As if the cycles had been minutes apart: the last window ended before the change.
-	purgetest.Exec(t, pool, `UPDATE jetsapi.spoke_publish_state SET watermark = now() - interval '5 minutes'
-		WHERE stream = 'pipeline_run'`)
 	cw.state, cw.at = cwtypes.StateValueOk, time.Now().Add(-5*time.Minute)
 	if _, err := p.Cycle(context.Background()); err != nil {
 		t.Fatal(err)
@@ -311,6 +309,115 @@ func TestEachKindIsBuiltAndNothingElseIsSent(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT stream, last_batch FROM jetsapi.spoke_publish_state
 		WHERE stream = 'pipeline_run' AND watermark IS NOT NULL AND last_error_class IS NULL`).Scan(&stream, &lastBatch); err != nil {
 		t.Errorf("no pipeline_run state: %v", err)
+	}
+}
+
+// insertRun writes run key of the seed's shape, its last_update ago before db's
+// clock: db is the pool, or an open transaction whose now() is its start.
+func insertRun(t *testing.T, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, key int, ago string) {
+	t.Helper()
+	if _, err := db.Exec(context.Background(), `INSERT INTO jetsapi.pipeline_execution_status (key, pipeline_config_key,
+		  client, process_name, main_object_type, input_session_id, session_id, source_period_key, status, user_email,
+		  start_time, last_update, main_input_records_count)
+		VALUES ($1::int, 1, 'clientA', 'ProcA', 'Claims', 'sess-000', 'sess-'||$1::int::text, 1, 'completed', 'leak@example.com',
+		  (now() AT TIME ZONE 'UTC') - interval '1 hour', (now() AT TIME ZONE 'UTC') - $2::interval, 1234)`, key, ago); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runsSent is the pipeline_run records in the store, by run key, in the order
+// they were sent.
+func runsSent(t *testing.T, store *transport.DirStore) map[int64][]*contract.PipelineRun {
+	t.Helper()
+	_, envs := written(t, store)
+	out := map[int64][]*contract.PipelineRun{}
+	for _, e := range byKind(envs)[contract.KindPipelineRun] {
+		r := e.Record.(*contract.PipelineRun)
+		out[r.RunKey] = append(out[r.RunKey], r)
+	}
+	return out
+}
+
+// A run whose status transaction began before a cycle and committed after it
+// has a last_update that cycle had passed, and the next cycle sends it. A run
+// sent and unchanged is not sent again; a run whose counts are written after
+// its status, without a new last_update (UpdateRunInputSummary), is sent again
+// with them; and the ledger keeps no run from before the look-back.
+func TestARunCommittedLateIsSentByTheNextCycle(t *testing.T) {
+	pool := newDB(t, "hub_publish_late")
+	p, store, _ := newPublisher(t, pool)
+	p.Alarms = nil
+	ctx := context.Background()
+	cycle := func() {
+		t.Helper()
+		if _, err := p.Cycle(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertRun(t, pool, 20, "1 minute")
+	cycle()
+
+	// Run 21's transaction began ten minutes ago and is still open.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	insertRun(t, tx, 21, "10 minutes")
+	cycle()
+	if sent := runsSent(t, store); len(sent) != 1 || len(sent[20]) != 1 {
+		t.Fatalf("before run 21 committed: %v, want run 20 once", sent)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cycle()
+	cycle()
+	sent := runsSent(t, store)
+	if len(sent[21]) != 1 {
+		t.Errorf("run 21, committed after the cycle that passed its last_update, was sent %d times, want once", len(sent[21]))
+	}
+	if len(sent[20]) != 1 {
+		t.Errorf("run 20, unchanged, was sent %d times, want once", len(sent[20]))
+	}
+
+	// The counts written after the status, last_update unchanged.
+	purgetest.Exec(t, pool, `UPDATE jetsapi.pipeline_execution_status SET main_input_records_count = 5000 WHERE key = 20`)
+	cycle()
+	sent = runsSent(t, store)
+	if len(sent[20]) != 2 {
+		t.Fatalf("run 20 was sent %d times after its count changed, want twice", len(sent[20]))
+	}
+	if n, ok := sent[20][1].MainInputRecordsCount.Value(); !ok || n != 5000 {
+		t.Errorf("run 20 was sent again with count %v, want 5000", sent[20][1].MainInputRecordsCount)
+	}
+
+	// A ledger entry from before the look-back is pruned; the others stay.
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.spoke_publish_ledger (stream, item, fingerprint, item_at, sent_at)
+		VALUES ('pipeline_run', '999', 'x', now() - interval '25 hours', now() - interval '25 hours')`)
+	cycle()
+	var items []string
+	rows, err := pool.Query(ctx, `SELECT item FROM jetsapi.spoke_publish_ledger WHERE stream = 'pipeline_run' ORDER BY item`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var item string
+		if err := rows.Scan(&item); err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(items, []string{"20", "21"}) {
+		t.Errorf("the ledger holds runs %v, want 20 and 21 (999 is from before the look-back)", items)
+	}
+	if sent := runsSent(t, store); len(sent[20]) != 2 || len(sent[21]) != 1 || len(sent) != 2 {
+		t.Errorf("after the last cycle: %v", sent)
 	}
 }
 
