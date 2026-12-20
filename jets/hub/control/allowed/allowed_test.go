@@ -1,12 +1,14 @@
 package allowed
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/artisoft-io/jetstore/jets/runbook"
 	"github.com/artisoft-io/jetstore/jets/wsvalidate"
 )
 
@@ -119,5 +121,92 @@ func TestInWorkspace(t *testing.T) {
 	// A list that does not decode is Validate's to refuse.
 	if fs := InWorkspace(FileName, `{"runbooks": "x"}`, ws); fs != nil {
 		t.Errorf("undecodable list: %v", fs)
+	}
+}
+
+// The poll's read: the list and what its save would find in the workspace now,
+// read from the workspace's directory; no list gives no findings.
+func TestReadInWorkspace(t *testing.T) {
+	root := t.TempDir()
+	l, content, fs, err := ReadInWorkspace(root)
+	if err != nil || l.Allows("loader") || content != nil || fs != nil {
+		t.Fatalf("no list: %v %q %v %v", l, content, fs, err)
+	}
+	for name, body := range map[string]string{
+		FileName:                  `{"runbooks": ["loader", "missing"]}`,
+		"runbooks/loader.rb.json": `{"format": 1, "runbook": "loader", "steps": [{"id": "pending", "type": "start_pending"}]}`,
+	} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, content, fs, err = ReadInWorkspace(root)
+	if err != nil || !l.Allows("loader") || !strings.Contains(string(content), "missing") || len(fs) != 2 ||
+		fs[0].Severity != wsvalidate.Warning || fs[0].Path != "/runbooks/0" ||
+		fs[1].Severity != wsvalidate.Error || fs[1].Path != "/runbooks/1" {
+		t.Fatalf("a list: %v %q %+v %v", l, content, fs, err)
+	}
+	if err = os.WriteFile(filepath.Join(root, filepath.FromSlash(FileName)), []byte(`{"runbooks": 1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, fs, err = ReadInWorkspace(root); err == nil || fs != nil {
+		t.Fatalf("a list that does not decode: %v %v", fs, err)
+	}
+}
+
+// The reporter logs a list's findings once, and again only when the list or
+// what it finds changes; findings that are empty log nothing.
+func TestReporterLogsEachDistinctListOnce(t *testing.T) {
+	var lines []string
+	logf := func(format string, v ...any) { lines = append(lines, fmt.Sprintf(format, v...)) }
+	warn := []wsvalidate.Finding{{Severity: wsvalidate.Warning, Path: "/runbooks/0", Message: "runbook loader, step pending"}}
+	var r Reporter
+	a, b := []byte(`{"runbooks": ["loader"]}`), []byte(`{"runbooks": ["loader", "health"]}`)
+	steps := []struct {
+		content  []byte
+		findings []wsvalidate.Finding
+		logged   bool
+	}{
+		{a, warn, true}, {a, warn, false}, {a, warn, false},
+		{b, warn, true}, // the list changed
+		{b, append(warn, wsvalidate.Finding{Severity: wsvalidate.Warning, Path: "/runbooks/1", Message: "m"}), true}, // a runbook changed
+		{b, nil, false}, // nothing to say
+		{b, warn, true}, // and again
+	}
+	for i, s := range steps {
+		if got := r.Report(s.content, s.findings, logf); got != s.logged {
+			t.Errorf("report %d: logged %v, want %v", i, got, s.logged)
+		}
+	}
+	if len(lines) != 5 || lines[0] != "hub control: hub/allowed_requests.json, checked against the workspace: "+
+		"warning /runbooks/0: runbook loader, step pending" {
+		t.Errorf("lines %q", lines)
+	}
+}
+
+// The runbook's pointers are the steps' places, a repeat's nested steps
+// included, in document order.
+func TestUnattendedStepsPointAtTheSteps(t *testing.T) {
+	rb, fs := runbook.Decode([]byte(`{"format": 1, "runbook": "loader", "steps": [
+		{"id": "count", "type": "query"},
+		{"id": "loop", "type": "repeat", "steps": [{"id": "q", "type": "query"}, {"id": "again", "type": "start_pending"}]},
+		{"id": "build", "type": "compile", "confirm": false},
+		{"id": "built", "type": "compile"}]}`))
+	if rb == nil {
+		t.Fatal(fs)
+	}
+	var got []string
+	for _, u := range UnattendedSteps("loader", rb) {
+		got = append(got, u.Pointer)
+		if !strings.HasPrefix(u.Message, "runbook loader, step ") {
+			t.Errorf("message %q", u.Message)
+		}
+	}
+	if strings.Join(got, " ") != "/steps/1/steps/1 /steps/2" {
+		t.Errorf("pointers %v", got)
 	}
 }

@@ -36,8 +36,10 @@ import (
 // `runbooks=` added 2026-11-06, the tenth section:
 // fnv1a32:b15ab833 became fnv1a32:d2805ee9. The copy in
 // jetsclient_ide/src/screens/sectionContract.ts moves with it. `docs=` added
-// 2026-11-13, the eleventh: fnv1a32:d2805ee9 became fnv1a32:1306f111.
-const expectedDeclarationChecksum = "fnv1a32:1306f111"
+// 2026-11-13, the eleventh: fnv1a32:d2805ee9 became fnv1a32:1306f111. `hub=`
+// added 2026-12-20, the twelfth, shown on a spoke only (Section.Shown) and
+// declared on every stack: fnv1a32:1306f111 became fnv1a32:609206cf.
+const expectedDeclarationChecksum = "fnv1a32:609206cf"
 
 // fnv1a32 matches fnv1a32 in jetsclient_ide/src/screens/sectionContract.ts,
 // hand-rolled there for the same reason it is hand-rolled here: this is drift
@@ -254,10 +256,12 @@ func TestTheWireFieldIsNamedCompiledView(t *testing.T) {
 
 	// An empty workspace still emits every heading — that is the visitor's failure-mode
 	// change, and it is what makes the section list a contract rather than a
-	// consequence of what somebody happened to author.
-	if len(decoded) != len(WorkspaceSections)+2 {
+	// consequence of what somebody happened to author. Every heading the stack
+	// shows, since 2026-12-20 (Section.Shown): what the stack is, not what the
+	// workspace holds, decides it.
+	if len(decoded) != len(ShownSections())+2 {
 		t.Fatalf("want %d sections plus the two root files, got %d",
-			len(WorkspaceSections), len(decoded))
+			len(ShownSections()), len(decoded))
 	}
 
 	withView := 0

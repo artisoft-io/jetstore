@@ -64,6 +64,9 @@ type Spoke struct {
 	runner  Runner
 	now     func() time.Time
 	wake    chan struct{}
+	// allowedLog reports what the allowed list's check finds, once for each
+	// distinct list and findings (startRequested).
+	allowedLog allowed.Reporter
 }
 
 // NewSpoke returns the control of the spoke at addr, reading requests from store.
@@ -192,9 +195,14 @@ func (s *Spoke) readRequest(ctx context.Context, key string) error {
 func (s *Spoke) startRequested(ctx context.Context, key string, req *contract.Request) error {
 	root, workspace := workspaceRoot()
 	name := *req.Runbook
-	list, err := allowed.Read(root)
+	// The list's check against the workspace, as its save makes it, logged
+	// once for each distinct list and findings rather than at every request: a
+	// list written in the workspace repository is never saved in the IDE.
+	list, content, findings, err := allowed.ReadInWorkspace(root)
 	if err != nil {
 		log.Printf("hub control: the allowed list does not read, so every request is refused: %v", err)
+	} else {
+		s.allowedLog.Report(content, findings, log.Printf)
 	}
 	if err != nil || !list.Allows(name) {
 		return s.answer(ctx, key, req.RequestID, req, contract.AckRefusedNotPermitted, nil)
