@@ -92,7 +92,7 @@ func seed(t *testing.T, pool *pgxpool.Pool) {
 		  (10, 1, 1, 'client=clientA/object_type=Claims/secret-file.csv', 'clientA', 'ProcA', 'Claims', 'sess-000',
 		   'sess-111', 1, 'failed', 'SSN 123-45-6789 in row 3', 'leak@example.com',
 		   (now() AT TIME ZONE 'UTC') - interval '1 hour', (now() AT TIME ZONE 'UTC') - interval '10 minutes',
-		   'States.TaskFailed', 'sfn', 'v42', 5, 987654, 876543, 0),
+		   'States.TaskFailed', 'lambda_error_message', 'v42', 5, 987654, 876543, 0),
 		  (11, 1, NULL, NULL, 'clientA', 'ProcA', 'Claims', 'sess-000',
 		   'sess-112', 1, 'completed', NULL, 'leak@example.com',
 		   (now() AT TIME ZONE 'UTC') - interval '1 hour', (now() AT TIME ZONE 'UTC') - interval '9 minutes',
@@ -216,7 +216,7 @@ func TestEachKindIsBuiltAndNothingElseIsSent(t *testing.T) {
 		t.Fatalf("runs %v, want 10 and 11 (12 is older than the first window)", runs)
 	}
 	if r := runs[10]; *r.Org != "orgB" || r.Client != "clientA" || r.Status != "failed" || *r.FailureClass != "States.TaskFailed" ||
-		*r.FailureSource != "sfn" || *r.WorkspaceVersion != "v42" || !r.MainInputRecordsCount.Suppressed() ||
+		*r.FailureSource != "lambda_error_message" || *r.WorkspaceVersion != "v42" || !r.MainInputRecordsCount.Suppressed() ||
 		r.StartTime.Location() != time.UTC || time.Since(r.LastUpdate) > 11*time.Minute || time.Since(r.LastUpdate) < 9*time.Minute {
 		t.Errorf("run 10: %+v (last_update read as UTC is %v ago)", r, time.Since(r.LastUpdate))
 	}
@@ -657,6 +657,39 @@ func TestBatchesStayUnderTheObjectBound(t *testing.T) {
 	}
 	if n != 30000 {
 		t.Errorf("%d records in the batches, want 30000", n)
+	}
+}
+
+// A run whose failure source this release does not know is not sent, and
+// the stream's other runs and the heartbeat are: the contract refuses that
+// envelope alone (pipeline_run.failure_source is an open enum, closed at its
+// origin).
+func TestAnUnknownFailureSourceDropsThatRunAlone(t *testing.T) {
+	p := &Publisher{StackID: self}
+	now := time.Now().UTC()
+	fleet := &stream{name: streamFleet}
+	p.envelope(fleet, &contract.FleetState{JetstoreVersion: "1", WorkspaceName: "ws", PublisherContractVersion: contract.ContractVersion,
+		ObservedAt: now}, now)
+	runs := &stream{name: streamRuns}
+	for i, source := range []string{"job", "a_value_added_later", "none"} {
+		p.envelope(runs, &contract.PipelineRun{RunKey: int64(i), Client: "c", ProcessName: "p", MainObjectType: "o",
+			Status: "failed", FailureSource: &source, StartTime: now, LastUpdate: now}, now)
+	}
+	batches, err := p.pack([]*stream{fleet, runs}, contract.SuppressSmallCounts, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fleet.dropped != 0 || runs.dropped != 1 {
+		t.Errorf("dropped %d heartbeat and %d runs, want 0 and 1", fleet.dropped, runs.dropped)
+	}
+	n := map[string]int{}
+	for _, b := range batches {
+		for k, c := range b.counts {
+			n[k] += c
+		}
+	}
+	if n[streamFleet] != 1 || n[streamRuns] != 2 {
+		t.Errorf("sent %v, want the heartbeat and two runs", n)
 	}
 }
 

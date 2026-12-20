@@ -43,7 +43,8 @@ func checkTyped(e *Envelope) error {
 	return nil
 }
 
-// encode marshals v, reads it back as JSON, checks it against the registry,
+// encode marshals v, reads it back as JSON, checks it against the registry
+// and, in an envelope at its origin, every open enum against its vocabulary,
 // suppresses small counts, and marshals the checked tree. The check runs on
 // what the typed value produced, so a struct field with no registry row is
 // refused here even if the test that forbids it were skipped.
@@ -60,6 +61,9 @@ func encode(v any, s Suppression, validate func(any) error, scope string) ([]byt
 	}
 	normaliseTimes(scope, tree)
 	if err := validate(tree); err != nil {
+		return nil, err
+	}
+	if err := checkOriginVocabularies(scope, tree); err != nil {
 		return nil, err
 	}
 	s.apply(scope, tree)

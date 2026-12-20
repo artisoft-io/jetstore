@@ -5,6 +5,7 @@ package ingest
 // (jets/sessionpurge/purgetest); run them with -count=1.
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -243,6 +244,40 @@ func TestValidBatchLandsInEachTable(t *testing.T) {
 	}
 	if n := f.count("hub_ingest_refusal", ""); n != 0 {
 		t.Errorf("%d refusals of valid batches", n)
+	}
+}
+
+// A batch from a spoke on a newer release, carrying a failure source this
+// release does not know, is stored whole: pipeline_run.failure_source is an
+// open enum, which a hub reads as any token, so the batch, its heartbeat
+// included, is not refused for it.
+func TestANewFailureSourceFromANewerSpokeIsStored(t *testing.T) {
+	f := newFixture(t, "hub_ingest_new_source", spokeA)
+	r := run(42, "failed")
+	r.FailureSource = ptr("job")
+	name := f.nextName()
+	data, err := contract.EncodeBatch(contract.Batch{BatchID: name, Envelopes: []contract.Envelope{
+		f.env("spoke-a", fleetState()), f.env("spoke-a", r), f.env("spoke-a", alarm("jetstore-errors", "OK"))}},
+		contract.SuppressSmallCounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What a newer release's encoder writes: the same batch, with a value its
+	// vocabulary has and this one's does not.
+	newer := bytes.Replace(data, []byte(`"failure_source":"job"`), []byte(`"failure_source":"a_value_added_later"`), 1)
+	if bytes.Equal(newer, data) {
+		t.Fatal("the batch carries no failure_source to replace")
+	}
+	key := f.putData("spoke-a", name, newer)
+	rep := f.cycle()
+	if rep.Stored != 1 || rep.Envelopes != 3 || rep.Refused != 0 {
+		t.Fatalf("cycle %+v, want 1 batch of 3 stored", rep)
+	}
+	if n := f.count("hub_pipeline_run", "run_key = 42 AND failure_source = 'a_value_added_later' AND batch = $1", key); n != 1 {
+		t.Errorf("hub_pipeline_run holds %d rows of the run with its new failure source, want 1", n)
+	}
+	if n := f.count("hub_ingest_refusal", ""); n != 0 {
+		t.Errorf("%d refusals", n)
 	}
 }
 
