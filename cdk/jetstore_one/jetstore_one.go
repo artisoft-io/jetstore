@@ -768,6 +768,11 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY (optional, path to handler code for sqs register key lambda)
 // JETS_API_GATEWAY_LAMBDA_ENTRY (optional, path to handler code for api gateway lambda)
 // JETS_API_GATEWAY_EXEC_ROLE_NAME (optional, exec role of api gateway, required when api gateway is deployed)
+//	used verbatim as the role's name, so it must be a name IAM takes (1 to 64 letters, digits and
+//	+ = , . @ _ -), or the synth stops (apiGatewayExecRoleName, stack/build_api_lambdas.go). A role's
+//	name is the account's, in every region: two stacks of one account, in one region or in two, need
+//	two names, or the second deployment fails with EntityAlreadyExists. The stack does not derive it
+//	from JETS_STACK_SUFFIX, since a trust outside the stack may name the role.
 // JETS_API_GATEWAY_EXTERNAL_ROLES_ARN (optional, list of external roles that can assume the exec role of api gateway)
 // JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA (optional, set to TRUE to deploy test lambda for api gateway)
 // JETS_API_GATEWAY_RESOURCE_POLICY_JSON (optional, api gateway resource policy in json format)

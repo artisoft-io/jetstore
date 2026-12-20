@@ -172,6 +172,18 @@ const maxRoleNameLen = 64
 // roleNamePattern is the characters IAM takes in a role's name.
 var roleNamePattern = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]+$`)
 
+// checkRoleName refuses a name IAM refuses for a role: empty, longer than
+// maxRoleNameLen, or holding a character outside roleNamePattern. A name the stack
+// gives a role passes here first, so a bad one stops the synth rather than the
+// deployment: apiserverRoleName's, and JETS_API_GATEWAY_EXEC_ROLE_NAME's
+// (apiGatewayExecRoleName, build_api_lambdas.go).
+func checkRoleName(name string) error {
+	if len(name) == 0 || len(name) > maxRoleNameLen || !roleNamePattern.MatchString(name) {
+		return fmt.Errorf("IAM refuses %q as a role's name (1 to %d letters, digits and + = , . @ _ -)", name, maxRoleNameLen)
+	}
+	return nil
+}
+
 // apiserverRoleName is the name of the apiserver's task role on a hub or a spoke:
 // JetsApiserverRole, the stack's suffix (props.MkId), a hyphen and the stack's region,
 // as in JetsApiserverRoleUat-us-east-1. A role's name is the account's, in every
@@ -186,7 +198,7 @@ func apiserverRoleName(props *JetstoreOneStackProps, region *string) (string, er
 		return "", fmt.Errorf("the stack has no region (AWS_REGION), which the apiserver's task role's name ends with")
 	}
 	name := *props.MkId(apiserverRoleNamePrefix) + "-" + *region
-	if len(name) > maxRoleNameLen || !roleNamePattern.MatchString(name) {
+	if checkRoleName(name) != nil {
 		return "", fmt.Errorf("the apiserver's task role would be named %q, which IAM refuses (at most %d letters, digits and + = , . @ _ -): "+
 			"shorten JETS_STACK_SUFFIX (%q) or drop the characters IAM does not take", name, maxRoleNameLen, props.StackSuffix)
 	}

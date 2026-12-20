@@ -19,6 +19,13 @@ secrets, the DB cluster identifier, state machines, alarms, and log groups. Cons
 not be globally unique are plain strings. `main` warns when only one of the two variables is set —
 they are meant to be supplied together.
 
+**One name is not made unique for you: `JETS_API_GATEWAY_EXEC_ROLE_NAME`**, the role callers of the
+private REST API assume. It is used verbatim, so that a trust outside the stack that names the role
+keeps working, and a role's name is the account's in every region. Give each stack that builds the API
+its own value, whether the stacks share a region or not; the same value fails the second deployment
+with `EntityAlreadyExists`. A value IAM would refuse stops the synth
+([Required variables](/docs/install/reference/required-variables/#required-but-not-preflighted)).
+
 **State machine ARNs are built as strings before the state machines exist** (at the top of
 `NewJetstoreOneStack`, `cdk/jetstore_one/jetstore_one.go`), from `AWS_REGION`, `AWS_ACCOUNT` and
 `props.MkId(...)`, so tasks and Lambdas can carry them in their environment without a CloudFormation

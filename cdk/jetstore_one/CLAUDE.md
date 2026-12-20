@@ -27,30 +27,49 @@ Run from **this directory**. Go stops at the first `go.work` walking up, which i
 root's `go.work`; run the same command from a checkout that contains this repository and has its own
 `go.work` and you get a different workspace, with the CDK modules dropped out.
 
-**Two test files hold claims.** `jetstore_one_test.go` is still the CDK scaffold's
-example, entirely commented out; `stack/build_cpipes_lambdas_test.go` (2026-09-12) is real and holds
-one claim — that the cpipes node Lambda's entry, with `JETS_CPIPES_NODE_LAMBDA_ENTRY` unset,
-resolves to the literal the property carried before the variable existed. It is a pure string test
-and synthesises nothing, so it runs in milliseconds and needs no environment.
-`stack/db_version_test.go` (2026-12-11) does synthesise, a cluster alone through jsii (so it needs node,
-and takes about a second): declaring a version with `AuroraPostgresEngineVersion_Of` gives the same
-template as the `VER_*` constant the old switch chose, for each of the four.
+**The `stack` package's tests are mostly pure string and parser tests**: they hold a resolved
+value or a reader (`stack/build_cpipes_lambdas_test.go`, 2026-09-12, holds that the cpipes node
+Lambda's entry, with `JETS_CPIPES_NODE_LAMBDA_ENTRY` unset, resolves to the literal the property
+carried before the variable existed), run in milliseconds and need no environment. Some synthesise a
+construct or two through jsii (so they need node, and take about a second):
+`stack/db_version_test.go` (2026-12-11) holds that declaring a version with
+`AuroraPostgresEngineVersion_Of` gives the same template as the `VER_*` constant the old switch
+chose, for each of the four. `jetstore_one_test.go` is still the CDK scaffold's example, entirely
+commented out. `go test ./...` from the repo root does not reach this directory; `go test ./stack/`
+and `go test .` from here do.
 
-**A test here cannot mean "the stack is unchanged", and that is why there are so few.** What
-decides the deployed stack is the synthesised template, and reaching it means running the whole app
-with the full environment exported. The A/B synth that established the claim above — stash the
-change, synthesise, compare — lives in the pull request that added it rather than in a test, because
-it takes a minute and a set of plausible account values. `go test ./...` from the repo root still
-does not reach this directory; `go test ./stack/` from here does.
+**Claims about the whole stack used to live in pull requests**, measured by an A/B synth (stash the
+change, synthesise, compare), because reaching the template meant running the whole app with the full
+environment exported. **Since 2026-12-20 the whole stack is synthesised in a test**:
+`jetstore_one_hub_test.go` (package `main`) calls `NewJetstoreOneStack` with a plausible environment
+(`realStackEnv`), no `JETS_GIT_ACCESS` and no `JETS_VPC_ID`, every variable in `realStackUnset` empty,
+and the database version resolved as `main` resolves it without the cluster. `synthRealStack` is the
+entry point for a claim about the whole stack, and `synthRealStackWith` takes options:
 
-**The whole stack is synthesised in a test since 2026-12-20**: `jetstore_one_hub_test.go` (package
-`main`) calls `NewJetstoreOneStack` with a plausible environment (`realStackEnv`), the context
-`aws:cdk:bundling-stacks` set to an empty list so no Lambda is bundled, no `JETS_GIT_ACCESS` and no
-`JETS_VPC_ID`, and the database version resolved as `main` resolves it without the cluster. It takes
-about a second and needs neither the network nor AWS credentials (run once under `unshare -n` with
-`JSII_RUNTIME_PACKAGE_CACHE=disabled`). It proves the apiserver's role copy with the hub on and off;
-`synthRealStack` is the entry point for the next claim about the whole stack. `go test .` from this
-directory runs it.
+- **Unbundled by default**: the context `aws:cdk:bundling-stacks` is an empty list, so no Lambda is
+  bundled. A synth takes under a second and needs neither the network nor AWS credentials (run once
+  under `unshare -n` with `JSII_RUNTIME_PACKAGE_CACHE=disabled`). **Unbundled, a Lambda's entry
+  leaves no mark on the template**: its `S3Key` is a hash of its construct path, and the
+  `aws:asset:path` CDK records (when asset metadata is on) is the module root, the same for every Go
+  Lambda. Measured 2026-12-20: two stacks with one `GoFunction` each, the same id and different
+  entries, synthesise the same `S3Key`.
+- **`bundle: true`** bundles every Go Lambda of the stack (a local `go build` of each, about six to
+  twelve seconds a synth with a warm build cache) and turns asset metadata on, as `cdk synth` does. A
+  Lambda's `S3Key` and `aws:asset:path` are then the hash of the code built, so two Lambdas built from
+  one entry with the same flags have the same `S3Key`. Bundling is per stack, not per Lambda. The
+  bundled tests skip under `-short`. The synth writes into `t.TempDir()`, so the bundles are removed.
+- **`unset`** makes variables genuinely unset rather than present and empty.
+
+What the tests hold today: the apiserver's role copy with the hub on and off (`jetstore_one_hub_test.go`);
+the two defaulting Lambda entries (`TestTheRealStacksLambdaEntries`, bundled; see *Lambdas* below);
+four toggles' changes, `JETS_UI_HEALTH_CHECK_GRACE_PERIOD_SEC`, `JETS_SKIP_REPORTS_SM`,
+`JETS_VPC_ENDPOINTS_EXCLUDE` and `DEPLOY_CPIPES_PYTHON` (`TestTheRealStacksToggles`); and
+`JETS_API_GATEWAY_EXEC_ROLE_NAME` (`jetstore_one_api_role_test.go`). **What a test cannot hold is
+"byte-identical to the commit before the change"**, which needs that commit: these tests hold the
+shape of the change (unset has what it had, set changes exactly the resources named), which is what a
+later commit would break. The A/B synth is still the instrument for the first claim, in the pull
+request that makes the change. A new toggle's variable goes in `realStackUnset`, so that a shell that
+has it set does not change what the other tests synthesise.
 
 ### Synth and deploy
 
@@ -216,7 +235,13 @@ tree synthesised before and after each change, with the variable unset, gives a 
 `JetstoreOneStack.template.json` and `.assets.json` (2026-09-12 for the cpipes node Lambda, with
 `DEPLOY_CPIPES_NATIVE` off and on; 2026-09-16 for the register-key Lambda, where setting the variable
 moves exactly four lines — `registerKeyV2`'s `aws:asset:path` and `S3Key`, which is the control that
-makes the null result mean something rather than mean disconnected plumbing).
+makes the null result mean something rather than mean disconnected plumbing). **Since 2026-12-20
+`TestTheRealStacksLambdaEntries` (`jetstore_one_lambda_entry_test.go`) holds both on the bundled
+stack**: unset gives the template the stock entries give when named, and setting either variable
+changes that Lambda's `S3Key` and `aws:asset:path` and nothing else in the template. Each is set to
+another Lambda's stock entry (a cpipes starter's), and the Lambda's `S3Key` becomes that Lambda's,
+which shows the entry reached the build rather than merely that something moved. It takes about
+thirty seconds, most of it four bundlings.
 
 **`JETS_REGISTER_KEY_LAMBDA_ENTRY` arrived on `main` with its default written inline and was collapsed
 onto `lambdaEntryOrDefault` here**, ahead of the release merge: a second definition of

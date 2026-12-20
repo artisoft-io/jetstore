@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -48,11 +49,32 @@ var realStackEnv = map[string]string{
 // what it builds, when the shell running the test has them set.
 var realStackUnset = []string{"JETS_GIT_ACCESS", "JETS_VPC_ID", "JETS_STACK_ID", "JETS_STACK_SUFFIX", "JETS_BUCKET_NAME",
 	"JETS_API_GATEWAY_LAMBDA_ENTRY", "JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY", "JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY",
-	"JETS_SNS_ALARM_TOPIC_ARN", "DEPLOY_CPIPES_NATIVE", "JETS_ELB_MODE", "JETS_CERT_ARN", "BASTION_HOST_KEYPAIR_NAME"}
+	"JETS_SNS_ALARM_TOPIC_ARN", "DEPLOY_CPIPES_NATIVE", "JETS_ELB_MODE", "JETS_CERT_ARN", "BASTION_HOST_KEYPAIR_NAME",
+	"JETS_CPIPES_NODE_LAMBDA_ENTRY", "JETS_REGISTER_KEY_LAMBDA_ENTRY", "JETS_API_GATEWAY_EXEC_ROLE_NAME",
+	"JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA", "JETS_API_GATEWAY_EXTERNAL_ROLES_ARN", "JETS_API_GATEWAY_RESOURCE_POLICY_JSON",
+	"JETS_SKIP_REPORTS_SM", "JETS_VPC_ENDPOINTS_EXCLUDE", "DEPLOY_CPIPES_PYTHON", "CPIPES_PYTHON_LAMBDA_ECR_REPO_ARN",
+	"CPIPES_PYTHON_LAMBDA_IMAGE_TAG", "JETS_UI_HEALTH_CHECK_GRACE_PERIOD_SEC"}
+
+// synthOptions are what synthRealStackWith does beyond synthRealStack.
+type synthOptions struct {
+	// bundle bundles the stack's Go Lambdas (a go build of each, about ten seconds with a
+	// warm build cache), so a Lambda's S3Key is the hash of the code built from its entry,
+	// and records each asset's aws:asset:path, as cdk synth does. Unbundled, a Lambda's
+	// S3Key is a hash of its construct path and its entry leaves no mark on the template.
+	bundle bool
+	// unset are variables made genuinely unset rather than present and empty.
+	unset []string
+}
 
 // synthRealStack synthesises NewJetstoreOneStack with realStackEnv and set, and returns
 // its template's resources and outputs.
 func synthRealStack(t *testing.T, set map[string]string) (resources, outputs map[string]map[string]any) {
+	t.Helper()
+	return synthRealStackWith(t, set, synthOptions{})
+}
+
+// synthRealStackWith is synthRealStack with opts.
+func synthRealStackWith(t *testing.T, set map[string]string, opts synthOptions) (resources, outputs map[string]map[string]any) {
 	t.Helper()
 	for _, name := range append(slices.Clone(realStackUnset), append(hubtransport.HubSettingNames(), hubtransport.SpokeSettingNames()...)...) {
 		t.Setenv(name, "")
@@ -63,11 +85,21 @@ func synthRealStack(t *testing.T, set map[string]string) (resources, outputs map
 	for k, v := range set {
 		t.Setenv(k, v)
 	}
+	for _, name := range opts.unset {
+		t.Setenv(name, "") // so that the cleanup restores it
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	dbVersion, _, err := jetstorestack.ResolveDbVersion("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := awscdk.NewApp(&awscdk.AppProps{Context: &map[string]any{"aws:cdk:bundling-stacks": []string{}}})
+	context := map[string]any{"aws:cdk:bundling-stacks": []string{}}
+	if opts.bundle {
+		context = map[string]any{"aws:cdk:bundling-stacks": []string{"**"}, "aws:cdk:enable-asset-metadata": true}
+	}
+	app := awscdk.NewApp(&awscdk.AppProps{Context: &context, Outdir: jsii.String(t.TempDir())})
 	minCap, maxCap, cpu := 0.5, 6.0, 60.0
 	stack := NewJetstoreOneStack(app, "JetstoreOneStack", &jetstorestack.JetstoreOneStackProps{
 		StackProps: awscdk.StackProps{

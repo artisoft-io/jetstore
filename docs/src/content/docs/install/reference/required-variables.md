@@ -52,6 +52,13 @@ construct rather than a variable:
   image: that would deploy a container with no `ollama` binary and fail only in the container log.
 - **`JETS_INFER_MODEL`** — `log.Fatal` from `InferModel()`, but **only when `INFER_BACKEND=vllm`**.
   vLLM serves the single model it was started with, so there is nothing to default to.
+- **`JETS_API_GATEWAY_EXEC_ROLE_NAME`**, when the private REST API is built (see below) — `log.Fatal`
+  from `BuildApiLambdas` when it is not a name IAM takes for a role: 1 to 64 letters, digits and
+  `+ = , . @ _ -` (`apiGatewayExecRoleName`, `cdk/jetstore_one/stack/build_api_lambdas.go`). A name it
+  takes is used verbatim. **It must be unique in the account, across regions too**, because a role's
+  name is the account's: two stacks given the same value fail the second deployment with
+  `EntityAlreadyExists` naming the role. The stack does not add `JETS_STACK_SUFFIX` to it, since a
+  trust outside the stack may name the role, so choose a different name per stack.
 - **`JETS_VPC_ID`, `JETS_VPC_ENDPOINTS_SG_ID`** — `log.Fatal` from the lookup helpers when the
   imported-VPC path is taken. See [Deploy a second stack in a shared VPC](/docs/install/how-to/deploy-a-second-stack/).
 
