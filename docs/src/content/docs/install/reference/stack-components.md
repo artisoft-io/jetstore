@@ -339,7 +339,8 @@ Rotates all four secrets.
 - **Deployment**: three variables, all required together — `JETS_API_GATEWAY_LAMBDA_ENTRY` (handler
   path), a resolved API Gateway VPC endpoint (`JETS_API_GATEWAY_VPC_ENDPOINT_ID` when the VPC is
   imported), and `JETS_API_GATEWAY_EXEC_ROLE_NAME`. Missing any one logs an error and **returns
-  without building the API**. Optional: `JETS_API_GATEWAY_EXTERNAL_ROLES_ARN`,
+  without building the API**. A role name IAM would refuse stops the synth; a valid one names
+  `JetsApiExecutionRole` verbatim, and must be unique in the account. Optional: `JETS_API_GATEWAY_EXTERNAL_ROLES_ARN`,
   `JETS_API_GATEWAY_RESOURCE_POLICY_JSON`, `JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA`,
   `JETS_API_GATEWAY_CODECOMMIT_REPO_ARN`, `JETS_API_GATEWAY_LAMBDA_ASSUME_ROLE_ARN`.
 - **IAM / SG**: Lambda uses `LambdaExecutionRole` with `VpcEndpointsSg` + `RdsAccessSg` +
