@@ -38,6 +38,8 @@ github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.1 h1:Obk1dtND89/Z+I+oVAPn
 github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.1/go.mod h1:r6QT+/+2fukEUBYk3RDibiWgJiZk9YcnG5Ldn35Mgn0=
 github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.1 h1:KTrVO3JOrEvvFuak0p4CUehUHlbxniEUe1H+VxULmDE=
 github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.1/go.mod h1:Kz4STAhORRpNrV4D7nigoIXDpPGkC4yqSLn6O+PO3tk=
+github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.1 h1:X3D/Ro0kRxpOumdbvh08CgisDdjalH1OCncPmqy0x38=
+github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.1/go.mod h1:nEOb1JIowTArp6pST6Yf1vVud6fF6tOfJAKFhW57TbE=
 github.com/aws/aws-sdk-go-v2/service/ecs v1.108.1 h1:oRXnTyrzYByWNeI+4KBw+B3yyBus2l6GugTBnFINzTM=
 github.com/aws/aws-sdk-go-v2/service/ecs v1.108.1/go.mod h1:3IPFRRcIAAEtzGRz9gyByl65hIp6dBUzRUvFWdtHv5w=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.30 h1:ZrsFSbUpTiUhlYvHstNF7CGlIuf4Xq0aweGMkX3n5FA=

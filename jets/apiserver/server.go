@@ -19,6 +19,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/datatable/git"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	hubingest "github.com/artisoft-io/jetstore/jets/hub/ingest"
+	"github.com/artisoft-io/jetstore/jets/hub/publish"
 	"github.com/artisoft-io/jetstore/jets/migratedb"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
@@ -748,6 +749,12 @@ func listenAndServe() error {
 	// spokes' batches into the jetsapi.hub_* tables and writes the hub's alarm
 	// metrics. With the setting unset it starts nothing.
 	hubingest.Start(context.Background(), server.dbpool)
+
+	// jets/hub/publish: the hub publisher, which sends this stack's telemetry to
+	// its parent hub. It starts only when the stack is a spoke with a publish
+	// interval (JETS_HUB_STACK_ID, JETS_HUB_BUCKET, JETS_HUB_PUBLISH_INTERVAL_MIN),
+	// and never stops the apiserver.
+	publish.Start(context.Background(), server.dbpool)
 
 	// Check workspace version, compile workspace if needed
 	err = server.checkWorkspaceVersion()

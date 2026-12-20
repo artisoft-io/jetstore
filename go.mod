@@ -14,6 +14,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.8
 	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.1
 	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.1
+	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.1
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.108.1
 	github.com/aws/aws-sdk-go-v2/service/rds v1.139.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.1

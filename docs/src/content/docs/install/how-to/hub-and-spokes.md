@@ -82,6 +82,7 @@ account write only when the bucket's policy and the spoke's own role both allow 
 3. **Deploy each spoke** with `JETS_HUB_STACK_ID`, `JETS_HUB_BUCKET` set to that name, and
    `JETS_HUB_BUCKET_REGION` if the hub is in another region. Then set `JETS_HUB_PUBLISH_INTERVAL_MIN`
    and `JETS_HUB_POLL_INTERVAL_MIN` to turn its loops on.
+   What the publisher sends, and how to read its state: [Read a spoke's hub publisher](/docs/install/how-to/hub-publisher/).
 4. **To add a spoke later**, add it to the hub's `JETS_HUB_SPOKES_JSON` and redeploy the hub first,
    then deploy the spoke. A spoke deployed first is refused by S3 until the hub lists it.
 

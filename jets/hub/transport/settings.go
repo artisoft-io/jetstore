@@ -45,6 +45,14 @@ const (
 	// apiserver. It is not a deployment setting: the deployment does not name the
 	// bucket, the stack creates it.
 	EnvHubSelfBucket = "JETS_HUB_SELF_BUCKET"
+
+	// EnvHubAlarmNames is the names of the stack's own CloudWatch alarms,
+	// comma-separated, set by the CDK on a spoke's apiserver so the publisher
+	// reports those alarms and no other stack's. It is not a deployment
+	// setting, and so not in SpokeSettingNames: the stack names its alarms
+	// (with JETS_STACK_SUFFIX appended), and an account may hold several
+	// stacks' alarms, which nothing but their names tells apart.
+	EnvHubAlarmNames = "JETS_HUB_ALARM_NAMES"
 )
 
 // HubSettingNames are the hub's deployment settings, in the order of the spec.

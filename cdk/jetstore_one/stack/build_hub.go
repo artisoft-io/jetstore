@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/hub/transport"
 	awscdk "github.com/aws/aws-cdk-go/awscdk/v2"
@@ -97,7 +98,47 @@ func (jsComp *JetStoreStackComponents) BuildHub(scope constructs.Construct, stac
 	}
 	if plan.spoke != nil {
 		jsComp.buildSpokeSide(stack, plan.spoke)
+		jsComp.HubUiEnvironment[transport.EnvHubAlarmNames] = jsii.String(
+			strings.Join(jsComp.stackAlarmNames(props, plan.hub != nil), ","))
 	}
+}
+
+// stackAlarmNames are the names of every CloudWatch alarm the stack may create, with
+// the stack's suffix (props.MkId): AddJetStoreAlarms, AddElbAlarms on the UI's load
+// balancer, AddRdsAlarms, AddLambdaErrorAlarms for every Lambda it may watch, built or
+// not, and the hub's own when the stack is a hub. The publisher reads the states of
+// these alarms and no others (jets/hub/publish), because an account may hold the alarms
+// of several stacks and only their names tell them apart: with JETS_STACK_SUFFIX unset
+// a name has no suffix, so no rule on the name alone would do. A name listed for an
+// alarm the deployment did not build reads nothing.
+//
+// TestStackAlarmNamesNameEveryAlarm holds the list to the alarms a synthesised stack
+// has, so an alarm added to the stack without its name here fails.
+func (jsComp *JetStoreStackComponents) stackAlarmNames(props *JetstoreOneStackProps, hub bool) []string {
+	loader, server := props.FailedRunMetricNames()
+	names := []string{*loader, *server}
+	// AddElbAlarms(stack, "UiElb", ...) in jetstore_one.go. The lists open on a line of
+	// their own: jets/hub/ingest's TestMetricsAreTheAlarms reads hubAlarms from this
+	// file as each `{"<metric>", "` it holds.
+	elb := []string{
+		"TargetResponseTimeAlarm", "ServerErrorsAlarm", "UnHealthyHostCountAlarm"}
+	for _, n := range elb {
+		names = append(names, *props.MkId("UiElb" + n))
+	}
+	rds := []string{
+		"DiskQueueDepthAlarm", "CPUUtilizationAlarm", "ServerlessDatabaseCapacityAlarm", "FreeableMemoryAlarm"}
+	for _, n := range rds {
+		names = append(names, *props.MkId(n))
+	}
+	for _, la := range jsComp.lambdaErrorAlarms() {
+		names = append(names, *props.MkId(la.Field + "Errors"))
+	}
+	if hub {
+		for _, a := range hubAlarms {
+			names = append(names, *props.MkId("hub" + a.metric))
+		}
+	}
+	return names
 }
 
 // passSet puts each setting the deployment sets on the apiserver's environment,
