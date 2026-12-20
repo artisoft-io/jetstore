@@ -75,6 +75,9 @@ const (
 // next cycles.
 const MaxBatchesPerSpoke = 500
 
+// metricsTimeout bounds the counting and writing of the metrics at the end of a cycle.
+const metricsTimeout = 30 * time.Second
+
 // Config is what an Ingestor reads and writes.
 type Config struct {
 	// Store is the hub's own bucket.
@@ -242,7 +245,11 @@ func (in *Ingestor) Cycle(ctx context.Context) (Report, error) {
 		}
 	}
 	rep.FailedRuns = len(failed)
-	if err := in.writeMetrics(ctx, &rep); err != nil {
+	// The metrics are written even when the cycle ran out of time, so the
+	// alarms get a count for it.
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), metricsTimeout)
+	defer cancel()
+	if err := in.writeMetrics(mctx, &rep); err != nil {
 		errs = append(errs, err)
 	}
 	return rep, errors.Join(errs...)
