@@ -567,7 +567,7 @@ The transport between a hub stack and its spokes (`stack/build_hub.go`); see
   write under `spokes/` that is not conditional. Three alarms in the namespace `JetStore/Hub`
   (`hubSilentSpokes`, `hubFailedRuns`, `hubFiringAlarms`, with the stack suffix), on metrics with the
   stack suffix, on the alarm topic.
-- **IAM**: on a hub or a spoke, the apiserver runs as its own `apiserverTaskRole`, to which every
+- **IAM**: on a hub or a spoke, the apiserver runs as its own `apiserverTaskRole` (named `JetsApiserverRole<suffix>-<region>`, the `ApiserverTaskRoleArn` output), to which every
   policy of `EcsTaskRole` is attached as well; the other ECS tasks keep `EcsTaskRole`. The
   apiserver's role gets, in `apiserverHubPolicy`, `s3:GetObject`, `s3:PutObject` and `s3:ListBucket` on the hub's bucket on a
   hub; on a spoke, `s3:PutObject` on its own three folders of the parent's bucket, `s3:GetObject` and

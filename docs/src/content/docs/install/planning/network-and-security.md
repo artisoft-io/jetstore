@@ -19,7 +19,7 @@ CDK-generated per construct.
 |---|---|---|---|
 | `EcsTaskExecutionRole` | `ecs-tasks` | **All three** Fargate task definitions | ECR pull, `logs:CreateLogStream`, `logs:PutLogEvents` |
 | `EcsTaskRole` | `ecs-tasks` | **All three** Fargate task definitions | S3 read/write on the JetStore bucket and external buckets, external KMS encrypt/decrypt, read of all four secrets, `states:StartExecution` on the stack's state machines, CloudWatch logs |
-| `apiserverTaskRole` | `ecs-tasks` | The UI task definition, **on a hub or a spoke only** | Every policy of `EcsTaskRole`, attached to it as well, and the hub's S3 and CloudWatch grants (`apiserverHubPolicy`), which no other task holds ([Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/)) |
+| `apiserverTaskRole`, named `JetsApiserverRole<suffix>-<region>` | `ecs-tasks` | The UI task definition, **on a hub or a spoke only** | Every policy of `EcsTaskRole`, attached to it as well, and the hub's S3 and CloudWatch grants (`apiserverHubPolicy`), which no other task holds ([Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/)) |
 | `LambdaExecutionRole` | `lambda` | 9 Lambdas (below) | `AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`, RDS secret read, bucket read/write, external buckets, external KMS |
 | `JetsApiExecutionRole` | account root + external role ARNs | API Gateway callers | `execute-api:Invoke` on the private REST API. Named by `JETS_API_GATEWAY_EXEC_ROLE_NAME` |
 | `InstanceRole` | `ec2` | Infer GPU instances | `AmazonEC2ContainerServiceforEC2Role`, `AmazonSSMManagedInstanceCore` |

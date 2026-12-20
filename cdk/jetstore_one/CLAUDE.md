@@ -43,6 +43,15 @@ change, synthesise, compare — lives in the pull request that added it rather t
 it takes a minute and a set of plausible account values. `go test ./...` from the repo root still
 does not reach this directory; `go test ./stack/` from here does.
 
+**The whole stack is synthesised in a test since 2026-12-20**: `jetstore_one_hub_test.go` (package
+`main`) calls `NewJetstoreOneStack` with a plausible environment (`realStackEnv`), the context
+`aws:cdk:bundling-stacks` set to an empty list so no Lambda is bundled, no `JETS_GIT_ACCESS` and no
+`JETS_VPC_ID`, and the database version resolved as `main` resolves it without the cluster. It takes
+about a second and needs neither the network nor AWS credentials (run once under `unshare -n` with
+`JSII_RUNTIME_PACKAGE_CACHE=disabled`). It proves the apiserver's role copy with the hub on and off;
+`synthRealStack` is the entry point for the next claim about the whole stack. `go test .` from this
+directory runs it.
+
 ### Synth and deploy
 
 ```bash

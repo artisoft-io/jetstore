@@ -112,6 +112,25 @@ func TestHubBucketPolicyDoesNotGrowBySpoke(t *testing.T) {
 	}
 }
 
+// minPolicyMarginBytes is the room the hub's bucket policy keeps below S3's bound at
+// transport.MaxSpokes spokes: room for a statement added to the policy later
+// without moving the cap.
+const minPolicyMarginBytes = 4000
+
+// At transport.MaxSpokes spokes, the most a hub takes, the hub's bucket policy is
+// under S3's bound with minPolicyMarginBytes to spare: the measurement the cap's
+// comment states (16,379 bytes on 2026-12-20, 4,101 short of 20 KB). One spoke more is
+// refused before anything is built (TestHubPlanRefusesWrongSettings).
+func TestHubBucketPolicyAtMaxSpokes(t *testing.T) {
+	policy, _ := hubBucketPolicy(t, transport.MaxSpokes)
+	margin := maxBucketPolicyBytes - len(policy)
+	t.Logf("bucket policy: %d bytes for %d spokes, %d short of S3's %d", len(policy), transport.MaxSpokes, margin, maxBucketPolicyBytes)
+	if margin < minPolicyMarginBytes {
+		t.Errorf("with %d spokes the bucket policy is %d bytes, %d short of S3's %d; want at least %d to spare",
+			transport.MaxSpokes, len(policy), margin, maxBucketPolicyBytes, minPolicyMarginBytes)
+	}
+}
+
 // On a hub or a spoke the apiserver runs as a role of its own, which every policy of
 // the shared EcsTaskRole is attached to as well, the ones its grants after BuildHub
 // land in included, and the managed policies CDK splits off a default policy too
