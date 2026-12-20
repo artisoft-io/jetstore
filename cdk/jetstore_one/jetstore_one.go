@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslogs"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsrds"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awss3"
+	"github.com/aws/aws-cdk-go/awscdk/v2/awssecretsmanager"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssns"
 	awslambdago "github.com/aws/aws-cdk-go/awscdklambdagoalpha/v2"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -532,9 +533,12 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// Add an Errors alarm on each Lambda that runs unattended, once every Lambda is built
 	jsComp.AddLambdaErrorAlarms(stack, alarmAction, props)
 
-	// Send Secrets Manager's RotationFailed events to the alarm topic, when there is one: a
-	// rotation that fails before the rotation Lambda runs has no Errors datapoint
-	jetstorestack.AddSecretRotationFailedRule(stack, alarmTopic, props)
+	// Send Secrets Manager's RotationFailed events for the four secrets the stack rotates
+	// (AddSecretRotationSchedules) to the alarm topic, when there is one: a rotation that fails
+	// before the rotation Lambda runs has no Errors datapoint
+	jetstorestack.AddSecretRotationFailedRule(stack, alarmTopic, []awssecretsmanager.ISecret{
+		jsComp.RdsSecret, jsComp.ApiSecret, jsComp.AdminPwdSecret, jsComp.EncryptionKeySecret,
+	}, props)
 
 	// Add the RDS alerts
 	jetstorestack.AddRdsAlarms(stack, jsComp.RdsCluster, alarmAction, props)

@@ -27,6 +27,8 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 	statusUpdateLambdaLogGroup := awslogs.NewLogGroup(stack, jsii.String("StatusUpdateLambdaLogGroup"), &awslogs.LogGroupProps{
 		Retention: awslogs.RetentionDays_THREE_MONTHS,
 	})
+	// The names of the failed-run metrics it writes, which the pipeline alarms watch
+	loaderFailedMetric, serverFailedMetric := props.FailedRunMetricNames()
 	// Define the lambda
 	jsComp.StatusUpdateLambda = awslambdago.NewGoFunction(stack, jsii.String("StatusUpdateLambda"), &awslambdago.GoFunctionProps{
 		Description: jsii.String("Lambda function to update job status with jetstore db"),
@@ -65,6 +67,9 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 			"JETS_ADMIN_EMAIL":                         jsii.String(os.Getenv("JETS_ADMIN_EMAIL")),
 			"WORKSPACES_HOME":                          jsii.String("/tmp/workspaces"),
 			"WORKSPACE":                                jsii.String(os.Getenv("WORKSPACE")),
+			// The failed-run metrics the pipeline alarms watch (jetstore_alarms.go)
+			"JETS_LOADER_FAILED_METRIC": loaderFailedMetric,
+			"JETS_SERVER_FAILED_METRIC": serverFailedMetric,
 		},
 		MemorySize:     jsii.Number(256),
 		Timeout:        awscdk.Duration_Minutes(jsii.Number(15)),

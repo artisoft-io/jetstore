@@ -113,7 +113,8 @@ The stack's `SecretRotationLambdaErrors` alarm fires on the same failures, and o
 leaves no row. **A rotation that fails before the Lambda runs**, because Secrets Manager could not
 invoke it, leaves neither a row nor an `Errors` datapoint; since 2026-12-17 the stack's
 `secretRotationFailed` EventBridge rule sends Secrets Manager's `RotationFailed` events to the alarm
-topic, when `JETS_SNS_ALARM_TOPIC_ARN` is set and the account has a CloudTrail trail logging. See
+topic, when `JETS_SNS_ALARM_TOPIC_ARN` is set and the account has a CloudTrail trail logging; since
+2026-12-19, only those for the stack's own four secrets. See
 [Stack components](/docs/install/reference/stack-components/#operations).
 
 **A failed rotation leaves its `AWSPENDING` version**, and Secrets Manager reattempts that version

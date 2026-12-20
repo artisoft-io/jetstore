@@ -10,27 +10,57 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awseventstargets"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslambda"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsrds"
+	"github.com/aws/aws-cdk-go/awscdk/v2/awssecretsmanager"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssns"
 	jsii "github.com/aws/jsii-runtime-go"
 )
 
 // Setup JetStore Alarms support functions
 
-// Support Functions
+// The failed-run alarms
+// ---------------------
+// autoLoaderFailed and autoServerFailed watch two metrics of the namespace JetStore/Pipeline,
+// without dimensions, that the status update writes when it records a run as failed: the
+// loader metric for a loader run (the Jets_Loader pipeline), the server metric for every
+// other run (emitFailedRunMetric, jets/datatable/run_failed_metric.go). Each is one value of
+// 1, written as embedded metric format in the status update Lambda's log, from which
+// CloudWatch Logs extracts it; so the Lambda needs no cloudwatch:PutMetricData.
+//
+// The metric names carry the stack suffix, as the alarms' do, and reach the Lambda in
+// JETS_LOADER_FAILED_METRIC and JETS_SERVER_FAILED_METRIC (BuildLambdas), both from
+// FailedRunMetricNames, so the alarm and the writer read one name. Until
+// this was written the metrics were written by the loader and the rules server, both removed
+// in release 3.1.0, and never with the alarms' suffix or without dimensions, so neither alarm
+// had a metric it could see.
+
+// pipelineMetricNamespace is the namespace of the failed-run metrics
+// (awsi.PipelineMetricNamespace).
+const pipelineMetricNamespace = "JetStore/Pipeline"
+
+// FailedRunMetricNames returns the names of the loader and the server failed-run metrics,
+// which are also the names of their alarms.
+func (props *JetstoreOneStackProps) FailedRunMetricNames() (loader, server *string) {
+	return props.MkId("autoLoaderFailed"), props.MkId("autoServerFailed")
+}
+
+// AddJetStoreAlarms adds the failed-run alarms: either fires when a run of its kind is
+// recorded failed within its five-minute period.
 func AddJetStoreAlarms(stack awscdk.Stack, alarmAction awscloudwatch.IAlarmAction, props *JetstoreOneStackProps) {
+	loaderMetric, serverMetric := props.FailedRunMetricNames()
 
 	alarm := awscloudwatch.NewAlarm(stack, props.MkId("JetStoreAutoLoaderFailureAlarm"), &awscloudwatch.AlarmProps{
 		AlarmName:          props.MkId("autoLoaderFailed"),
 		EvaluationPeriods:  jsii.Number(1),
 		DatapointsToAlarm:  jsii.Number(1),
 		Threshold:          jsii.Number(1),
-		AlarmDescription:   jsii.String("autoLoaderFailed >= 1 for 1 datapoints within 5 minutes"),
+		AlarmDescription:   jsii.String("autoLoaderFailed >= 1 for 1 datapoints within 5 minutes: a loader run (Jets_Loader) recorded failed; its failure details are on the run"),
 		ComparisonOperator: awscloudwatch.ComparisonOperator_GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
 		TreatMissingData:   awscloudwatch.TreatMissingData_NOT_BREACHING,
 		Metric: awscloudwatch.NewMetric(&awscloudwatch.MetricProps{
-			Namespace:  jsii.String("JetStore/Pipeline"),
-			MetricName: props.MkId("autoLoaderFailed"),
+			Namespace:  jsii.String(pipelineMetricNamespace),
+			MetricName: loaderMetric,
 			Period:     awscdk.Duration_Minutes(jsii.Number(5)),
+			Statistic:  jsii.String("Sum"),
 		}),
 	})
 	if alarmAction != nil {
@@ -41,13 +71,14 @@ func AddJetStoreAlarms(stack awscdk.Stack, alarmAction awscloudwatch.IAlarmActio
 		EvaluationPeriods:  jsii.Number(1),
 		DatapointsToAlarm:  jsii.Number(1),
 		Threshold:          jsii.Number(1),
-		AlarmDescription:   jsii.String("autoServerFailed >= 1 for 1 datapoints within 5 minutes"),
+		AlarmDescription:   jsii.String("autoServerFailed >= 1 for 1 datapoints within 5 minutes: a pipeline run other than a load recorded failed; its failure details are on the run"),
 		ComparisonOperator: awscloudwatch.ComparisonOperator_GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
 		TreatMissingData:   awscloudwatch.TreatMissingData_NOT_BREACHING,
 		Metric: awscloudwatch.NewMetric(&awscloudwatch.MetricProps{
-			Namespace:  jsii.String("JetStore/Pipeline"),
-			MetricName: props.MkId("autoServerFailed"),
+			Namespace:  jsii.String(pipelineMetricNamespace),
+			MetricName: serverMetric,
 			Period:     awscdk.Duration_Minutes(jsii.Number(5)),
+			Statistic:  jsii.String("Sum"),
 		}),
 	})
 	if alarmAction != nil {
@@ -287,8 +318,8 @@ func (jsComp *JetStoreStackComponents) AddLambdaErrorAlarms(stack awscdk.Stack, 
 }
 
 // AddSecretRotationFailedRule adds an EventBridge rule on the default bus that sends to topic
-// every RotationFailed event Secrets Manager logs in the stack's account and region, and
-// nothing when topic is nil (JETS_SNS_ALARM_TOPIC_ARN unset).
+// every RotationFailed event Secrets Manager logs for one of secrets, the stack's own, and
+// nothing when topic is nil (JETS_SNS_ALARM_TOPIC_ARN unset) or secrets is empty.
 //
 // It is for what SecretRotationLambdaErrors cannot see: a rotation that fails before the
 // Lambda runs, which records nothing in the database and has no Errors datapoint (Secrets
@@ -309,12 +340,19 @@ func (jsComp *JetStoreStackComponents) AddLambdaErrorAlarms(stack awscdk.Stack, 
 //
 // Not settled by it: the documentation does not list the causes of a RotationFailed, so that a
 // Lambda Secrets Manager could not invoke raises one is the reading of "when rotation fails",
-// not a documented case; and it gives no sample of the entry.
+// not a documented case.
 //
-// **The rule is not narrowed to the stack's four secrets.** The documentation names no field
-// of a RotationFailed entry that holds the secret, and a pattern on a field the event does not
-// carry matches nothing, silently. So a rotation failure of any secret in the account and
-// region is sent, and the message, the whole event, says which secret it was.
+// **The rule matches the stack's secrets by their full ARN, on
+// detail.additionalEventData.SecretId.** The documentation names no field of a RotationFailed
+// entry that holds the secret, so until 2026-12-19 the rule sent a rotation failure of any
+// secret in the account and region. A RotationFailed entry read from a deployed stack's
+// CloudTrail event history on 2026-12-17 names the secret's ARN there (and the version in
+// requestID). The stack creates each of the secrets it rotates, so it holds their full ARNs
+// (each a token resolving at deploy, suffix included), and an exact match is both simpler and
+// tighter than a prefix match on the ARN without its generated suffix, which only a secret
+// imported by name would need. **The risk of a pattern on a field is that a field the event
+// does not carry matches nothing, silently**, so the field is the one read from an event, not
+// one inferred, and the Installation Guide's Stack components page names it.
 //
 // The topic is imported, so the stack cannot add to its policy; the target publishes with a
 // role of its own (EventBridge User Guide, "Using resource-based policies for Amazon
@@ -323,20 +361,26 @@ func (jsComp *JetStoreStackComponents) AddLambdaErrorAlarms(stack awscdk.Stack, 
 // managed key also needs that key's policy to let the role use it, and a topic in another
 // account a statement allowing the role; the Installation Guide's Stack components page says
 // so.
-func AddSecretRotationFailedRule(stack awscdk.Stack, topic awssns.ITopic, props *JetstoreOneStackProps) {
-	if topic == nil {
+func AddSecretRotationFailedRule(stack awscdk.Stack, topic awssns.ITopic, secrets []awssecretsmanager.ISecret,
+	props *JetstoreOneStackProps) {
+	if topic == nil || len(secrets) == 0 {
 		return
+	}
+	secretArns := make([]*string, 0, len(secrets))
+	for _, secret := range secrets {
+		secretArns = append(secretArns, secret.SecretArn())
 	}
 	rule := awsevents.NewRule(stack, props.MkId("SecretRotationFailedRule"), &awsevents.RuleProps{
 		RuleName: props.MkId("secretRotationFailed"),
-		Description: jsii.String("Secrets Manager RotationFailed events in this account and region, " +
+		Description: jsii.String("Secrets Manager RotationFailed events for this stack's secrets, " +
 			"to the alarm topic; delivered only when the account has a CloudTrail trail logging"),
 		EventPattern: &awsevents.EventPattern{
 			Source:     jsii.Strings("aws.secretsmanager"),
 			DetailType: jsii.Strings("AWS Service Event via CloudTrail"),
 			Detail: &map[string]any{
-				"eventSource": []string{"secretsmanager.amazonaws.com"},
-				"eventName":   []string{"RotationFailed"},
+				"eventSource":         []string{"secretsmanager.amazonaws.com"},
+				"eventName":           []string{"RotationFailed"},
+				"additionalEventData": map[string]any{"SecretId": secretArns},
 			},
 		},
 	})

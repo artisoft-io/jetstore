@@ -28,7 +28,6 @@ import (
 	s3Types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/sfn"
-	"github.com/prozz/aws-embedded-metrics-golang/emf"
 )
 
 // This module provides aws integration for JetStore
@@ -69,14 +68,6 @@ func JetStoreBucket() string {
 
 func JetStoreRegion() string {
 	return jetstoreOwnRegion
-}
-
-func LogMetric(metricName string, dimentions *map[string]string, count int) {
-	m := emf.New().Namespace("JetStore/Pipeline").Metric(metricName, count)
-	for k, v := range *dimentions {
-		m.Dimension(k, v)
-	}
-	m.Log()
 }
 
 func GetPrivateIp() (string, error) {
