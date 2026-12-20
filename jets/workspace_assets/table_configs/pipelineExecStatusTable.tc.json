@@ -148,7 +148,7 @@
     {
       "name": "last_update",
       "label": "Loaded At",
-      "tooltip": "Indicates when the pipeline was submitted"
+      "tooltip": "When the run's status last changed"
     }
   ],
   "sortColumn": "last_update",
