@@ -3706,5 +3706,774 @@
         "definition": "CONSTRAINT reported_event_severity_check CHECK (severity IN ('error', 'warning'))"
       }
     ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_fleet_state",
+    "description": "The fleet_state records the hub's spokes send (jets/hub/contract), one row per origin and identity, the latest received. The columns after the bookkeeping ones are the contract's fields, held equal to its registry by a test.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "origin",
+        "description": "The stack the record describes (the envelope's origin).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "path",
+        "description": "The hubs the record passed through before this one (the envelope's path).",
+        "dataType": "text",
+        "isArray": true,
+        "default": "'{}'",
+        "isNotNull": true
+      },
+      {
+        "columnName": "sender",
+        "description": "The stack that wrote the object the record was read from (the envelope's sender).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "batch",
+        "description": "The key of the object the record was read from, in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "received_at",
+        "description": "When the hub last stored the record.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "jetstore_version",
+        "description": "The JetStore release the stack runs (JETS_VERSION).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "workspace_name",
+        "description": "The active workspace's name (WORKSPACE).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "workspace_version",
+        "description": "The latest compiled version of the workspace (jetsapi.workspace_version.version).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "workspace_commit",
+        "description": "The workspace commit that version was compiled from (jetsapi.workspace_version.workspace_commit).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "publisher_contract_version",
+        "description": "The contract version the origin's publisher speaks, kept as received when a hub forwards the record.",
+        "dataType": "long",
+        "isNotNull": true
+      },
+      {
+        "columnName": "observed_at",
+        "description": "When the publisher read these versions; the hub's heartbeat.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_fleet_state_received_at_idx",
+        "indexDef": "INDEX hub_fleet_state_received_at_idx ON jetsapi.hub_fleet_state (received_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "hub_fleet_state_identity_unique",
+        "definition": "CONSTRAINT hub_fleet_state_identity_unique UNIQUE (origin)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_pipeline_run",
+    "description": "The pipeline_run records the hub's spokes send (jets/hub/contract), one row per origin and identity, the latest received. The columns after the bookkeeping ones are the contract's fields, held equal to its registry by a test.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "origin",
+        "description": "The stack the record describes (the envelope's origin).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "path",
+        "description": "The hubs the record passed through before this one (the envelope's path).",
+        "dataType": "text",
+        "isArray": true,
+        "default": "'{}'",
+        "isNotNull": true
+      },
+      {
+        "columnName": "sender",
+        "description": "The stack that wrote the object the record was read from (the envelope's sender).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "batch",
+        "description": "The key of the object the record was read from, in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "received_at",
+        "description": "When the hub last stored the record.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "run_key",
+        "description": "The run's key at the origin (pipeline_execution_status.key), used instead of its session id.",
+        "dataType": "long",
+        "isNotNull": true
+      },
+      {
+        "columnName": "client",
+        "description": "The run's client code (pipeline_execution_status.client).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "org",
+        "description": "The org code of the run's main input (input_registry.org), null when it has none.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "process_name",
+        "description": "The run's process (pipeline_execution_status.process_name).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "main_object_type",
+        "description": "The run's main object type (pipeline_execution_status.main_object_type).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "status",
+        "description": "The run's status (pipeline_execution_status.status).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "failure_class",
+        "description": "The Step Functions error class of a failed run (pipeline_execution_status.failure_class).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "failure_source",
+        "description": "Which arm of the status-update decoder produced the failure details (pipeline_execution_status.failure_source).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "start_time",
+        "description": "When the run was submitted, in UTC.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      },
+      {
+        "columnName": "last_update",
+        "description": "When the run's status last changed, in UTC.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      },
+      {
+        "columnName": "workspace_version",
+        "description": "The compiled workspace version the run was submitted under (pipeline_execution_status.workspace_version).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "main_input_records_count",
+        "description": "The records read from the run's main input, null until the run ends.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "dropped_records_count",
+        "description": "The records the run's retain window dropped, null when no step names one.",
+        "dataType": "text"
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_pipeline_run_received_at_idx",
+        "indexDef": "INDEX hub_pipeline_run_received_at_idx ON jetsapi.hub_pipeline_run (received_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "hub_pipeline_run_identity_unique",
+        "definition": "CONSTRAINT hub_pipeline_run_identity_unique UNIQUE (origin, run_key)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_alarm_state",
+    "description": "The alarm_state records the hub's spokes send (jets/hub/contract), one row per origin and identity, the latest received. The columns after the bookkeeping ones are the contract's fields, held equal to its registry by a test.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "origin",
+        "description": "The stack the record describes (the envelope's origin).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "path",
+        "description": "The hubs the record passed through before this one (the envelope's path).",
+        "dataType": "text",
+        "isArray": true,
+        "default": "'{}'",
+        "isNotNull": true
+      },
+      {
+        "columnName": "sender",
+        "description": "The stack that wrote the object the record was read from (the envelope's sender).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "batch",
+        "description": "The key of the object the record was read from, in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "received_at",
+        "description": "When the hub last stored the record.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "alarm_name",
+        "description": "The CloudWatch alarm's name.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "state",
+        "description": "The alarm's state.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "changed_at",
+        "description": "When the alarm last changed state.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_alarm_state_received_at_idx",
+        "indexDef": "INDEX hub_alarm_state_received_at_idx ON jetsapi.hub_alarm_state (received_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "hub_alarm_state_identity_unique",
+        "definition": "CONSTRAINT hub_alarm_state_identity_unique UNIQUE (origin, alarm_name)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_detection",
+    "description": "The detection records the hub's spokes send (jets/hub/contract), one row per origin and identity, the latest received. The columns after the bookkeeping ones are the contract's fields, held equal to its registry by a test.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "origin",
+        "description": "The stack the record describes (the envelope's origin).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "path",
+        "description": "The hubs the record passed through before this one (the envelope's path).",
+        "dataType": "text",
+        "isArray": true,
+        "default": "'{}'",
+        "isNotNull": true
+      },
+      {
+        "columnName": "sender",
+        "description": "The stack that wrote the object the record was read from (the envelope's sender).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "batch",
+        "description": "The key of the object the record was read from, in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "received_at",
+        "description": "When the hub last stored the record.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "detection_kind",
+        "description": "An anomaly (jetsapi.anomaly) or a causal hypothesis (jetsapi.hypothesis).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "detection_ref",
+        "description": "The SHA-256 of the spoke's anomaly_id or hypothesis_id, so the hub tells detections apart.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "run_key",
+        "description": "The run the detection is about, when it is about one (the pipeline_run's run_key).",
+        "dataType": "long"
+      },
+      {
+        "columnName": "signal_type",
+        "description": "An anomaly's signal (anomaly_signal_type).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "subject_type",
+        "description": "What an anomaly is about (anomaly_subject_type); its subject_ref, a name, is not sent.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "observed_value",
+        "description": "An anomaly's observed value, when it is a number or a date (anomaly_observed_value).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "expected_min",
+        "description": "An anomaly's expected minimum, when it is a number or a date (anomaly_expected_min).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "expected_max",
+        "description": "An anomaly's expected maximum, when it is a number or a date (anomaly_expected_max).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "cause_category",
+        "description": "A hypothesis's cause class (hypothesis.cause_category); null when it names none.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "locus",
+        "description": "Where in the execution record a hypothesis was raised (hypothesis_locus).",
+        "dataType": "text"
+      },
+      {
+        "columnName": "confidence",
+        "description": "A hypothesis's confidence, from 0 to 1.",
+        "dataType": "double"
+      },
+      {
+        "columnName": "detected_at",
+        "description": "When the anomaly was detected, or the hypothesis's incident was.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_detection_received_at_idx",
+        "indexDef": "INDEX hub_detection_received_at_idx ON jetsapi.hub_detection (received_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "hub_detection_identity_unique",
+        "definition": "CONSTRAINT hub_detection_identity_unique UNIQUE (origin, detection_kind, detection_ref)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_runbook_result",
+    "description": "The runbook_result records the hub's spokes send (jets/hub/contract), one row per origin and identity, the latest received. The columns after the bookkeeping ones are the contract's fields, held equal to its registry by a test.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "origin",
+        "description": "The stack the record describes (the envelope's origin).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "path",
+        "description": "The hubs the record passed through before this one (the envelope's path).",
+        "dataType": "text",
+        "isArray": true,
+        "default": "'{}'",
+        "isNotNull": true
+      },
+      {
+        "columnName": "sender",
+        "description": "The stack that wrote the object the record was read from (the envelope's sender).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "batch",
+        "description": "The key of the object the record was read from, in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "received_at",
+        "description": "When the hub last stored the record.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "request_id",
+        "description": "The hub's request the run was started for.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "runbook",
+        "description": "The runbook's name, its file name without .rb.json.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "run_key",
+        "description": "The run's key at the spoke (runbook_run.key).",
+        "dataType": "long",
+        "isNotNull": true
+      },
+      {
+        "columnName": "status",
+        "description": "The run's status (runbook_run.status).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "started_at",
+        "description": "When the run started.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      },
+      {
+        "columnName": "finished_at",
+        "description": "When the run finished.",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "released_at",
+        "description": "When a person released the result.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      },
+      {
+        "columnName": "released_by_role",
+        "description": "The role of the person who released the result.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "steps",
+        "description": "Each execution of each step, in order.",
+        "dataType": "jsonb",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_runbook_result_received_at_idx",
+        "indexDef": "INDEX hub_runbook_result_received_at_idx ON jetsapi.hub_runbook_result (received_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "hub_runbook_result_identity_unique",
+        "definition": "CONSTRAINT hub_runbook_result_identity_unique UNIQUE (origin, request_id)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_ack",
+    "description": "The ack records the hub's spokes send (jets/hub/contract), one row per origin and identity, the latest received. The columns after the bookkeeping ones are the contract's fields, held equal to its registry by a test.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "origin",
+        "description": "The stack the record describes (the envelope's origin).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "path",
+        "description": "The hubs the record passed through before this one (the envelope's path).",
+        "dataType": "text",
+        "isArray": true,
+        "default": "'{}'",
+        "isNotNull": true
+      },
+      {
+        "columnName": "sender",
+        "description": "The stack that wrote the object the record was read from (the envelope's sender).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "batch",
+        "description": "The key of the object the record was read from, in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "received_at",
+        "description": "When the hub last stored the record.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "request_id",
+        "description": "The request answered.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "outcome",
+        "description": "Accepted or refused.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "refusal_class",
+        "description": "Why a request was refused; null when it was accepted.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "run_key",
+        "description": "The runbook run the request started (runbook_run.key), null when refused.",
+        "dataType": "long"
+      },
+      {
+        "columnName": "acked_at",
+        "description": "When the spoke answered.",
+        "dataType": "timestamptz",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_ack_received_at_idx",
+        "indexDef": "INDEX hub_ack_received_at_idx ON jetsapi.hub_ack (received_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "hub_ack_identity_unique",
+        "definition": "CONSTRAINT hub_ack_identity_unique UNIQUE (origin, request_id)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_spoke",
+    "description": "A hub's registry of its spokes (jets/hub/contract): one row per stack_id, seeded from JETS_HUB_SPOKES_JSON for a direct spoke and added at the first batch for a spoke seen through another hub.",
+    "columns": [
+      {
+        "columnName": "stack_id",
+        "description": "The spoke's stack_id.",
+        "dataType": "text",
+        "isNotNull": true,
+        "isPK": true
+      },
+      {
+        "columnName": "account",
+        "description": "The spoke's AWS account, from JETS_HUB_SPOKES_JSON; null for a spoke seen through another hub.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "group_name",
+        "description": "The group the spoke belongs to (a line of business, say), from JETS_HUB_SPOKES_JSON.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "parent",
+        "description": "The hub the spoke's records come through, a spoke of this hub; null for a direct spoke.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "first_seen_at",
+        "description": "When the hub stored the spoke's first batch; null until then.",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "last_seen_at",
+        "description": "When the hub stored the spoke's latest batch; a spoke is silent after JETS_HUB_SILENT_AFTER_MIN minutes without one.",
+        "dataType": "timestamptz"
+      },
+      {
+        "columnName": "last_batch",
+        "description": "The key of the spoke's latest batch in the hub's bucket.",
+        "dataType": "text"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_ingest_refusal",
+    "description": "An object a hub's ingestion refused (jets/hub/contract): its key, sender, time and refusal class, never its content.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "batch",
+        "description": "The key of the refused object in the hub's bucket.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "sender",
+        "description": "The stack_id of the prefix the object was written under.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "refused_at",
+        "description": "When the ingestion refused it.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "refusal_class",
+        "description": "Which rule the object broke: a RefusalClass of jets/hub/contract, or a class of the ingestion's own.",
+        "dataType": "text",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_ingest_refusal_refused_at_idx",
+        "indexDef": "INDEX hub_ingest_refusal_refused_at_idx ON jetsapi.hub_ingest_refusal (refused_at)"
+      }
+    ]
+  },
+  {
+    "schemaName": "jetsapi",
+    "tableName": "hub_request",
+    "description": "The hub's record of the requests it sent to its spokes (jets/hub/contract). The request a spoke reads names its requester by role; this row keeps the hub user's email, which does not leave the hub.",
+    "columns": [
+      {
+        "columnName": "key",
+        "dataType": "int",
+        "isPK": true
+      },
+      {
+        "columnName": "request_id",
+        "description": "The request's id, as the request and its ack and result carry it.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "stack_id",
+        "description": "The spoke the request is addressed to.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "request_kind",
+        "description": "What is asked: run_runbook, or report_versions (reserved).",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "runbook",
+        "description": "The runbook to run, for run_runbook.",
+        "dataType": "text"
+      },
+      {
+        "columnName": "parameters",
+        "description": "The runbook's parameters by name.",
+        "dataType": "jsonb",
+        "default": "'{}'::jsonb",
+        "isNotNull": true
+      },
+      {
+        "columnName": "requested_by",
+        "description": "The email of the hub user who asked.",
+        "dataType": "text",
+        "isNotNull": true
+      },
+      {
+        "columnName": "requested_at",
+        "description": "When the hub user asked.",
+        "dataType": "timestamptz",
+        "default": "now()",
+        "isNotNull": true
+      },
+      {
+        "columnName": "status",
+        "description": "sent, then accepted or refused when the spoke's ack arrives, then completed when its released result does.",
+        "dataType": "text",
+        "isNotNull": true
+      }
+    ],
+    "indexes": [
+      {
+        "indexName": "hub_request_stack_id_idx",
+        "indexDef": "INDEX hub_request_stack_id_idx ON jetsapi.hub_request (stack_id, requested_at)"
+      }
+    ],
+    "tableConstraints": [
+      {
+        "name": "hub_request_request_id_unique",
+        "definition": "CONSTRAINT hub_request_request_id_unique UNIQUE (request_id)"
+      }
+    ]
   }
 ]

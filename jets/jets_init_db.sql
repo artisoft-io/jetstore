@@ -115,9 +115,17 @@ ON CONFLICT (role) DO UPDATE SET (details, last_update) = (EXCLUDED.details, DEF
 --	                     dialog of the top bar (/pipelineHold, jets/apiserver/api_pipeline_hold.go;
 --	                     the hold itself is jets/pipelinehold). Seeing the hold needs no capability.
 --	                     Granted to designated_admin only (2026-12-11).
+--	- hub_view:          See the fleet screen of a hub: its spokes, their runs, alarms and
+--	                     detections, as the hub's tables hold them (jets/hub/contract). Only a stack
+--	                     deployed as a hub (JETS_HUB_ENABLED) has a fleet to see.
+--	                     Granted to designated_admin only (2026-12-20).
+--	- hub_request:       Propose a runbook run to a spoke from a hub, and read its acknowledgement and
+--	                     released result (jets/hub/contract). The spoke decides: its own runbook
+--	                     capabilities and its own release still apply.
+--	                     Granted to designated_admin only (2026-12-20).
 -- Roles:
---	- designated_admin:  every knowledge_engineer capability, plus delete_session, user_admin and
---	                     pipeline_hold.
+--	- designated_admin:  every knowledge_engineer capability, plus delete_session, user_admin,
+--	                     pipeline_hold, hub_view and hub_request.
 --	                     COPIED ROWS, NOT INHERITANCE: there is no role hierarchy, so a capability
 --	                     later granted to knowledge_engineer is not designated_admin's until a row
 --	                     is added for it here too. Keep the two lists in step.
@@ -154,6 +162,8 @@ WITH seeded (role, capability) AS (VALUES
   ('designated_admin', 'delete_session'),
   ('designated_admin', 'user_admin'),
   ('designated_admin', 'pipeline_hold'),
+  ('designated_admin', 'hub_view'),
+  ('designated_admin', 'hub_request'),
   ('system_role', 'run_pipelines')
 ),
 withdrawn AS (
