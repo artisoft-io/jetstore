@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/hub/transport"
@@ -99,7 +100,7 @@ func (jsComp *JetStoreStackComponents) BuildHub(scope constructs.Construct, stac
 		return
 	}
 	jsComp.HubUiEnvironment = map[string]*string{}
-	jsComp.ApiserverTaskRole = jsComp.newApiserverTaskRole(stack)
+	jsComp.ApiserverTaskRole = jsComp.newApiserverTaskRole(stack, props)
 	if plan.hub != nil {
 		jsComp.buildHubSide(stack, props, alarmAction, plan.hub)
 	}
@@ -124,14 +125,32 @@ func (jsComp *JetStoreStackComponents) BuildHub(scope constructs.Construct, stac
 // are a managed policy of their own, so they do not add to the inline size the two
 // roles share. TestTheApiserverRoleHoldsWhatTheSharedRoleHolds holds the two roles to
 // the same policies, an overflowing one included.
-func (jsComp *JetStoreStackComponents) newApiserverTaskRole(stack awscdk.Stack) awsiam.Role {
+//
+// The role has a name fixed by the stack (apiserverRoleName), unlike EcsTaskRole, whose
+// name CloudFormation makes up: a resource policy outside the stack that names
+// EcsTaskRole's ARN (an imported bucket's, a KMS key's, a secret's, a bucket in another
+// account) does not cover this role, and with a fixed name an operator can add its ARN
+// to such a policy before the deployment that makes the role. The ARN is the stack's
+// ApiserverTaskRoleArn output, and the synth logs it.
+func (jsComp *JetStoreStackComponents) newApiserverTaskRole(stack awscdk.Stack, props *JetstoreOneStackProps) awsiam.Role {
 	shared, ok := jsComp.EcsTaskRole.Node().TryFindChild(jsii.String("DefaultPolicy")).(awsiam.Policy)
 	if !ok || shared == nil {
 		log.Fatal("the hub: EcsTaskRole has no policy to share with the apiserver's task role; BuildHub runs after the role's first grant")
 	}
+	name, err := apiserverRoleName(props, stack.Region())
+	if err != nil {
+		log.Fatal("the hub: ", err)
+	}
 	role := awsiam.NewRole(stack, jsii.String("apiserverTaskRole"), &awsiam.RoleProps{
+		RoleName:    jsii.String(name),
 		AssumedBy:   awsiam.NewServicePrincipal(jsii.String("ecs-tasks.amazonaws.com"), &awsiam.ServicePrincipalOpts{}),
 		Description: jsii.String("The apiserver's task role on a hub or a spoke: EcsTaskRole's policies and the hub's grants"),
+	})
+	arn := fmt.Sprintf("arn:aws:iam::%s:role/%s", *stack.Account(), name)
+	log.Printf("The hub: the apiserver runs as its own task role, %s: add it to any policy outside the stack that names EcsTaskRole and that the apiserver needs", arn)
+	awscdk.NewCfnOutput(stack, jsii.String("ApiserverTaskRoleArn"), &awscdk.CfnOutputProps{
+		Value:       role.RoleArn(),
+		Description: jsii.String("The apiserver's task role on a hub or a spoke, for policies outside the stack that name EcsTaskRole"),
 	})
 	shared.AttachToRole(role)
 	sharedCfn := jsComp.EcsTaskRole.Node().DefaultChild().(awsiam.CfnRole)
@@ -142,6 +161,36 @@ func (jsComp *JetStoreStackComponents) newApiserverTaskRole(stack awscdk.Stack) 
 		Roles:       &[]awsiam.IRole{role},
 	})
 	return role
+}
+
+// apiserverRoleNamePrefix begins the apiserver's task role's name on a hub or a spoke.
+const apiserverRoleNamePrefix = "JetsApiserverRole"
+
+// maxRoleNameLen is IAM's bound on a role's name.
+const maxRoleNameLen = 64
+
+// roleNamePattern is the characters IAM takes in a role's name.
+var roleNamePattern = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]+$`)
+
+// apiserverRoleName is the name of the apiserver's task role on a hub or a spoke:
+// JetsApiserverRole, the stack's suffix (props.MkId), a hyphen and the stack's region,
+// as in JetsApiserverRoleUat-us-east-1. A role's name is the account's, in every
+// region, where the stack's other names (its alarms, its state machines, its
+// database) are the region's: the region keeps two stacks of one account, in two
+// regions and without a suffix, from both naming one role, and the suffix two stacks
+// of one region. The prefix, the hyphen and the longest region today (14
+// characters) leave JETS_STACK_SUFFIX 32 of IAM's 64; a longer one, or a character
+// IAM refuses, stops the synth, rather than the deployment.
+func apiserverRoleName(props *JetstoreOneStackProps, region *string) (string, error) {
+	if region == nil || *awscdk.Token_IsUnresolved(region) || *region == "" {
+		return "", fmt.Errorf("the stack has no region (AWS_REGION), which the apiserver's task role's name ends with")
+	}
+	name := *props.MkId(apiserverRoleNamePrefix) + "-" + *region
+	if len(name) > maxRoleNameLen || !roleNamePattern.MatchString(name) {
+		return "", fmt.Errorf("the apiserver's task role would be named %q, which IAM refuses (at most %d letters, digits and + = , . @ _ -): "+
+			"shorten JETS_STACK_SUFFIX (%q) or drop the characters IAM does not take", name, maxRoleNameLen, props.StackSuffix)
+	}
+	return name, nil
 }
 
 // shareSplitPolicies attaches to role each managed policy CDK makes under the shared

@@ -295,12 +295,32 @@ func ValidateBucketName(name string) error {
 	return nil
 }
 
+// MaxSpokes is the most spokes one hub takes, a decision rather than a limit
+// AWS sets, to be revisited if a fleet needs more.
+//
+// What it keeps clear of is S3's bound on a bucket policy, 20 KB. The hub's
+// bucket policy names every spoke's account as a principal of three statements
+// (buildHubSide, cdk/jetstore_one/stack/build_hub.go), so it grows by about 99
+// bytes a spoke: measured 2026-12-20 at 1,727 bytes for 2 spokes and 11,429 for
+// 100, with the bucket's name at its longest, which puts S3's bound near 190
+// spokes. At 150 the policy is 16,379 bytes, 4,101 short of the bound
+// (TestHubBucketPolicyAtMaxSpokes holds both numbers), which leaves room for a
+// statement added to the policy later without moving the cap.
+//
+// There are two ways past it. A fleet larger than 150 is a tree: a hub may be a
+// spoke of another hub, so a second hub takes the spokes past 150, and the two
+// report to a parent hub (or the second to the first). And where every spoke is
+// in one AWS Organization, the three statements could name the organization
+// (an aws:PrincipalOrgID condition) in place of the accounts, and the policy
+// would no longer grow by spoke; that is a change to buildHubSide, not built.
+const MaxSpokes = 150
+
 // ParseSpokesJSON reads JETS_HUB_SPOKES_JSON: a JSON array of objects with
 // stack_id, account and an optional group, and no other field. It refuses an
-// empty list, a malformed stack_id, account or group, and a stack_id or an
-// account listed twice. An account is the principal the bucket policy grants, so
-// two stacks in one account could not be told apart: each could write the
-// other's prefix.
+// empty list, a list of more than MaxSpokes, a malformed stack_id, account or
+// group, and a stack_id or an account listed twice. An account is the principal
+// the bucket policy grants, so two stacks in one account could not be told
+// apart: each could write the other's prefix.
 func ParseSpokesJSON(raw string) ([]Spoke, error) {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -313,6 +333,11 @@ func ParseSpokesJSON(raw string) ([]Spoke, error) {
 	}
 	if len(spokes) == 0 {
 		return nil, errors.New("the list has no spoke")
+	}
+	if len(spokes) > MaxSpokes {
+		return nil, fmt.Errorf("the list has %d spokes and a hub takes at most %d: give the others to a second hub, "+
+			"and make the two spokes of a parent hub, or the second a spoke of this one, so the fleet is a tree",
+			len(spokes), MaxSpokes)
 	}
 	stackIDs := map[string]bool{}
 	accounts := map[string]bool{}

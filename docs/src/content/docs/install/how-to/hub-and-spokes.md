@@ -26,7 +26,7 @@ setting: both the synth and the apiserver read them through `jets/hub/transport`
 | Setting | Side | Value |
 |---|---|---|
 | `JETS_HUB_ENABLED` | hub | `true` makes the stack a hub. `false`, or unset, does not; anything else stops the synth |
-| `JETS_HUB_SPOKES_JSON` | hub, required | The spokes allowed to write: `[{"stack_id": "lob-a-prod", "account": "123456789012", "group": "Line of business A"}]`. `group` is optional, and seeds the spoke's group on the hub. A `stack_id` or an account listed twice stops the synth |
+| `JETS_HUB_SPOKES_JSON` | hub, required | The spokes allowed to write: `[{"stack_id": "lob-a-prod", "account": "123456789012", "group": "Line of business A"}]`. `group` is optional, and seeds the spoke's group on the hub. At most 150 spokes (see [The size of a fleet](#the-size-of-a-fleet)). A `stack_id` or an account listed twice, or a 151st spoke, stops the synth |
 | `JETS_HUB_SILENT_AFTER_MIN` | hub | Minutes without a batch after which the hub counts a spoke silent; 180 when unset |
 | `JETS_HUB_FORWARD_KINDS` | a hub that is a spoke | The record kinds it forwards to its parent, comma-separated; unset forwards every kind. A hop may narrow what it forwards, never widen it |
 | `JETS_HUB_STACK_ID` | spoke, required | The stack's `stack_id` in its parent's list: 1 to 40 lower-case letters, digits and hyphens, starting with a letter or a digit |
@@ -79,14 +79,48 @@ Each setting reaches the apiserver only when it is set.
 
 **The grants are the apiserver's alone.** Every other ECS task of the stack (the run-reports and
 compute-pipes tasks, the detection task) runs as the shared `EcsTaskRole`. On a stack that is a hub
-or a spoke, the apiserver runs as a role of its own, `apiserverTaskRole`, which has every policy of
-`EcsTaskRole` attached as well (its policy, its managed policies, and any CDK splits off a policy
-too large for IAM), so it holds everything the shared role holds, and the hub's grants besides, in a
-managed policy of their own (`apiserverHubPolicy`).
-A stack that sets no hub setting keeps the apiserver on `EcsTaskRole`, as before.
-**A resource policy outside the stack that names `EcsTaskRole` by its ARN** (an external bucket's or
-KMS key's, say) does not name the apiserver's role: on a hub or a spoke, add `apiserverTaskRole` to
-it if the apiserver needs that resource.
+or a spoke, the apiserver runs as a role of its own, which has every policy of `EcsTaskRole`
+attached as well (its policy, its managed policies, and any CDK splits off a policy too large for
+IAM), so it holds everything the shared role holds, and the hub's grants besides, in a managed
+policy of their own (`apiserverHubPolicy`). This is proved on the whole synthesised stack, with the
+hub on and off (`TestTheRealStacksApiserverRoleHoldsWhatTheSharedRoleHolds`,
+`cdk/jetstore_one/jetstore_one_hub_test.go`).
+A stack that sets no hub setting keeps the apiserver on `EcsTaskRole`, as before, and has no such
+role.
+
+**The apiserver's role has a fixed name**, so its ARN is known before it exists:
+
+```
+arn:aws:iam::<account>:role/JetsApiserverRole<JETS_STACK_SUFFIX>-<region>
+```
+
+for example `JetsApiserverRole-us-east-1` on a stack with no suffix, and
+`JetsApiserverRoleUat-us-east-1` on one whose suffix is `Uat`. The region is in the name because a
+role's name is the account's, in every region. The synth logs the ARN, and the stack's
+`ApiserverTaskRoleArn` output gives it after the deployment. IAM takes at most 64 characters, which
+leaves `JETS_STACK_SUFFIX` 32; a longer suffix, or one with a character IAM does not take, stops the
+synth (`apiserverRoleName`, `stack/build_hub.go`).
+
+## Before the deployment that turns the hub on
+
+**A resource policy outside the stack that names `EcsTaskRole` by its ARN does not name the
+apiserver's own role**, so on the deployment that makes a stack a hub or a spoke, the apiserver loses
+what that policy gave it. Find those policies first, and add the apiserver's role ARN (above) to
+each one the apiserver needs, **before** that deployment: the role's name is fixed, so a policy may
+name it before the role exists. The kinds to look for:
+
+- **Bucket policies** of the buckets the stack imports rather than creates (`JETS_BUCKET_NAME`,
+  `EXTERNAL_BUCKETS`), and of buckets in other accounts that the stack reads or writes.
+- **KMS key policies** of the keys the stack imports (`JETS_S3_KMS_KEY_ARN`,
+  `EXTERNAL_S3_KMS_KEY_ARN`), and of keys in other accounts.
+- **Secrets Manager resource policies** of secrets shared from another account.
+- **Trust policies of roles the apiserver assumes**, in this account or another, that name
+  `EcsTaskRole` as their principal.
+- **Any other resource policy** (an SQS queue's, an SNS topic's) whose principal is `EcsTaskRole`.
+
+The policies the stack itself writes need nothing: the stack grants the apiserver's role everything
+it grants `EcsTaskRole`. Leave `EcsTaskRole` in the outside policies, since the stack's other tasks
+still run as it.
 
 ## Deploy them in order
 
@@ -119,9 +153,25 @@ is in the stack's region, whatever its account. A bucket in another region is re
 private subnets' outbound route, so a spoke whose hub is in another region needs a NAT gateway
 (`JETS_NBR_NAT_GATEWAY`).
 
-**The size of a fleet.** S3 limits a bucket policy to 20 KB. The hub's policy has five statements
-whatever the number of spokes, and each spoke adds its account to the principals of three of them:
-measured on the synthesised policy, resolved with a 63-character bucket name, on 2026-12-20, it is
-1.7 KB with two spokes and 11.4 KB with a hundred, about 100 bytes a spoke
-(`TestHubBucketPolicyDoesNotGrowBySpoke`), so one hub holds about 190 spokes. A larger fleet is a
-tree of hubs.
+## The size of a fleet
+
+**A hub takes at most 150 spokes.** A 151st in `JETS_HUB_SPOKES_JSON` stops the synth, and the
+apiserver refuses it too: both read the list through `ParseSpokesJSON` (`jets/hub/transport`), and
+the cap is its constant `MaxSpokes`. It is a decision rather than a limit AWS sets, and it will be
+revisited if a fleet needs more.
+
+**Why 150.** S3 limits a bucket policy to 20 KB (20,480 bytes). The hub's policy has five statements
+whatever the number of spokes, and each spoke adds its account to the principals of three of them.
+Measured on the synthesised policy, resolved with a 63-character bucket name, on 2026-12-20: 1,727
+bytes with two spokes, 11,429 with a hundred, 99 bytes a spoke
+(`TestHubBucketPolicyDoesNotGrowBySpoke`), so S3's limit falls near 190 spokes. At 150 the policy is
+16,379 bytes, 4,101 short of the limit (`TestHubBucketPolicyAtMaxSpokes`, which holds at least 4,000
+to spare), which leaves room for a statement added to the policy later without moving the cap.
+
+**Past 150 spokes**, two ways:
+
+- **A tree of hubs.** A hub may be a spoke of another hub, so a second hub takes the spokes past 150,
+  and the two report to a parent hub (or the second to the first). This works today.
+- **One AWS Organization.** Where every spoke is in one organization, the three statements could
+  name the organization, with an `aws:PrincipalOrgID` condition, in place of the accounts, and the
+  policy would no longer grow by spoke. This is not built.

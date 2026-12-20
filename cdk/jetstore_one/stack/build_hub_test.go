@@ -314,6 +314,54 @@ func TestHubBuildsTheBucketItsPolicyAndItsAlarms(t *testing.T) {
 	}
 }
 
+// On a hub or a spoke the apiserver's task role has a name the stack fixes, with the
+// stack's suffix and region, so an operator can put its ARN in a policy outside the
+// stack before deploying; the ARN is a stack output.
+func TestTheApiserverRoleIsNamedForTheStack(t *testing.T) {
+	for suffix, want := range map[string]string{"": "JetsApiserverRole-us-east-2", "Uat": "JetsApiserverRoleUat-us-east-2"} {
+		clearHubSettings(t)
+		t.Setenv(transport.EnvHubStackID, "spoke-1")
+		t.Setenv(transport.EnvHubBucket, spokeBucket)
+		stack, jsComp := newHubTestStack(t)
+		jsComp.BuildHub(stack, stack, &JetstoreOneStackProps{StackSuffix: suffix}, nil)
+		var names []string
+		for id, r := range resourcesOf(t, stack, "AWS::IAM::Role") {
+			if strings.HasPrefix(id, "apiserverTaskRole") {
+				names = append(names, asJSON(t, r["Properties"].(map[string]any)["RoleName"]))
+			}
+		}
+		if len(names) != 1 || names[0] != `"`+want+`"` {
+			t.Errorf("suffix %q: the apiserver's role is named %v, want %s", suffix, names, want)
+		}
+		outputs := *assertions.Template_FromStack(stack, nil).FindOutputs(jsii.String("ApiserverTaskRoleArn"), nil)
+		out, ok := outputs["ApiserverTaskRoleArn"]
+		if !ok {
+			t.Errorf("suffix %q: no output ApiserverTaskRoleArn", suffix)
+		} else if v := asJSON(t, (*out)["Value"]); !strings.HasPrefix(v, `{"Fn::GetAtt":["apiserverTaskRole`) || !strings.HasSuffix(v, `","Arn"]}`) {
+			t.Errorf("suffix %q: the output ApiserverTaskRoleArn is %s, want the role's ARN", suffix, v)
+		}
+	}
+}
+
+// The role's name fits IAM's 64 characters with the longest region and a suffix of up
+// to 32, and a name IAM would refuse stops the synth, naming JETS_STACK_SUFFIX.
+func TestApiserverRoleNameFitsIam(t *testing.T) {
+	region := jsii.String("ap-southeast-4")
+	name, err := apiserverRoleName(&JetstoreOneStackProps{StackSuffix: strings.Repeat("S", 32)}, region)
+	if err != nil || len(name) != maxRoleNameLen {
+		t.Errorf("a 32-character suffix: %q (%d characters), %v; want a name of %d", name, len(name), err, maxRoleNameLen)
+	}
+	for what, suffix := range map[string]string{"a 33-character suffix": strings.Repeat("S", 33), "a suffix with a slash": "Uat/1", "a suffix with a space": "Uat 1"} {
+		if name, err := apiserverRoleName(&JetstoreOneStackProps{StackSuffix: suffix}, region); err == nil || !strings.Contains(err.Error(), "JETS_STACK_SUFFIX") {
+			t.Errorf("%s: %q, %v; want a refusal naming JETS_STACK_SUFFIX", what, name, err)
+		}
+	}
+	stack := awscdk.NewStack(awscdk.NewApp(nil), jsii.String("NoRegion"), nil)
+	if name, err := apiserverRoleName(&JetstoreOneStackProps{}, stack.Region()); err == nil {
+		t.Errorf("a stack with no region: %q, want a refusal", name)
+	}
+}
+
 const spokeBucket = "parent-hub-bucket"
 
 func TestSpokeGrantsItsOwnPrefixOnly(t *testing.T) {
@@ -416,6 +464,7 @@ func TestHubPlanRefusesWrongSettings(t *testing.T) {
 		"a spoke with no bucket":         {map[string]string{transport.EnvHubStackID: "spoke-1"}, transport.EnvHubBucket},
 		"an account listed twice":        {map[string]string{transport.EnvHubEnabled: "true", transport.EnvHubSpokesJSON: `[{"stack_id": "a", "account": "111111111111"}, {"stack_id": "b", "account": "111111111111"}]`}, transport.EnvHubSpokesJSON},
 		"enabled that is not true/false": {map[string]string{transport.EnvHubEnabled: "1"}, transport.EnvHubEnabled},
+		"more spokes than a hub takes":   {map[string]string{transport.EnvHubEnabled: "true", transport.EnvHubSpokesJSON: spokesJSON(transport.MaxSpokes + 1)}, transport.EnvHubSpokesJSON},
 	} {
 		t.Run(what, func(t *testing.T) {
 			clearHubSettings(t)

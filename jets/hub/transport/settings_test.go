@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -202,6 +203,38 @@ func TestParseSpokesJSONRefusals(t *testing.T) {
 		if got, err := ParseSpokesJSON(raw); err == nil {
 			t.Errorf("%s: accepted, giving %+v", what, got)
 		}
+	}
+}
+
+// A hub takes MaxSpokes spokes, 150, and refuses one more with a message that says
+// what to do instead.
+func TestParseSpokesJSONTakesAtMostMaxSpokes(t *testing.T) {
+	list := func(n int) string {
+		var items []string
+		for i := range n {
+			items = append(items, fmt.Sprintf(`{"stack_id": "spoke-%d", "account": "%012d"}`, i+1, 100000000000+i))
+		}
+		return "[" + strings.Join(items, ",") + "]"
+	}
+	if MaxSpokes != 150 {
+		t.Errorf("MaxSpokes is %d; the cap is 150, and its comment and the CDK's measurement say why", MaxSpokes)
+	}
+	if got, err := ParseSpokesJSON(list(MaxSpokes)); err != nil || len(got) != MaxSpokes {
+		t.Errorf("%d spokes: %d read, %v; want all of them", MaxSpokes, len(got), err)
+	}
+	_, err := ParseSpokesJSON(list(MaxSpokes + 1))
+	if err == nil {
+		t.Fatalf("%d spokes: accepted", MaxSpokes+1)
+	}
+	for _, want := range []string{"151 spokes", "at most 150", "second hub", "parent hub"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%d spokes: %q does not say %q", MaxSpokes+1, err, want)
+		}
+	}
+	// The hub's settings refuse it too, which is what the synth and the apiserver read.
+	_, ok, err := hubSettingsFrom(env(map[string]string{EnvHubEnabled: "true", EnvHubSpokesJSON: list(MaxSpokes + 1)}))
+	if ok || err == nil || !strings.Contains(err.Error(), EnvHubSpokesJSON) {
+		t.Errorf("hubSettingsFrom with %d spokes gave ok=%v, %v; want a refusal naming %s", MaxSpokes+1, ok, err, EnvHubSpokesJSON)
 	}
 }
 
