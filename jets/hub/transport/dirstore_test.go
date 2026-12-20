@@ -26,7 +26,7 @@ func TestDirStore(t *testing.T) {
 func TestDirStoreListsMalformedKeysAndNotItsTemporaryFiles(t *testing.T) {
 	root := t.TempDir()
 	s, _ := transport.NewDirStore(root)
-	p, _ := transport.Prefix("spoke-1", transport.Telemetry)
+	p, _ := transport.Prefix(transport.Address{Account: "111111111111", StackID: "spoke-1"}, transport.Telemetry)
 	dir := filepath.Join(root, filepath.FromSlash(p))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestDirStoreListsMalformedKeysAndNotItsTemporaryFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	good, _ := transport.TelemetryKey("spoke-1", transport.NewBatchName(time.Now()))
+	good, _ := transport.TelemetryKey(transport.Address{Account: "111111111111", StackID: "spoke-1"}, transport.NewBatchName(time.Now()))
 	if err := s.Put(context.Background(), good, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}

@@ -17,9 +17,14 @@ import (
 func Run(t *testing.T, newStore func(t *testing.T) transport.Store) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 20, 15, 30, 45, 123_000_000, time.UTC)
+	// Two spokes in one account cannot be, but the listing of a prefix is tested
+	// against a key that shares its account, its stack_id's start, or neither.
+	addr := func(stackID string) transport.Address {
+		return transport.Address{Account: "111111111111", StackID: stackID}
+	}
 	key := func(t *testing.T, stackID string, f transport.Folder, at time.Time) string {
 		t.Helper()
-		k, err := transport.Key(stackID, f, transport.NewName(at))
+		k, err := transport.Key(addr(stackID), f, transport.NewName(at))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,8 +66,11 @@ func Run(t *testing.T, newStore func(t *testing.T) transport.Store) {
 
 	t.Run("malformed keys and prefixes are refused before the bucket", func(t *testing.T) {
 		s := newStore(t)
-		for _, bad := range []string{"", "spokes/spoke-a/telemetry/x.json", "spokes/Spoke/telemetry/" + transport.NewName(t0) + ".json",
-			"spokes/spoke-a/other/" + transport.NewName(t0) + ".json", "spokes/spoke-a/telemetry/../" + transport.NewName(t0) + ".json"} {
+		for _, bad := range []string{"", "spokes/111111111111/spoke-a/telemetry/x.json",
+			"spokes/111111111111/Spoke/telemetry/" + transport.NewName(t0) + ".json",
+			"spokes/spoke-a/telemetry/" + transport.NewName(t0) + ".json",
+			"spokes/111111111111/spoke-a/other/" + transport.NewName(t0) + ".json",
+			"spokes/111111111111/spoke-a/telemetry/../" + transport.NewName(t0) + ".json"} {
 			if err := s.Put(ctx, bad, []byte("{}")); err == nil {
 				t.Errorf("Put(%q) succeeded, want a refusal", bad)
 			}
@@ -70,13 +78,14 @@ func Run(t *testing.T, newStore func(t *testing.T) transport.Store) {
 				t.Errorf("Get(%q) gave %v, want a refusal of the key", bad, err)
 			}
 		}
-		for _, bad := range []string{"", "spokes", "other/", "spokes/spoke-a", "spokes/spoke-a/other/", "spokes/spoke-a/telemetry/x/"} {
+		for _, bad := range []string{"", "spokes", "other/", "spokes/spoke-a/", "spokes/111111111111/spoke-a",
+			"spokes/111111111111/spoke-a/other/", "spokes/111111111111/spoke-a/telemetry/x/"} {
 			if _, _, err := s.List(ctx, bad, "", 0); err == nil {
 				t.Errorf("List(%q) succeeded, want a refusal", bad)
 			}
 		}
-		p, _ := transport.Prefix("spoke-a", transport.Telemetry)
-		if _, _, err := s.List(ctx, p, "spokes/spoke-b/telemetry/x", 0); err == nil {
+		p, _ := transport.Prefix(addr("spoke-a"), transport.Telemetry)
+		if _, _, err := s.List(ctx, p, "spokes/111111111111/spoke-b/telemetry/x", 0); err == nil {
 			t.Error("List after a key outside the prefix succeeded, want a refusal")
 		}
 		if _, _, err := s.List(ctx, p, "", transport.MaxListLimit+1); err == nil {
@@ -104,14 +113,15 @@ func Run(t *testing.T, newStore func(t *testing.T) transport.Store) {
 			want = append(want, k)
 		}
 		// Others that the listing must not return.
+		other, _ := transport.TelemetryKey(transport.Address{Account: "222222222222", StackID: "spoke-a"}, transport.NewName(t0))
 		for _, k := range []string{key(t, "spoke-a", transport.Acks, t0), key(t, "spoke-ab", transport.Telemetry, t0),
-			key(t, "spoke-b", transport.Telemetry, t0)} {
+			key(t, "spoke-b", transport.Telemetry, t0), other} {
 			if err := s.Put(ctx, k, []byte("{}")); err != nil {
 				t.Fatal(err)
 			}
 		}
 		sorted := []string{want[1], want[3], want[4], want[0], want[2]}
-		p, _ := transport.Prefix("spoke-a", transport.Telemetry)
+		p, _ := transport.Prefix(addr("spoke-a"), transport.Telemetry)
 
 		got, more, err := s.List(ctx, p, "", 0)
 		if err != nil || more || fmt.Sprint(got) != fmt.Sprint(sorted) {
@@ -144,16 +154,21 @@ func Run(t *testing.T, newStore func(t *testing.T) transport.Store) {
 		if err != nil || len(got) != 0 {
 			t.Errorf("List after the last key gave %v, %v; want nothing", got, err)
 		}
-		sp, _ := transport.SpokePrefix("spoke-a")
+		sp, _ := transport.SpokePrefix(addr("spoke-a"))
 		got, _, _ = s.List(ctx, sp, "", 0)
 		if len(got) != 6 {
 			t.Errorf("List of the spoke's prefix gave %d keys %v, want 6 (five batches and an ack)", len(got), got)
+		}
+		ap, _ := transport.AccountPrefix("111111111111")
+		got, _, _ = s.List(ctx, ap, "", 0)
+		if len(got) != 8 {
+			t.Errorf("List of the account's prefix gave %d keys %v, want 8 (the spoke's six and two other stacks')", len(got), got)
 		}
 	})
 
 	t.Run("list of an empty prefix is empty", func(t *testing.T) {
 		s := newStore(t)
-		p, _ := transport.Prefix("spoke-a", transport.Requests)
+		p, _ := transport.Prefix(addr("spoke-a"), transport.Requests)
 		got, more, err := s.List(ctx, p, "", 0)
 		if err != nil || more || len(got) != 0 {
 			t.Fatalf("List gave %v, %v, %v; want nothing", got, more, err)

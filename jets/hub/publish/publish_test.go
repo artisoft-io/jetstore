@@ -31,6 +31,9 @@ func TestMain(m *testing.M) { dbtest.Main(m) }
 
 const self = "spoke-one"
 
+// selfAccount is the spoke's own AWS account, the first segment of its keys.
+const selfAccount = "111111111111"
+
 // forbidden is what the seeded rows carry and no batch may: a file key, an
 // email, failure details, the input span, an anomaly's subject and expected
 // basis, a member's date in a value, prose in a value, a hypothesis's cause and
@@ -126,7 +129,7 @@ func newPublisher(t *testing.T, pool *pgxpool.Pool) (*Publisher, *transport.DirS
 	}
 	cw := &fakeCloudWatch{state: cwtypes.StateValueAlarm, at: time.Now().Add(-time.Hour)}
 	return &Publisher{
-		DB: pool, Store: store, StackID: self,
+		DB: pool, Store: store, StackID: self, Account: selfAccount,
 		JetstoreVersion: "2026.12.20", WorkspaceName: "ws",
 		Alarms: &CloudWatchAlarms{API: cw, Names: []string{"CPUUtilizationAlarmTwo", "autoServerFailedTwo"}},
 	}, store, cw
@@ -136,7 +139,7 @@ func newPublisher(t *testing.T, pool *pgxpool.Pool) (*Publisher, *transport.DirS
 func written(t *testing.T, store *transport.DirStore) ([][]byte, []contract.Envelope) {
 	t.Helper()
 	ctx := context.Background()
-	prefix, _ := transport.Prefix(self, transport.Telemetry)
+	prefix, _ := transport.Prefix(transport.Address{Account: selfAccount, StackID: self}, transport.Telemetry)
 	keys, _, err := store.List(ctx, prefix, "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -675,8 +678,13 @@ func TestNothingStartsWithTheSettingsUnset(t *testing.T) {
 	t.Setenv(transport.EnvHubPublishIntervalMin, "15")
 	t.Setenv("AWS_REGION", "us-east-2")
 	t.Setenv(transport.EnvHubAlarmNames, "a,b,,a")
+	t.Setenv(transport.EnvHubSelfAccount, "")
+	if p, _, err := FromEnv(context.Background(), nil); p != nil || err == nil {
+		t.Errorf("a spoke with no %s made %v, %v; want an error", transport.EnvHubSelfAccount, p, err)
+	}
+	t.Setenv(transport.EnvHubSelfAccount, selfAccount)
 	p, interval, err := FromEnv(context.Background(), nil)
-	if err != nil || p == nil || interval != 15*time.Minute || p.Forward != nil {
+	if err != nil || p == nil || interval != 15*time.Minute || p.Forward != nil || p.Account != selfAccount || p.StackID != self {
 		t.Fatalf("FromEnv: %v, %v, %v", p, interval, err)
 	}
 	if cw, ok := p.Alarms.(*CloudWatchAlarms); !ok || !slices.Equal(cw.Names, []string{"a", "b"}) {

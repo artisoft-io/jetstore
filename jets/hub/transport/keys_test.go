@@ -21,39 +21,51 @@ func TestValidateStackID(t *testing.T) {
 	}
 }
 
+// a1 is a spoke's address in the tests.
+var a1 = Address{Account: "111111111111", StackID: "spoke-1"}
+
 func TestTheKeyLayout(t *testing.T) {
 	name := "20261220T153045.123Z-0123456789ab"
 	for _, tc := range []struct {
-		make func(string, string) (string, error)
+		make func(Address, string) (string, error)
 		want string
 	}{
-		{TelemetryKey, "spokes/spoke-1/telemetry/" + name + ".json"},
-		{RequestKey, "spokes/spoke-1/requests/" + name + ".json"},
-		{AckKey, "spokes/spoke-1/acks/" + name + ".json"},
-		{ResultKey, "spokes/spoke-1/results/" + name + ".json"},
+		{TelemetryKey, "spokes/111111111111/spoke-1/telemetry/" + name + ".json"},
+		{RequestKey, "spokes/111111111111/spoke-1/requests/" + name + ".json"},
+		{AckKey, "spokes/111111111111/spoke-1/acks/" + name + ".json"},
+		{ResultKey, "spokes/111111111111/spoke-1/results/" + name + ".json"},
 	} {
-		got, err := tc.make("spoke-1", name)
+		got, err := tc.make(a1, name)
 		if err != nil || got != tc.want {
 			t.Errorf("got %q, %v; want %q", got, err, tc.want)
 		}
 		parsed, err := ParseKey(got)
-		if err != nil || parsed.StackID != "spoke-1" || parsed.Name != name {
+		if err != nil || parsed.Address() != a1 || parsed.Name != name {
 			t.Errorf("ParseKey(%q) gave %+v, %v", got, parsed, err)
 		}
 	}
-	if p, err := Prefix("spoke-1", Requests); err != nil || p != "spokes/spoke-1/requests/" {
+	if p, err := Prefix(a1, Requests); err != nil || p != "spokes/111111111111/spoke-1/requests/" {
 		t.Errorf("Prefix gave %q, %v", p, err)
 	}
-	if p, err := SpokePrefix("spoke-1"); err != nil || p != "spokes/spoke-1/" {
+	if p, err := SpokePrefix(a1); err != nil || p != "spokes/111111111111/spoke-1/" {
 		t.Errorf("SpokePrefix gave %q, %v", p, err)
 	}
-	if _, err := TelemetryKey("Spoke", name); err == nil {
-		t.Error("a key for a malformed stack_id was made")
+	if p, err := AccountPrefix("111111111111"); err != nil || p != "spokes/111111111111/" {
+		t.Errorf("AccountPrefix gave %q, %v", p, err)
 	}
-	if _, err := TelemetryKey("spoke-1", "x"); err == nil {
+	for _, bad := range []Address{{Account: "111111111111", StackID: "Spoke"}, {Account: "11111111111", StackID: "spoke-1"},
+		{Account: "", StackID: "spoke-1"}, {Account: "spoke-1", StackID: "111111111111"}} {
+		if _, err := TelemetryKey(bad, name); err == nil {
+			t.Errorf("a key for the malformed address %+v was made", bad)
+		}
+	}
+	if _, err := AccountPrefix("spoke-1"); err == nil {
+		t.Error("an account prefix for a malformed account was made")
+	}
+	if _, err := TelemetryKey(a1, "x"); err == nil {
 		t.Error("a key for a malformed name was made")
 	}
-	if _, err := Key("spoke-1", Folder("other"), name); err == nil {
+	if _, err := Key(a1, Folder("other"), name); err == nil {
 		t.Error("a key for an unknown folder was made")
 	}
 }
@@ -63,15 +75,18 @@ func TestParseKeyRefusesWhatTheLayoutDoesNotMake(t *testing.T) {
 	for _, bad := range []string{
 		"",
 		"spokes/",
-		"other/spoke-1/telemetry/" + name + ".json",
-		"spokes/spoke-1/telemetry/" + name,
-		"spokes/spoke-1/telemetry/" + name + ".txt",
-		"spokes/spoke-1/telemetry/sub/" + name + ".json",
-		"spokes/spoke-1/other/" + name + ".json",
-		"spokes/Spoke-1/telemetry/" + name + ".json",
-		"spokes/spoke-1/telemetry/20261320T153045.123Z-0123456789ab.json", // month 13
-		"spokes/spoke-1/telemetry/20261220T153045.123Z-0123456789AB.json",
-		"spokes/spoke-1/telemetry/john-smith.json",
+		"other/111111111111/spoke-1/telemetry/" + name + ".json",
+		"spokes/spoke-1/telemetry/" + name + ".json", // no account
+		"spokes/11111111111/spoke-1/telemetry/" + name + ".json",
+		"spokes/1111111111111/spoke-1/telemetry/" + name + ".json",
+		"spokes/111111111111/spoke-1/telemetry/" + name,
+		"spokes/111111111111/spoke-1/telemetry/" + name + ".txt",
+		"spokes/111111111111/spoke-1/telemetry/sub/" + name + ".json",
+		"spokes/111111111111/spoke-1/other/" + name + ".json",
+		"spokes/111111111111/Spoke-1/telemetry/" + name + ".json",
+		"spokes/111111111111/spoke-1/telemetry/20261320T153045.123Z-0123456789ab.json", // month 13
+		"spokes/111111111111/spoke-1/telemetry/20261220T153045.123Z-0123456789AB.json",
+		"spokes/111111111111/spoke-1/telemetry/john-smith.json",
 	} {
 		if _, err := ParseKey(bad); !errors.Is(err, ErrMalformedKey) {
 			t.Errorf("ParseKey(%q) gave %v, want ErrMalformedKey", bad, err)
@@ -114,13 +129,15 @@ func TestNamesSortByTime(t *testing.T) {
 }
 
 func TestValidateListPrefix(t *testing.T) {
-	for _, ok := range []string{"spokes/", "spokes/spoke-1/", "spokes/spoke-1/telemetry/", "spokes/spoke-1/results/"} {
+	for _, ok := range []string{"spokes/", "spokes/111111111111/", "spokes/111111111111/spoke-1/",
+		"spokes/111111111111/spoke-1/telemetry/", "spokes/111111111111/spoke-1/results/"} {
 		if err := ValidateListPrefix(ok); err != nil {
 			t.Errorf("ValidateListPrefix(%q): %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "spokes", "spokes/spoke-1", "spokes/spoke-1/telemetry", "spokes/spoke-1/x/",
-		"spokes/spoke-1/telemetry/a/", "spokes//", "other/"} {
+	for _, bad := range []string{"", "spokes", "spokes/spoke-1/", "spokes/111111111111", "spokes/111111111111/spoke-1",
+		"spokes/111111111111/spoke-1/telemetry", "spokes/111111111111/spoke-1/x/", "spokes/111111111111/Spoke-1/",
+		"spokes/111111111111/spoke-1/telemetry/a/", "spokes//", "spokes/111111111111//", "other/"} {
 		if err := ValidateListPrefix(bad); err == nil {
 			t.Errorf("ValidateListPrefix(%q) accepted it", bad)
 		}

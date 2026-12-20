@@ -217,3 +217,35 @@ func TestValidateBucketName(t *testing.T) {
 		}
 	}
 }
+
+// A spoke's address is its stack_id and the account the CDK sets on its
+// apiserver; with no account it has none, and a malformed one is refused.
+func TestSpokeAddress(t *testing.T) {
+	base := map[string]string{EnvHubStackID: "spoke-1", EnvHubBucket: "hub-bucket"}
+	s, ok, err := spokeSettingsFrom(env(base))
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if _, err := s.Address(); err == nil || !strings.Contains(err.Error(), EnvHubSelfAccount) {
+		t.Errorf("a spoke with no account gave an address, or an error not naming %s: %v", EnvHubSelfAccount, err)
+	}
+	base[EnvHubSelfAccount] = "111111111111"
+	s, _, err = spokeSettingsFrom(env(base))
+	if a, aerr := s.Address(); err != nil || aerr != nil || a != (Address{Account: "111111111111", StackID: "spoke-1"}) {
+		t.Errorf("the address is %+v, %v, %v", a, err, aerr)
+	}
+	base[EnvHubSelfAccount] = "1111"
+	if _, _, err := spokeSettingsFrom(env(base)); err == nil || !strings.Contains(err.Error(), EnvHubSelfAccount) {
+		t.Errorf("a malformed account gave %v, want an error naming %s", err, EnvHubSelfAccount)
+	}
+	// The account alone does not make a stack a spoke: it is not a deployment setting.
+	if _, ok, err := spokeSettingsFrom(env(map[string]string{EnvHubSelfAccount: "111111111111"})); ok || err != nil {
+		t.Errorf("the account alone gave ok=%v, %v; want off", ok, err)
+	}
+	if !slices.Contains(SpokeSettingNames(), EnvHubStackID) || slices.Contains(SpokeSettingNames(), EnvHubSelfAccount) {
+		t.Errorf("%s is a deployment setting: %v", EnvHubSelfAccount, SpokeSettingNames())
+	}
+	if a := (Spoke{StackID: "spoke-2", Account: "222222222222", Group: "g"}).Address(); a != (Address{Account: "222222222222", StackID: "spoke-2"}) {
+		t.Errorf("Spoke.Address gave %+v", a)
+	}
+}

@@ -3,6 +3,7 @@ package stack
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -31,19 +32,77 @@ func clearHubSettings(t *testing.T) {
 	}
 }
 
-// newHubTestStack is a stack holding what BuildHub reads: the shared task role.
+// newHubTestStack is a stack holding what BuildHub reads: the shared task role,
+// with its first grant, as jetstore_one.go makes it.
 func newHubTestStack(t *testing.T) (awscdk.Stack, *JetStoreStackComponents) {
 	t.Helper()
 	app := awscdk.NewApp(nil)
 	stack := awscdk.NewStack(app, jsii.String("HubTestStack"), &awscdk.StackProps{
 		Env: &awscdk.Environment{Account: jsii.String("999999999999"), Region: jsii.String("us-east-2")},
 	})
-	jsComp := &JetStoreStackComponents{
-		EcsTaskRole: awsiam.NewRole(stack, jsii.String("taskRole"), &awsiam.RoleProps{
-			AssumedBy: awsiam.NewServicePrincipal(jsii.String("ecs-tasks.amazonaws.com"), nil),
-		}),
+	return stack, &JetStoreStackComponents{EcsTaskRole: newSharedTaskRole(stack)}
+}
+
+// newSharedTaskRole is EcsTaskRole as jetstore_one.go makes it, with its first grant.
+func newSharedTaskRole(stack awscdk.Stack) awsiam.Role {
+	role := awsiam.NewRole(stack, jsii.String("taskRole"), &awsiam.RoleProps{
+		AssumedBy: awsiam.NewServicePrincipal(jsii.String("ecs-tasks.amazonaws.com"), &awsiam.ServicePrincipalOpts{}),
+	})
+	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		Actions:   jsii.Strings("logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"),
+		Resources: jsii.Strings("*"),
+	}))
+	return role
+}
+
+// rolePolicy is a policy of the template and the logical ids of the roles it is
+// attached to.
+type rolePolicy struct {
+	id         string
+	roles      []string
+	statements []map[string]any
+}
+
+// policiesOf is every AWS::IAM::Policy and AWS::IAM::ManagedPolicy of the template.
+func policiesOf(t *testing.T, stack awscdk.Stack) []rolePolicy {
+	t.Helper()
+	var out []rolePolicy
+	for _, typ := range []string{"AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"} {
+		for id, r := range resourcesOf(t, stack, typ) {
+			props, _ := r["Properties"].(map[string]any)
+			p := rolePolicy{id: id}
+			roles, _ := props["Roles"].([]any)
+			for _, ref := range roles {
+				if m, ok := ref.(map[string]any); ok {
+					p.roles = append(p.roles, m["Ref"].(string))
+				}
+			}
+			sort.Strings(p.roles)
+			doc, _ := props["PolicyDocument"].(map[string]any)
+			stmts, _ := doc["Statement"].([]any)
+			for _, s := range stmts {
+				p.statements = append(p.statements, s.(map[string]any))
+			}
+			out = append(out, p)
+		}
 	}
-	return stack, jsComp
+	return out
+}
+
+// roleStatements is every statement of the policies attached to the role whose
+// logical id starts with prefix, as JSON text.
+func roleStatements(t *testing.T, stack awscdk.Stack, prefix string) string {
+	t.Helper()
+	var out []map[string]any
+	for _, p := range policiesOf(t, stack) {
+		for _, r := range p.roles {
+			if strings.HasPrefix(r, prefix) {
+				out = append(out, p.statements...)
+				break
+			}
+		}
+	}
+	return asJSON(t, out)
 }
 
 func alarmActionFor(stack awscdk.Stack) awscloudwatch.IAlarmAction {
@@ -105,8 +164,12 @@ func TestHubUnsetBuildsNothing(t *testing.T) {
 		if got := templateJSON(t, after); got != want {
 			t.Errorf("empty=%v: the template changed:\n%s\nwant:\n%s", empty, got, want)
 		}
-		if jsComp.HubUiEnvironment != nil || jsComp.HubBucket != nil {
-			t.Errorf("empty=%v: HubUiEnvironment %v and HubBucket %v, want both nil", empty, jsComp.HubUiEnvironment, jsComp.HubBucket)
+		if jsComp.HubUiEnvironment != nil || jsComp.HubBucket != nil || jsComp.ApiserverTaskRole != nil {
+			t.Errorf("empty=%v: HubUiEnvironment %v, HubBucket %v and ApiserverTaskRole %v, want all nil", empty,
+				jsComp.HubUiEnvironment, jsComp.HubBucket, jsComp.ApiserverTaskRole)
+		}
+		if jsComp.ApiserverRole() != jsComp.EcsTaskRole {
+			t.Errorf("empty=%v: the apiserver does not run as EcsTaskRole", empty)
 		}
 	}
 }
@@ -155,45 +218,48 @@ func TestHubBuildsTheBucketItsPolicyAndItsAlarms(t *testing.T) {
 	if !tls {
 		t.Error("no statement refuses a request without TLS")
 	}
-	for i, spoke := range []struct{ id, account string }{{"spoke-1", "111111111111"}, {"spoke-2", "222222222222"}} {
-		n := string(rune('1' + i))
-		write, read, list := bySid["Spoke"+n+"Write"], bySid["Spoke"+n+"ReadRequests"], bySid["Spoke"+n+"ListRequests"]
-		if write == nil || read == nil || list == nil {
-			t.Fatalf("spoke %s: statements %v", spoke.id, keysOf(bySid))
-		}
-		for _, s := range []map[string]any{write, read, list} {
-			if p := asJSON(t, s["Principal"]); !strings.Contains(p, ":iam::"+spoke.account+":root") {
-				t.Errorf("spoke %s: principal %s, want account %s", spoke.id, p, spoke.account)
-			}
-			if s["Effect"] != "Allow" {
-				t.Errorf("spoke %s: effect %v", spoke.id, s["Effect"])
+	write, read, list := bySid["SpokesWrite"], bySid["SpokesReadRequests"], bySid["SpokesListRequests"]
+	if write == nil || read == nil || list == nil {
+		t.Fatalf("statements %v", keysOf(bySid))
+	}
+	for _, s := range []map[string]any{write, read, list} {
+		p := asJSON(t, s["Principal"])
+		for _, account := range []string{"111111111111", "222222222222"} {
+			if !strings.Contains(p, ":iam::"+account+":root") {
+				t.Errorf("principal %s, want account %s", p, account)
 			}
 		}
-		if write["Action"] != "s3:PutObject" || read["Action"] != "s3:GetObject" || list["Action"] != "s3:ListBucket" {
-			t.Errorf("spoke %s: actions %v, %v, %v", spoke.id, write["Action"], read["Action"], list["Action"])
+		if strings.Count(p, ":root") != 2 || s["Effect"] != "Allow" {
+			t.Errorf("statement %v: effect %v, principals %s, want the two spokes' accounts", s["Sid"], s["Effect"], p)
 		}
-		w := asJSON(t, write["Resource"])
-		for _, f := range []string{"telemetry", "acks", "results"} {
-			if !strings.Contains(w, "/spokes/"+spoke.id+"/"+f+"/*") {
-				t.Errorf("spoke %s may not write %s: %s", spoke.id, f, w)
-			}
+	}
+	if write["Action"] != "s3:PutObject" || read["Action"] != "s3:GetObject" || list["Action"] != "s3:ListBucket" {
+		t.Errorf("actions %v, %v, %v", write["Action"], read["Action"], list["Action"])
+	}
+	// Each account reaches its own account's prefix only: the policy variable,
+	// which S3 fills in with the caller's account, is the account segment.
+	const own = "/spokes/${aws:PrincipalAccount}/*/"
+	w := asJSON(t, write["Resource"])
+	for _, f := range []string{"telemetry", "acks", "results"} {
+		if !strings.Contains(w, own+f+"/*") {
+			t.Errorf("a spoke may not write %s: %s", f, w)
 		}
-		if strings.Contains(w, "requests") || strings.Count(w, "/spokes/") != 3 {
-			t.Errorf("spoke %s may write beyond its three folders: %s", spoke.id, w)
-		}
-		if r := asJSON(t, read["Resource"]); !strings.Contains(r, "/spokes/"+spoke.id+"/requests/*") || strings.Count(r, "/spokes/") != 1 {
-			t.Errorf("spoke %s reads %s, want its requests only", spoke.id, r)
-		}
-		if c := asJSON(t, list["Condition"]); c != `{"StringLike":{"s3:prefix":"spokes/`+spoke.id+`/requests/*"}}` {
-			t.Errorf("spoke %s lists under %s, want its requests only", spoke.id, c)
-		}
+	}
+	if strings.Contains(w, "requests") || strings.Count(w, "/spokes/") != 3 || strings.Count(w, own) != 3 {
+		t.Errorf("a spoke may write beyond its three folders: %s", w)
+	}
+	if r := asJSON(t, read["Resource"]); !strings.Contains(r, own+"requests/*") || strings.Count(r, "/spokes/") != 1 {
+		t.Errorf("a spoke reads %s, want its requests only", r)
+	}
+	if c := asJSON(t, list["Condition"]); c != `{"StringLike":{"s3:prefix":"spokes/${aws:PrincipalAccount}/*/requests/*"}}` {
+		t.Errorf("a spoke lists under %s, want its requests only", c)
 	}
 	deny := bySid["SpokesWriteOnlyNewObjects"]
 	if deny == nil || deny["Effect"] != "Deny" || asJSON(t, deny["Condition"]) != `{"Null":{"s3:if-none-match":"true"}}` {
 		t.Errorf("the refusal of an unconditional write is %v", deny)
 	}
-	if p := asJSON(t, deny["Principal"]); !strings.Contains(p, "111111111111") || !strings.Contains(p, "222222222222") {
-		t.Errorf("the refusal of an unconditional write names %s, want both spokes", p)
+	if p := asJSON(t, deny["Principal"]); p != `{"AWS":"*"}` {
+		t.Errorf("the refusal of an unconditional write names %s, want every principal", p)
 	}
 	for _, s := range statementsOf(t, stack, "AWS::S3::BucketPolicy") {
 		if strings.Contains(asJSON(t, s["Action"]), "Delete") && s["Effect"] == "Allow" {
@@ -201,14 +267,17 @@ func TestHubBuildsTheBucketItsPolicyAndItsAlarms(t *testing.T) {
 		}
 	}
 
-	role := asJSON(t, statementsOf(t, stack, "AWS::IAM::Policy"))
+	role := roleStatements(t, stack, "apiserverTaskRole")
 	for _, want := range []string{`["s3:GetObject","s3:PutObject"]`, `"s3:ListBucket"`} {
 		if !strings.Contains(role, want) {
-			t.Errorf("the task role has no %s: %s", want, role)
+			t.Errorf("the apiserver's task role has no %s: %s", want, role)
 		}
 	}
 	if strings.Contains(role, "Delete") {
-		t.Errorf("the task role may delete: %s", role)
+		t.Errorf("the apiserver's task role may delete: %s", role)
+	}
+	if shared := roleStatements(t, stack, "taskRole"); strings.Contains(shared, "s3:") {
+		t.Errorf("the shared task role holds the hub's grants: %s", shared)
 	}
 
 	alarms := resourcesOf(t, stack, "AWS::CloudWatch::Alarm")
@@ -259,18 +328,28 @@ func TestSpokeGrantsItsOwnPrefixOnly(t *testing.T) {
 		t.Errorf("a spoke built %d buckets or alarms, want none", n)
 	}
 	got := map[string]string{}
-	for _, s := range statementsOf(t, stack, "AWS::IAM::Policy") {
-		got[asJSON(t, s["Action"])] = asJSON(t, s["Resource"]) + asJSON(t, s["Condition"])
+	for _, p := range policiesOf(t, stack) {
+		if !slices.ContainsFunc(p.roles, func(r string) bool { return strings.HasPrefix(r, "apiserverTaskRole") }) ||
+			slices.ContainsFunc(p.roles, func(r string) bool { return strings.HasPrefix(r, "taskRole") }) {
+			continue
+		}
+		for _, s := range p.statements {
+			got[asJSON(t, s["Action"])] = asJSON(t, s["Resource"]) + asJSON(t, s["Condition"])
+		}
 	}
 	arn := "arn:aws:s3:::" + spokeBucket
+	own := arn + "/spokes/999999999999/spoke-1/"
 	want := map[string]string{
-		`"s3:PutObject"`:              `["` + arn + `/spokes/spoke-1/telemetry/*","` + arn + `/spokes/spoke-1/acks/*","` + arn + `/spokes/spoke-1/results/*"]null`,
-		`"s3:GetObject"`:              `"` + arn + `/spokes/spoke-1/requests/*"null`,
-		`"s3:ListBucket"`:             `"` + arn + `"{"StringLike":{"s3:prefix":"spokes/spoke-1/requests/*"}}`,
+		`"s3:PutObject"`:              `["` + own + `telemetry/*","` + own + `acks/*","` + own + `results/*"]null`,
+		`"s3:GetObject"`:              `"` + own + `requests/*"null`,
+		`"s3:ListBucket"`:             `"` + arn + `"{"StringLike":{"s3:prefix":"spokes/999999999999/spoke-1/requests/*"}}`,
 		`"cloudwatch:DescribeAlarms"`: `"arn:aws:cloudwatch:us-east-2:999999999999:alarm:*"null`,
 	}
 	if len(got) != len(want) {
-		t.Errorf("the task role's statements are %v, want %v", got, want)
+		t.Errorf("the apiserver's own statements are %v, want %v", got, want)
+	}
+	if shared := roleStatements(t, stack, "taskRole"); strings.Contains(shared, "s3:") || strings.Contains(shared, "cloudwatch:") {
+		t.Errorf("the shared task role holds the spoke's grants: %s", shared)
 	}
 	for action, w := range want {
 		if got[action] != w {
@@ -280,7 +359,7 @@ func TestSpokeGrantsItsOwnPrefixOnly(t *testing.T) {
 
 	env := jsComp.HubUiEnvironment
 	for name, want := range map[string]string{transport.EnvHubStackID: "spoke-1", transport.EnvHubBucket: spokeBucket,
-		transport.EnvHubPublishIntervalMin: "15"} {
+		transport.EnvHubPublishIntervalMin: "15", transport.EnvHubSelfAccount: "999999999999"} {
 		if v := env[name]; v == nil || *v != want {
 			t.Errorf("%s on the apiserver is %v, want %s", name, v, want)
 		}
@@ -308,9 +387,9 @@ func TestAHubThatIsASpoke(t *testing.T) {
 	if len(resourcesOf(t, stack, "AWS::S3::Bucket")) != 1 {
 		t.Error("no hub bucket")
 	}
-	role := asJSON(t, statementsOf(t, stack, "AWS::IAM::Policy"))
-	if !strings.Contains(role, "arn:aws:s3:::"+spokeBucket+"/spokes/mid-hub/telemetry/*") {
-		t.Errorf("the task role has no grant on the parent's bucket: %s", role)
+	role := roleStatements(t, stack, "apiserverTaskRole")
+	if !strings.Contains(role, "arn:aws:s3:::"+spokeBucket+"/spokes/999999999999/mid-hub/telemetry/*") {
+		t.Errorf("the apiserver's task role has no grant on the parent's bucket: %s", role)
 	}
 	for _, name := range []string{transport.EnvHubEnabled, transport.EnvHubSpokesJSON, transport.EnvHubForwardKinds,
 		transport.EnvHubSelfBucket, transport.EnvHubStackID, transport.EnvHubBucket, transport.EnvHubBucketRegion} {
@@ -361,6 +440,9 @@ func TestBuildHubReachesTheApiserver(t *testing.T) {
 	}
 	if !strings.Contains(string(ui), "for k, v := range jsComp.HubUiEnvironment {\n\t\tuiEnvironment[k] = v") {
 		t.Error("build_ui_service.go does not put HubUiEnvironment on uiEnvironment")
+	}
+	if !strings.Contains(string(ui), "TaskRole:       jsComp.ApiserverRole(),") || strings.Count(string(ui), "TaskRole:") != 1 {
+		t.Error("build_ui_service.go does not give the apiserver ApiserverRole()")
 	}
 	app, err := os.ReadFile("../jetstore_one.go")
 	if err != nil {

@@ -53,6 +53,20 @@ const (
 	// (with JETS_STACK_SUFFIX appended), and an account may hold several
 	// stacks' alarms, which nothing but their names tells apart.
 	EnvHubAlarmNames = "JETS_HUB_ALARM_NAMES"
+
+	// EnvHubSelfAccount is the stack's own AWS account, set by the CDK on a
+	// spoke's apiserver: the first segment of every key the spoke writes or
+	// reads (Address). It is not a deployment setting, and so not in
+	// SpokeSettingNames: the stack's account is the account it is deployed to.
+	// The CDK sets it rather than the apiserver asking STS, so a spoke's keys do
+	// not depend on a call that may fail at start.
+	EnvHubSelfAccount = "JETS_HUB_SELF_ACCOUNT"
+
+	// EnvHubMetricSuffix is the stack's suffix (JETS_STACK_SUFFIX), set by the
+	// CDK on a hub's apiserver when the stack has one, so its ingestion writes
+	// the metrics its own alarms watch and no other hub stack's in the account
+	// (HubMetricName). It is not a deployment setting.
+	EnvHubMetricSuffix = "JETS_HUB_METRIC_SUFFIX"
 )
 
 // HubSettingNames are the hub's deployment settings, in the order of the spec.
@@ -76,10 +90,10 @@ const DefaultSilentAfter = 180 * time.Minute
 const DefaultIngestInterval = 5 * time.Minute
 
 // MaxIngestIntervalMin bounds JETS_HUB_INGEST_INTERVAL_MIN. The hub's alarms
-// read the largest count the ingestion wrote in a 15-minute period
-// (hubAlarmPeriod, cdk/jetstore_one/stack/build_hub.go), and missing data is not
-// breaching, so a cycle longer than the period would leave periods with no count
-// and let an alarm return to OK while its cause stands.
+// read the largest count the ingestion wrote in a period of this many minutes
+// (HubAlarmPeriodMin), and missing data is not breaching, so a cycle longer
+// than the period would leave periods with no count and let an alarm return to
+// OK while its cause stands.
 const MaxIngestIntervalMin = 15
 
 // maxIntervalMin bounds every other setting in minutes: a week.
@@ -99,6 +113,19 @@ type SpokeSettings struct {
 	PollInterval time.Duration
 	// NoAcoData turns off small-count suppression. False, the default, suppresses.
 	NoAcoData bool
+	// Account is the stack's own AWS account, JETS_HUB_SELF_ACCOUNT, which the
+	// CDK sets on the apiserver; empty at synth, when the CDK reads the settings.
+	Account string
+}
+
+// Address is where the spoke's objects are in its parent's bucket. It needs
+// JETS_HUB_SELF_ACCOUNT, which the stack's template sets on a spoke's apiserver.
+func (s SpokeSettings) Address() (Address, error) {
+	if s.Account == "" {
+		return Address{}, fmt.Errorf("%s is not set; the stack's template sets it on a spoke's apiserver", EnvHubSelfAccount)
+	}
+	a := Address{Account: s.Account, StackID: s.StackID}
+	return a, a.Validate()
 }
 
 // Region is the bucket's region: BucketRegion, or ownRegion when it is empty.
@@ -117,6 +144,9 @@ type Spoke struct {
 	// Group seeds the spoke's group in the hub's registry; it may be empty.
 	Group string `json:"group"`
 }
+
+// Address is where the spoke's objects are in the hub's bucket.
+func (s Spoke) Address() Address { return Address{Account: s.Account, StackID: s.StackID} }
 
 // HubSettings are a hub's settings.
 type HubSettings struct {
@@ -176,6 +206,11 @@ func spokeSettingsFrom(getenv func(string) string) (SpokeSettings, bool, error) 
 	}
 	if s.NoAcoData, err = boolFrom(getenv, EnvHubNoAcoData); err != nil {
 		return SpokeSettings{}, false, err
+	}
+	if s.Account = getenv(EnvHubSelfAccount); s.Account != "" {
+		if err := ValidateAccount(s.Account); err != nil {
+			return SpokeSettings{}, false, fmt.Errorf("%s: %v", EnvHubSelfAccount, err)
+		}
 	}
 	return s, true, nil
 }

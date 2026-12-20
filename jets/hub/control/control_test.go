@@ -33,9 +33,13 @@ import (
 
 func TestMain(m *testing.M) { dbtest.Main(m) }
 
+// tAddr is where the test spoke's objects are in the hub's bucket.
+var tAddr = transport.Address{Account: tAccount, StackID: tSpoke}
+
 const (
 	tWorkspace = "jets_ws"
 	tSpoke     = "spoke-a"
+	tAccount   = "111111111111"
 	tKE        = "ke@hub.test"    // a person at the spoke, knowledge_engineer
 	tHubUser   = "admin@hub.test" // a person at the hub, designated_admin
 )
@@ -132,7 +136,7 @@ func newFixture(t *testing.T) *fixture {
 	store := &flakyStore{Store: dir}
 	exec := datatable.NewRunbookExecutor(pool, noJetStore{}, nil)
 	f := &fixture{t: t, ctx: ctx, pool: pool, exec: exec, store: store, ws: ws}
-	f.spoke = NewSpoke(exec.Pool, store, tSpoke, exec)
+	f.spoke = NewSpoke(exec.Pool, store, tAddr, exec)
 	f.hub = NewHub(exec.Pool, store, []transport.Spoke{{StackID: tSpoke, Account: "111111111111"}})
 	f.writeRunbook("health", `{
 	  "format": 1, "runbook": "health",
@@ -211,7 +215,7 @@ func (f *fixture) cycle() {
 // ack reads the ack of a request from the bucket, nil when there is none.
 func (f *fixture) ack(requestID string) *contract.Ack {
 	f.t.Helper()
-	key, _ := transport.AckKey(tSpoke, requestID)
+	key, _ := transport.AckKey(tAddr, requestID)
 	data, err := f.store.Get(f.ctx, key)
 	if errors.Is(err, transport.ErrNotFound) {
 		return nil
@@ -228,7 +232,7 @@ func (f *fixture) ack(requestID string) *contract.Ack {
 
 func (f *fixture) result(requestID string) ([]byte, *contract.RunbookResult) {
 	f.t.Helper()
-	key, _ := transport.ResultKey(tSpoke, requestID)
+	key, _ := transport.ResultKey(tAddr, requestID)
 	data, err := f.store.Get(f.ctx, key)
 	if errors.Is(err, transport.ErrNotFound) {
 		return nil, nil
@@ -280,13 +284,13 @@ func TestAllowedRefusedAndUnknownRunbooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, _ := transport.RequestKey(tSpoke, reserved)
+	key, _ := transport.RequestKey(tAddr, reserved)
 	if err = f.store.Put(f.ctx, key, body); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
 	garbled := transport.NewRequestID(time.Now())
-	key, _ = transport.RequestKey(tSpoke, garbled)
+	key, _ = transport.RequestKey(tAddr, garbled)
 	if err = f.store.Put(f.ctx, key, []byte(`{"kind": "request", "sql": "DROP TABLE x"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +529,7 @@ func TestARunNoHubRequestedIsNeverExported(t *testing.T) {
 	if called {
 		t.Error("the release hook was called for a person's run")
 	}
-	keys, _, err := f.store.List(f.ctx, "spokes/"+tSpoke+"/results/", "", 0)
+	keys, _, err := f.store.List(f.ctx, "spokes/"+tAccount+"/"+tSpoke+"/results/", "", 0)
 	if err != nil || len(keys) != 0 {
 		t.Fatalf("results written: %v %v", keys, err)
 	}
@@ -626,11 +630,11 @@ func TestTheHubsIntakeUpdatesTheRequest(t *testing.T) {
 	stray := transport.NewRequestID(time.Now())
 	env, _ := contract.NewEnvelope(tSpoke, &contract.Ack{RequestID: stray, Outcome: contract.AckAccepted, AckedAt: time.Now()}, time.Now())
 	body, _ := contract.EncodeEnvelope(env, contract.SuppressSmallCounts)
-	k, _ := transport.AckKey(tSpoke, stray)
+	k, _ := transport.AckKey(tAddr, stray)
 	if err := f.store.Put(f.ctx, k, body); err != nil {
 		t.Fatal(err)
 	}
-	bad, _ := transport.AckKey(tSpoke, open)
+	bad, _ := transport.AckKey(tAddr, open)
 	if err := f.store.Put(f.ctx, bad, []byte(`{"secret": "a member's name"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +672,7 @@ func TestOnlyADirectSpokeCanBeAddressed(t *testing.T) {
 	}
 	// A request names its requester by role, and the hub's row keeps the email.
 	id := f.propose("health", nil)
-	key, _ := transport.RequestKey(tSpoke, id)
+	key, _ := transport.RequestKey(tAddr, id)
 	data, err := f.store.Get(f.ctx, key)
 	if err != nil || bytes.Contains(data, []byte(tHubUser)) || !bytes.Contains(data, []byte(`"requested_by_role":"designated_admin"`)) {
 		t.Fatalf("the request: %s %v", data, err)
@@ -702,7 +706,7 @@ func TestNothingStartsWithTheSettingsUnset(t *testing.T) {
 	if _, err = pool.Exec(ctx, string(script)); err != nil {
 		t.Fatalf("applying jets_init_db.sql: %v", err)
 	}
-	for _, name := range append(transport.HubSettingNames(), append(transport.SpokeSettingNames(), transport.EnvHubSelfBucket)...) {
+	for _, name := range append(transport.HubSettingNames(), append(transport.SpokeSettingNames(), transport.EnvHubSelfBucket, transport.EnvHubSelfAccount)...) {
 		t.Setenv(name, "")
 	}
 	setHub(nil)
@@ -749,10 +753,17 @@ func TestNothingStartsWithTheSettingsUnset(t *testing.T) {
 	if got := start(ctx, exec, factory); got != (Started{Intake: true}) || identity() != "0||no user" {
 		t.Fatalf("a hub that is not a spoke: %+v, identity %q", got, identity())
 	}
-	// Set, each starts, and the identity is created.
+	// A spoke without the account its template sets (JETS_HUB_SELF_ACCOUNT)
+	// has no keys, and does not poll.
 	t.Setenv(transport.EnvHubStackID, tSpoke+"-parent")
 	t.Setenv(transport.EnvHubBucket, "grand-hub")
 	t.Setenv(transport.EnvHubPollIntervalMin, "5")
+	opened = 0
+	if got := start(ctx, exec, factory); got != (Started{Intake: true}) || opened != 1 || identity() != "0||no user" {
+		t.Fatalf("a spoke with no account: %+v, %d stores opened, identity %q", got, opened, identity())
+	}
+	// Set, each starts, and the identity is created.
+	t.Setenv(transport.EnvHubSelfAccount, "222222222222")
 	opened = 0
 	if got := start(ctx, exec, factory); got != (Started{Poll: true, Intake: true}) || opened != 2 || CurrentHub() == nil {
 		t.Fatalf("with the settings set: %+v, %d stores opened", got, opened)

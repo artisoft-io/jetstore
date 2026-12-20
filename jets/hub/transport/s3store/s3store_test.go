@@ -94,7 +94,7 @@ func TestPutIsConditionalAndSSES3(t *testing.T) {
 	t.Setenv("JETS_S3_KMS_KEY_ARN", "arn:aws:kms:us-east-1:111111111111:key/abc")
 	f := newFake()
 	s := NewWithAPI(f, "hub-bucket")
-	key, _ := transport.TelemetryKey("spoke-1", transport.NewBatchName(time.Now()))
+	key, _ := transport.TelemetryKey(transport.Address{Account: "111111111111", StackID: "spoke-1"}, transport.NewBatchName(time.Now()))
 	if err := s.Put(context.Background(), key, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestARetriedPutThatFindsItsOwnObjectSucceeds(t *testing.T) {
 	f := newFake()
 	f.failNextPut = apiError{"SlowDown"}
 	s := NewWithAPI(f, "hub-bucket")
-	key, _ := transport.AckKey("spoke-1", transport.NewRequestID(time.Now()))
+	key, _ := transport.AckKey(transport.Address{Account: "111111111111", StackID: "spoke-1"}, transport.NewRequestID(time.Now()))
 	if err := s.Put(context.Background(), key, []byte(`{"ack":1}`)); err != nil {
 		t.Fatalf("Put gave %v, want success", err)
 	}
@@ -129,7 +129,7 @@ func TestAccessDeniedIsReturned(t *testing.T) {
 	f := newFake()
 	f.failNextPut = apiError{"AccessDenied"}
 	s := NewWithAPI(f, "hub-bucket")
-	key, _ := transport.TelemetryKey("spoke-1", transport.NewBatchName(time.Now()))
+	key, _ := transport.TelemetryKey(transport.Address{Account: "111111111111", StackID: "spoke-1"}, transport.NewBatchName(time.Now()))
 	err := s.Put(context.Background(), key, []byte("{}"))
 	if err == nil || errors.Is(err, transport.ErrExists) || !strings.Contains(err.Error(), "AccessDenied") {
 		t.Errorf("Put gave %v, want the AccessDenied", err)

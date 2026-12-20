@@ -6,10 +6,8 @@ package ingest
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -117,9 +115,31 @@ func (f *fixture) put(spoke string, envs ...contract.Envelope) string {
 	return f.putData(spoke, name, data)
 }
 
+// accounts are the test spokes' accounts, by stack_id.
+var accounts = map[string]string{spokeA.StackID: spokeA.Account, spokeB.StackID: spokeB.Account, spokeC.StackID: spokeC.Account}
+
 func (f *fixture) putData(spoke, name string, data []byte) string {
 	f.t.Helper()
-	key, err := transport.TelemetryKey(spoke, name)
+	key, err := transport.TelemetryKey(transport.Address{Account: accounts[spoke], StackID: spoke}, name)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.store.Put(context.Background(), key, data); err != nil {
+		f.t.Fatal(err)
+	}
+	return key
+}
+
+// putAt writes a batch of envs at an address of the layout, the spoke's or
+// not, and returns its key.
+func (f *fixture) putAt(a transport.Address, envs ...contract.Envelope) string {
+	f.t.Helper()
+	name := f.nextName()
+	data, err := contract.EncodeBatch(contract.Batch{BatchID: name, Envelopes: envs}, contract.SuppressSmallCounts)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	key, err := transport.TelemetryKey(a, name)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -248,12 +268,12 @@ func TestRefusals(t *testing.T) {
 			return f.put("spoke-a", f.through(f.env("leaf", runOf(marker)), "spoke-b", "spoke-a"))
 		}},
 		{"a malformed key", ClassMalformedKey, func(f *fixture) string {
-			key := "spokes/spoke-a/telemetry/" + marker + ".json"
+			key := "spokes/111111111111/spoke-a/telemetry/" + marker + ".json"
 			f.putFile(key, []byte(`{"batch_id": "`+marker+`"}`))
 			return key
 		}},
 		{"a key below the folder", ClassMalformedKey, func(f *fixture) string {
-			key := "spokes/spoke-a/telemetry/x/" + transport.NewBatchName(t0) + ".json"
+			key := "spokes/111111111111/spoke-a/telemetry/x/" + transport.NewBatchName(t0) + ".json"
 			f.putFile(key, []byte(`{}`))
 			return key
 		}},
@@ -264,6 +284,24 @@ func TestRefusals(t *testing.T) {
 			name := f.nextName()
 			data := withField(f, name, `"note": "`+marker+`"`)
 			return f.putData("spoke-a", name, data)
+		}},
+		// The bucket policy lets spoke-a's account write anywhere under
+		// spokes/<its account>/: what it writes beside its own prefix is refused
+		// and not read, whether it names another spoke, a stack the hub does not
+		// list, or no stack, and whether it sorts before or after its prefix.
+		{"a batch under the spoke's account naming another spoke", ClassAccountMismatch, func(f *fixture) string {
+			return f.putAt(transport.Address{Account: spokeA.Account, StackID: "spoke-b"}, f.env("spoke-b", runOf(marker)))
+		}},
+		{"a batch under the spoke's account naming a stack before it", ClassAccountMismatch, func(f *fixture) string {
+			return f.putAt(transport.Address{Account: spokeA.Account, StackID: "aaa"}, f.env("aaa", runOf(marker)))
+		}},
+		{"a batch under the spoke's account naming its stack with a suffix", ClassAccountMismatch, func(f *fixture) string {
+			return f.putAt(transport.Address{Account: spokeA.Account, StackID: "spoke-a-2"}, f.env("spoke-a-2", runOf(marker)))
+		}},
+		{"an object under the spoke's account naming no stack", ClassAccountMismatch, func(f *fixture) string {
+			key := "spokes/111111111111/" + transport.NewBatchName(t0) + ".json"
+			f.putFile(key, []byte(`{"batch_id": "`+marker+`"}`))
+			return key
 		}},
 		{"a batch whose id is not its name", ClassBatchIDMismatch, func(f *fixture) string {
 			data, err := contract.EncodeBatch(contract.NewBatch(t0, []contract.Envelope{f.env("spoke-a", runOf(marker))}),
@@ -545,31 +583,48 @@ func TestStartIsOffByDefault(t *testing.T) {
 	}
 }
 
-// The metrics' namespace and names are the ones the hub's alarms watch, read
-// from the CDK's source (hubMetricNamespace and hubAlarms,
-// cdk/jetstore_one/stack/build_hub.go), with the statistic and period the
-// ingestion interval is bounded by.
-func TestMetricsAreTheAlarms(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join(purgetest.JetsDir(), "..", "cdk", "jetstore_one", "stack", "build_hub.go"))
-	if err != nil {
-		t.Fatal(err)
+// The ingestion writes each of the hub's metrics under the name its alarms
+// watch: transport's, with the stack's suffix (JETS_HUB_METRIC_SUFFIX), which
+// Start reads. The alarms read the same names (TestHubAlarmsWatchTheIngestionsMetrics,
+// cdk/jetstore_one/stack/build_hub_test.go).
+func TestMetricsAreWrittenUnderTheStacksNames(t *testing.T) {
+	if !slices.Equal(Metrics(), transport.HubMetrics()) || MetricNamespace != transport.HubMetricNamespace {
+		t.Errorf("the ingestion's metrics are %v in %s, transport's %v in %s", Metrics(), MetricNamespace,
+			transport.HubMetrics(), transport.HubMetricNamespace)
 	}
-	s := string(src)
-	if m := regexp.MustCompile(`hubMetricNamespace = "([^"]+)"`).FindStringSubmatch(s); m == nil || m[1] != MetricNamespace {
-		t.Errorf("the alarms' namespace is %v, the ingestion writes %s", m, MetricNamespace)
+	for _, suffix := range []string{"", "Two"} {
+		f := newFixture(t, "hub_ingest_metric_names", spokeA)
+		f.in.cfg.MetricSuffix = suffix
+		f.cycle()
+		var got []string
+		for name := range f.metrics {
+			got = append(got, name)
+		}
+		slices.Sort(got)
+		var want []string
+		for _, m := range transport.HubMetrics() {
+			want = append(want, m+suffix)
+		}
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("suffix %q: the cycle wrote %v, want %v", suffix, got, want)
+		}
 	}
-	var names []string
-	for _, m := range regexp.MustCompile(`\{"([A-Za-z]+)", "`).FindAllStringSubmatch(s, -1) {
-		names = append(names, m[1])
-	}
-	if !slices.Equal(names, Metrics()) {
-		t.Errorf("the alarms watch %v, the ingestion writes %v", names, Metrics())
-	}
-	if m := regexp.MustCompile(`hubAlarmPeriod = ([0-9]+)`).FindStringSubmatch(s); m == nil || m[1] != fmt.Sprint(transport.MaxIngestIntervalMin) {
-		t.Errorf("the alarms' period is %v minutes; the ingestion interval is bounded by %d", m, transport.MaxIngestIntervalMin)
-	}
-	if !strings.Contains(s, `Statistic:  jsii.String("Maximum")`) || strings.Contains(s, "DimensionsMap") {
-		t.Error("the alarms do not read the Maximum of a metric with no dimension")
+
+	// Start gives the ingestor the suffix the CDK sets.
+	var started *Ingestor
+	restore := startLoop
+	startLoop = func(_ context.Context, in *Ingestor, _ time.Duration) { started = in }
+	defer func() { startLoop = restore }()
+	restoreStore := newStore
+	newStore = func(context.Context, string) (transport.Store, error) { return transport.NewDirStore(t.TempDir()) }
+	defer func() { newStore = restoreStore }()
+	t.Setenv(transport.EnvHubEnabled, "true")
+	t.Setenv(transport.EnvHubSpokesJSON, `[{"stack_id": "spoke-a", "account": "111111111111"}]`)
+	t.Setenv(transport.EnvHubSelfBucket, "hub-bucket")
+	t.Setenv(transport.EnvHubMetricSuffix, "Two")
+	if !Start(context.Background(), nil) || started == nil || started.cfg.MetricSuffix != "Two" {
+		t.Errorf("Start did not give the ingestor JETS_HUB_METRIC_SUFFIX: %+v", started)
 	}
 }
 

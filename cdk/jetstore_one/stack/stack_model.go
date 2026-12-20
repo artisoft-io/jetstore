@@ -129,6 +129,12 @@ type JetStoreStackComponents struct {
 	// HubUiEnvironment is the hub and spoke settings the apiserver reads; nil when no
 	// JETS_HUB_* setting is set (build_hub.go)
 	HubUiEnvironment map[string]*string
+	// ApiserverTaskRole is the apiserver's own task role on a hub or a spoke, holding
+	// EcsTaskRole's policy and the hub's grants; nil when no JETS_HUB_* setting is set,
+	// and the apiserver runs as EcsTaskRole (build_hub.go, ApiserverRole)
+	ApiserverTaskRole awsiam.Role
+	// apiserverHubPolicy holds the hub's grants, attached to ApiserverTaskRole alone
+	apiserverHubPolicy awsiam.ManagedPolicy
 
 	UiTaskDefinition awsecs.FargateTaskDefinition
 	UiTaskContainer  awsecs.ContainerDefinition

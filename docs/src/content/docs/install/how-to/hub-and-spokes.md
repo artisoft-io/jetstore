@@ -8,8 +8,9 @@ sidebar:
 
 A **hub** is a JetStore stack that other JetStore stacks, its **spokes**, report to. Each spoke
 writes batches of telemetry, and answers to the hub's requests, into one S3 bucket in the hub's
-account, under a prefix of its own. Nothing listens on a spoke: a spoke reaches the hub's bucket over
-its own outbound connection, with its own task role, and the hub only accepts writes into its bucket.
+account, under a prefix of its own, `spokes/<account>/<stack_id>/`. Nothing listens on a spoke: a
+spoke reaches the hub's bucket over its own outbound connection, with its own task role, and the hub
+only accepts writes into its bucket.
 
 A hub may also be a spoke of another hub, so stacks can be grouped, by line of business for example,
 into a tree with one parent each.
@@ -48,27 +49,44 @@ any other spoke setting without both, stops the synth. The intervals are whole m
   *bucket owner enforced*, so every object a spoke writes belongs to the hub. It has no lifecycle
   rule: how long the hub keeps what its spokes send is the hub operator's decision. It is
   **retained** when the stack is deleted. Its name is the `HubBucketName` output.
-- **Its policy**: for each spoke, its account may write under `spokes/<stack_id>/telemetry/`,
-  `acks/` and `results/`, and may read and list under `spokes/<stack_id>/requests/`, and nothing
-  else. No spoke may delete, and a spoke's write is refused unless it is conditional
-  (`If-None-Match`), so no spoke can overwrite an object, its own included.
-- **The apiserver's grant**: the shared ECS task role may read, write and list the whole bucket,
-  and may not delete. The apiserver gets the hub's settings and `JETS_HUB_SELF_BUCKET`, the bucket's
-  name.
+- **Its policy**: each listed spoke's account may write under its own account's
+  `spokes/<account>/<stack_id>/telemetry/`, `acks/` and `results/`, and may read and list under its
+  own account's `requests/`, and nothing else. The policy names the account with the policy
+  variable `${aws:PrincipalAccount}`, which S3 fills in with the account of the caller, so it has
+  the same five statements whatever the number of spokes. No spoke may delete, and a write is
+  refused unless it is conditional (`If-None-Match`), so no spoke can overwrite an object, its own
+  included. A spoke's account could write under a `stack_id` other than its own; the hub reads only
+  the `stack_id` it lists for that account, and records anything else under the account as refused
+  (`account_mismatch`, see [Read a hub's ingestion and alerts](/docs/install/how-to/hub-ingestion/)).
+- **The apiserver's grant**: the apiserver may read, write and list the whole bucket, and may not
+  delete. The apiserver gets the hub's settings, `JETS_HUB_SELF_BUCKET`, the bucket's name, and
+  `JETS_HUB_METRIC_SUFFIX`, the stack's `JETS_STACK_SUFFIX`, when it has one.
 - **Three alarms**, in the namespace `JetStore/Hub`, on `SilentSpokes`, `FailedRuns` and
-  `FiringAlarms`: each fires when its count is 1 or more in a 15-minute period, and sends to
-  `JETS_SNS_ALARM_TOPIC_ARN` when it is set. Missing data is not breaching. No metric names a spoke;
-  the hub's fleet screen says which.
+  `FiringAlarms`, each with the stack's `JETS_STACK_SUFFIX` appended (`SilentSpokesTwo` on a stack
+  whose suffix is `Two`), so two hub stacks in one account watch metrics of their own. Each fires
+  when its count is 1 or more in a 15-minute period, and sends to `JETS_SNS_ALARM_TOPIC_ARN` when it
+  is set. Missing data is not breaching. No metric names a spoke; the hub's fleet screen says which.
 - **The ingestion**, which reads the spokes' batches and writes those counts: see [Read a hub's ingestion and alerts](/docs/install/how-to/hub-ingestion/).
 
-**On a spoke** (`buildSpokeSide`): the shared ECS task role may write its own `telemetry/`, `acks/`
-and `results/` in the parent's bucket, read and list its own `requests/`, and read the states of the
-account's CloudWatch alarms in its region (`cloudwatch:DescribeAlarms`), which the publisher
-reports. The apiserver gets the spoke's settings. Nothing else is built.
+**On a spoke** (`buildSpokeSide`): the apiserver may write its own `telemetry/`, `acks/` and
+`results/` in the parent's bucket, under `spokes/<its account>/<its stack_id>/`, read and list its
+own `requests/`, and read the states of the account's CloudWatch alarms in its region
+(`cloudwatch:DescribeAlarms`), which the publisher reports. The apiserver gets the spoke's settings
+and `JETS_HUB_SELF_ACCOUNT`, the stack's own account, which its keys begin with. Nothing else is
+built.
 
-Each setting reaches the apiserver only when it is set. **The ECS task role is shared by every ECS
-task of the stack** (the UI service, the run-reports and compute-pipes tasks, the detection task),
-so each of them holds these grants too.
+Each setting reaches the apiserver only when it is set.
+
+**The grants are the apiserver's alone.** Every other ECS task of the stack (the run-reports and
+compute-pipes tasks, the detection task) runs as the shared `EcsTaskRole`. On a stack that is a hub
+or a spoke, the apiserver runs as a role of its own, `apiserverTaskRole`, which has every policy of
+`EcsTaskRole` attached as well (its policy, its managed policies, and any CDK splits off a policy
+too large for IAM), so it holds everything the shared role holds, and the hub's grants besides, in a
+managed policy of their own (`apiserverHubPolicy`).
+A stack that sets no hub setting keeps the apiserver on `EcsTaskRole`, as before.
+**A resource policy outside the stack that names `EcsTaskRole` by its ARN** (an external bucket's or
+KMS key's, say) does not name the apiserver's role: on a hub or a spoke, add `apiserverTaskRole` to
+it if the apiserver needs that resource.
 
 ## Deploy them in order
 
@@ -77,6 +95,9 @@ account write only when the bucket's policy and the spoke's own role both allow 
 
 1. **Choose each spoke's `stack_id`** and note its account. Two stacks in one account cannot both be
    spokes of the same hub: the policy grants an account, so either could write the other's prefix.
+   **The spoke's `JETS_HUB_STACK_ID` must be the `stack_id` the hub lists for its account**: S3
+   accepts a batch under another, and the hub refuses it (`account_mismatch`), so the spoke shows
+   silent on the hub.
 2. **Deploy the hub** with `JETS_HUB_ENABLED=true` and `JETS_HUB_SPOKES_JSON` listing every spoke.
    Read `HubBucketName` from its outputs.
 3. **Deploy each spoke** with `JETS_HUB_STACK_ID`, `JETS_HUB_BUCKET` set to that name, and
@@ -98,8 +119,9 @@ is in the stack's region, whatever its account. A bucket in another region is re
 private subnets' outbound route, so a spoke whose hub is in another region needs a NAT gateway
 (`JETS_NBR_NAT_GATEWAY`).
 
-**The size of a fleet.** Each spoke adds three statements to the bucket's policy, and S3 limits a
-bucket policy to 20 KB. Measured on the synthesised template on 2026-12-20, a spoke with a 37-character
-`stack_id` costs about 1.2 KB of policy in the template's form, so one hub holds fifteen or more
-such spokes: somewhat more once CloudFormation has resolved the bucket's name, and more with short
-ids. A larger fleet is a tree of hubs.
+**The size of a fleet.** S3 limits a bucket policy to 20 KB. The hub's policy has five statements
+whatever the number of spokes, and each spoke adds its account to the principals of three of them:
+measured on the synthesised policy, resolved with a 63-character bucket name, on 2026-12-20, it is
+1.7 KB with two spokes and 11.4 KB with a hundred, about 100 bytes a spoke
+(`TestHubBucketPolicyDoesNotGrowBySpoke`), so one hub holds about 190 spokes. A larger fleet is a
+tree of hubs.

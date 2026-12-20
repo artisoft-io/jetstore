@@ -534,7 +534,7 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	jsComp.BuildWAFV2(scope, stack, props)
 
 	// Add the ELB alerts
-	jetstorestack.AddElbAlarms(stack, "UiElb", jsComp.UiLoadBalancer, alarmAction, props)
+	jetstorestack.AddElbAlarms(stack, jetstorestack.UiElbAlarmPrefix, jsComp.UiLoadBalancer, alarmAction, props)
 	jetstorestack.AddJetStoreAlarms(stack, alarmAction, props)
 
 	// Add an Errors alarm on each Lambda that runs unattended, once every Lambda is built

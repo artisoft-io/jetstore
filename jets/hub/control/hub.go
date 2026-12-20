@@ -85,13 +85,15 @@ func NewHub(pool PoolFunc, store transport.Store, spokes []transport.Spoke) *Hub
 	return &Hub{pool: pool, store: store, spokes: spokes, now: time.Now}
 }
 
-func (h *Hub) direct(stackID string) bool {
+// address is where the direct spoke stackID's objects are, and false when
+// stackID is not a direct spoke.
+func (h *Hub) address(stackID string) (transport.Address, bool) {
 	for _, s := range h.spokes {
 		if s.StackID == stackID {
-			return true
+			return s.Address(), true
 		}
 	}
-	return false
+	return transport.Address{}, false
 }
 
 var runbookNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
@@ -109,7 +111,8 @@ func (h *Hub) ListSpokes() map[string]any {
 // to the spoke's requests/ prefix. The request names the user by role; the
 // hub's own row keeps the email, which does not leave the hub.
 func (h *Hub) Propose(ctx context.Context, email, stackID, name string, params map[string]json.RawMessage) (map[string]any, error) {
-	if !h.direct(stackID) {
+	addr, direct := h.address(stackID)
+	if !direct {
 		return nil, hubErr(http.StatusBadRequest,
 			"%q is not a spoke of this hub (JETS_HUB_SPOKES_JSON); a request goes to a direct spoke only", stackID)
 	}
@@ -141,7 +144,7 @@ func (h *Hub) Propose(ctx context.Context, email, stackID, name string, params m
 		}
 		return nil, hubErr(http.StatusBadRequest, "the request does not satisfy the hub contract: %v", err)
 	}
-	key, err := transport.RequestKey(stackID, id)
+	key, err := transport.RequestKey(addr, id)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +235,7 @@ func (h *Hub) Cycle(ctx context.Context) error {
 		var errs []error
 		for _, s := range h.spokes {
 			for _, folder := range []transport.Folder{transport.Acks, transport.Results} {
-				if err := h.intake(ctx, s.StackID, folder); err != nil {
+				if err := h.intake(ctx, s.Address(), folder); err != nil {
 					errs = append(errs, fmt.Errorf("spoke %s, %s: %v", s.StackID, folder, err))
 				}
 			}
@@ -242,7 +245,8 @@ func (h *Hub) Cycle(ctx context.Context) error {
 	return err
 }
 
-func (h *Hub) intake(ctx context.Context, stackID string, folder transport.Folder) error {
+func (h *Hub) intake(ctx context.Context, addr transport.Address, folder transport.Folder) error {
+	stackID := addr.StackID
 	db := h.pool()
 	open := []string{StatusSent}
 	if folder == transport.Results {
@@ -256,7 +260,7 @@ func (h *Hub) intake(ctx context.Context, stackID string, folder transport.Folde
 	if oldest == nil {
 		return nil
 	}
-	prefix, err := transport.Prefix(stackID, folder)
+	prefix, err := transport.Prefix(addr, folder)
 	if err != nil {
 		return err
 	}
@@ -268,7 +272,7 @@ func (h *Hub) intake(ctx context.Context, stackID string, folder transport.Folde
 			return err
 		}
 		for _, key := range keys {
-			if err := h.intakeOne(ctx, stackID, folder, key); err != nil {
+			if err := h.intakeOne(ctx, addr, folder, key); err != nil {
 				return err
 			}
 		}
@@ -279,7 +283,8 @@ func (h *Hub) intake(ctx context.Context, stackID string, folder transport.Folde
 	}
 }
 
-func (h *Hub) intakeOne(ctx context.Context, stackID string, folder transport.Folder, key string) error {
+func (h *Hub) intakeOne(ctx context.Context, addr transport.Address, folder transport.Folder, key string) error {
+	stackID := addr.StackID
 	db := h.pool()
 	kind, table := contract.KindAck, contract.TableName(contract.KindAck)
 	if folder == transport.Results {
@@ -291,7 +296,7 @@ func (h *Hub) intakeOne(ctx context.Context, stackID string, folder transport.Fo
 		return err
 	}
 	k, err := transport.ParseKey(key)
-	if err != nil || k.StackID != stackID || k.Folder != folder {
+	if err != nil || k.Address() != addr || k.Folder != folder {
 		return h.refuse(ctx, key, stackID, string(contract.RefusedMalformed))
 	}
 	data, err := h.store.Get(ctx, key)
