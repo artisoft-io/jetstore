@@ -30,7 +30,8 @@ how a cast reads a blank cell. So `["A1", null, "", "B2"]` has 2 elements.
 ## The regular expression
 
 `rhs` is a text in Go's RE2 syntax, compiled once per pattern and cached (`GetCompiledRegex`,
-`eval_operators_other.go`), as `APPLY_REGEX` compiles its own. An element is matched as its text: a
+`eval_operators_other.go`), as `APPLY_REGEX` compiles its own; the cache keeps at most 1,024
+patterns, so a pattern from a column may be compiled again, and a constant one is kept. An element is matched as its text: a
 text as it is, any other value as it is written to a csv file (`encodeRdfTypeToTxt`), so a date
 `2024-11-06` and a number `123` are matched as those texts. **The match is a search**: anchor the
 pattern with `^` and `$` to test the whole element.

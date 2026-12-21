@@ -146,6 +146,10 @@ So:
 - **A count of nothing is 0**: a `count` whose `where` matched no row, or whose column was always
   null, is 0 since JetStore 4.1.31. Before then it was null, beside the counts of the same row that
   did match.
+- **A count in a branch of a `case` column is the same**: 0 once the aggregate has read a row, whether
+  or not a row took the branch (`caseExprEvaluator.rowRead`, `column_evaluators_case_expr.go`), and a
+  `distinct_count` there writes its count (`caseExprEvaluator.Done`). Before JetStore 4.1.31 the
+  `count` was null and the `distinct_count` wrote the values it held, not their count.
 
 **Drop the empty row with a filter** after the aggregate, on a count that every read row increments,
 `{"lhs": {"type": "select", "expr": "rows"}, "op": "IS NOT", "rhs": {"type": "value", "expr":
