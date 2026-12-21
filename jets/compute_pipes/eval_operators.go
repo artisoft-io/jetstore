@@ -80,6 +80,11 @@ func BuildEvalOperator(op string) (evalOperator, error) {
 		return &opToArray{}, nil
 	case "TO_DATE":
 		return &opToDate{}, nil
+	// Element operators, counting the elements of an array (eval_operators_elements.go)
+	case "COUNT_ELEMENTS": // unary op
+		return &opCountElements{}, nil
+	case "COUNT_MATCHING_REGEX":
+		return &opCountMatchingRegex{}, nil
 	}
 	return nil, fmt.Errorf("error: unknown operator: %v", op)
 }
