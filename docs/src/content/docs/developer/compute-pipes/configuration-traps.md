@@ -91,7 +91,13 @@ One rule, and the case that used to point the other way.
 - **A `sql` channel has no name of its own: it is named by its `output_table_key`**, and takes its
   spec from that output table's `channel_spec_name` (`validateOutputChConfig`). A jetrules step's
   `jetrules_config.output_channels` may hold `sql` entries too, as may an `anonymize` step's
-  `keys_output_channel` and a `clustering` step's `correlation_output_channel`. **At JetStore 4.1.30
+  `keys_output_channel`, a `clustering` step's `correlation_output_channel` and a site operator's
+  `site_config.output_channels`. **At JetStore 4.1.30 and before, a jetrules `sql` entry must carry
+  a `name` anyway** (`jetrules operator output channel N has no name`), which is then replaced, and
+  **a site operator's `sql` channel is not renamed**, so its `name` must be its `output_table_key` or
+  the table's writer fails, naming the key. Since 4.1.31 both are named after the key like the
+  others, and an entry with neither name nor key is refused: a `sql` one for its key
+  (`must provide output_table_key`), one of another type for its name. **At JetStore 4.1.30
   and before, a table only such an entry names has no writer**: the step's start kept only the tables
   an `output_channel` names (`SelectActiveOutputTable`, `actions_start_common.go`), so the channel
   was written and nothing drained it. Since 4.1.31 those tables are kept too. Since JetStore 4.1.31
@@ -107,7 +113,8 @@ One rule, and the case that used to point the other way.
 channels the start checks, an apply's `output_channel` (not a jetrules step's, which its
 `output_channels` replace), the jetrules, `anonymize` and `clustering` further channels and an
 authored error channel, as written and with each `conditional_config` entry merged in. It warns too
-of a site operator's declared channel with no name, which the step's build refuses on a node. A
+of a site operator's declared channel with no name and not of type `sql`, which the step's build
+refuses on a node. A
 channel name made of env vars is compared before substitution, as the start's other document checks
 are. The corpus has none of either (0 of 2,869 channels). The `sql` case needs no warning since
 4.1.31.

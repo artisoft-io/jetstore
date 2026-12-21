@@ -57,7 +57,7 @@ type ComputePipesResult struct {
 	OutputChannel string
 	// OutputChannelSpec is that output's channel_spec_name: OutputChannelConfig.SpecName
 	// (pipes_model.go, JSON channel_spec_name) or TableSpec.ChannelSpecName.
-	// It is required — validateOutputChannel (actions_start_common.go, the
+	// It is required — validateOutputChConfig (actions_start_common.go, the
 	// "sql" arm) errors when it cannot be derived, and the graph build errors
 	// at "channel spec %s not found in Channel Registry" (compute_pipes.go)
 	// when it is absent. For SinkJetsPartition it is guaranteed *different*

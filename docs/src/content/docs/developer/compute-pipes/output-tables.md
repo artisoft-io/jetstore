@@ -22,9 +22,12 @@ differed from it passed validation and then hung the run: the step blocked on a 
 The step's further channels write a table the same way: a jetrules step's
 `jetrules_config.output_channels`, which replace its `output_channel`, an `anonymize` step's
 `keys_output_channel` and a `clustering` step's `correlation_output_channel`, each when it is of type
-`sql`, and a site operator's declared channel of type `sql`, whose `name` must then be its
-`output_table_key`, because nothing renames it: the table's writer fails, naming the key, when no
-channel has that name. The step's start keeps the tables those channels
+`sql`, and a site operator's declared channel of type `sql`. Each is named after its
+`output_table_key` at the step's start (`validateOutputChConfig`, and for a site operator's
+`validateSiteOperator`, `output_channel_binding.go`), so it needs no `name` of its own, and one it
+carries is replaced. Until December 2026 a jetrules entry was refused without a name, which was then replaced,
+and a site operator's channel was not renamed at all, so its `name` had to be its key or the
+table's writer failed, naming the key. The step's start keeps the tables those channels
 name with the ones its `output_channel`s name (`SelectActiveOutputTable`, `actions_start_common.go`).
 Until December 2026 it kept only the latter, so a table only a further channel named had no writer,
 and the channel was written with nothing to drain it.
