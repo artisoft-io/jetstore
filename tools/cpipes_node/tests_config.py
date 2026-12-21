@@ -24,12 +24,12 @@ from pydantic import BaseModel, ValidationError
 
 from conftest import (
     MEMORY_CHANNEL,
+    authored_configs,
     authored_document,
     document,
     go_source,
     map_record_step,
     out_of_scope_step,
-    installed_assets,
     pipes_config_corpus,
     runtime_document,
     site_step,
@@ -241,54 +241,84 @@ def test_a_site_operator_may_not_be_nameless():
 # --- the corpus -------------------------------------------------------------
 
 
+#: The fewest authored configurations the corpus has held since its count was
+#: first pinned: 42, on 2026-11-29. A floor and not a count, see below.
+AUTHORED_CORPUS_FLOOR = 40
+
+
 def test_the_authored_corpus_validates_through_both_models():
     """Every authored `.pc.json` in `workspaces/` validates through both models.
 
-    **The count is pinned and the pin is the point**: a corpus that quietly
-    shrank would make this pass over fewer documents, which is the standing class
-    this repository names oftenest. So the number is re-derived when it moves and
-    the move is explained, never widened to a `>=`.
+    **The corpus is not this repository's, so its size is asserted as a floor.**
+    The test pinned an exact count from 2026-09 until 2026-12-20, on the argument
+    that a corpus that quietly shrank would make it pass over fewer documents. The
+    pin went red on every merge in another repository that added or removed a
+    configuration (48 -> 50 -> 51 -> 44 -> 42, each move re-derived by hand, and
+    108 against 42 when two new workspaces were added), on branches that caused
+    none of it, so what it measured was the corpus's history rather than this
+    package. The failure it stood guard against is an empty or truncated walk,
+    and a floor below the corpus's smallest size since the pin catches that: a
+    glob that stopped matching, a superproject resolved to a checkout whose
+    workspaces are not initialised. **The exact count is kept, on a fixture this
+    repository does control**:
+    `test_the_corpus_walk_counts_what_a_workspace_authored`.
 
-    **48 -> 50 on 2026-09-19**, and the cause is worth recording because it is not
-    this repository's: another project authored `qc_denial_share.pc.json`
-    and `qc_succession.pc.json` into `jets_ws` (two population
-    checks becoming authored QC pipelines). **So a merge in one repository turned a
-    test red in another**, on a branch that did not cause it — a cross-repository
-    drift at the level of a count, recorded there as an issue.
-
-    **50 -> 51 the same day, and the second move is the interesting one: that issue
-    predicted its own recurrence and nothing prevented it.** The same project
-    authored a third `.pc.json` into `jets_ws`, and merging it
-    turned this red again -- found by an agent whose branch did not cause it, on
-    a baseline it measured before editing anything. **Two merges, two repositories,
-    one direction, and no instrument connects them**: nothing in `jets_ws` runs
-    this suite and nothing here watches that workspace. Recording the recurrence
-    rather than widening the pin, because the pin is what made both visible at
-    all -- a `>=` would have made the corpus able to shrink in silence, which is
-    the class this docstring opens by naming.
-
-    **51 -> 44 on 2026-11-14, and most of the move is a change of what is counted.**
-    The 51 included the JetStore-owned configs the asset installer copies into each
-    workspace's `pipes_config/` (`embed_input_parts.pc.json`, `jets_loader.pc.json`):
-    git-ignored, and present or not according to whether the assets were installed in
-    the checkout running the test, so the pin measured the checkout as much as the
-    corpus. Eight such copies made up the 51; five remained by 2026-11-14, which is the
-    stale count this replaces. They are now excluded from the count by the installer's
-    own manifest and still validated below. The authored corpus itself moved 43 -> 44:
-    two configs authored into `jets_ws` and one config removed from another
-    workspace.
-
-    **44 -> 42 on 2026-11-29**: one workspace removed three pipeline configurations
-    it no longer runs, two of them at the top of its `pipes_config/`; the third, under
-    `pipes_config/test/`, was never counted, since the corpus is read one level deep.
+    The relation asserted beside it is that the loop validates every document
+    the walk found, installed copies included, so a loop that skipped some could
+    not pass on the floor alone.
     """
     corpus = pipes_config_corpus()
-    authored = [p for p in corpus if p.name not in installed_assets(p.parent)]
-    assert len(authored) == 42, "the authored corpus moved; re-derive the count"
+    authored = authored_configs(corpus)
+    assert len(authored) >= AUTHORED_CORPUS_FLOOR, (
+        f"{len(authored)} authored configurations, below the floor of "
+        f"{AUTHORED_CORPUS_FLOOR}: the walk over workspaces/ found less than the "
+        "corpus has held since 2026-11"
+    )
+    validated = 0
     for path in corpus:
         doc = json.loads(path.read_text())
         contract.ComputePipesConfig.model_validate(doc)
         contract.PipesConfig.model_validate(doc)
+        validated += 1
+    assert validated == len(corpus)
+
+
+def test_the_corpus_walk_counts_what_a_workspace_authored(tmp_path):
+    """The walk's exact count, on a corpus built here.
+
+    Two workspaces: one with two authored configurations and one installed
+    copy named by its manifest, one with an authored configuration, a
+    configuration one level down (never counted, since the walk reads one level)
+    and a file that is not a configuration.
+    """
+    first = tmp_path / "workspaces" / "first_ws" / "pipes_config"
+    second = tmp_path / "workspaces" / "second_ws" / "pipes_config"
+    (second / "test").mkdir(parents=True)
+    first.mkdir(parents=True)
+    for path in (
+        first / "a.pc.json",
+        first / "b.pc.json",
+        first / "installed.pc.json",
+        second / "c.pc.json",
+        second / "test" / "nested.pc.json",
+    ):
+        path.write_text("{}")
+    (second / "notes.json").write_text("{}")
+    (first / "jets_assets_manifest.json").write_text(
+        json.dumps({"assets": {"installed.pc.json": {}}})
+    )
+    corpus = pipes_config_corpus(tmp_path)
+    assert [p.name for p in corpus] == [
+        "a.pc.json",
+        "b.pc.json",
+        "installed.pc.json",
+        "c.pc.json",
+    ]
+    assert [p.name for p in authored_configs(corpus)] == [
+        "a.pc.json",
+        "b.pc.json",
+        "c.pc.json",
+    ]
 
 
 def test_the_gate_examines_the_corpus_rather_than_passing_over_it():

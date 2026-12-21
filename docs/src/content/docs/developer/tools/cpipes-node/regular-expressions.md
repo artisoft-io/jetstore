@@ -1,0 +1,43 @@
+---
+title: Regular expressions in the Python node
+description: How the Python node reads COUNT_MATCHING_REGEX's pattern as Go's RE2 and not as Python's re, what it refuses, and why it uses no regular expression library.
+kind: explanation
+sidebar:
+  order: 4
+---
+
+**Added 2026-12-20.** `COUNT_MATCHING_REGEX` takes a pattern in Go's RE2 syntax
+([Counting array elements in an expression](/docs/developer/compute-pipes/element-operators/)), and
+Python's `re` is not RE2. Handed to `re`, many patterns would give another count with nothing to say
+so: `\d`, `\w`, `\s` and `\b` are ASCII in RE2 and Unicode in `re`; `$` is the end of the text in RE2
+and also the place before a final newline in `re`; `x{,3}` is literal text in RE2 and a repetition in
+`re`; `\12` is an octal escape in RE2 and a backreference in `re`; `[[:alpha:]]` is a class in RE2
+only; and `re` accepts lookahead, backreferences and possessive quantifiers, which RE2 refuses, so a
+pattern the Go operator fails on would be counted.
+
+## How the node reads a pattern
+
+`cpipes_node/re2.py` uses no regular expression library and adds no dependency. It parses the pattern
+as Go's `regexp/syntax` parser does, compiles it to an automaton, and runs it as a Pike VM, the way
+RE2 answers a match: in time linear in the text, where `re` can take exponential time on a pattern
+such as `(a*)*b`. Every class is a list of code point ranges, case folding included.
+
+Its answers are Go's: checked on 2026-12-20 against `regexp.MatchString` (Go 1.27) over 430,000
+generated patterns (some 275,000 of them ones Go accepts), each on a dozen texts, with no difference, and pinned in `tests_re2.py` by a table
+of Go's answers chosen where `re` answers otherwise.
+
+## What it refuses
+
+A pattern Go refuses is refused here too, as an error, so the expression's `default` answers, as in
+Go. Three kinds of pattern Go accepts are refused as **not evaluated by this node**, because an exact
+answer needs Unicode tables Python does not have:
+
+| Pattern | Why |
+|---|---|
+| `\p{…}`, `\P{…}` | the Unicode classes |
+| a non-ASCII character under `(?i)`, as a literal or in a class range | Go folds it by Unicode's simple case folding (for ASCII letters the node folds exactly, KELVIN SIGN and LONG S included) |
+| a pattern near Go's size or nesting limits | the node refuses well below them rather than estimate near them |
+
+**No `default` answers a refusal**: Go would have counted, and a default would be a different count. A
+constant pattern is refused when the graph is built; one read from a column is refused at the row
+that carries it, and stops the run.
