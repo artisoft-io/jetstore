@@ -42,3 +42,4 @@ In the order they were recorded:
   the rule optimizer orders by; see [The rule optimizer's statistics](/docs/developer/compute-pipes/optimizer-statistics/).
 - [The main input's columns: input_columns, parquet selection, and merge channels](/docs/developer/compute-pipes/notes/main-input-columns/)
 - [A jetrules step that fails in two workers at once](/docs/developer/compute-pipes/notes/jetrules-worker-errors/)
+- [An S3 upload that fails in the partition writers' workers](/docs/developer/compute-pipes/notes/s3-worker-errors/)
