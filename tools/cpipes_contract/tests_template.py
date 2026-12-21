@@ -726,7 +726,11 @@ def test_the_fixtures_fill_two_of_the_twenty_five_empty_types():
     # **34 on 2026-12-08**: `LookupSpecSqliteLookup`, the sqlite_lookup lookup type,
     # which reads the reference database and ships before the first configuration
     # that uses it.
-    assert len(cov["empty"]) == 34
+    #
+    # **35 on 2026-12-20**, when the library was regenerated after the one configuration
+    # that used an `avrg` column stopped using it: `TransformationColumnSpecAvrg` has no
+    # corpus instance now (its matrix row already records 0), so it joins `empty`.
+    assert len(cov["empty"]) == 35
     assert cov["filled_by_fixtures"] == ["DomainKeysSpec", "OllamaServerSpec", "OllamaSpec"]
 
 

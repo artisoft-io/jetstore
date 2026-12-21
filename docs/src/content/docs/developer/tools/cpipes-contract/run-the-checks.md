@@ -223,6 +223,22 @@ when a type's count disagrees with `types.csv`, when the curation drops a part o
 or fewer corpus instances, or when a historical source named in `recovered_sources.csv` cannot be
 read.
 
+**The corpus is every workspace under the root you pass.** `fragments` and `corpus` both read
+`workspaces/*/pipes_config/**` below `--corpus`, so the library and the matrix's counts describe the
+same set only when both are measured over the same root. When a checkout holds workspaces that are
+not part of the measured corpus, or a workspace whose content must not be published with the
+tooling, stage a copy of the workspaces that are (copies, not links) and pass that root. The
+historical source in `recovered_sources.csv` is read with `git show`, so its workspace's copy needs
+the repository's history: a `git clone --no-checkout` of it, with its `.git` moved into the staged
+directory, is enough.
+
+**The library is regenerated, never edited.** `library.curated.jsonl` is the output of a rule
+(`curate` in `cpipes_contract/fragments.py`), not a reviewed selection: deprecated parts are
+excluded, a type with four or fewer corpus instances keeps every part, and every other type keeps
+at most two parts of each shape. Only the parts recovered from history are chosen by hand, in
+`matrix/recovered_sources.csv`. So when the corpus changes, rerun `fragments` rather than removing
+stale parts from either file.
+
 **The library carries configuration and no free text.** Every property the schema describes as
 free text for the reader (`comment`, which JetStore ignores) is removed from a configuration before
 its parts are recorded, at every depth, so a workspace author's prose reaches neither the library,
