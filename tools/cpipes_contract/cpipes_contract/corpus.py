@@ -26,6 +26,7 @@ count them or carry their configurations into the fragment library.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -165,6 +166,19 @@ def config_files(root: Path) -> tuple[list[Path], list[Path]]:
             continue
         (live if LIVE_PARENT in path.parts else retired).append(path)
     return live, retired
+
+
+def gate_listing(root: Path, cwd: Path) -> str:
+    """The live corpus below `root`, one path per line, as the Go gate reads it.
+
+    `cpipes-contract validate` hands this to `tools/cpipes_contract/validate` as its
+    `-files`, so the gate validates the files `config_files` counts rather than walking
+    the workspaces again by a rule of its own: until 2026-12-20 it did, and counted the
+    installed copies of JetStore's own configurations that `config_files` leaves out.
+    The paths are relative to `cwd`, the directory the gate runs in.
+    """
+    live, _ = config_files(root)
+    return "".join(f"{os.path.relpath(path, cwd)}\n" for path in live)
 
 
 @dataclass
