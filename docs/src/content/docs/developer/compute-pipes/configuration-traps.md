@@ -167,6 +167,24 @@ So:
   `cpipes_config_case_column_kind`). The other aggregates and the columns that are not aggregates
   may share a column across the branches: a value one cannot combine with is ignored and logged.
   The corpus puts no aggregate in a `case` (2026-12-20).
+- **Two columns of one transformation writing one output column are refused on the same terms.**
+  Outside a `case` both write the column on every row, so a `count` and a `sum` both named `n` stop
+  the pipeline by the second row, in either order, and a `count` followed by an `avrg`, or a
+  `distinct_count` followed by a `sum` or a `min`, leaves the count and drops the other column's
+  values. The start and the save refuse such a pair, naming the two columns by their place in the
+  list (`columns[3] and columns[5]`), the output column and the two kinds (`checkColumnListKinds`,
+  `case_column_kinds.go`, same finding). The columns of a `map_reduce`'s `apply_map`, and those of
+  its `apply_reduce`, are lists of their own; a `case` column counts as writing what its branches
+  write, and a `map_reduce` what its `apply_reduce` writes.
+- **The other pairs are not refused, and only some of them mean something.** A later column writes
+  over an earlier one, and a `lookup` writes only when it finds a row, so a `select` followed by a
+  `lookup` is a default the lookup replaces. A `map_record` without `new_record` writes into the row it
+  reads, so several `map` columns of one name apply their cleansing functions in turn: the corpus
+  strips a phone number's `-`, `(` and `)` with three. **Two aggregates on one column outside a `case`
+  never mean anything**: they add into one value, so two `count`s count each row twice, a `sum` and a
+  `min` give neither. Measured 2026-12-20 in 116 configurations: 9 output columns are written by two
+  columns of one list or more, 8 by `map`s chained that way and 1 by two identical `count`s; none by
+  a refused pair.
 
 **Drop the empty row with a filter** after the aggregate, on a count that every read row increments,
 `{"lhs": {"type": "select", "expr": "rows"}, "op": "IS NOT", "rhs": {"type": "value", "expr":
