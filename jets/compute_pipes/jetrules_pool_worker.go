@@ -276,12 +276,7 @@ func (ctx *JrPoolWorker) executeRules(inputRecords *[]any,
 			log.Println(cpErr)
 			resultCh <- JetrulesWorkerResult{Err: cpErr}
 			ctx.errCh <- cpErr
-			// Avoid closing a closed channel
-			select {
-			case <-ctx.done:
-			default:
-				close(ctx.done)
-			}
+			closeDone(ctx.done)
 		}
 	}()
 
@@ -385,12 +380,7 @@ gotError:
 	log.Println(cpErr)
 	resultCh <- JetrulesWorkerResult{Err: cpErr}
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.done:
-	default:
-		close(ctx.done)
-	}
+	closeDone(ctx.done)
 	return cpErr
 }
 

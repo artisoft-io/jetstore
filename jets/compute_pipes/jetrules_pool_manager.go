@@ -68,12 +68,7 @@ func (ctx *BuilderContext) NewJrPoolManager(
 			// Interrupt the whole process, there's been an error while executing
 			// rules. A failing worker has closed done already; the node's partial
 			// statistics, reported once the workers are done, have not.
-			// Avoid closing a closed channel
-			select {
-			case <-ctx.done:
-			default:
-				close(ctx.done)
-			}
+			closeDone(ctx.done)
 		}
 		// Send out the collected result. jetrulesWorkerResultCh is buffered and
 		// takes this one result, so the send is tried before done is looked at:

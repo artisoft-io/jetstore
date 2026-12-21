@@ -271,13 +271,9 @@ func (cpCtx *ComputePipesContext) DoneAll(err error) {
 		log.Printf("ComputePipesContext.DoneAll: terminating with err %v, closing done channel\n", err)
 		cpCtx.ErrCh <- err
 	}
-	// Avoid closing a closed channel
 	log.Println("ComputePipesContext.DoneAll: all done")
-	select {
-	case <-cpCtx.Done:
+	if !closeDone(cpCtx.Done) {
 		log.Println("ComputePipesContext.DoneAll: done channel already closed")
-	default:
-		close(cpCtx.Done)
 	}
 	if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
 		log.Println("*** ComputePipesContext.DoneAll: exiting")

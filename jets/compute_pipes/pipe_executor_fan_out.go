@@ -24,12 +24,7 @@ func (ctx *BuilderContext) StartFanOutPipe(spec *PipeSpec, source *InputChannel,
 			cpErr := errors.New(buf.String())
 			log.Println(cpErr)
 			ctx.errCh <- cpErr
-			// Avoid closing a closed channel
-			select {
-			case <-ctx.done:
-			default:
-				close(ctx.done)
-			}
+			closeDone(ctx.done)
 		}
 		// Closing the output channels
 		log.Printf("StartFanOutPipe[source: %s]: Closing Output Channels", inputSourceName)
@@ -166,11 +161,6 @@ gotError:
 	}
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.done:
-	default:
-		close(ctx.done)
-	}
+	closeDone(ctx.done)
 	log.Printf("*** StartFanOutPipe[source: %s]: exiting WITH ERROR for %s", inputSourceName, lastEvaluatorType)
 }

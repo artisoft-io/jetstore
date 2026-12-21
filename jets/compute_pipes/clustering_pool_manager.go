@@ -177,10 +177,14 @@ func (ctx *BuilderContext) NewClusteringPoolManager(config *ClusteringSpec,
 	// Collect the results from all the workers
 	go func() {
 		var err error
+		// Read every result until the pool closes the channel, keeping the
+		// first error, as the jetrules and S3 collectors do: a collector that
+		// stops reading leaves a worker blocked on its report. Until 2026-12-20
+		// this loop stopped at the first error; the workers report none
+		// (ClusteringWorker.DoWork), so that break was never reached.
 		for workerResult := range workersResultCh {
-			if workerResult.Err != nil {
+			if workerResult.Err != nil && err == nil {
 				err = workerResult.Err
-				break
 			}
 		}
 		if config.IsDebug {
@@ -191,12 +195,7 @@ func (ctx *BuilderContext) NewClusteringPoolManager(config *ClusteringSpec,
 		case clusteringResultCh <- ClusteringResult{Err: err}:
 			if err != nil {
 				// Interrupt the whole process, there's been an error while executing rules
-				// Avoid closing a closed channel
-				select {
-				case <-ctx.done:
-				default:
-					close(ctx.done)
-				}
+				closeDone(ctx.done)
 			}
 		case <-ctx.done:
 			log.Printf("Collecting results from ClusteringPoolWorkers interrupted")

@@ -55,7 +55,7 @@ func (cpCtx *ComputePipesContext) StartMergeFiles(dbpool *pgxpool.Pool) (result 
 			cpErr = errors.New(buf.String())
 			log.Println(cpErr)
 			cpCtx.ErrCh <- cpErr
-			close(cpCtx.Done)
+			closeDone(cpCtx.Done)
 		}
 	}()
 

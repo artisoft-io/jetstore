@@ -39,7 +39,7 @@ func (cpCtx *ComputePipesContext) StartComputePipes(dbpool *pgxpool.Pool,
 			cpErr := errors.New(buf.String())
 			log.Println(cpErr)
 			cpCtx.ErrCh <- cpErr
-			close(cpCtx.Done)
+			closeDone(cpCtx.Done)
 			close(cpCtx.ChResults.Copy2DbResultCh)
 			close(cpCtx.ChResults.WritePartitionsResultCh)
 			close(cpCtx.ChResults.JetrulesWorkerResultCh)
@@ -73,7 +73,7 @@ func (cpCtx *ComputePipesContext) StartComputePipes(dbpool *pgxpool.Pool,
 		if err != nil {
 			log.Println("error in lookupManager.PrepareLookupTables:", err)
 			cpCtx.ErrCh <- err
-			close(cpCtx.Done)
+			closeDone(cpCtx.Done)
 		}
 	}()
 

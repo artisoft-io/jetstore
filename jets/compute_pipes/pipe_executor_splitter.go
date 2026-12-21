@@ -30,12 +30,7 @@ func (ctx *BuilderContext) StartSplitterPipe(spec *PipeSpec, source *InputChanne
 			buf.WriteString(string(debug.Stack()))
 			cpErr := errors.New(buf.String())
 			ctx.errCh <- cpErr
-			// Avoid closing a closed channel
-			select {
-			case <-ctx.done:
-			default:
-				close(ctx.done)
-			}
+			closeDone(ctx.done)
 		}
 		close(writePartitionsResultCh)
 		// Closing the output channels
@@ -250,12 +245,7 @@ doneSplitterLoop:
 gotError:
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.done:
-	default:
-		close(ctx.done)
-	}
+	closeDone(ctx.done)
 }
 
 // splitInputChannel is the channel a split's operators read: the splitter's
@@ -294,12 +284,7 @@ func (ctx *BuilderContext) startSplitterChannelHandler(spec *PipeSpec, source *I
 			cpErr := errors.New(buf.String())
 			log.Println(cpErr)
 			ctx.errCh <- cpErr
-			// Avoid closing a closed channel
-			select {
-			case <-ctx.done:
-			default:
-				close(ctx.done)
-			}
+			closeDone(ctx.done)
 		}
 		wg.Done()
 	}()
@@ -354,10 +339,5 @@ gotError:
 	}
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.done:
-	default:
-		close(ctx.done)
-	}
+	closeDone(ctx.done)
 }

@@ -198,12 +198,7 @@ func (ctx *PartitionWriterTransformationPipe) applyInternal(input *[]any) error 
 					cpErr := errors.New(buf.String())
 					log.Println(cpErr)
 					ctx.errCh <- cpErr
-					// Avoid closing a closed channel
-					select {
-					case <-ctx.doneCh:
-					default:
-						close(ctx.doneCh)
-					}
+					closeDone(ctx.doneCh)
 				}
 				// log.Println("**@= Defer called done writing, calling ClientsWg.Done()")
 				ctx.s3DeviceManager.ClientsWg.Done()
