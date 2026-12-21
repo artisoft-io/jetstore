@@ -20,9 +20,9 @@ import (
 // staging table, the one with $INPUT_LOADER_STATUS_KEY in its cpipes env) writes the loader
 // metric, and every other run the server metric. Today both are compute pipes runs; the names
 // are the stack's, kept so the alarms it already creates fire. A loader run recorded from its
-// execution's status change event has that env too, read from its schema provider
-// (StatusUpdate.recoverLoaderEnv, status_update.go); until 2026-12-20 it had none, and wrote
-// the server metric.
+// execution's status change event, or from its sharding start's failure, has that env too,
+// read from its schema provider (StatusUpdate.recoverLoaderEnv, status_update.go); until
+// 2026-12-20 neither had it, and both wrote the server metric.
 //
 // The stack names the two metrics to the status update Lambda in these variables, with its
 // suffix (JETS_STACK_SUFFIX) appended as the alarms' names have it. With a variable unset (a

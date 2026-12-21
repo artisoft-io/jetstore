@@ -422,7 +422,10 @@ starts the loader, the `Jets_Loader` compute pipes run (`startLoader`,
 `jets/datatable/pipeline_execution.go`). When the run ends, `StatusUpdate.CoordinateWork`
 (`jets/datatable/status_update.go`) records its `status`, `completed` or `failed` as for the run in
 `pipeline_execution_status` (below), with `load_count` and `bad_row_count` from the run's
-`cpipes_execution_status_details` and the failure's message in `error_message`. A file with bad rows
+`cpipes_execution_status_details` and the failure's message in `error_message`. A run none of whose
+workers finished (its sharding start failed, or its execution timed out with every worker in
+progress) has no counts: it is recorded `failed` with its message, and `load_count` and
+`bad_row_count` stay empty; until 2026-12-20 its row stayed `submitted`. A file with bad rows
 loads as `completed`, and `bad_row_count` counts them. A load registers its file in `input_registry`
 whether it completed or failed.
 
@@ -736,7 +739,7 @@ The `status` is one of seven values, written as follows:
 | `status` | Written by | When |
 |---|---|---|
 | `pending` | `InsertPipelineExecutionStatus` (`jets/datatable/pipeline_execution.go`) | the run is inserted while the installation's throttling limit is reached; `StartPendingTasks` starts it later |
-| `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started |
+| `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started; `StartPendingTasks` writes it only to a run still `pending`, so a run its status update recorded while the state machine started keeps that status (since 2026-12-20) |
 | `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than its state machine's timeout, plus ten minutes (the cpipes timeout, or the reports state machine's hour); `last_update` is set to the time-out, as every other status change sets it. Since 2026-12-20 a run whose execution timed out or was stopped is recorded `failed` by the execution end rule, so this is a run whose end was not recorded |
 | `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, its execution timed out or was stopped (the execution end rule, `failure_source` `execution_status`), a shard in `pipeline_execution_details` is `failed` or `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
 | `recovered` | `CoordinateWork`, in releases from before July 2024 in practice | a shard was `failed`, and the map that ran it was retried and succeeded; no run is recorded so now (see below) |
