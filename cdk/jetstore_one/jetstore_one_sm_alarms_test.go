@@ -91,7 +91,8 @@ func TestTheRealStacksStateMachineAlarms(t *testing.T) {
 					t.Errorf("%s: %s on %s, want %s on %s", n, a.metric, a.stateMachine, w[0], w[1])
 				}
 				// The synth sets no JETS_SNS_ALARM_TOPIC_ARN; the action is held by
-				// TestStateMachineAlarmsWithTopic in the stack package.
+				// TestStateMachineAlarmsWithTopic in the stack package, and on the whole stack by
+				// TestTheRealStacksAlarmsSendToTheTopic.
 				if actions, ok := a.props["AlarmActions"]; ok {
 					t.Errorf("%s: AlarmActions %v without a topic", n, actions)
 				}

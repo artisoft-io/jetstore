@@ -72,8 +72,27 @@ func main() {
 // }
 // fileKey is optional, needed for cpipes api notification
 
+//
+// The Lambda is also the target of the stack's execution status rule
+// (AddExecutionEndRule, cdk/jetstore_one/stack/execution_end_rule.go): an execution of
+// one of the state machines that timed out or was aborted arrives as its "Step
+// Functions Execution Status Change" event, whose execution input carries the
+// errorUpdate above (datatable.StatusUpdateArgumentsFromExecutionEvent). The run is then
+// recorded failed only if it is still submitted.
+
 func handler(ctx context.Context, arguments map[string]any) (err error) {
 	logger.Info("Starting in ", zap.String("AWS Region", c.AWSRegion))
+	var executionEnd *datatable.FailureInfo
+	if datatable.IsExecutionStatusEvent(arguments) {
+		update, failure, err := datatable.StatusUpdateArgumentsFromExecutionEvent(arguments)
+		if err != nil {
+			// Not retried: the event will not change. The run, if there is one, stays
+			// submitted until StartPendingTasks marks it timed_out.
+			logger.Error("while reading the execution status change event:", zap.NamedError("error", err))
+			return nil
+		}
+		arguments, executionEnd = update, &failure
+	}
 	ca := datatable.StatusUpdate{
 		Status: arguments["-status"].(string),
 	}
@@ -109,6 +128,10 @@ func handler(ctx context.Context, arguments map[string]any) (err error) {
 	failure := datatable.DecodeFailureDetails(arguments["failureDetails"])
 	if failure.Source == datatable.FailureSourceNone && arguments["failureDetails"] != nil {
 		log.Println("Unknown type for failureDetails")
+	}
+	if executionEnd != nil {
+		failure = *executionEnd
+		ca.OnlyIfSubmitted = true
 	}
 	ca.FailureDetails = failure.Details
 	ca.FailureClass = failure.Class

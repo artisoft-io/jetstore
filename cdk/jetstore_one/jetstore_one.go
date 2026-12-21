@@ -54,9 +54,15 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		sprops = props.StackProps
 	}
 	stack := awscdk.NewStack(scope, &id, &sprops)
+	// The alarm topic: JETS_SNS_ALARM_TOPIC_ARN, read here rather than by main so that a
+	// test synthesising the stack (synthRealStack) reaches it; props.SnsAlarmTopicArn, when a
+	// caller sets it, is taken as it is.
+	if props.SnsAlarmTopicArn == nil && os.Getenv("JETS_SNS_ALARM_TOPIC_ARN") != "" {
+		props.SnsAlarmTopicArn = jsii.String(os.Getenv("JETS_SNS_ALARM_TOPIC_ARN"))
+	}
 	var alarmAction awscloudwatch.IAlarmAction
 	var alarmTopic awssns.ITopic
-	if os.Getenv("JETS_SNS_ALARM_TOPIC_ARN") != "" {
+	if props.SnsAlarmTopicArn != nil {
 		alarmTopic = awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"), props.SnsAlarmTopicArn)
 		alarmAction = awscloudwatchactions.NewSnsAction(alarmTopic)
 	}
@@ -543,6 +549,10 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// Add an alarm on each state machine's timed-out and aborted executions, which end before
 	// the status update runs
 	jsComp.AddStateMachineAlarms(stack, alarmAction, props)
+
+	// Send those same ends of an execution to the status update, which records their runs
+	// failed (execution_end_rule.go)
+	jsComp.AddExecutionEndRule(stack, props)
 
 	// Send Secrets Manager's RotationFailed events for the four secrets the stack rotates
 	// (AddSecretRotationSchedules) to the alarm topic, when there is one: a rotation that fails
@@ -1150,10 +1160,6 @@ func main() {
 			awscdk.Tags_Of(app).Add(jsii.String(k), jsii.String(v), nil)
 		}
 	}
-	var snsAlarmTopicArn *string
-	if os.Getenv("JETS_SNS_ALARM_TOPIC_ARN") != "" {
-		snsAlarmTopicArn = jsii.String(os.Getenv("JETS_SNS_ALARM_TOPIC_ARN"))
-	}
 	stackId := "JetstoreOneStack"
 	if os.Getenv("JETS_STACK_ID") != "" {
 		stackId = os.Getenv("JETS_STACK_ID")
@@ -1191,7 +1197,6 @@ func main() {
 		DbEngineVersion:              dbEngineVersion,
 		DbMaintenanceWindow:          strings.ToLower(os.Getenv("JETS_DB_MAINTENANCE_WINDOW")),
 		CpuUtilizationAlarmThreshold: &CpuUtilizationAlarmThreshold,
-		SnsAlarmTopicArn:             snsAlarmTopicArn,
 	})
 
 	app.Synth(nil)

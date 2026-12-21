@@ -43,7 +43,7 @@ sets it, and from what.
 | `JETS_DOMAIN_KEY_SEPARATOR` | stack | empty | The separator between the columns of a composite domain key |
 | `JETS_PIVOT_YEAR_TIME_PARSING` | stack | none | The pivot year used when a two-digit year is parsed (`jets/date_utils/parse_date_pivot_year.go`). A negative or non-numeric value is ignored, with a warning |
 | `JETS_CPIPES_SM_ARN`, `JETS_CPIPES_NATIVE_SM_ARN`, `JETS_REPORTS_SM_ARN` | stack: computed from the stack's names | — | The state machines a pipeline start can call. `JETS_REPORTS_SM_ARN` is empty when `JETS_SKIP_REPORTS_SM` is set |
-| `JETS_CPIPES_SM_TIMEOUT_MIN` | stack | 60 | Ten minutes more than this, a pipeline still `submitted` is marked `timed_out` (`jets/datatable/pipeline_execution.go`) |
+| `JETS_CPIPES_SM_TIMEOUT_MIN` | stack | 60 | The cpipes state machines' timeout; ten minutes more than this, a pipeline still `submitted` is marked `timed_out` (`jets/datatable/pipeline_execution.go`). A reports run is timed out after the reports state machine's fixed hour instead |
 | `JETS_PIPELINE_THROTTLING_JSON` | stack | six pipelines at once | The limits on pipelines running at once, `{"max_concurrent": N, "max_for_size": N, "size": GiB}`. Unparseable is the default, with a log line |
 | `USING_SSH_TUNNEL` | not set by the stack | unset | For a workstation: present, the database is reached on `localhost` through an SSH tunnel. Never set it on a deployment |
 

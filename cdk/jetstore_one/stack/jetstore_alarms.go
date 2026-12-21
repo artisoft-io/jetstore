@@ -322,11 +322,14 @@ func (jsComp *JetStoreStackComponents) AddLambdaErrorAlarms(stack awscdk.Stack, 
 // ------------------------------
 // A state machine execution that times out or is aborted stops where it is: a task's
 // States.ALL catch (MkCatchProps) catches the errors of its own state, not the end of the
-// execution, so the status update never runs. The run's row in pipeline_execution_status
-// then stays submitted until StartPendingTasks marks it timed_out, which it does once the row
-// has been submitted ten minutes longer than JETS_CPIPES_SM_TIMEOUT_MIN (timeOutSubmittedSQL,
-// jets/datatable/pipeline_execution.go); nothing writes a failed-run metric, so
-// autoServerFailed does not fire. Step Functions counts both ends of an execution in its own
+// execution, so the status update never runs. Until 2026-12-20 the run's row in
+// pipeline_execution_status then stayed submitted until StartPendingTasks marked it timed_out,
+// ten minutes past its state machine's timeout (timeOutSubmittedSQL,
+// jets/datatable/pipeline_execution.go), and nothing wrote a failed-run metric. Since then the
+// execution end rule (AddExecutionEndRule, execution_end_rule.go) sends each such end to the
+// status update, which records the run failed and writes autoServerFailed's metric (a loader
+// run's too: the execution input carries no cpipes env to tell it is one); these alarms still
+// name the execution. Step Functions counts both ends of an execution in its own
 // metrics, ExecutionsTimedOut and ExecutionsAborted (namespace AWS/States, dimension
 // StateMachineArn), so each state machine that runs a pipeline or reports gets an alarm on
 // each. The timeout is the state machine's own: cpipesSM's and cpipesNativeSM's
@@ -411,7 +414,7 @@ func (jsComp *JetStoreStackComponents) AddStateMachineAlarms(stack awscdk.Stack,
 				Threshold:         jsii.Number(1),
 				AlarmDescription: jsii.String(fmt.Sprintf(
 					"%s %s >= 1 for 1 datapoints within %d minutes: %s, so its status update did not run "+
-						"and its run stays submitted until it is marked timed_out; see the execution's history",
+						"and its run is recorded failed by the execution end rule; see the execution's history",
 					sa.Field, m.Suffix, stateMachineAlarmPeriodMinutes, m.What)),
 				ComparisonOperator: awscloudwatch.ComparisonOperator_GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
 				TreatMissingData:   awscloudwatch.TreatMissingData_NOT_BREACHING,

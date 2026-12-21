@@ -448,12 +448,33 @@ func (ctx *DataTableContext) insertStatusRow(stmt string, row []any, inputSessio
 	return
 }
 
-// timeOutSubmittedSQL marks a run timed_out when it has stayed submitted longer
-// than $1 seconds, and sets its last_update to the time-out.
-const timeOutSubmittedSQL = `UPDATE jetsapi.pipeline_execution_status
+// ReportsSMTimeoutMin is the reports state machine's timeout, in minutes: fixed, unlike
+// the cpipes state machines' JETS_CPIPES_SM_TIMEOUT_MIN. The stack sets it
+// (BuildRunReportsSM, cdk/jetstore_one/stack/build_run_reports_sm.go), and
+// TestTheSweepTakesTheReportsSMTimeout (cdk/jetstore_one) holds the two equal.
+const ReportsSMTimeoutMin = 60
+
+// reportsTimeoutMin is how long a reports run may stay submitted: the reports state
+// machine's timeout, plus the 10 minutes cpipesTimeoutMin adds to make sure it did
+// time out.
+const reportsTimeoutMin = ReportsSMTimeoutMin + 10
+
+// timeOutSubmittedSQL marks a run timed_out when it has stayed submitted longer than its
+// state machine allows, and sets its last_update to the time-out: $2 seconds for a run of
+// reportsSM, $1 seconds for any other, cpipesSM's and cpipesNativeSM's. A run says which
+// state machine runs it by its process (process_config.state_machine_name, as
+// StartPendingTasks reads it to start the run); a run whose process row is gone takes $1.
+//
+// The backstop since the stack's execution status rule (execution_status_event.go): a
+// run whose execution timed out or was aborted is recorded failed by the status update,
+// and is then no longer submitted.
+const timeOutSubmittedSQL = `UPDATE jetsapi.pipeline_execution_status pe
 	SET (status, last_update) = ('timed_out', DEFAULT)
-	WHERE status = 'submitted'
-	  AND EXTRACT(EPOCH FROM AGE(NOW(), last_update)) > $1`
+	WHERE pe.status = 'submitted'
+	  AND EXTRACT(EPOCH FROM AGE(NOW(), pe.last_update)) > CASE
+	    WHEN (SELECT pc.state_machine_name FROM jetsapi.process_config pc
+	          WHERE pc.process_name = pe.process_name) = 'reportsSM' THEN $2::integer
+	    ELSE $1::integer END`
 
 func (ctx *DataTableContext) StartPendingTasks() (err error) {
 	// Get a lock on stateMachineName
@@ -465,7 +486,7 @@ func (ctx *DataTableContext) StartPendingTasks() (err error) {
 	// Identify timeout tasks. last_update moves to the time-out, as every other
 	// status change moves it, so the run shows as recently changed on Pipeline
 	// Status and its Duration runs to the time-out (TestStartPendingTasksTimesOut).
-	res, err := ctx.Dbpool.Exec(context.Background(), timeOutSubmittedSQL, 60*cpipesTimeoutMin)
+	res, err := ctx.Dbpool.Exec(context.Background(), timeOutSubmittedSQL, 60*cpipesTimeoutMin, 60*reportsTimeoutMin)
 	if err != nil {
 		log.Println("Warning: while updating timed out tasks from pipeline_execution_status:", err)
 	}

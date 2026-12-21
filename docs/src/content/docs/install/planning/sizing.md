@@ -99,9 +99,12 @@ reading before the timeout, so the step fails with a message naming the setting 
 | `cpipesSM`, `cpipesNativeSM` | 60 min | `JETS_CPIPES_SM_TIMEOUT_MIN` (`stack/build_cpipes_sm.go`) |
 | `reportsSM` | 1 hour | fixed (`stack/build_run_reports_sm.go`) |
 
+An execution that runs past its timeout is recorded `failed` by the status update, through the
+stack's execution end rule ([Stack components](/docs/install/reference/stack-components/#operations)).
 The same variable is passed to the apiserver and the Lambdas. When they look for pending pipelines to
-start, they mark as `timed_out` any pipeline still `submitted` ten minutes after that timeout
-(`StartPendingTasks`, `jets/datatable/pipeline_execution.go`).
+start, they mark as `timed_out` any pipeline still `submitted` ten minutes after its state machine's
+timeout, `JETS_CPIPES_SM_TIMEOUT_MIN` for a pipeline and the hour for reports (`StartPendingTasks`,
+`jets/datatable/pipeline_execution.go`): the backstop, for a run the rule could not record.
 
 ## The compute-pipes cluster
 

@@ -48,6 +48,11 @@ type StatusUpdate struct {
 	FailureClass             string
 	FailureSource            string
 	NotifyApiGatewayOverride string
+	// OnlyIfSubmitted makes CoordinateWork record nothing unless the run is still
+	// submitted. Set for a run recorded from its execution's status change event
+	// (execution_status_event.go): the execution may have ended while its own status
+	// update ran, or the sweep may have marked the run timed_out already.
+	OnlyIfSubmitted bool
 }
 
 // failureInfo is what updateStatus records about a failure: the prose, the class
@@ -252,6 +257,23 @@ func (ca *StatusUpdate) CoordinateWork() error {
 	// Expecting to have an open db connection
 	if ca.Dbpool == nil {
 		return fmt.Errorf("error: StatusUpdate.CoordinateWork is expecting to have an opened db connections")
+	}
+
+	if ca.OnlyIfSubmitted {
+		var status string
+		err := ca.Dbpool.QueryRow(context.Background(),
+			`SELECT status FROM jetsapi.pipeline_execution_status WHERE key = $1`, ca.PeKey).Scan(&status)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			log.Printf("No pipeline_execution_status row with key %d: nothing to record\n", ca.PeKey)
+			return nil
+		case err != nil:
+			return fmt.Errorf("while reading the status of pipeline_execution_status key %d: %v", ca.PeKey, err)
+		case status != "submitted":
+			log.Printf("The run with pipeline_execution_status key %d is already %s: not recorded %s\n",
+				ca.PeKey, status, ca.Status)
+			return nil
+		}
 	}
 
 	// Need to get the main input schema provider:

@@ -60,6 +60,13 @@ const (
 	// (RecordJobFailure in job_failure.go); FailureDetails is that error as the
 	// job wrote it, and the row's pipeline_config_key is 0.
 	FailureSourceJob = "job"
+	// FailureSourceExecutionStatus: not an arm of the decoder either. The run's
+	// state machine execution timed out or was aborted, so no task of it ran the
+	// status update; the stack's execution status rule did, from the execution's
+	// status change event (StatusUpdateFromExecutionEvent in
+	// execution_status_event.go). FailureDetails says which end it was and names
+	// the execution.
+	FailureSourceExecutionStatus = "execution_status"
 )
 
 // FailureInfo is what the record keeps about a failed run: the prose that was
