@@ -312,11 +312,15 @@ function stubServer() {
 }
 
 function Banners() {
-  const { error, status } = useNotifications();
+  const { error, status, statusTone } = useNotifications();
   return (
     <>
       {error != null && <div role="alert">{error}</div>}
-      {status != null && <div role="status">{status}</div>}
+      {status != null && (
+        <div role="status" data-tone={statusTone}>
+          {status}
+        </div>
+      )}
     </>
   );
 }
@@ -1628,6 +1632,33 @@ describe("Session Registry's Delete", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(box.checked).toBe(true);
     expect((button("Delete") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says what Resubmit as Pending did: the counts, and each run copied with another pipeline", async () => {
+    const answer = resubmitSessionsResponse.body;
+    resubmitSessionsResponse.body = {
+      resubmitted: 1,
+      sessions: ["9009"],
+      no_run: ["1001"],
+      already_pending: [],
+      remapped: [{ session_id: "2002", new_session_id: "9009", run: 41, pipeline_config_key: 1, replaced_by: 11 }],
+    };
+    try {
+      await openRegistry();
+      await selectRow("2002");
+      fireEvent.click(button("Resubmit as Pending"));
+      await answerConfirm("OK");
+      const status = await screen.findByRole("status");
+      expect(status.textContent).toBe(
+        "Resubmitted as pending: 1 session, whose runs wait on Pipelines Status until Check Pending starts them. " +
+          "1 session with no run, skipped (1001). " +
+          "1 run copied with the pipeline configuration that replaced its own: run 41: pipeline 1 → 11.",
+      );
+      // A copy that runs another configuration is a message the user must read.
+      expect(status.dataset["tone"]).toBe("warn");
+    } finally {
+      resubmitSessionsResponse.body = answer;
+    }
   });
 
   it("selects every session of the page with the heading's box, and acts on them all", async () => {

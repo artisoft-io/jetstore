@@ -87,6 +87,7 @@ import { ApiError, type ApiClient } from "../api/client";
 import { WorkspaceApi } from "../api/workspace";
 import { runAction, type ActionHost, type ActionResult, type PostResult } from "../actions/interpret";
 import { productionRegistry } from "../actions/registry";
+import { KEEPS_SELECTION } from "../actions/sessionResubmit";
 import {
   currentDataRegistryFilters,
   currentHomeFilters,
@@ -212,11 +213,20 @@ const GROUP = 0;
 
 /**
  * Whether an action leaves the tables as they are, and their selection with
- * them: it writes, and every write says `refresh: false`.
+ * them: it writes, and every write says `refresh: false`. An escape's writes
+ * are a `post` step's for this when the escape is one `KEEPS_SELECTION` names
+ * (*Resubmit as Pending*, 2026-12-20); any other escape still refreshes.
  */
 const keepsSelection = (action: ActionDef | undefined): boolean => {
-  const posts = action?.steps.filter((step) => step.do === "post") ?? [];
-  return posts.length > 0 && posts.every((step) => step.do === "post" && step.refresh === false);
+  const writes = action?.steps.filter((step) => step.do === "post" || step.do === "escape") ?? [];
+  return (
+    writes.length > 0 &&
+    writes.every(
+      (step) =>
+        (step.do === "post" && step.refresh === false) ||
+        (step.do === "escape" && KEEPS_SELECTION.has(step.name)),
+    )
+  );
 };
 
 /** The screen key, which names its documents and its action-document scope. */
@@ -579,8 +589,10 @@ export function Home({ api }: { api: ApiClient }) {
       confirm: (message: string, detail?: string) => prompts.confirm(message, detail),
       post: async (request): Promise<PostResult> => {
         try {
-          await api.endpoint(request.endpoint, request.body);
-          return { statusCode: 200 };
+          // The body for an escape whose message is the answer (*Resubmit as
+          // Pending*'s); a `post` step drops it.
+          const body = await api.endpoint<unknown>(request.endpoint, request.body);
+          return { statusCode: 200, body };
         } catch (error) {
           if (error instanceof ApiError) return { statusCode: error.status, error: error.message };
           return { statusCode: 500, error: error instanceof Error ? error.message : String(error) };
@@ -612,6 +624,9 @@ export function Home({ api }: { api: ApiClient }) {
         URL.revokeObjectURL(url);
       },
       notify: (level, message) => (level === "error" ? setError(message) : setStatus(message)),
+      // *Resubmit as Pending*'s notification when a run was copied with another
+      // pipeline configuration, as FlowRunner shows a save with warnings.
+      warn: (message) => setStatus(message, "warn"),
       setBusy,
       // A screen has no states and nothing to close but its dialog — the registry's two
       // inert seams, for the same reason.
