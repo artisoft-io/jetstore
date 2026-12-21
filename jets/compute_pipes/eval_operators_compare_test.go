@@ -49,18 +49,25 @@ func asCompareKind(k compareKind, n int) any {
 	panic("unknown kind " + string(k))
 }
 
-// orderedPairs are the pairs of kinds opLT and opLE accept, as their type
-// switches do: a pair not listed is rejected with an error. opGT and opGE
-// accept a pair when opLT and opLE accept it swapped.
-var orderedPairs = map[compareKind]map[compareKind]bool{
-	kString:  {kString: true, kInt: true, kUint: true, kInt64: true, kUint64: true, kFloat64: true},
-	kInt:     {kString: true, kInt: true, kUint: true, kInt64: true, kUint64: true, kFloat64: true},
-	kInt64:   {kString: true, kInt: true, kUint: true, kInt64: true, kUint64: true, kFloat64: true},
-	kFloat64: {kString: true, kInt: true, kInt64: true, kFloat64: true},
-}
+// orderedPairs are the pairs of kinds opLT and opLE accept, and equalityPairs
+// the pairs opEqual accepts: every pair of the six, either way round. Until
+// the sides were read by readCmpSides (eval_operators_compare.go), a float64 or
+// a uint or uint64 on the left refused some of them, and a pair a refused one
+// way round was accepted the other way.
+var orderedPairs = everyNumericPair()
 
-// equalityPairs are the pairs of kinds opEqual accepts, as its type switch does.
 var equalityPairs = orderedPairs
+
+func everyNumericPair() map[compareKind]map[compareKind]bool {
+	pairs := map[compareKind]map[compareKind]bool{}
+	for _, lk := range numericCompareKinds {
+		pairs[lk] = map[compareKind]bool{}
+		for _, rk := range numericCompareKinds {
+			pairs[lk][rk] = true
+		}
+	}
+	return pairs
+}
 
 // comparePoints are the pairs of numbers each pair of kinds is compared at:
 // less, greater and equal. They are positive and of one digit, so that a
@@ -256,6 +263,211 @@ func TestCompareExpressionTextColumnAgainstDoubleLiteral(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("%s, amount %s: got %v, want %v", c.name, c.amount, got, c.want)
+		}
+	}
+}
+
+// Signed against unsigned: by sign first. Until readCmpSides, an int or int64
+// against a uint or uint64 held only when the int was above zero, so 0 < 5 and
+// 0 == 0 were false, and a text against a uint was read as an int and then
+// converted, so "-1" was a large unsigned number.
+func TestCompareOperatorsSignedAgainstUnsigned(t *testing.T) {
+	const maxUint64 = ^uint64(0)
+	cases := []struct {
+		lhs, rhs any
+		lt, eq   bool
+	}{
+		{0, uint(5), true, false},
+		{-1, uint(5), true, false},
+		{-1, uint(0), true, false},
+		{0, uint(0), false, true},
+		{int64(0), uint64(0), false, true},
+		{int64(-1), uint64(0), true, false},
+		{int64(-1), maxUint64, true, false},
+		{5, uint64(5), false, true},
+		{7, uint(5), false, false},
+		{uint(5), 0, false, false},
+		{uint(0), -1, false, false},
+		{uint64(0), int64(0), false, true},
+		{maxUint64, int64(-1), false, false},
+		{maxUint64, int64(1 << 62), false, false},
+		{"-1", uint(0), true, false},
+		{"-1", maxUint64, true, false},
+		{"0", uint(0), false, true},
+		{"18446744073709551615", maxUint64, false, true},
+		{"18446744073709551614", maxUint64, true, false},
+		{"2.9", uint(2), false, true},
+		{uint(0), "-1", false, false},
+		{maxUint64, "-1", false, false},
+		{uint64(5), "5", false, true},
+	}
+	for _, c := range cases {
+		checkCompare(t, "<", &opLT{}, c.lhs, c.rhs, true, c.lt)
+		checkCompare(t, "<=", &opLE{}, c.lhs, c.rhs, true, c.lt || c.eq)
+		checkCompare(t, "==", &opEqual{}, c.lhs, c.rhs, true, c.eq)
+		checkCompare(t, "!=", &opNotEqual{}, c.lhs, c.rhs, true, !c.eq)
+		// The mirror
+		checkCompare(t, ">", &opGT{}, c.rhs, c.lhs, true, c.lt)
+		checkCompare(t, ">=", &opGE{}, c.rhs, c.lhs, true, c.lt || c.eq)
+		checkCompare(t, "== mirrored", &opEqual{}, c.rhs, c.lhs, true, c.eq)
+	}
+}
+
+// Every pair of a pool of values of every type a comparison sees: a pair is
+// accepted one way round exactly when it is accepted the other way round, and
+// answered as its mirror is.
+func TestCompareOperatorsEveryPairBothWays(t *testing.T) {
+	day := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+	pool := []any{
+		"abc", "2", "-1", "2.5", "2024-03-01", "2024-03-02",
+		2, -1, int64(2), int64(-1), uint(2), uint(0), uint64(2), uint64(7),
+		2.5, -1.0, 2.0, day, day.AddDate(0, 0, 1), true,
+	}
+	for _, a := range pool {
+		for _, b := range pool {
+			lt, ltErr := (&opLT{}).Eval(a, b)
+			gt, gtErr := (&opGT{}).Eval(b, a)
+			le, leErr := (&opLE{}).Eval(a, b)
+			ge, geErr := (&opGE{}).Eval(b, a)
+			eq, eqErr := (&opEqual{}).Eval(a, b)
+			eqm, eqmErr := (&opEqual{}).Eval(b, a)
+			ltm, ltmErr := (&opLT{}).Eval(b, a)
+			name := fmt.Sprintf("(%T %v, %T %v)", a, a, b, b)
+			if (ltErr == nil) != (ltmErr == nil) {
+				t.Errorf("opLT%s: accepted one way round only: %v / %v", name, ltErr, ltmErr)
+			}
+			if (eqErr == nil) != (eqmErr == nil) {
+				t.Errorf("opEqual%s: accepted one way round only: %v / %v", name, eqErr, eqmErr)
+			}
+			if (ltErr == nil) != (eqErr == nil) || (ltErr == nil) != (leErr == nil) {
+				t.Errorf("%s: opLT, opLE and opEqual disagree on accepting: %v / %v / %v", name, ltErr, leErr, eqErr)
+			}
+			if ltErr != nil {
+				if gtErr == nil || geErr == nil {
+					t.Errorf("%s: opGT and opGE accept the swapped pair opLT and opLE refuse", name)
+				}
+				continue
+			}
+			if gtErr != nil || geErr != nil {
+				t.Errorf("%s: opGT or opGE refuse the swapped pair: %v / %v", name, gtErr, geErr)
+				continue
+			}
+			if lt != gt || le != ge || eq != eqm {
+				t.Errorf("%s: a mirror answers differently: < %v > %v, <= %v >= %v, == %v %v", name, lt, gt, le, ge, eq, eqm)
+			}
+			// With no NaN and no two nearly equal doubles in the pool, exactly one
+			// of a < b, a == b and b < a holds, and a <= b is a < b or a == b.
+			holds := 0
+			for _, v := range []any{lt, eq, ltm} {
+				if ToBool(v) {
+					holds++
+				}
+			}
+			if holds != 1 {
+				t.Errorf("%s: %d of a < b, a == b and b < a hold: %v %v %v", name, holds, lt, eq, ltm)
+			}
+			if ToBool(le) != (ToBool(lt) || ToBool(eq)) {
+				t.Errorf("%s: <= is %v where < is %v and == is %v", name, le, lt, eq)
+			}
+		}
+	}
+}
+
+// A text against a date, either way round: opEqual and opNotEqual read the
+// text as a date, as they did with the date on the left. Until readCmpSides
+// they refused a text on the left.
+func TestCompareOperatorsTextEqualDate(t *testing.T) {
+	day := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		text string
+		eq   bool
+	}{{"2024-03-01", true}, {"2024-03-02", false}} {
+		checkCompare(t, "text == date", &opEqual{}, c.text, day, true, c.eq)
+		checkCompare(t, "date == text", &opEqual{}, day, c.text, true, c.eq)
+		checkCompare(t, "text != date", &opNotEqual{}, c.text, day, true, !c.eq)
+		checkCompare(t, "date != text", &opNotEqual{}, day, c.text, true, !c.eq)
+	}
+	for _, op := range []evalOperator{&opEqual{}, &opNotEqual{}} {
+		if _, err := op.Eval("abc", day); err == nil {
+			t.Errorf("%T(\"abc\", date): want an error", op)
+		}
+	}
+}
+
+// A double against a uint or uint64, and a uint or uint64 on the left, which
+// were refused before readCmpSides.
+func TestCompareOperatorsDoubleAgainstUnsigned(t *testing.T) {
+	cases := []struct {
+		lhs, rhs any
+		lt, eq   bool
+	}{
+		{1.5, uint(2), true, false},
+		{2.0, uint(2), false, true},
+		{-0.5, uint64(0), true, false},
+		{2.5, uint64(2), false, false},
+		{uint(2), 2.5, true, false},
+		{uint64(2), 2.0, false, true},
+		{uint(2), int64(3), true, false},
+		{uint64(3), uint(3), false, true},
+	}
+	for _, c := range cases {
+		checkCompare(t, "<", &opLT{}, c.lhs, c.rhs, true, c.lt)
+		checkCompare(t, "<=", &opLE{}, c.lhs, c.rhs, true, c.lt || c.eq)
+		checkCompare(t, "==", &opEqual{}, c.lhs, c.rhs, true, c.eq)
+		checkCompare(t, ">", &opGT{}, c.rhs, c.lhs, true, c.lt)
+	}
+}
+
+// Two doubles that are nearly equal: opEqual answers true (rdf.NearlyEqual),
+// and opLT and opLE compare them as Go's < and <= do. Unchanged by readCmpSides.
+func TestCompareOperatorsNearlyEqualDoubles(t *testing.T) {
+	a, b := 1.0, 1.0+1e-12
+	checkCompare(t, "==", &opEqual{}, a, b, true, true)
+	checkCompare(t, "<", &opLT{}, a, b, true, true)
+	checkCompare(t, "<=", &opLE{}, b, a, true, false)
+}
+
+// The error texts: each names the two sides in the order given and, for a
+// text that does not read as the other side's type, carries the parse error.
+func TestCompareOperatorsErrorTexts(t *testing.T) {
+	day := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+	const atoiAbc = `error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax`
+	const floatAbc = `strconv.ParseFloat: parsing "abc": invalid syntax`
+	cases := []struct {
+		op       evalOperator
+		lhs, rhs any
+		want     string
+	}{
+		{&opLT{}, "abc", 2, "opLT string and int, string not an int: " + atoiAbc},
+		{&opLT{}, 2, "abc", "opLT int and string, string not an int: " + atoiAbc},
+		{&opLT{}, "abc", int64(2), "opLT string and int64, string not an int64: " + atoiAbc},
+		{&opLT{}, int64(2), "abc", "opLT int64 and string, string not an int64: " + atoiAbc},
+		{&opLE{}, int64(2), "abc", "opLE int64 and string, string not an int64: " + atoiAbc},
+		{&opLE{}, "abc", 2, "opLE string and int, string not an int: " + atoiAbc},
+		{&opLT{}, "abc", uint(2), "opLT string and uint, string not a uint: " + atoiAbc},
+		{&opEqual{}, "abc", uint(2), "opEqual string and uint, string not a uint: " + atoiAbc},
+		{&opEqual{}, uint64(2), "abc", "opEqual uint64 and string, string not a uint64: " + atoiAbc},
+		{&opEqual{}, "abc", 2, "opEqual string and int, string not an int: " + atoiAbc},
+		{&opLT{}, "abc", 1.5, "opLT string and double, string not a double: " + floatAbc},
+		{&opLE{}, 1.5, "abc", "opLE double and string, string not a double: " + floatAbc},
+		{&opEqual{}, "abc", day, `opEqual string and datetime, string not a datetime: ParseDate: Argument is not in a valid date format (min 8 char): abc`},
+		{&opLT{}, day, 1.5, "opLT datetime and float64, rejected"},
+		{&opLT{}, 1.5, day, "opLT float64 and time.Time, rejected"},
+		{&opLT{}, true, "abc", "opLT incompatible types: bool and string, rejected"},
+		{&opLE{}, "abc", true, "opLE string and bool, rejected"},
+		{&opEqual{}, uint(2), true, "opEqual uint and bool, rejected"},
+		{&opGT{}, 2, "abc", "opGT Eval using opLT: opLT string and int, string not an int: " + atoiAbc},
+		{&opGE{}, "abc", int64(2), "opGE Eval using opLE: opLE int64 and string, string not an int64: " + atoiAbc},
+		{&opNotEqual{}, "abc", 2, "opNotEqual Eval using opEqual: opEqual string and int, string not an int: " + atoiAbc},
+	}
+	for _, c := range cases {
+		_, err := c.op.Eval(c.lhs, c.rhs)
+		if err == nil {
+			t.Errorf("%T(%v, %v): want the error %q", c.op, c.lhs, c.rhs, c.want)
+			continue
+		}
+		if err.Error() != c.want {
+			t.Errorf("%T(%v, %v):\n got %q\nwant %q", c.op, c.lhs, c.rhs, err.Error(), c.want)
 		}
 	}
 }

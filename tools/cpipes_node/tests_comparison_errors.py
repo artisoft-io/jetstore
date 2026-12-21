@@ -3,15 +3,16 @@
 Every row below was measured from Go's `opEqual`, `opNotEqual`, `opLT`, `opLE`,
 `opGT` and `opGE` (Go 1.27.5) on 2026-12-20, over every ordered pair of seven
 values: four texts, an int, a double and a bool. None was written by reading the
-Go source. The texts of the errors are each operator's own, irregular as they
-are (`an int` and `a int`; `opLT` alone leaves out the parse error for a text on
-the left of an int), and `opGT` and `opGE` name the operator they call with the
-sides swapped, as Go wraps the error.
+Go source. `opGT` and `opGE` name the operator they call with the sides swapped,
+as Go wraps the error.
 
-**The answers are the corrected Go's**: `opLT` and `opLE` compared a double on
-the left with a text on the right as `text < double`, so `1.5 < '2'` was false and
-`'2' > 1.5` was false. The four pairs where that changes the answer are marked;
-this node answers them as the corrected Go does, and so did before.
+**The rows were measured again after Go's three operators came to read their
+sides in one place** (`readCmpSides`, `eval_operators_compare.go`, 2026-12-20).
+Each error now names the two sides in the order given and carries the parse
+error, and says `an int` (Go said `a int` in `opLT` and `opLE`, left out the
+parse error for a text on the left of an int in `opLT`, and named an `int64`
+against a text the other way round); `opLT` and `opLE` name both types of a pair
+they reject, as `opEqual` did. The answers are unchanged.
 """
 
 from __future__ import annotations
@@ -183,13 +184,13 @@ GO_ERRORS = [
         2,
         'opNotEqual Eval using opEqual: opEqual string and int, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
     ),
-    ("<", True, True, "opLT incompatible types, rejected"),
-    ("<", True, 1.5, "opLT incompatible types, rejected"),
-    ("<", True, 2, "opLT incompatible types, rejected"),
-    ("<", True, "1.5", "opLT incompatible types, rejected"),
-    ("<", True, "2", "opLT incompatible types, rejected"),
-    ("<", True, "abc", "opLT incompatible types, rejected"),
-    ("<", True, "nan", "opLT incompatible types, rejected"),
+    ("<", True, True, "opLT incompatible types: bool and bool, rejected"),
+    ("<", True, 1.5, "opLT incompatible types: bool and float64, rejected"),
+    ("<", True, 2, "opLT incompatible types: bool and int, rejected"),
+    ("<", True, "1.5", "opLT incompatible types: bool and string, rejected"),
+    ("<", True, "2", "opLT incompatible types: bool and string, rejected"),
+    ("<", True, "abc", "opLT incompatible types: bool and string, rejected"),
+    ("<", True, "nan", "opLT incompatible types: bool and string, rejected"),
     ("<", 1.5, True, "opLT float64 and bool, rejected"),
     (
         "<",
@@ -202,13 +203,13 @@ GO_ERRORS = [
         "<",
         2,
         "abc",
-        'opLT int and string, string not a int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+        'opLT int and string, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
     (
         "<",
         2,
         "nan",
-        'opLT int and string, string not a int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+        'opLT int and string, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
     ),
     ("<", "1.5", True, "opLT string and bool, rejected"),
     ("<", "2", True, "opLT string and bool, rejected"),
@@ -219,16 +220,26 @@ GO_ERRORS = [
         1.5,
         'opLT string and double, string not a double: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
-    ("<", "abc", 2, "opLT string and int, string not a int"),
+    (
+        "<",
+        "abc",
+        2,
+        'opLT string and int, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+    ),
     ("<", "nan", True, "opLT string and bool, rejected"),
-    ("<", "nan", 2, "opLT string and int, string not a int"),
-    ("<=", True, True, "opLE incompatible types, rejected"),
-    ("<=", True, 1.5, "opLE incompatible types, rejected"),
-    ("<=", True, 2, "opLE incompatible types, rejected"),
-    ("<=", True, "1.5", "opLE incompatible types, rejected"),
-    ("<=", True, "2", "opLE incompatible types, rejected"),
-    ("<=", True, "abc", "opLE incompatible types, rejected"),
-    ("<=", True, "nan", "opLE incompatible types, rejected"),
+    (
+        "<",
+        "nan",
+        2,
+        'opLT string and int, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+    ),
+    ("<=", True, True, "opLE incompatible types: bool and bool, rejected"),
+    ("<=", True, 1.5, "opLE incompatible types: bool and float64, rejected"),
+    ("<=", True, 2, "opLE incompatible types: bool and int, rejected"),
+    ("<=", True, "1.5", "opLE incompatible types: bool and string, rejected"),
+    ("<=", True, "2", "opLE incompatible types: bool and string, rejected"),
+    ("<=", True, "abc", "opLE incompatible types: bool and string, rejected"),
+    ("<=", True, "nan", "opLE incompatible types: bool and string, rejected"),
     ("<=", 1.5, True, "opLE float64 and bool, rejected"),
     (
         "<=",
@@ -241,13 +252,13 @@ GO_ERRORS = [
         "<=",
         2,
         "abc",
-        'opLE int and string, string not a int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+        'opLE int and string, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
     (
         "<=",
         2,
         "nan",
-        'opLE int and string, string not a int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+        'opLE int and string, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
     ),
     ("<=", "1.5", True, "opLE string and bool, rejected"),
     ("<=", "2", True, "opLE string and bool, rejected"),
@@ -262,35 +273,75 @@ GO_ERRORS = [
         "<=",
         "abc",
         2,
-        'opLE string and int, string not a int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+        'opLE string and int, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
     ("<=", "nan", True, "opLE string and bool, rejected"),
     (
         "<=",
         "nan",
         2,
-        'opLE string and int, string not a int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+        'opLE string and int, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
     ),
-    (">", True, True, "opGT Eval using opLT: opLT incompatible types, rejected"),
+    (
+        ">",
+        True,
+        True,
+        "opGT Eval using opLT: opLT incompatible types: bool and bool, rejected",
+    ),
     (">", True, 1.5, "opGT Eval using opLT: opLT float64 and bool, rejected"),
     (">", True, 2, "opGT Eval using opLT: opLT int and bool, rejected"),
     (">", True, "1.5", "opGT Eval using opLT: opLT string and bool, rejected"),
     (">", True, "2", "opGT Eval using opLT: opLT string and bool, rejected"),
     (">", True, "abc", "opGT Eval using opLT: opLT string and bool, rejected"),
     (">", True, "nan", "opGT Eval using opLT: opLT string and bool, rejected"),
-    (">", 1.5, True, "opGT Eval using opLT: opLT incompatible types, rejected"),
+    (
+        ">",
+        1.5,
+        True,
+        "opGT Eval using opLT: opLT incompatible types: bool and float64, rejected",
+    ),
     (
         ">",
         1.5,
         "abc",
         'opGT Eval using opLT: opLT string and double, string not a double: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
-    (">", 2, True, "opGT Eval using opLT: opLT incompatible types, rejected"),
-    (">", 2, "abc", "opGT Eval using opLT: opLT string and int, string not a int"),
-    (">", 2, "nan", "opGT Eval using opLT: opLT string and int, string not a int"),
-    (">", "1.5", True, "opGT Eval using opLT: opLT incompatible types, rejected"),
-    (">", "2", True, "opGT Eval using opLT: opLT incompatible types, rejected"),
-    (">", "abc", True, "opGT Eval using opLT: opLT incompatible types, rejected"),
+    (
+        ">",
+        2,
+        True,
+        "opGT Eval using opLT: opLT incompatible types: bool and int, rejected",
+    ),
+    (
+        ">",
+        2,
+        "abc",
+        'opGT Eval using opLT: opLT string and int, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+    ),
+    (
+        ">",
+        2,
+        "nan",
+        'opGT Eval using opLT: opLT string and int, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+    ),
+    (
+        ">",
+        "1.5",
+        True,
+        "opGT Eval using opLT: opLT incompatible types: bool and string, rejected",
+    ),
+    (
+        ">",
+        "2",
+        True,
+        "opGT Eval using opLT: opLT incompatible types: bool and string, rejected",
+    ),
+    (
+        ">",
+        "abc",
+        True,
+        "opGT Eval using opLT: opLT incompatible types: bool and string, rejected",
+    ),
     (
         ">",
         "abc",
@@ -301,45 +352,80 @@ GO_ERRORS = [
         ">",
         "abc",
         2,
-        'opGT Eval using opLT: opLT int and string, string not a int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+        'opGT Eval using opLT: opLT int and string, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
-    (">", "nan", True, "opGT Eval using opLT: opLT incompatible types, rejected"),
+    (
+        ">",
+        "nan",
+        True,
+        "opGT Eval using opLT: opLT incompatible types: bool and string, rejected",
+    ),
     (
         ">",
         "nan",
         2,
-        'opGT Eval using opLT: opLT int and string, string not a int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+        'opGT Eval using opLT: opLT int and string, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
     ),
-    (">=", True, True, "opGE Eval using opLE: opLE incompatible types, rejected"),
+    (
+        ">=",
+        True,
+        True,
+        "opGE Eval using opLE: opLE incompatible types: bool and bool, rejected",
+    ),
     (">=", True, 1.5, "opGE Eval using opLE: opLE float64 and bool, rejected"),
     (">=", True, 2, "opGE Eval using opLE: opLE int and bool, rejected"),
     (">=", True, "1.5", "opGE Eval using opLE: opLE string and bool, rejected"),
     (">=", True, "2", "opGE Eval using opLE: opLE string and bool, rejected"),
     (">=", True, "abc", "opGE Eval using opLE: opLE string and bool, rejected"),
     (">=", True, "nan", "opGE Eval using opLE: opLE string and bool, rejected"),
-    (">=", 1.5, True, "opGE Eval using opLE: opLE incompatible types, rejected"),
+    (
+        ">=",
+        1.5,
+        True,
+        "opGE Eval using opLE: opLE incompatible types: bool and float64, rejected",
+    ),
     (
         ">=",
         1.5,
         "abc",
         'opGE Eval using opLE: opLE string and double, string not a double: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
-    (">=", 2, True, "opGE Eval using opLE: opLE incompatible types, rejected"),
+    (
+        ">=",
+        2,
+        True,
+        "opGE Eval using opLE: opLE incompatible types: bool and int, rejected",
+    ),
     (
         ">=",
         2,
         "abc",
-        'opGE Eval using opLE: opLE string and int, string not a int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+        'opGE Eval using opLE: opLE string and int, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
     (
         ">=",
         2,
         "nan",
-        'opGE Eval using opLE: opLE string and int, string not a int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+        'opGE Eval using opLE: opLE string and int, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
     ),
-    (">=", "1.5", True, "opGE Eval using opLE: opLE incompatible types, rejected"),
-    (">=", "2", True, "opGE Eval using opLE: opLE incompatible types, rejected"),
-    (">=", "abc", True, "opGE Eval using opLE: opLE incompatible types, rejected"),
+    (
+        ">=",
+        "1.5",
+        True,
+        "opGE Eval using opLE: opLE incompatible types: bool and string, rejected",
+    ),
+    (
+        ">=",
+        "2",
+        True,
+        "opGE Eval using opLE: opLE incompatible types: bool and string, rejected",
+    ),
+    (
+        ">=",
+        "abc",
+        True,
+        "opGE Eval using opLE: opLE incompatible types: bool and string, rejected",
+    ),
     (
         ">=",
         "abc",
@@ -350,20 +436,23 @@ GO_ERRORS = [
         ">=",
         "abc",
         2,
-        'opGE Eval using opLE: opLE int and string, string not a int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+        'opGE Eval using opLE: opLE int and string, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
     ),
-    (">=", "nan", True, "opGE Eval using opLE: opLE incompatible types, rejected"),
+    (
+        ">=",
+        "nan",
+        True,
+        "opGE Eval using opLE: opLE incompatible types: bool and string, rejected",
+    ),
     (
         ">=",
         "nan",
         2,
-        'opGE Eval using opLE: opLE int and string, string not a int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
+        'opGE Eval using opLE: opLE int and string, string not an int: error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, also error parsing as float: value is NaN or Inf',
     ),
 ]
 
-#: (operator, lhs, rhs, the answer): every pair Go answers. Four are the corrected
-#: answer and not the one measured, marked: Go's double-and-string arms of `opLT`
-#: and `opLE` compared the text's number with the double the wrong way round.
+#: (operator, lhs, rhs, the answer): every pair Go answers.
 GO_ANSWERS = [
     ("==", 1.5, 1.5, 1),
     ("==", 1.5, 2, 0),
@@ -428,7 +517,7 @@ GO_ANSWERS = [
     ("<", 1.5, 1.5, 0),
     ("<", 1.5, 2, 1),
     ("<", 1.5, "1.5", 0),
-    ("<", 1.5, "2", 1),  # corrected; Go measured 0
+    ("<", 1.5, "2", 1),
     ("<", 1.5, "nan", 0),
     ("<", 2, 1.5, 0),
     ("<", 2, 2, 0),
@@ -458,7 +547,7 @@ GO_ANSWERS = [
     ("<=", 1.5, 1.5, 1),
     ("<=", 1.5, 2, 1),
     ("<=", 1.5, "1.5", 1),
-    ("<=", 1.5, "2", 1),  # corrected; Go measured 0
+    ("<=", 1.5, "2", 1),
     ("<=", 1.5, "nan", 0),
     ("<=", 2, 1.5, 0),
     ("<=", 2, 2, 1),
@@ -500,7 +589,7 @@ GO_ANSWERS = [
     (">", "1.5", "2", 0),
     (">", "1.5", "abc", 0),
     (">", "1.5", "nan", 0),
-    (">", "2", 1.5, 1),  # corrected; Go measured 0
+    (">", "2", 1.5, 1),
     (">", "2", 2, 0),
     (">", "2", "1.5", 1),
     (">", "2", "2", 0),
@@ -530,7 +619,7 @@ GO_ANSWERS = [
     (">=", "1.5", "2", 0),
     (">=", "1.5", "abc", 0),
     (">=", "1.5", "nan", 0),
-    (">=", "2", 1.5, 1),  # corrected; Go measured 0
+    (">=", "2", 1.5, 1),
     (">=", "2", 2, 1),
     (">=", "2", "1.5", 1),
     (">=", "2", "2", 1),
@@ -598,3 +687,81 @@ def test_a_time_against_a_text_or_a_time_is_this_node_s_refusal(op):
     with pytest.raises(ExpressionError) as caught:
         expressions.SUPPORTED_OPERATORS[op](when, 2)
     assert not isinstance(caught.value, ExpressionUnsupported)
+
+
+@pytest.mark.parametrize("op", ["==", "!=", "<", "<=", ">", ">="])
+def test_a_text_against_a_time_is_this_node_s_refusal_either_way_round(op):
+    """Go reads a text against a time as a date with the text on either side, for
+    `==` and `!=` as for the orderings, since `readCmpSides` (until then Go's
+    `opEqual` refused a text on the left of a time). This node has no
+    `ParseDate`, so it refuses both ways round as not evaluated."""
+    when = dt.datetime(2024, 1, 2, tzinfo=dt.UTC)
+    for lhs, rhs in (("2024-01-02", when), ("abc", when)):
+        with pytest.raises(ExpressionUnsupported, match="does not compare times"):
+            expressions.SUPPORTED_OPERATORS[op](lhs, rhs)
+
+
+@pytest.mark.parametrize(
+    ("op", "lhs", "rhs", "answer"),
+    [
+        # Two doubles that are only nearly equal: `==` is `NearlyEqual`'s, and
+        # the orderings are Go's `<` and `<=` (measured from Go, 2026-12-20).
+        ("==", 1.0, 1.000000000001, 1),
+        ("!=", 1.0, 1.000000000001, 0),
+        ("<", 1.0, 1.000000000001, 1),
+        ("<=", 1.000000000001, 1.0, 0),
+        (">", 1.000000000001, 1.0, 1),
+        (">=", 1.0, 1.000000000001, 0),
+        # An int against a double is compared as two doubles, as Go converts the
+        # int to a float64: 2**53 + 1 is the double 2**53.
+        ("==", 9007199254740993, 9007199254740992.0, 1),
+        ("<", 9007199254740992.0, 9007199254740993, 0),
+        ("<=", 9007199254740993, 9007199254740992.0, 1),
+    ],
+)
+def test_doubles_compare_as_go_compares_them(op, lhs, rhs, answer):
+    assert expressions.SUPPORTED_OPERATORS[op](lhs, rhs) == answer
+
+
+@pytest.mark.parametrize(
+    ("op", "lhs", "rhs", "message"),
+    [
+        (
+            "<",
+            "abc",
+            2,
+            'opLT string and int, string not an int: error parsing abc as int value: strconv.Atoi: parsing "abc": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "abc": invalid syntax',
+        ),
+        (
+            "<=",
+            2,
+            "x",
+            'opLE int and string, string not an int: error parsing x as int value: strconv.Atoi: parsing "x": invalid syntax, also error parsing as float: strconv.ParseFloat: parsing "x": invalid syntax',
+        ),
+        ("<", True, 2, "opLT incompatible types: bool and int, rejected"),
+        ("<=", True, "2", "opLE incompatible types: bool and string, rejected"),
+        (">", True, 2, "opGT Eval using opLT: opLT int and bool, rejected"),
+    ],
+)
+def test_an_error_names_the_sides_in_order_and_carries_the_parse_error(
+    op, lhs, rhs, message
+):
+    with pytest.raises(ExpressionError) as caught:
+        expressions.SUPPORTED_OPERATORS[op](lhs, rhs)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize("op", ["==", "!=", "<", "<=", ">", ">="])
+def test_a_time_against_a_number_is_go_s_rejection_naming_the_time_first(op):
+    when = dt.datetime(2024, 1, 2, tzinfo=dt.UTC)
+    name, via = expressions._COMPARISONS[op]
+    inner = via or name
+    want = f"{inner} datetime and int, rejected"
+    if op in (">", ">="):
+        want = f"{inner} int and time.Time, rejected"
+    if via is not None:
+        want = f"{name} Eval using {via}: {want}"
+    with pytest.raises(ExpressionError) as caught:
+        expressions.SUPPORTED_OPERATORS[op](when, 2)
+    assert not isinstance(caught.value, ExpressionUnsupported)
+    assert str(caught.value) == want

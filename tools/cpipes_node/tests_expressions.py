@@ -138,10 +138,10 @@ def test_string2int_mirrors_the_float_fallback_and_refuses_nan():
 # calling `utils.String2Int`, `ToBool`, `strconv.Atoi`, `strconv.ParseFloat`, a
 # `value` node's `parseValue` and the comparison operators of
 # `BuildEvalOperator` (Go 1.27.5), over 82 texts and 4,592 cases. The node
-# answered every case as Go does, except one Go arm it does not copy: `opLT`
-# and `opLE` with a double on the left and a text on the right compare the
-# two the wrong way round (`1.5 < '5'` is 0 in Go), which is a defect of the Go
-# operator and is reported rather than transcribed.
+# answered every case as Go does, except one Go arm it did not copy: `opLT`
+# and `opLE` with a double on the left and a text on the right compared the
+# two the wrong way round (`1.5 < '5'` was 0 in Go), a defect of the Go operator
+# corrected on 2026-12-20.
 
 #: Texts Python's `int` or `float` reads and Go's `strconv` refuses.
 GO_REFUSES_AS_A_NUMBER = [
