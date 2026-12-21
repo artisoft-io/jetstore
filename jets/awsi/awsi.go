@@ -54,6 +54,41 @@ func JetStoreStagePrefix() string {
 	return jetsS3StagePrefix
 }
 
+// RunManifestPrefixVariable names the S3 area a completed run's manifest is
+// written under, a sibling of the stage prefix rather than a folder of it.
+const RunManifestPrefixVariable = "JETS_s3_RUN_MANIFEST_PREFIX"
+
+// JetStoreRunManifestPrefix is where a run manifest is written:
+// <prefix>/process_name=<p>/session_id=<s>/run_manifest.json. It is read at
+// each call, from JETS_s3_RUN_MANIFEST_PREFIX or, unset, derived as
+// RunManifestPrefix says, so a process the stack does not give the variable
+// writes to the same place as one it does.
+func JetStoreRunManifestPrefix() string {
+	return RunManifestPrefix(os.Getenv(RunManifestPrefixVariable), jetsS3InputPrefix, jetsS3StagePrefix)
+}
+
+// RunManifestPrefix resolves the run manifest's prefix: explicit, without a
+// trailing "/", when it is set; otherwise the input prefix with "/input"
+// replaced by "/run_manifests", as the stack derives the stage prefix from it
+// ("/stage"). It is not under the stage prefix on purpose: the stage holds a
+// run's working data, which a deployment may expire with a lifecycle rule, and
+// the manifest is a published document read outside JetStore.
+//
+// An input prefix with no "/input" in it derives nothing, and the derivation
+// would then be the input prefix itself, where a manifest would be taken for an
+// input file; the stage prefix is used instead, which is where the manifest was
+// written before it had a prefix of its own. A stack refuses that case at
+// synth, so only a process run outside one meets it.
+func RunManifestPrefix(explicit, inputPrefix, stagePrefix string) string {
+	if p := strings.TrimSuffix(explicit, "/"); p != "" {
+		return p
+	}
+	if derived := strings.Replace(inputPrefix, "/input", "/run_manifests", 1); derived != inputPrefix {
+		return derived
+	}
+	return stagePrefix
+}
+
 func JetStoreSchemaEventsPrefix() string {
 	return jetsS3SchemaEventsPrefix
 }

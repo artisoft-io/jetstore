@@ -778,6 +778,9 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_s3_OUTPUT_PREFIX (required)
 // JETS_s3_STAGE_PREFIX (optional) required for cpipes, default replace '/input' with '/stage' in JETS_s3_INPUT_PREFIX
 // JETS_s3_SCHEMA_TRIGGERS (optional) required for cpipes using schema managers, default replace '/input' with '/schema_triggers' in JETS_s3_INPUT_PREFIX
+// JETS_s3_RUN_MANIFEST_PREFIX (optional) where a completed run's manifest is written, default replace '/input' with
+//   '/run_manifests' in JETS_s3_INPUT_PREFIX; must not overlap the input, stage or schema triggers prefix, or the synth
+//   stops (CheckRunManifestPrefix, stack/stack_model.go)
 // JETS_S3_KMS_KEY_ARN (optional, default to account default KMS key) Server side encryption of s3 objects
 // JETS_SECRETS_ROTATION_DAYS (required, nbr of days to trigger secret rotation, default 30 days)
 // JETS_SENTINEL_FILE_NAME (optional, fixed file name for multipart sentinel file - file of size 0)
@@ -963,6 +966,7 @@ func main() {
 	log.Println("env JETS_s3_OUTPUT_PREFIX:", os.Getenv("JETS_s3_OUTPUT_PREFIX"))
 	log.Println("env JETS_s3_STAGE_PREFIX:", os.Getenv("JETS_s3_STAGE_PREFIX"))
 	log.Println("env JETS_s3_SCHEMA_TRIGGERS:", os.Getenv("JETS_s3_SCHEMA_TRIGGERS"))
+	log.Println("env JETS_s3_RUN_MANIFEST_PREFIX:", os.Getenv("JETS_s3_RUN_MANIFEST_PREFIX"))
 	log.Println("env JETS_S3_KMS_KEY_ARN:", os.Getenv("JETS_S3_KMS_KEY_ARN"))
 	log.Println("env JETS_SENTINEL_FILE_NAME:", os.Getenv("JETS_SENTINEL_FILE_NAME"))
 	log.Println("env JETS_EDI_LAYOUTS_DIR:", os.Getenv("JETS_EDI_LAYOUTS_DIR"))
@@ -1067,6 +1071,13 @@ func main() {
 	if os.Getenv("JETS_s3_INPUT_PREFIX") == "" || os.Getenv("JETS_s3_OUTPUT_PREFIX") == "" {
 		hasErr = true
 		errMsg = append(errMsg, "Env variables 'JETS_s3_INPUT_PREFIX' and 'JETS_s3_OUTPUT_PREFIX' are required.")
+	} else if err := jetstorestack.CheckRunManifestPrefix(jetstorestack.GetS3RunManifestPrefix(), map[string]string{
+		"JETS_s3_INPUT_PREFIX":    os.Getenv("JETS_s3_INPUT_PREFIX"),
+		"JETS_s3_STAGE_PREFIX":    jetstorestack.GetS3StagePrefix(),
+		"JETS_s3_SCHEMA_TRIGGERS": jetstorestack.GetS3SchemaTriggersPrefix(),
+	}); err != nil {
+		hasErr = true
+		errMsg = append(errMsg, err.Error())
 	}
 	if os.Getenv("WORKSPACES_HOME") == "" || os.Getenv("WORKSPACE") == "" || os.Getenv("WORKSPACE_BRANCH") == "" {
 		hasErr = true
