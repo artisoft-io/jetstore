@@ -210,6 +210,30 @@ mentioned the name, and the citation was carried onto it.
 `corpus` without `--apply` is the drift check and exits non-zero, so a corpus that moves under the
 matrix is caught rather than assumed.
 
+## Run the corpus gate
+
+```bash
+.venv/bin/cpipes-contract validate --code ../..   # every live config against the schema
+```
+
+`--corpus` is relative to `--code` here, unlike the commands above, and its default, `..`, is the
+directory holding the JetStore checkout and `workspaces/`.
+
+`validate` puts every file `corpus` counts through the emitted `cpipes_schema.json` with the Go
+validator (`santhosh-tekuri/jsonschema/v6`, `tools/cpipes_contract/validate`), then runs the
+negative suite (`negative_suite.json`), and exits non-zero when a live configuration fails or a
+negative case validates. **The two commands count the same files**: `validate` computes the list
+with `config_files` (`cpipes_contract/corpus.py`) and hands it to the Go gate on standard input
+(`-files -`), so the gate does not walk the workspaces by a rule of its own. Until 2026-12-20 it
+did, and over the same four workspaces it validated 48 files where `corpus` counted 43: the five
+between them were the installed copies of JetStore's own configurations, which `config_files`
+leaves out.
+
+Run directly, `go run ./tools/cpipes_contract/validate` without `-files` still walks
+`workspaces/*/pipes_config/**` below `-corpus` itself (only the workspaces `-workspaces` names, when
+it is set), and so still counts the installed copies; `-files <path>` takes the list from a file
+instead.
+
 ## Regenerate the fragment library
 
 ```bash
@@ -224,7 +248,8 @@ or fewer corpus instances, or when a historical source named in `recovered_sourc
 read.
 
 **The corpus is the workspaces the alias file maps, with JetStore's own.** `corpus`, `fragments`,
-`bundles` and `validate` all read `workspaces/*/pipes_config/**` below `--corpus`, and with
+`bundles` and `validate` all read `workspaces/*/pipes_config/**` below `--corpus` (`validate`
+through the list `corpus` computes, above), and with
 `CPIPES_CONTRACT_ALIASES` set they read only the workspace directories the alias file has an entry
 for, together with `jets_ws`, whose name is public and needs none (`PLATFORM_WORKSPACES` in
 `cpipes_contract/corpus.py`). A checkout may hold other workspaces beside the corpus, ones whose

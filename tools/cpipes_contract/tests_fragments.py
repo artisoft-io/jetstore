@@ -5,11 +5,17 @@ schema, reads the committed library, or reads a corpus laid out in a temporary d
 """
 
 import json
+import os
+import shutil
+import subprocess
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from cpipes_contract import aliases, corpus
+from cpipes_contract.main import main
 from cpipes_contract.fragments import ROOT, Extractor, free_text_properties, tag_defaults
 
 HERE = Path(__file__).parent
@@ -75,6 +81,56 @@ def test_installed_jetstore_assets_are_not_corpus(tmp_path, monkeypatch):
     live, retired = corpus.config_files(tmp_path)
     assert [p.relative_to(live_dir).as_posix() for p in live] == ["own.pc.json", f"test/{installed}"]
     assert retired == []
+
+
+def _gate_corpus(tmp_path):
+    """A mapped workspace holding its own config, one under `test/`, and an installed
+    copy of a JetStore asset; and an unmapped workspace. `corpus` counts two files."""
+    installed = sorted(corpus.jetstore_assets())[0]
+    live_dir = tmp_path / "workspaces" / "acme_ws" / "pipes_config"
+    (live_dir / "test").mkdir(parents=True)
+    (live_dir / installed).write_text("{}")
+    (live_dir / "own.pc.json").write_text("{}")
+    (live_dir / "test" / installed).write_text("{}")
+    other = tmp_path / "workspaces" / "other_ws" / "pipes_config"
+    other.mkdir(parents=True)
+    (other / "other.pc.json").write_text("{}")
+    alias_file = tmp_path / "aliases.json"
+    alias_file.write_text(json.dumps({"acme_ws": "org1_ws", "acme": "org1"}))
+    return alias_file
+
+
+def test_validate_hands_the_gate_the_files_corpus_counts(tmp_path, monkeypatch):
+    """One definition of the corpus: `validate` passes `config_files`' live list to the
+    Go gate rather than letting the gate walk the workspaces by a rule of its own."""
+    monkeypatch.setenv(aliases.ENV, str(_gate_corpus(tmp_path / "root")))
+    code = tmp_path / "code"
+    code.mkdir()
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(["validate", "--code", str(code), "--corpus", "../root"]) == 0
+    (cmd, kw), = calls
+    assert cmd[-2:] == ["-files", "-"] and "-workspaces" not in cmd and "-corpus" not in cmd
+    live, _ = corpus.config_files(tmp_path / "root")
+    assert len(live) == 2
+    handed = kw["input"].splitlines()
+    assert [os.path.normpath(code / p) for p in handed] == [os.path.normpath(p) for p in live]
+
+
+@pytest.mark.skipif(shutil.which("go") is None, reason="needs the go toolchain")
+def test_the_go_gate_validates_as_many_files_as_corpus_counts(tmp_path, monkeypatch, capfd):
+    """The gate itself, run: its count is `corpus`'s, the installed copy left out."""
+    monkeypatch.setenv(aliases.ENV, str(_gate_corpus(tmp_path)))
+    live, _ = corpus.config_files(tmp_path)
+    capfd.readouterr()
+    main(["validate", "--code", str(HERE.parent.parent), "--corpus", str(tmp_path)])
+    out = capfd.readouterr().out
+    assert f"/{len(live)} validate under" in out, out
 
 
 def _two_workspace_corpus(tmp_path):

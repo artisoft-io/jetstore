@@ -86,6 +86,15 @@ it subtracts nothing. Anything else under `workspaces/` is counted as retired an
 `.pc.json` files under `workspaces/*/data/` are developer reference material JetStore never loads,
 and counting them manufactured contradictions with the validator.
 
+**Corrected 2026-12-20: it subtracts one thing, since 2026-11-19**, the installed copies of the
+configurations JetStore owns (`jetstore_assets`, `JETSTORE_ASSETS`), for the reason the paragraph
+below gives; and since 2026-12-20 the corpus is also only the workspaces the alias file maps, with
+JetStore's own ([Run the contract checks](/docs/developer/tools/cpipes-contract/run-the-checks/#measure-the-corpus)). The table below is the measurement of
+2026-11-10, before the subtraction, and is kept as it was. **The Go corpus gate reads this same
+list**: `cpipes-contract validate` hands `config_files`' live files to it, so the package has one
+corpus definition rather than two; until 2026-12-20 the gate walked `workspaces/*/pipes_config/**`
+itself, kept the installed copies, and counted 48 files where `corpus` counted 43.
+
 A second corpus definition exists in the tree, in `jets/agentic/eval`, and the two answer different
 questions:
 
