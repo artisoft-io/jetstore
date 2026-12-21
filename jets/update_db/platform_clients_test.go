@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -20,25 +19,6 @@ import (
 	"github.com/artisoft-io/jetstore/jets/sessionpurge/purgetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// platformClients is the list jets_init_db.sql deletes and inserts.
-func TestPlatformClientsAreTheInitScripts(t *testing.T) {
-	buf, err := os.ReadFile(filepath.Join(purgetest.JetsDir(), "jets_init_db.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`DELETE FROM jetsapi\.client_registry WHERE client IN \(([^)]*)\);`).FindSubmatch(buf)
-	if m == nil {
-		t.Fatal("jets_init_db.sql deletes no platform client from client_registry")
-	}
-	var inScript []string
-	for _, q := range strings.Split(string(m[1]), ",") {
-		inScript = append(inScript, strings.Trim(strings.TrimSpace(q), "'"))
-	}
-	if !reflect.DeepEqual(inScript, platformClients) {
-		t.Errorf("jets_init_db.sql's platform clients %v, platformClients %v", inScript, platformClients)
-	}
-}
 
 // A client any, made once the platform client Any was deleted, holds its name
 // in another case. The base init then goes on without inserting Any, as it

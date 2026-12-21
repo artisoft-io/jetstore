@@ -6,14 +6,10 @@ import (
 	"log"
 	"strings"
 
+	"github.com/artisoft-io/jetstore/jets/platformclient"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// platformClients are the clients jets_init_db.sql deletes and inserts into
-// jetsapi.client_registry at every base init: the platform's own, which its
-// source and pipeline configurations name.
-var platformClients = []string{"Any", "JetsA"}
 
 // lowerClientIndex is client_registry's unique index on lower(client)
 // (jets_schema.json), since 2026-12-19.
@@ -27,22 +23,25 @@ JOIN jetsapi.client_registry c ON lower(c.client) = lower(p.client)
 WHERE NOT EXISTS (SELECT 1 FROM jetsapi.client_registry e WHERE e.client = p.client)
 GROUP BY p.client ORDER BY p.client`
 
-// reportPlatformClientsHeldInAnotherCase warns of each platform client that
-// jets_init_db.sql did not insert because a client of the installation holds
-// its name in another letter case: once the unique index on lower(client)
-// exists, the script's INSERT ... ON CONFLICT DO NOTHING skips the platform
-// client and says nothing. It logs a warning naming both and records it in
-// reported_event (platform_client_not_inserted), at every base init while it
-// lasts. Neither ever fails the init, so the apiserver starts: a statement of
-// the script that failed would roll the whole script back (execScript) and stop
-// a new release's start.
+// reportPlatformClientsHeldInAnotherCase warns of each platform client
+// (platformclient.Names: the clients jets_init_db.sql deletes and inserts into
+// jetsapi.client_registry at every base init, which the platform's own source
+// and pipeline configurations name) that jets_init_db.sql did not insert
+// because a client of the installation holds its name in another letter case:
+// once the unique index on lower(client) exists, the script's INSERT ... ON
+// CONFLICT DO NOTHING skips the platform client and says nothing. It logs a
+// warning naming both and records it in reported_event
+// (platform_client_not_inserted), at every base init while it lasts. Neither
+// ever fails the init, so the apiserver starts: a statement of the script that
+// failed would roll the whole script back (execScript) and stop a new
+// release's start.
 //
 // Such a client is created by deleting the platform client and then adding the
 // other, or by deleting the platform client of a pair the migration reported
 // as clashing (unique_index_not_created): until the index exists the insert
 // succeeds beside it.
 func reportPlatformClientsHeldInAnotherCase(ctx context.Context, dbpool *pgxpool.Pool) {
-	rows, err := dbpool.Query(ctx, platformClientsHeldSQL, platformClients)
+	rows, err := dbpool.Query(ctx, platformClientsHeldSQL, platformclient.Names())
 	if err != nil {
 		log.Printf("Warning: the platform clients were not checked for a client holding their name in another case: %v", err)
 		return

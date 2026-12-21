@@ -665,8 +665,9 @@ export of its client written by the release that names inputs by alternate key.
 
 **Since release 4.1.27 the export can write every client at once.** The dialog's *All clients* sends
 the client `*` (`wsfile.AllClients`), and `SaveAllClientConfigs` exports each row of `client_registry`
-except JetStore's own clients, `Any` and `JetsA` (`wsfile.PlatformClients`). `jets_init_db.sql`
-writes those two, with their process inputs, and a test keeps the two lists in step. A client whose
+except JetStore's own clients, `Any` and `JetsA` (`platformclient.Names`, in `jets/platformclient`,
+the one list `update_db` and the migration read too). `jets_init_db.sql` writes those two, with their
+process inputs, and a test keeps the script and the list in step. A client whose
 export is refused does not stop the others. The answer is then a 422 naming each client not
 exported, with its reason, and the rest are written. A refused export of one client is a 422 too:
 until 4.1.27 it was a 200 carrying the error, which the IDE read as success.
