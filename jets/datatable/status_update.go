@@ -333,9 +333,9 @@ func (ca *StatusUpdate) CoordinateWork() error {
 		return fmt.Errorf("while getting schema provider json from pipeline_execution_status: %v", err)
 	}
 	ca.SessionId = sessionId
-	if ca.OnlyIfSubmitted {
-		ca.recoverLoaderEnv(sessionId, schemaProviderJson)
-	}
+	// A compute pipes run with no cpipes env: its execution ended (OnlyIfSubmitted), or its
+	// sharding start failed. Until 2026-12-20 only the first.
+	ca.recoverLoaderEnv(sessionId, schemaProviderJson)
 	caOverride := ca.NotifyApiGatewayOverride
 	var schemaProvider *SchemaProviderShort
 	if len(schemaProviderJson) > 0 {
@@ -501,24 +501,11 @@ func (ca *StatusUpdate) CoordinateWork() error {
 		}
 		ilkey := ca.CpipesEnv["$INPUT_LOADER_STATUS_KEY"]
 		if ilkey != nil {
-			// Update input_loader_status since process is "Jets_Loader"
-			// log.Printf("%s Updating input_loader_status status to '%s' for key %v\n", sessionId, ca.Status, ilkey)
-			stmt := `
-				UPDATE jetsapi.input_loader_status
-				SET
-					status = $1,
-					load_count = es.total_input_records_count,
-					bad_row_count = es.total_input_bad_records_count,
-          error_message = $2,
-					last_update = DEFAULT
-				FROM jetsapi.cpipes_execution_status_details AS es
-				WHERE	es.session_id = $3
-				  AND input_loader_status.key = $4
-				;`
-			_, err = ca.Dbpool.Exec(context.Background(), stmt, ca.Status, ca.FailureDetails, sessionId, ilkey)
+			// Update input_loader_status since process is "Jets_Loader", whether or not
+			// a worker finished (updateInputLoaderStatus, input_loader_status.go)
+			err = updateInputLoaderStatus(context.Background(), ca.Dbpool, ca.Status, ca.FailureDetails, sessionId, ilkey)
 			if err != nil {
-				log.Printf("%s while updating input_loader_status status:%s\n", sessionId, err)
-				err = fmt.Errorf("while updating input_loader_status status: %v", err)
+				log.Printf("%s %s\n", sessionId, err)
 				return err
 			}
 			// Register origin file to input_registry since process is "Jets_Loader".
@@ -604,11 +591,18 @@ func (ca *StatusUpdate) CoordinateWork() error {
 }
 
 // recoverLoaderEnv gives a loader run's status update the loader's cpipes env when it has
-// none, from the run's main input schema provider, schemaProviderJson. It is for a status
-// update made from the execution's status change event (execution_status_event.go), whose
-// arguments carry no cpipes env: the sharding starter computes it and puts it in the
-// errorUpdate a task's catch passes, and the execution input is what the apiserver passed
-// before.
+// none, from the run's main input schema provider, schemaProviderJson. The sharding starter
+// computes the env and puts it in the errorUpdate a later task's catch passes, so two status
+// updates of a compute pipes run carry none:
+//
+//   - one made from the execution's status change event (execution_status_event.go), whose
+//     arguments are the errorUpdate the apiserver passed in the execution input
+//     (startStateMachine);
+//   - the one the sharding start's own catch makes (runStartSharingTask, build_cpipes_sm.go),
+//     which passes that same errorUpdate: the start failed before it computed the env.
+//
+// Until 2026-12-20 only the first was given the env, and a loader run whose sharding start
+// failed wrote the server's failed-run metric and left its input_loader_status row as it was.
 //
 // A loader run's schema event is the one startLoader (pipeline_execution.go) registers, and
 // its env is where the starter's cpipes env began (prepareCpipesEnv): the keys a loader run's

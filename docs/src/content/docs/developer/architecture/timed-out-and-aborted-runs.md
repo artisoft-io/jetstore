@@ -87,10 +87,32 @@ puts in the `errorUpdate` a task's catch passes. So:
   writes the loader's failed-run metric, so `autoLoaderFailed` fires, its `input_loader_status` row
   is recorded `failed` with the failure details, and the loaded file is registered, as a failed
   load's is. Until 2026-12-20 it wrote the server's metric and its `input_loader_status` row was not
-  updated. Like a loader run's own status update, it updates `input_loader_status` only when one of
-  the run's workers has finished: its counts are read from `cpipes_execution_status_details`;
+  updated. Its `input_loader_status` row is recorded whether or not one of the run's workers had
+  finished (`updateInputLoaderStatus`, `jets/datatable/input_loader_status.go`): the counts are
+  read from `cpipes_execution_status_details` when a worker finished, and left as they were, empty,
+  when none did. Until 2026-12-20 a run none of whose workers finished, every one still in
+  progress when the execution timed out, left the row as the load request wrote it, `submitted`;
 - the input's `notify_api_gateway_override`, `no_notifications` for a pipeline, holds, so no failure
   notification is sent, as none was before the rule.
+
+## A sharding start that fails
+
+The same is true of the status update the sharding start's own catch makes
+(`runStartSharingTask`, `cdk/jetstore_one/stack/build_cpipes_sm.go`): the start failed before it
+computed the env, so the catch passes the execution input's `errorUpdate`, with no env. Since
+2026-12-20 a loader run's env is read from its schema provider there too (`recoverLoaderEnv` runs
+for every compute pipes status update with no env), so a loader run whose sharding start failed
+writes the loader's failed-run metric, has its `input_loader_status` row recorded `failed` with the
+failure details and no counts, and has its file registered, as a failed load's is. Until then it
+wrote the server's metric and its `input_loader_status` row stayed `submitted`. A run that is not a
+loader run is recorded as before.
+
+Such a status update can run before the apiserver has written the run `submitted`:
+`StartPendingTasks` (`jets/datatable/pipeline_execution.go`) starts a pending run's state machine,
+then writes it `submitted`, and a start that fails at once records the run `failed` first. Since
+2026-12-20 that write is made only if the run is still `pending` (`pendingToSubmittedSQL`), so the
+run keeps the status its update recorded. Until then the run was written back to `submitted`, its
+failure details kept, and the sweep below marked it `timed_out` once its time-out had passed.
 
 ## The sweep, the backstop
 

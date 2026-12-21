@@ -476,6 +476,17 @@ const timeOutSubmittedSQL = `UPDATE jetsapi.pipeline_execution_status pe
 	          WHERE pc.process_name = pe.process_name) = 'reportsSM' THEN $2::integer
 	    ELSE $1::integer END`
 
+// pendingToSubmittedSQL records a pending run submitted once StartPendingTasks has started its
+// state machine, if it is still pending. The execution runs from StartExecution on, so its
+// status update can record the run before this statement: a sharding start that fails at
+// once records it failed (claimIfUnrecorded, status_update.go). Until 2026-12-20 the write was
+// unconditional, so such a run was written back to submitted, its failure details kept, and
+// the sweep (timeOutSubmittedSQL) marked it timed_out once its time-out had passed. Now it
+// keeps the status its update recorded.
+const pendingToSubmittedSQL = `UPDATE jetsapi.pipeline_execution_status
+	SET (status, last_update) = ('submitted', DEFAULT)
+	WHERE key = $1 AND status = 'pending'`
+
 func (ctx *DataTableContext) StartPendingTasks() (err error) {
 	// Get a lock on stateMachineName
 	// Get the tasks that are pending
@@ -588,12 +599,16 @@ func (ctx *DataTableContext) StartPendingTasks() (err error) {
 			}
 			continue
 		}
-		// Update the status of the task to submitted
-		_, err = ctx.Dbpool.Exec(context.Background(),
-			`UPDATE jetsapi.pipeline_execution_status SET (status, last_update) = ($1, DEFAULT) WHERE key = $2`,
-			"submitted", task.Key)
+		// Update the status of the task to submitted, if it is still pending
+		// (pendingToSubmittedSQL)
+		var tag pgconn.CommandTag
+		tag, err = ctx.Dbpool.Exec(context.Background(), pendingToSubmittedSQL, task.Key)
 		if err != nil {
 			return fmt.Errorf("failed to update pipeline status: %v", err)
+		}
+		if tag.RowsAffected() == 0 {
+			log.Printf("StartPendingTasks: the run with pipeline_execution_status key %d was recorded "+
+				"while its state machine started, it keeps its status", task.Key)
 		}
 	}
 	return rows.Err()
