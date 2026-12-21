@@ -83,7 +83,7 @@ func (dbc *DbConnection) openDbConnection() error {
 // the old pool closed: a failure to open or to log in keeps the old pool, whose
 // open connections may still work, and is returned.
 //
-// Until 2026-12-17 (JM-816) the old pool was closed first and its replacement
+// Until 2026-12-17 the old pool was closed first and its replacement
 // opened with pgxpool.New too: a database secret whose current value did not
 // log in replaced a working pool with one that could not log in, and the
 // re-opening reported success.

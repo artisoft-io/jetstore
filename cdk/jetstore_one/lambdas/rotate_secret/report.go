@@ -7,8 +7,8 @@ package main
 //     client): one failed pipeline_execution_status row under a session of its
 //     own. This is what the agent layer reads: shadow triage raises an
 //     incident at its job_failed locus, one per condition however many times
-//     the step fails, and the row shows on Pipeline Status. Since 2026-12-17
-//     (JM-814);
+//     the step fails, and the row shows on Pipeline Status. Since
+//     2026-12-17;
 //   - as a row of jetsapi.reported_event (jets/reportedevent), source
 //     rotate_secret, code secret_rotation_step_failed, with the particulars as
 //     JSON, under the job's session when the job was recorded. On a job's

@@ -1,6 +1,6 @@
 package main
 
-// A failed step recorded as a failed job (JM-814), against a scratch
+// A failed step recorded as a failed job (since 2026-12-17), against a scratch
 // database migrated from jets_schema.json, and read by shadow triage as the
 // agent layer reads it.
 

@@ -415,6 +415,12 @@ WHERE sd.reason = 'user'
 
 -- Pre-Defined clients used by the platform
 -- 'Any' is used to kick off the loader pipeline for any object type
+-- After the DELETE the one conflict left is with the unique index on
+-- lower(client): a client of the installation named 'any' or 'jetsa' in
+-- another case. The insert then skips the platform client rather than fail
+-- the script, which would stop a new release's start, and update_db warns of
+-- it (reportPlatformClientsHeldInAnotherCase, jets/update_db). The platform
+-- clients are listed there too (platformClients).
 DELETE FROM jetsapi.client_registry WHERE client IN ('Any', 'JetsA');
 INSERT INTO jetsapi.client_registry (
    client,     details) VALUES

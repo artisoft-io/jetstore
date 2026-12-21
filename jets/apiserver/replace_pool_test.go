@@ -70,8 +70,8 @@ func TestReplacePoolKeepsTheOldPoolUntilTheNewOneLogsIn(t *testing.T) {
 
 	// A dsn that parses and whose password does not log in, as a database
 	// secret's current value that is not the database's password: until
-	// JM-816 it opened, since pgxpool.New connects to nothing, and replaced
-	// the old pool.
+	// 2026-12-17 it opened, since pgxpool.New connects to nothing, and
+	// replaced the old pool.
 	u, err := url.Parse(base.Config().ConnString())
 	if err != nil {
 		t.Fatal(err)
