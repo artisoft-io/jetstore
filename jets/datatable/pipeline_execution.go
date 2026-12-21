@@ -595,7 +595,7 @@ func (ctx *DataTableContext) StartPendingTasks() (err error) {
 			// status update recorded meanwhile keeps its status (pendingToFailedSQL,
 			// pending_tasks_failed_start.go)
 			if err2 := ctx.recordFailedStart(task.Key, err); err2 != nil {
-				return fmt.Errorf("failed to update pipeline status for failed start: %v", err)
+				return fmt.Errorf("failed to update pipeline status for failed start: %v (the start failed: %v)", err2, err)
 			}
 			continue
 		}

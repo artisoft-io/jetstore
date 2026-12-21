@@ -111,7 +111,8 @@ in [How a file starts a pipeline](/docs/install/planning/ingest-data-flow/).
   cannot mean "no register-key Lambda" because this is the main ingest path that every deployment
   runs.
 - **IAM / SG**: **own generated role** with explicit `RdsSecret.GrantRead`,
-  `SourceBucket.GrantReadWrite`, external-KMS grant, and `states:StartExecution` on `*`.
+  `SourceBucket.GrantReadWrite`, external-KMS grant, and `states:StartExecution` on the stack's
+  state machines, by their ARN strings (`StateMachineArns`; on `*` until 2026-12-20).
   `VpcEndpointsSg` + `RdsAccessSg`, private subnets. 256 MB / 30 s.
 - **Security**: no internet security group; S3 notification is the only invoke path.
 - **Integrations**: S3 events, Aurora, Step Functions.
@@ -368,8 +369,9 @@ Rotates all four secrets.
 
 - **IAM / SG**: CDK-generated roles per machine, plus an explicit `ecs:RunTask` statement scoped to
   the task definition ARN — added because a state machine must be allowed to run *all revisions* of
-  a task definition. The compute pipes machines' roles hold no KMS key since 2026-12-20: a state
-  machine reads no object (see [KMS keys](/docs/install/planning/network-and-security/#kms-keys)).
+  a task definition. The compute pipes machines' roles hold no data grant since 2026-12-20, no
+  bucket, no secret and no KMS key: a state machine reads no object and no secret (see
+  [The state machines' roles](/docs/install/planning/network-and-security/#the-state-machines-roles)).
 - **Security**: ECS tasks run in isolated subnets with `AssignPublicIp: false`; every failure path is
   caught by `MkCatchProps` and routed to the status-update Lambda, so failures are recorded rather
   than silent. An execution that times out or is stopped is not a failure of any task, and reaches
