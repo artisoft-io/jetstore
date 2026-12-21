@@ -21,10 +21,12 @@ boolean operators, `IS` / `IS NOT`, and `IN` / `IN_NO_CASE` over a static list.
 **And three that count**, compared to make one: `LENGTH`, and the element
 operators `COUNT_ELEMENTS` and `COUNT_MATCHING_REGEX`
 (`eval_operators_elements.go`), whose regular expression is Go's RE2, read by
-`re2.py` rather than by Python's `re`. What is out is arithmetic, the other
-string and date operators, `function` and `expr_proxy` — every one of them a
-thing a `when` can contain and none of them a thing a `when` needs, so each is
-owed by the task that owns the column vocabulary rather than guessed at here.
+`re2.py` rather than by Python's `re`. **And the four arithmetic operators**,
+`+`, `-`, `*` and `/`, since 2026-12-20, because a column's `eval` needs them
+and the table is shared. What is out is `ABS`, the other string and date
+operators, `function` and `expr_proxy` — every one of them a thing a `when` can
+contain and none of them a thing a `when` needs, so each is owed by the task
+that owns the column vocabulary rather than guessed at here.
 
 **Two places Go's answer depends on map iteration order, and both are mirrored
 deterministically.** `ReplaceEnvVars` and `parseValue` both loop
@@ -38,7 +40,9 @@ rather than reproduced, because a dict is ordered and there is no way to be
 
 from __future__ import annotations
 
+import datetime as _dt
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -495,6 +499,370 @@ def check_constant_pattern(op: str, rhs: Any) -> None:
         return
 
 
+# --- the arithmetic operators -----------------------------------------------
+#
+# `opADD`, `opSUB`, `opMUL` and `opDIV` (`eval_operators.go`), arm for arm. Each
+# Go operator is a switch on the dynamic type of both sides, and a pair it does
+# not list is an error naming both types, so the tables below list the pairs Go
+# lists and nothing else: `'5' - '2'` is an error and `'5' + '2'` is `'52'`.
+#
+# Python's types stand for Go's as `_go_type` says: `str` is `string`, `float`
+# is `float64`, `datetime.datetime` and `datetime.date` are `time.Time`, and
+# `int` is Go's `int`. A Go literal is an `int64` (`parseValue` calls
+# `ParseInt`), and the two Go integer types differ in one place only: a
+# `time.Time` on the left takes an `int` on the right and refuses an `int64`,
+# so `date + 30` is an error in Go and `30 + date` is a date. Python has one
+# integer type, so that pair is refused as unsupported (`_time_and_int`) rather
+# than answered one way for both.
+
+_INT64_MIN = -(1 << 63)
+_INT64_MAX = (1 << 63) - 1
+_NS_PER_HOUR = 3600 * 10**9
+_NS_PER_DAY = 24 * _NS_PER_HOUR
+
+#: The most days a `time.Duration` holds: `time.Duration(days) * 24 * time.Hour`
+#: wraps past it in Go, and that wrapped time is not one this node answers.
+_MAX_DURATION_DAYS = _INT64_MAX // _NS_PER_DAY
+
+#: `strconv.Atoi`, base 10: a sign and ASCII digits, no underscore.
+_GO_ATOI = re.compile(r"[+-]?[0-9]+")
+#: `strconv.ParseFloat`'s decimal and hexadecimal syntax. An underscore may
+#: stand only between two digits, or after the `0x` prefix (`underscoreOK`).
+_DEC = r"[0-9](?:_?[0-9])*"
+_HEX = r"[0-9a-fA-F](?:_?[0-9a-fA-F])*"
+_GO_DECIMAL_FLOAT = re.compile(
+    rf"[+-]?(?:{_DEC}(?:\.(?:{_DEC})?)?|\.{_DEC})(?:[eE][+-]?{_DEC})?"
+)
+_GO_HEX_FLOAT = re.compile(
+    rf"[+-]?0[xX]_?(?:{_HEX}(?:\.(?:{_HEX})?)?|\.{_HEX})[pP][+-]?{_DEC}"
+)
+#: The special values, case-insensitive. Go takes a sign on the infinities and
+#: none on NaN, where Python's `float` takes `-nan`.
+_GO_FLOAT_SPECIALS = frozenset(
+    {"inf", "+inf", "-inf", "infinity", "+infinity", "-infinity", "nan"}
+)
+
+
+def _wrap_int64(value: int) -> int:
+    """Go's 64-bit `int` on amd64: two's complement, wrapping on overflow."""
+    return ((value - _INT64_MIN) % (1 << 64)) + _INT64_MIN
+
+
+def go_parse_float(text: str) -> float:
+    """`strconv.ParseFloat(text, 64)`, refusing what Go refuses.
+
+    Narrower than `float`, which takes surrounding spaces, Unicode digits and
+    `-nan`, and answers infinity for `1e400` where Go answers `ErrRange`.
+    """
+    if text.lower() in _GO_FLOAT_SPECIALS:
+        return float(text)
+    try:
+        if _GO_DECIMAL_FLOAT.fullmatch(text):
+            value = float(text.replace("_", ""))
+        elif _GO_HEX_FLOAT.fullmatch(text):
+            value = float.fromhex(text.replace("_", ""))
+        else:
+            raise ExpressionError(
+                f'strconv.ParseFloat: parsing "{text}": invalid syntax'
+            )
+    except OverflowError:
+        value = math.inf
+    if math.isinf(value):
+        raise ExpressionError(
+            f'strconv.ParseFloat: parsing "{text}": value out of range'
+        )
+    return value
+
+
+def go_string_to_int(text: str) -> int:
+    """`utils.String2Int` as Go parses: `Atoi`, then `ParseFloat` truncated.
+
+    `string_to_int` above is the same function read through Python's `int` and
+    `float`, which take what Go refuses (`' 5'`, `'1_0'` for `Atoi`); the
+    arithmetic operators use this one. A float outside the int64 range converts
+    as amd64 converts it, to the smallest int64.
+    """
+    if _GO_ATOI.fullmatch(text):
+        value = int(text)
+        if _INT64_MIN <= value <= _INT64_MAX:
+            return value
+    try:
+        number = go_parse_float(text)
+    except ExpressionError as exc:
+        raise ExpressionError(f"error parsing {text} as int value: {exc}") from exc
+    if math.isnan(number) or math.isinf(number):
+        raise ExpressionError(f"error parsing {text} as int value: value is NaN or Inf")
+    if -(2.0**63) <= number < 2.0**63:
+        return int(number)
+    return _INT64_MIN
+
+
+def _go_type(value: Any) -> str:
+    """The Go type a Python value stands for, as `%T` names it."""
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float64"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, _dt.date):
+        return "time.Time"
+    return type(value).__name__
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_time(value: Any) -> bool:
+    return isinstance(value, _dt.date)
+
+
+def _incompatible(name: str, lhs: Any, rhs: Any) -> ExpressionError:
+    return ExpressionError(
+        f"{name} incompatible types: '{_go_type(lhs)}' and '{_go_type(rhs)}', rejected"
+    )
+
+
+def _int_operand(name: str, text: str, what: str) -> int:
+    try:
+        return go_string_to_int(text)
+    except ExpressionError as exc:
+        raise ExpressionError(f"{name} {what}, string not an int: {exc}") from exc
+
+
+def _float_operand(name: str, text: str, what: str) -> float:
+    try:
+        return go_parse_float(text)
+    except ExpressionError as exc:
+        raise ExpressionError(f"{name} {what}, string not a float64: {exc}") from exc
+
+
+def _as_utc(value: _dt.date) -> _dt.datetime:
+    """A `time.Time` as an instant: a date is its midnight, a naive time is UTC."""
+    if not isinstance(value, _dt.datetime):
+        return _dt.datetime(value.year, value.month, value.day, tzinfo=_dt.UTC)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=_dt.UTC)
+    return value
+
+
+def _add_days(value: _dt.date, days: int) -> _dt.date:
+    """`t.Add(time.Duration(days) * 24 * time.Hour)`.
+
+    The duration is added as an instant, so an aware time keeps its zone and
+    moves by exactly that many hours, as a Go `time.Time` does. Past
+    `_MAX_DURATION_DAYS` Go's duration wraps, and past year 9999 Python's
+    datetime ends; both are refused as unsupported, since Go answers there.
+    """
+    if abs(days) > _MAX_DURATION_DAYS:
+        raise ExpressionUnsupported(
+            f"adding {days} days to a time overflows Go's time.Duration, which "
+            "wraps; this node does not answer a wrapped time"
+        )
+    try:
+        if isinstance(value, _dt.datetime) and value.tzinfo is not None:
+            moved = value.astimezone(_dt.UTC) + _dt.timedelta(days=days)
+            return moved.astimezone(value.tzinfo)
+        return value + _dt.timedelta(days=days)
+    except OverflowError as exc:
+        raise ExpressionUnsupported(
+            f"adding {days} days to {value!r} leaves the years Python's datetime "
+            "holds; Go answers a time there and this node does not"
+        ) from exc
+
+
+def _days_between(lhs: _dt.date, rhs: _dt.date) -> int:
+    """`int(lhs.Sub(rhs).Hours() / 24)`, with `Sub`'s saturation.
+
+    `Sub` answers the largest or smallest `time.Duration` when the difference
+    does not fit, about 292 years, so two times 600 years apart are 106751 days
+    apart in Go, and here.
+    """
+    delta = _as_utc(lhs) - _as_utc(rhs)
+    ns = (delta.days * 86400 + delta.seconds) * 10**9 + delta.microseconds * 1000
+    ns = max(_INT64_MIN, min(_INT64_MAX, ns))
+    # Duration.Hours: whole hours, truncated toward zero, plus the remainder.
+    hours = abs(ns) // _NS_PER_HOUR * (1 if ns >= 0 else -1)
+    remainder = ns - hours * _NS_PER_HOUR
+    return int((float(hours) + remainder / (60 * 60 * 1e9)) / 24)
+
+
+def _time_and_int(name: str) -> ExpressionUnsupported:
+    """A `time.Time` on the left and an integer on the right.
+
+    Go takes an `int` here and refuses an `int64`, and a literal is an `int64`,
+    so the answer depends on a Go type this node does not carry.
+    """
+    return ExpressionUnsupported(
+        f"{name} of a time and an integer: Go answers a time when the integer is "
+        "an int (an env var, a count) and refuses an int64 (a literal such as "
+        "30); this node has one integer type and does not guess which. Put the "
+        "integer on the left of +, or write it as a quoted text ('30')"
+    )
+
+
+def _op_add(lhs: Any, rhs: Any) -> Any:
+    """`opADD`: numbers add, texts concatenate, a time moves by whole days."""
+    name = "opADD"
+    if lhs is None or rhs is None:
+        return None
+    if isinstance(lhs, bool) or isinstance(rhs, bool):
+        raise _incompatible(name, lhs, rhs)
+    if isinstance(lhs, str):
+        if isinstance(rhs, str):
+            return lhs + rhs
+        if _is_int(rhs):
+            return _wrap_int64(_int_operand(name, lhs, "string and int") + rhs)
+        if isinstance(rhs, float):
+            return _float_operand(name, lhs, "string and float64") + rhs
+        if _is_time(rhs):
+            try:
+                days = go_string_to_int(lhs)
+            except ExpressionError as exc:
+                raise ExpressionError(
+                    f"{name} string and time, string not an int (days)"
+                ) from exc
+            return _add_days(rhs, days)
+    elif _is_int(lhs):
+        if isinstance(rhs, str):
+            return _wrap_int64(lhs + _int_operand(name, rhs, "int and string"))
+        if _is_int(rhs):
+            return _wrap_int64(lhs + rhs)
+        if isinstance(rhs, float):
+            return float(lhs) + rhs
+        if _is_time(rhs):
+            return _add_days(rhs, lhs)
+    elif isinstance(lhs, float):
+        if isinstance(rhs, str):
+            return lhs + _float_operand(name, rhs, "float64 and string")
+        if _is_int(rhs):
+            return lhs + float(rhs)
+        if isinstance(rhs, float):
+            return lhs + rhs
+    elif _is_time(lhs):
+        if isinstance(rhs, str):
+            try:
+                days = go_string_to_int(rhs)
+            except ExpressionError as exc:
+                raise ExpressionError(
+                    f"{name} time and string, string not an time duration in days"
+                ) from exc
+            return _add_days(lhs, days)
+        if _is_int(rhs):
+            raise _time_and_int(name)
+    raise _incompatible(name, lhs, rhs)
+
+
+def _op_sub(lhs: Any, rhs: Any) -> Any:
+    """`opSUB`: numbers subtract, a time moves back, two times give days.
+
+    No arm takes two texts, so `'5' - '2'` is an error, as in Go.
+    """
+    name = "opSUB"
+    if lhs is None or rhs is None:
+        return None
+    if isinstance(lhs, bool) or isinstance(rhs, bool):
+        raise _incompatible(name, lhs, rhs)
+    if isinstance(lhs, str):
+        if _is_int(rhs):
+            return _wrap_int64(_int_operand(name, lhs, "string and int") - rhs)
+        if isinstance(rhs, float):
+            return _float_operand(name, lhs, "string and float64") - rhs
+        if _is_time(rhs):
+            try:
+                days = go_string_to_int(lhs)
+            except ExpressionError as exc:
+                raise ExpressionError(
+                    f"{name} string and time, string not an int (days): {exc}"
+                ) from exc
+            return _add_days(rhs, -days)
+    elif _is_int(lhs):
+        if isinstance(rhs, str):
+            return _wrap_int64(lhs - _int_operand(name, rhs, "int and string"))
+        if _is_int(rhs):
+            return _wrap_int64(lhs - rhs)
+        if isinstance(rhs, float):
+            return float(lhs) - rhs
+        if _is_time(rhs):
+            return _add_days(rhs, -lhs)
+    elif isinstance(lhs, float):
+        if isinstance(rhs, str):
+            return lhs - _float_operand(name, rhs, "float64 and string")
+        if _is_int(rhs):
+            return lhs - float(rhs)
+        if isinstance(rhs, float):
+            return lhs - rhs
+    elif _is_time(lhs):
+        if isinstance(rhs, str):
+            try:
+                days = go_string_to_int(rhs)
+            except ExpressionError as exc:
+                raise ExpressionError(
+                    f"{name} time and string, string not an time duration in "
+                    f"days: {exc}"
+                ) from exc
+            return _add_days(lhs, -days)
+        if _is_int(rhs):
+            raise _time_and_int(name)
+        if _is_time(rhs):
+            return _days_between(lhs, rhs)
+    raise _incompatible(name, lhs, rhs)
+
+
+def _op_mul(lhs: Any, rhs: Any) -> Any:
+    """`opMUL`: numbers only, a text read as the other side's number."""
+    name = "opMUL"
+    if lhs is None or rhs is None:
+        return None
+    if isinstance(lhs, bool) or isinstance(rhs, bool):
+        raise _incompatible(name, lhs, rhs)
+    if isinstance(lhs, str):
+        if _is_int(rhs):
+            return _wrap_int64(_int_operand(name, lhs, "string and int") * rhs)
+        if isinstance(rhs, float):
+            return _float_operand(name, lhs, "string and float64") * rhs
+    elif _is_int(lhs):
+        if isinstance(rhs, str):
+            return _wrap_int64(lhs * _int_operand(name, rhs, "int and string"))
+        if _is_int(rhs):
+            return _wrap_int64(lhs * rhs)
+        if isinstance(rhs, float):
+            return float(lhs) * rhs
+    elif isinstance(lhs, float):
+        if isinstance(rhs, str):
+            return lhs * _float_operand(name, rhs, "float64 and string")
+        if _is_int(rhs):
+            return lhs * float(rhs)
+        if isinstance(rhs, float):
+            return lhs * rhs
+    raise _incompatible(name, lhs, rhs)
+
+
+def _to_double(value: Any) -> float:
+    """`ToDouble`: a text parsed, a number widened, anything else refused."""
+    if isinstance(value, str):
+        return go_parse_float(value)
+    if _is_int(value):
+        return float(value)
+    if isinstance(value, float):
+        return value
+    raise ExpressionError(f"invalid data: not a double: {_as_text(value)}")
+
+
+def _op_div(lhs: Any, rhs: Any) -> Any:
+    """`opDIV`: always a float, and NaN for a divisor within 1e-10 of zero."""
+    if lhs is None or rhs is None:
+        return None
+    numerator = _to_double(lhs)
+    divisor = _to_double(rhs)
+    if abs(divisor) < 1e-10:
+        return math.nan
+    return numerator / divisor
+
+
 #: The operator table, which is the declaration. Keyed upper-case, as
 #: `BuildEvalOperator` keys its switch.
 SUPPORTED_OPERATORS: dict[str, Any] = {
@@ -514,6 +882,10 @@ SUPPORTED_OPERATORS: dict[str, Any] = {
     "LENGTH": _op_length,
     "COUNT_ELEMENTS": _op_count_elements,
     "COUNT_MATCHING_REGEX": _op_count_matching_regex,
+    "+": _op_add,
+    "-": _op_sub,
+    "*": _op_mul,
+    "/": _op_div,
 }
 
 #: The leaf node types the subset covers, upper-cased as the Go switch does.
@@ -525,10 +897,6 @@ SUPPORTED_LEAF_TYPES: frozenset[str] = frozenset({"VALUE", "SELECT", "STATIC_LIS
 OWED_ELSEWHERE: dict[str, str] = {
     "EXPR_PROXY": "the expression and column evaluator work",
     "FUNCTION": "the expression and column evaluator work",
-    "/": "the expression and column evaluator work",
-    "+": "the expression and column evaluator work",
-    "-": "the expression and column evaluator work",
-    "*": "the expression and column evaluator work",
     "ABS": "the expression and column evaluator work",
     "CONTAINS": "the expression and column evaluator work",
     "CONTAINS_NO_CASE": "the expression and column evaluator work",

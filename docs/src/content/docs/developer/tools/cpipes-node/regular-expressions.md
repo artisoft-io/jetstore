@@ -29,7 +29,8 @@ of Go's answers chosen where `re` answers otherwise.
 ## What it refuses
 
 A pattern Go refuses is refused here too, as an error, so the expression's `default` answers, as in
-Go. Three kinds of pattern Go accepts are refused as **not evaluated by this node**, because an exact
+Go. That includes nested counted repeats whose counts multiply past 1000, as `(a{40}){30}` does
+(`repeatIsValid` in Go's `regexp/syntax`, `_repeat_is_valid` in `re2.py`). Three kinds of pattern Go accepts are refused as **not evaluated by this node**, because an exact
 answer needs Unicode tables Python does not have:
 
 | Pattern | Why |

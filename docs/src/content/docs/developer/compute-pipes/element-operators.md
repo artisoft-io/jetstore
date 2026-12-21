@@ -44,6 +44,11 @@ pattern with `^` and `$` to test the whole element.
 - **RE2 has no lookahead, lookbehind or backreference.** A pattern written for PostgreSQL with
   `(?!…)` does not compile. Write it without: `^(?!ZZ)[A-Z][0-9A-Z]*$` is
   `^([A-Y][0-9A-Z]*|Z([0-9A-Y][0-9A-Z]*)?)$`, which both PostgreSQL and RE2 read the same way.
+- **Counted repeats may not nest past 1000.** A count is at most 1000, and so is the product of
+  nested counts (`repeatIsValid` in Go's `regexp/syntax`): `(a{40}){25}` compiles, and
+  `(a{40}){30}` does not, `invalid repeat count`, so the expression's `default` applies. `*`, `+` and
+  `?` are not counts. Spell a long fixed run with a class and a count, `[A-Z0-9]{12}`, not as nested
+  groups.
 
 ## Counting the elements that fail a check
 
@@ -97,5 +102,4 @@ The Python compute node (`tools/cpipes_node`) evaluates `COUNT_ELEMENTS`, `COUNT
 and `LENGTH` with the semantics above, since 2026-12-20. It reads the regular expression as RE2 and
 not as Python's `re`, and refuses by name the few patterns RE2 accepts and it cannot answer exactly:
 see [Regular expressions in the Python node](/docs/developer/tools/cpipes-node/regular-expressions/).
-Its expressions have no arithmetic, so it counts the elements that fail a check by comparing the two
-counts rather than subtracting them.
+Since 2026-12-20 it also evaluates `-`, so the subtraction above runs on it too.

@@ -47,8 +47,9 @@ failed. A `merge_files` step reads no rows and is not checked, as Go's `StartMer
 ## The `when` subset
 
 A guard is evaluated in a declared subset of the expression language (the comparisons, `AND` / `OR` /
-`NOT`, `IS` / `IS NOT`, and `IN` over a static list), and **anything outside it is refused by name at
-build time**. A `when` this node could not evaluate and defaulted either way would silently apply or
+`NOT`, `IS` / `IS NOT`, `IN` over a static list, the counting operators and, since 2026-12-20, `+`,
+`-`, `*` and `/`: see [Expressions in the Python node](/docs/developer/tools/cpipes-node/expressions/)),
+and **anything outside it is refused by name at build time**. A `when` this node could not evaluate and defaulted either way would silently apply or
 skip a step an author decided about.
 
 ## `conditional_config`
