@@ -1,6 +1,11 @@
 package compute_pipes
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/artisoft-io/jetstore/jets/wsvalidate"
+)
 
 // validateCaseColumnKinds refuses a case column whose branches write one output
 // column with a count or a distinct_count and with a column of another kind,
@@ -46,6 +51,13 @@ import "fmt"
 // count each row twice; none by a refused pair. The start and the save refuse
 // such a pair; no builder does, as an operator's builder builds its columns one
 // at a time.
+//
+// **Two aggregates of one list writing one output column, of a pair not
+// refused, are warned of when the workspace IDE saves the configuration**
+// (aggregateColumnSharingFindings), and the start says nothing: they add into
+// one value, so two counts count each row twice and a sum and a min give
+// neither. Measured 2026-12-20, 116 configurations: one such column, the two
+// identical counts above.
 func validateCaseColumnKinds(cpConfig *ComputePipesConfig) error {
 	for _, step := range allComputePipesSteps(cpConfig) {
 		for i := range step {
@@ -98,23 +110,19 @@ func checkColumnListKinds(columns []TransformationColumnSpec, list string) error
 				writerOf[w.name] = writer{i, w.kind}
 				continue
 			}
-			if first.kind == w.kind || !(countingKind(first.kind) || countingKind(w.kind)) {
+			// A case column's own writes are checkCaseKinds', above, which
+			// refuses a pair of them: first.index is another column here.
+			if !refusedKinds(first.kind, w.kind) {
 				continue
 			}
 			counting := first.kind
 			if !countingKind(counting) {
 				counting = w.kind
 			}
-			writers := fmt.Sprintf("%s[%d] and %s[%d] write", list, first.index, list, i)
-			if first.index == i {
-				// A case column whose branches checkCaseKinds reads as
-				// writing other columns: a map_reduce writes its apply_reduce's.
-				writers = fmt.Sprintf("%s[%d] writes", list, i)
-			}
-			return fmt.Errorf("%s column '%s' with a %s and with a %s: "+
+			return fmt.Errorf("%s[%d] and %s[%d] write column '%s' with a %s and with a %s: "+
 				"a %s keeps its own kind of value in the column while the rows are read, so it "+
 				"shares a column only with another %s",
-				writers, w.name, first.kind, w.kind, counting, counting)
+				list, first.index, list, i, w.name, first.kind, w.kind, counting, counting)
 		}
 	}
 	return nil
@@ -192,31 +200,43 @@ func countingKind(kind string) bool {
 	return kind == "count" || kind == "distinct_count"
 }
 
+// refusedKinds are two column kinds that may not write one output column, in a
+// case's branches or side by side: a count or a distinct_count with any other
+// kind.
+func refusedKinds(a, b string) bool {
+	return a != b && (countingKind(a) || countingKind(b))
+}
+
 // checkCaseKinds refuses a case column, nested cases included, whose branches
 // write one output column with a count or a distinct_count and with a column of
-// another kind. The error names the column and the two kinds.
+// another kind. The error names the column and the two kinds. A branch's
+// map_reduce writes what its apply_reduce writes, with the kinds of its
+// apply_reduce's columns (columnWrites), so the builder of a case column
+// (BuildCaseExprTCEvaluator) refuses a map_reduce reducing with a count beside a
+// sum as the start does; until 2026-12-20 it read the map_reduce as writing its
+// own name, and built it.
 func checkCaseKinds(caseCol *TransformationColumnSpec) error {
 	var leaves []*TransformationColumnSpec
 	caseLeaves(caseCol, &leaves)
 	kindOf := make(map[string]string, len(leaves))
 	for _, leaf := range leaves {
-		for _, name := range caseLeafWrites(leaf) {
-			kind, seen := kindOf[name]
+		for _, w := range columnWrites(leaf) {
+			kind, seen := kindOf[w.name]
 			if !seen {
-				kindOf[name] = leaf.Type
+				kindOf[w.name] = w.kind
 				continue
 			}
-			if kind == leaf.Type || !(countingKind(kind) || countingKind(leaf.Type)) {
+			if !refusedKinds(kind, w.kind) {
 				continue
 			}
 			counting := kind
 			if !countingKind(counting) {
-				counting = leaf.Type
+				counting = w.kind
 			}
 			return fmt.Errorf("the case column's branches write column '%s' with a %s and with a %s: "+
 				"a %s keeps its own kind of value in the column while the rows are read, so across "+
 				"the branches of a case it shares a column only with another %s",
-				name, kind, leaf.Type, counting, counting)
+				w.name, kind, w.kind, counting, counting)
 		}
 	}
 	return nil
@@ -244,8 +264,9 @@ func caseLeaves(caseCol *TransformationColumnSpec, leaves *[]*TransformationColu
 	}
 }
 
-// caseLeafWrites is the output columns a column of a case's branch writes: its
-// name, or for a lookup the names of the values it writes.
+// caseLeafWrites is the output columns a column writes that is neither a case
+// nor a map_reduce (columnWrites reads through those): its name, or for a
+// lookup the names of the values it writes.
 func caseLeafWrites(col *TransformationColumnSpec) []string {
 	if col.Type != "lookup" {
 		return []string{col.Name}
@@ -255,4 +276,150 @@ func caseLeafWrites(col *TransformationColumnSpec) []string {
 		names = append(names, col.LookupValues[i].Name)
 	}
 	return names
+}
+
+// aggregateKind is a column kind that aggregates the rows it reads into its
+// output column.
+func aggregateKind(kind string) bool {
+	switch kind {
+	case "count", "distinct_count", "sum", "min", "max", "avrg":
+		return true
+	}
+	return false
+}
+
+// aggregateColumnSharingFindings warns, when the workspace IDE saves a
+// configuration (ValidateConfigDocument), of two aggregate columns of one list
+// or more writing one output column, of kinds the start does not refuse
+// (refusedKinds): two counts, two distinct_counts, or any two of sum, min, max
+// and avrg. Each adds the rows it reads into the one value, so two counts count
+// each row twice and a sum and a min give neither. The lists are those
+// validateCaseColumnKinds reads: a transformation's columns, a
+// conditional_config's then, a map_reduce's apply_map and apply_reduce, and
+// here also each branch of a case, whose columns write on the same rows. The
+// branches of one case are not one list: each writes on the rows it takes, so
+// two sums in two branches are a sum over both. A pair of kinds that is
+// refused is left to the refusal. A warning, not an error, and not checked at
+// the start: a pipeline that runs today runs unchanged.
+func aggregateColumnSharingFindings(cfg *ComputePipesConfig) []wsvalidate.Finding {
+	var findings []wsvalidate.Finding
+	for _, step := range configSteps(cfg) {
+		for i := range step.pipes {
+			for j := range step.pipes[i].Apply {
+				spec := &step.pipes[i].Apply[j]
+				path := fmt.Sprintf("%s/%d/apply/%d", step.path, i, j)
+				aggregateSharingOf(columnPointers(spec.Columns), path+"/columns", "columns", &findings)
+				for k, cond := range spec.ConditionalConfig {
+					if cond == nil {
+						continue
+					}
+					aggregateSharingOf(columnPointers(cond.Then.Columns),
+						fmt.Sprintf("%s/conditional_config/%d/then/columns", path, k), "columns", &findings)
+				}
+			}
+		}
+	}
+	return findings
+}
+
+func columnPointers(columns []TransformationColumnSpec) []*TransformationColumnSpec {
+	ptrs := make([]*TransformationColumnSpec, len(columns))
+	for i := range columns {
+		ptrs[i] = &columns[i]
+	}
+	return ptrs
+}
+
+// aggregateSharingOf appends the findings of one list of columns, at JSON
+// Pointer path and named list in the message, then those of the lists nested
+// in its columns: a case's branches and a map_reduce's phases.
+func aggregateSharingOf(columns []*TransformationColumnSpec, path, list string, findings *[]wsvalidate.Finding) {
+	var names []string
+	kindsOf := make(map[string][]string)
+	writersOf := make(map[string][]int)
+	for i, col := range columns {
+		if col == nil {
+			continue
+		}
+		for _, w := range columnWrites(col) {
+			if _, seen := kindsOf[w.name]; !seen {
+				names = append(names, w.name)
+			}
+			kindsOf[w.name] = append(kindsOf[w.name], w.kind)
+			writers := writersOf[w.name]
+			if !aggregateKind(w.kind) || (len(writers) > 0 && writers[len(writers)-1] == i) {
+				// Not an aggregate, or a case column's second branch writing it.
+				continue
+			}
+			writersOf[w.name] = append(writers, i)
+		}
+	}
+	for _, name := range names {
+		writers := writersOf[name]
+		if len(writers) < 2 || anyRefusedKinds(kindsOf[name]) {
+			continue
+		}
+		var cols, kinds []string
+		same := true
+		for _, i := range writers {
+			cols = append(cols, fmt.Sprintf("%s[%d]", list, i))
+			for _, w := range columnWrites(columns[i]) {
+				if w.name == name && aggregateKind(w.kind) {
+					kinds = append(kinds, "a "+w.kind)
+					same = same && w.kind == strings.TrimPrefix(kinds[0], "a ")
+					break
+				}
+			}
+		}
+		with := "with " + andList(kinds)
+		if same {
+			with = "each with " + kinds[0]
+		}
+		*findings = append(*findings, wsvalidate.Finding{
+			Severity: wsvalidate.Warning,
+			Code:     "cpipes_config_aggregate_shared_column",
+			Message: fmt.Sprintf("%s write column '%s', %s: two aggregates of one list add into one value, "+
+				"so two counts count each row twice and a sum and a min give neither; give each its own column",
+				andList(cols), name, with),
+			Path: fmt.Sprintf("%s/%d", path, writers[1]),
+		})
+	}
+	for i, col := range columns {
+		if col == nil {
+			continue
+		}
+		colPath := fmt.Sprintf("%s/%d", path, i)
+		colList := fmt.Sprintf("%s[%d]", list, i)
+		switch col.Type {
+		case "case":
+			for k := range col.CaseExpr {
+				aggregateSharingOf(col.CaseExpr[k].Then, fmt.Sprintf("%s/case_expr/%d/then", colPath, k),
+					fmt.Sprintf("%s.case_expr[%d].then", colList, k), findings)
+			}
+			aggregateSharingOf(col.ElseExpr, colPath+"/else_expr", colList+".else_expr", findings)
+		case "map_reduce":
+			aggregateSharingOf(columnPointers(col.ApplyMap), colPath+"/apply_map", colList+".apply_map", findings)
+			aggregateSharingOf(columnPointers(col.ApplyReduce), colPath+"/apply_reduce", colList+".apply_reduce", findings)
+		}
+	}
+}
+
+// anyRefusedKinds is whether two of kinds are refusedKinds.
+func anyRefusedKinds(kinds []string) bool {
+	for i := range kinds {
+		for j := i + 1; j < len(kinds); j++ {
+			if refusedKinds(kinds[i], kinds[j]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// andList joins items as a sentence does: "a", "a and b", "a, b and c".
+func andList(items []string) string {
+	if len(items) <= 1 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }

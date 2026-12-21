@@ -14,7 +14,8 @@ check (`ValidateConfigDocument`, `config_document_validator.go`) warns of it. **
 it warns of traps 1, 2, 3, 6 and 7** (`configTrapFindings`, `config_document_traps.go`). Each is a
 warning, shown in the editor with its JSON Pointer, and never refuses the save: the step may be one
 whose `when` is never true, and the save cannot see what a run supplies, its env or the workspace's
-classes. Trap 4 is removed since 4.1.31, and trap 5 depends on the values a run produces, so the save cannot warn of it.
+classes. Trap 4 is removed since 4.1.31, and trap 5 depends on the values a run produces, so the save cannot warn of it,
+but for two aggregates writing one column, which it warns of since 4.1.31.
 
 The counts are of the pipeline configurations in six workspaces, 116 files, on 2026-12-20.
 
@@ -175,7 +176,13 @@ So:
   list (`columns[3] and columns[5]`), the output column and the two kinds (`checkColumnListKinds`,
   `case_column_kinds.go`, same finding). The columns of a `map_reduce`'s `apply_map`, and those of
   its `apply_reduce`, are lists of their own; a `case` column counts as writing what its branches
-  write, and a `map_reduce` what its `apply_reduce` writes.
+  write, and a `map_reduce` what its `apply_reduce` writes. The builder of a `case` column
+  (`BuildCaseExprTCEvaluator`, `column_evaluators_case_expr.go`), for a configuration that reaches a
+  node without the start's check, refuses a `count` beside another kind across the branches, and
+  since JetStore 4.1.31 reads a branch's `map_reduce` as writing what its `apply_reduce` writes too
+  (`checkCaseKinds`, `case_column_kinds.go`). Before then it read it as writing its own name, so a
+  `map_reduce` reducing with a `count` in one branch and a `sum` of the same column in another was
+  built, and stopped the node with a panic.
 - **The other pairs are not refused, and only some of them mean something.** A later column writes
   over an earlier one, and a `lookup` writes only when it finds a row, so a `select` followed by a
   `lookup` is a default the lookup replaces. A `map_record` without `new_record` writes into the row it
@@ -186,12 +193,33 @@ So:
   columns of one list or more, 8 by `map`s chained that way and 1 by two identical `count`s; none by
   a refused pair.
 
+**Save-time warning, for two aggregates on one column, since JetStore 4.1.31.** The save warns of two
+aggregate columns (`count`, `distinct_count`, `sum`, `min`, `max`, `avrg`) of one list writing one
+output column with kinds the start does not refuse: two `count`s, two `distinct_count`s, or any two of
+`sum`, `min`, `max` and `avrg` (`aggregateColumnSharingFindings`, `case_column_kinds.go`, finding
+`cpipes_config_aggregate_shared_column`). The warning is at the second column's JSON Pointer and names
+the columns by their place in the list, the output column and the kinds:
+
+```
+/pipes_config/0/apply/0/columns/5: columns[2] and columns[5] write column 'rows_without_key',
+each with a count: two aggregates of one list add into one value, so two counts count each row twice
+and a sum and a min give neither; give each its own column
+```
+
+The lists are those the refusal reads, a transformation's columns, a `conditional_config`'s `then`, a
+`map_reduce`'s `apply_map` and `apply_reduce`, and also each branch of a `case`, whose columns write
+on the same rows. The branches of one `case` are not one list: each writes on the rows it takes, so a
+`sum` in one branch and a `sum` in the other are a sum over both, and are not warned of. A pair the
+start refuses is left to that error, and columns that are not aggregates, chained `map`s or a `select`
+then a `lookup`, are not warned of. **The start says nothing of it**: a pipeline that runs, runs
+unchanged. It fires once in the 116 configurations, on the two identical `count`s (2026-12-20).
+
 **Drop the empty row with a filter** after the aggregate, on a count that every read row increments,
 `{"lhs": {"type": "select", "expr": "rows"}, "op": "IS NOT", "rhs": {"type": "value", "expr":
 "NULL"}}`. Reading a null count as 0 is now needed only for that empty row.
 
-**Save-time warning: not useful.** Whether a node reads nothing is decided by the run's data, and the
-corpus has 1,375 aggregates: a warning on each would be read by nobody.
+**Save-time warning for the empty row: not useful.** Whether a node reads nothing is decided by the
+run's data, and the corpus has 1,375 aggregates: a warning on each would be read by nobody.
 
 ## 6. A stage read by step id does not check the file's header
 
