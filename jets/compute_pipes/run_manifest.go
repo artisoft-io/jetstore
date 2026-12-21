@@ -53,7 +53,7 @@ import (
 const RunManifestSchema = "jetstore.cpipes.run_manifest/v1"
 
 // RunManifestFileName is the object the manifest is written as, under the run's
-// own stage prefix.
+// own folder of the run manifest prefix (RunManifestFileKey).
 const RunManifestFileName = "run_manifest.json"
 
 // Values of CpipesManifestEntry.DeclaredIn: which array of the document
@@ -184,12 +184,16 @@ type CpipesRunManifest struct {
 	FilesRead []CpipesManifestFile `json:"files_read"`
 }
 
-// RunManifestFileKey builds the manifest's object key. It is run-scoped: no
-// step_id= and no jets_partition= component, exactly as the sibling
-// input_parquet_schema.json key is built (parquet_read_file.go).
-func RunManifestFileKey(stagePrefix, processName, sessionId string) string {
+// RunManifestFileKey builds the manifest's object key under manifestPrefix,
+// which is awsi.JetStoreRunManifestPrefix() when the manifest is written. It is
+// run-scoped: no step_id= and no jets_partition= component, the layout of the
+// run's folder in the stage (process_name=, session_id=), under a prefix of its
+// own. The manifest was written under the stage prefix until it had one, and is
+// not any more: the stage holds a run's working data, which a deployment may
+// expire with a lifecycle rule, and the manifest is a published document.
+func RunManifestFileKey(manifestPrefix, processName, sessionId string) string {
 	return fmt.Sprintf("%s/process_name=%s/session_id=%s/%s",
-		stagePrefix, processName, sessionId, RunManifestFileName)
+		manifestPrefix, processName, sessionId, RunManifestFileName)
 }
 
 // ObservedChannel is one row of the manifest's observed half: what the run
@@ -556,8 +560,10 @@ func ReadRunInputs(ctx context.Context, dbpool *pgxpool.Pool, peKey int,
 var RunManifestUploader = awsi.UploadBufToS3
 
 // WriteRunManifest builds the run's manifest and writes it to both stores: the
-// object at <stage>/process_name=<p>/session_id=<s>/run_manifest.json, and
-// cpipes_execution_status.run_manifest_json keyed by session_id.
+// object at <run_manifest_prefix>/process_name=<p>/session_id=<s>/run_manifest.json
+// (awsi.JetStoreRunManifestPrefix, JETS_s3_RUN_MANIFEST_PREFIX, a sibling of the
+// stage prefix and not under it), and cpipes_execution_status.run_manifest_json
+// keyed by session_id.
 //
 // The caller must have established that the run's terminal status is
 // "completed" before calling this, and passes it in. It is deliberately not
@@ -608,7 +614,7 @@ func WriteRunManifest(ctx context.Context, dbpool *pgxpool.Pool, sessionId, stat
 	if err != nil {
 		return fmt.Errorf("while making json from the run manifest of session %q: %v", sessionId, err)
 	}
-	fileKey := RunManifestFileKey(awsi.JetStoreStagePrefix(), processName, sessionId)
+	fileKey := RunManifestFileKey(awsi.JetStoreRunManifestPrefix(), processName, sessionId)
 	var errs []error
 	if err := RunManifestUploader("", fileKey, buf); err != nil {
 		errs = append(errs, fmt.Errorf("while uploading the run manifest to %s: %v", fileKey, err))

@@ -35,8 +35,8 @@ func buildOrFail(t *testing.T, cfg *ComputePipesConfig, observed []ObservedChann
 }
 
 func TestRunManifestFileKeyIsRunScoped(t *testing.T) {
-	got := RunManifestFileKey("stage", "myprocess", "sess-1")
-	want := "stage/process_name=myprocess/session_id=sess-1/run_manifest.json"
+	got := RunManifestFileKey("jetstore/run_manifests", "myprocess", "sess-1")
+	want := "jetstore/run_manifests/process_name=myprocess/session_id=sess-1/run_manifest.json"
 	if got != want {
 		t.Fatalf("RunManifestFileKey = %q, want %q", got, want)
 	}

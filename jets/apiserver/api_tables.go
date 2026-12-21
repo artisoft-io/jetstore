@@ -7,9 +7,11 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
+	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/user"
 	"go.uber.org/zap"
@@ -77,7 +79,7 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
-		obj, err := awsi.DownloadBufFromS3(fmt.Sprintf("%s/%s", stagePrefix, filePath))
+		obj, err := downloadStageFile(filePath, stagePrefix, awsi.JetStoreRunManifestPrefix(), awsi.DownloadBufFromS3)
 		if err != nil {
 			code := stageFetchStatus(err)
 			err = fmt.Errorf("error: failed to fetch file from stage: %v", err)
@@ -400,6 +402,42 @@ func addToken(r *http.Request, results *map[string]any) {
 	if ok {
 		(*results)["token"] = token[0]
 	}
+}
+
+// stageFetchKeys are the object keys fetch_file_from_stage reads filePath from,
+// in the order it tries them: the stage's, but for a run manifest.
+//
+// A run manifest (a path whose file name is compute_pipes.RunManifestFileName)
+// is written under the run manifest prefix, not the stage
+// (compute_pipes.WriteRunManifest), so it is read there first, and then from the
+// stage, where a manifest written before the two were apart still is. The
+// request names the path under the stage either way
+// (process_name=<p>/session_id=<s>/run_manifest.json), which is the layout of
+// both, so the Pipeline Status screen's Get Run Manifest reads a manifest of
+// either age with the document it has.
+func stageFetchKeys(filePath, stage, manifests string) []string {
+	stageKey := fmt.Sprintf("%s/%s", stage, filePath)
+	if path.Base(filePath) != compute_pipes.RunManifestFileName || manifests == stage {
+		return []string{stageKey}
+	}
+	return []string{fmt.Sprintf("%s/%s", manifests, filePath), stageKey}
+}
+
+// downloadStageFile reads filePath from the first of its stageFetchKeys that
+// has it. When none does it answers the first key's error, so a manifest that
+// exists in neither place is reported missing as it was before.
+func downloadStageFile(filePath, stage, manifests string, download func(string) ([]byte, error)) ([]byte, error) {
+	var first error
+	for _, key := range stageFetchKeys(filePath, stage, manifests) {
+		obj, err := download(key)
+		if err == nil {
+			return obj, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return nil, first
 }
 
 // stageFetchStatus is the status fetch_file_from_stage answers a failed download

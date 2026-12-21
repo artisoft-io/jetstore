@@ -11,7 +11,8 @@ check what produced it. Anything here that changes is a breaking change for them
 the document carries a version and why this page states what is guaranteed and what is not.
 
 Added 2026-09-21. `inputs` and `files_read` added 2026-12-04, within `v1` (§3.3). An entry's
-`when_false` added 2026-12-20, within `v1` (§3.4).
+`when_false` added 2026-12-20, within `v1` (§3.4). The S3 object has a prefix of its own, apart
+from the stage, and is no longer under the stage prefix (§2).
 
 ---
 
@@ -44,12 +45,29 @@ Two stores, both written at the same moment, carrying byte-identical documents.
 
 | Store | Where |
 |---|---|
-| S3 | `<JETS_s3_STAGE_PREFIX>/process_name=<process>/session_id=<session>/run_manifest.json` |
+| S3 | `<JETS_s3_RUN_MANIFEST_PREFIX>/process_name=<process>/session_id=<session>/run_manifest.json` |
 | Database | `jetsapi.cpipes_execution_status.run_manifest_json`, keyed by `session_id` |
 
 The object key is run-scoped: it carries no `step_id=` and no `jets_partition=` component, which
 is what makes the document one per run rather than one per slice. The bucket is the deployment's
 own (`JETS_BUCKET`).
+
+**`JETS_s3_RUN_MANIFEST_PREFIX` defaults to the input prefix with `/input` replaced by
+`/run_manifests`**, as the stage prefix is derived with `/stage`: a deployment whose input prefix is
+`jetstore/input` writes its manifests under `jetstore/run_manifests/`. A deployment may set it to
+another prefix; the stack refuses one that overlaps the input, stage or schema triggers prefix
+(`CheckRunManifestPrefix`), and a process the stack does not configure derives the same default
+(`awsi.JetStoreRunManifestPrefix`).
+
+**The manifest used to be written under the stage prefix**, at
+`<JETS_s3_STAGE_PREFIX>/process_name=<process>/session_id=<session>/run_manifest.json`, beside the
+run's working data, **and is not any more.** The stage holds what a run's steps pass to each other,
+which a deployment may expire with an S3 lifecycle rule soon after the run; the manifest is a
+published document and must outlive it. So the folder layout and the file name are unchanged and
+the prefix in front of them is not. **A consumer reading the manifest from the stage must change to
+the new prefix**; the database copy is where it was. Manifests written before the move stay where
+they were written: nothing copies them, and the Pipeline Status screen's *Get Run Manifest* reads
+the new location first and the stage second, so it finds either.
 
 ## 3. The document
 

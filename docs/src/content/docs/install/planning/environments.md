@@ -128,7 +128,7 @@ where a mistake is most expensive. UAT exists to run realistic load, and realist
 VPC is contention with PROD for NAT bandwidth and ENI capacity.
 
 **What it requires you to get right.** All three prefixes must differ, not just the input prefix.
-`JETS_s3_STAGE_PREFIX` and `JETS_s3_SCHEMA_TRIGGERS` **default by string substitution** on the input
+`JETS_s3_STAGE_PREFIX`, `JETS_s3_SCHEMA_TRIGGERS` and `JETS_s3_RUN_MANIFEST_PREFIX` **default by string substitution** on the input
 prefix (`GetS3StagePrefix`, `stack_model.go`), so setting a distinct `JETS_s3_INPUT_PREFIX` per stack
 gives distinct derived prefixes for free — but only if you let them derive. Setting the input prefix
 per environment and pinning the stage prefix to a shared literal is the failure this scenario invites.

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -275,6 +276,45 @@ func GetS3StagePrefix() string {
 		return stage
 	}
 	return strings.Replace(os.Getenv("JETS_s3_INPUT_PREFIX"), "/input", "/stage", 1)
+}
+
+// GetS3RunManifestPrefix is where a completed run's manifest is written
+// (compute_pipes.WriteRunManifest): JETS_s3_RUN_MANIFEST_PREFIX without a trailing "/", or
+// the input prefix with /input replaced by /run_manifests, as GetS3StagePrefix derives the
+// stage prefix. It is a sibling of the stage and not a folder of it, so a lifecycle rule
+// expiring the stage's working data does not expire the manifest, a published document.
+// The runtime resolves an unset variable the same way (awsi.RunManifestPrefix), so a
+// component the stack does not give it writes to the same place.
+func GetS3RunManifestPrefix() string {
+	if p := strings.TrimSuffix(os.Getenv("JETS_s3_RUN_MANIFEST_PREFIX"), "/"); p != "" {
+		return p
+	}
+	return strings.Replace(os.Getenv("JETS_s3_INPUT_PREFIX"), "/input", "/run_manifests", 1)
+}
+
+// CheckRunManifestPrefix refuses a run manifest prefix that overlaps, as a string, one of
+// the prefixes named: is one of them, starts with one, or is the start of one. S3 lifecycle
+// filters and event notification filters are string prefixes, so a manifest prefix
+// starting with the stage prefix would take the stage's expiration with it, and one
+// starting with the input prefix would notify the register-key Lambda of every manifest.
+// An input prefix with no /input in it derives every prefix to itself, which this refuses
+// too. The cdk app calls it with the input, stage and schema triggers prefixes.
+func CheckRunManifestPrefix(manifest string, named map[string]string) error {
+	if manifest == "" {
+		return fmt.Errorf("the run manifest prefix (JETS_s3_RUN_MANIFEST_PREFIX) is empty")
+	}
+	var msgs []string
+	for name, p := range named {
+		if p != "" && (strings.HasPrefix(manifest, p) || strings.HasPrefix(p, manifest)) {
+			msgs = append(msgs, fmt.Sprintf("%s %q", name, p))
+		}
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	sort.Strings(msgs)
+	return fmt.Errorf("the run manifest prefix (JETS_s3_RUN_MANIFEST_PREFIX) %q overlaps %s: set it, "+
+		"or the input prefix, so that it is apart from each", manifest, strings.Join(msgs, " and "))
 }
 
 func GetS3SchemaTriggersPrefix() string {
