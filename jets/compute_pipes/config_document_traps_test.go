@@ -156,6 +156,14 @@ func TestConfigTrapWarnings(t *testing.T) {
 			  {"type": "stage", "name": "out", "channel_spec_name": "out", "write_step_id": "s2"}]},
 			  "output_channel": {"type": "stage", "name": "out.s", "channel_spec_name": "out", "write_step_id": "s3"}}`),
 			[]string{"cpipes_config_output_channel_name " + colPath + "/site_config/output_channels/0"}},
+		"a site operator's sql channel with no name": {
+			`{"cluster_config": {}, "channels": [{"name": "out", "columns": ["a"]}],
+			  "output_tables": [{"key": "out_t", "name": "public.out", "channel_spec_name": "out", "columns": [{"name": "a", "rdf_type": "text"}]}],
+			  "conditional_pipes_config": [{"step_name": "s", "pipes_config": [{"type": "fan_out",
+			    "input_channel": {"type": "input", "name": "input_row"}, "apply": [
+			      {"type": "ex_op", "site_config": {"output_channels": [{"type": "sql", "output_table_key": "out_t"}]},
+			       "output_channel": {"type": "stage", "name": "out.s", "channel_spec_name": "out", "write_step_id": "s3"}}]}]}]}`,
+			nil},
 		// Trap 6: a stage read by step id.
 		"a stage read by step id with the columns in another order": {
 			`{"cluster_config": {}, "channels": [{"name": "w", "columns": ["a", "b"]}, {"name": "r", "columns": ["b", "a"]}],

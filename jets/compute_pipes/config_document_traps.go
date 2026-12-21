@@ -36,7 +36,8 @@ import (
 //   - trap 3, an output channel that is not of type sql with no name, or a name
 //     equal to its channel_spec_name, which the step's start refuses
 //     (validateOutputChConfig), and a site operator's declared channel with no
-//     name, which its build refuses (cpipes_config_output_channel_name);
+//     name, not of type sql, which its build refuses
+//     (cpipes_config_output_channel_name);
 //   - trap 6, a stage read by read_step_id whose channel spec lists other
 //     columns, or the same in another order, than the spec of the channel that
 //     writes that step id: the values are read into the wrong columns, unchecked
@@ -396,16 +397,17 @@ func outputChannelNameFindings(cfg *ComputePipesConfig) []wsvalidate.Finding {
 				Path: tr.path + p,
 			})
 		}
-		// A site operator's declared channels are not validateOutputChConfig's: the
-		// builder refuses one with no name when it resolves them on the node
-		// (resolveSiteOutputChannels), and one named as its spec is a channel of
-		// the registry like any other.
+		// A site operator's declared channels are not validateOutputChConfig's,
+		// but for one of type sql, which the start binds to its output_table_key
+		// (validateSiteOperator) and so needs no name: the builder refuses one with
+		// no name when it resolves them on the node (resolveSiteOutputChannels),
+		// and one named as its spec is a channel of the registry like any other.
 		for i, ch := range siteOutputChannelConfigs(tr.spec) {
 			if seen[ch] {
 				continue
 			}
 			seen[ch] = true
-			if len(ch.Name) > 0 {
+			if len(ch.Name) > 0 || ch.Type == "sql" {
 				continue
 			}
 			findings = append(findings, wsvalidate.Finding{

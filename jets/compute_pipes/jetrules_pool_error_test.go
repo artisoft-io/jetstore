@@ -56,19 +56,33 @@ func TestJetrulesPoolWorkerErrorFailsTheStep(t *testing.T) {
 	// One bad bundle among good ones: the step fails as well, and stops. The
 	// bundles after the failure are not run: before 2026-12-19 the step went on
 	// handing them to its idle workers half the time, and they ran.
+	//
+	// The bundles after the bad one are handed to the step only once it has
+	// failed (failAfter), so which bundles were handed out before the failure is
+	// fixed rather than a matter of timing. Until December 2026 they were handed
+	// at once and the bound allowed one bundle per other worker and one queued;
+	// a worker that finished a good bundle while the bad one was still failing
+	// took another, and the bound failed a few runs in a hundred.
 	t.Run("assertion_error_in_one_bundle", func(t *testing.T) {
-		const poolSize, bad = 8, 37
-		s := runPoolStep(t, poolSize, 200, func(i int) string {
+		const poolSize, bad, n = 8, 37, 200
+		s := runPoolStep(t, poolSize, n, func(i int) string {
 			if i == bad {
 				return "xr:NoColumns"
 			}
 			return "xr:Case"
-		})
+		}, failAfter(bad))
 		s.assertFailed(t, poolSize, wantErr)
-		// At most the bundles handed out before the failure was seen: those up to
-		// the bad one, one per other worker, and one queued.
-		if max := bad + 1 + poolSize + 1; s.sessions > int64(max) {
+		if s.failureNotSeen {
+			t.Fatalf("done was not closed within %v of handing out the bad bundle", poolStepTimeout)
+		}
+		// At most the bundles handed out before the failure: those up to the bad
+		// one. Every bundle after it is handed to a step that has failed, and
+		// none of those may run.
+		if max := bad + 1; s.sessions > int64(max) {
 			t.Errorf("%d bundles were run, want at most %d: the step went on after it failed", s.sessions, max)
+		}
+		if s.handed != n {
+			t.Errorf("%d bundles were handed to the step, want all %d", s.handed, n)
 		}
 	})
 
@@ -101,6 +115,27 @@ type poolStep struct {
 	cases      int
 	// sessions is the number of bundles run: the rdf sessions opened.
 	sessions int64
+	// handed is the number of bundles handed to the step (Apply).
+	handed int
+	// failureNotSeen says that, with failAfter, done was not closed in time
+	// after the bad bundle was handed out.
+	failureNotSeen bool
+}
+
+// poolStepOption changes how runPoolStep hands out its bundles.
+type poolStepOption func(*poolStepOptions)
+
+type poolStepOptions struct {
+	// failAfter is the bundle after which runPoolStep waits for the step to
+	// fail (done closed) before handing out the next one; -1 for none.
+	failAfter int
+}
+
+// failAfter makes runPoolStep wait, once bundle i is handed out, for the step
+// to fail before handing out the rest: the bundles after i then reach a step
+// that has failed, whatever the workers' timing.
+func failAfter(i int) poolStepOption {
+	return func(o *poolStepOptions) { o.failAfter = i }
 }
 
 // countingEngine counts the rdf sessions the engine opens, one per bundle run.
@@ -116,8 +151,13 @@ func (e countingEngine) NewRdfSession() (compute_pipes.JetRdfSession, error) {
 
 // runPoolStep runs nbundles bundles of one xr:Case input row each through a
 // jetrules step of poolSize workers, the row of bundle i typed rdfType(i).
-func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) string) *poolStep {
+func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) string,
+	opts ...poolStepOption) *poolStep {
 	t.Helper()
+	o := poolStepOptions{failAfter: -1}
+	for _, opt := range opts {
+		opt(&o)
+	}
 	sessions := new(atomic.Int64)
 	engine := countingEngine{JetRuleEngine: buildEngine(t, executeRulesRuleFile), sessions: sessions}
 	done := make(chan struct{})
@@ -159,6 +199,7 @@ func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) strin
 	mgr := builder.NewJrPoolManager(config, source, rdfType2Columns, engine, errorOut, outputs, resCh, nil)
 	pipe := compute_pipes.NewJetrulesPipeForTest(mgr, done)
 
+	s := &poolStep{}
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
@@ -167,11 +208,18 @@ func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) strin
 			if err := pipe.Apply(&bundle); err != nil {
 				t.Errorf("Apply: %v", err)
 			}
+			s.handed++
+			if i == o.failAfter {
+				select {
+				case <-done:
+				case <-time.After(poolStepTimeout):
+					s.failureNotSeen = true
+				}
+			}
 		}
 		pipe.Finally()
 	}()
 
-	s := &poolStep{}
 	select {
 	case <-finished:
 	case <-time.After(poolStepTimeout):

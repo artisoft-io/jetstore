@@ -927,9 +927,9 @@ func SelectActiveOutputTable(tableConfig []*TableSpec, pipeConfig []PipeSpec) ([
 	// written, and nothing drained it. Only a channel of type sql is read: it is the
 	// one validateOutputChConfig binds to its output_table_key, and a key left on a
 	// channel of another type names nothing the node registers. A site operator's
-	// declared channel is not validateOutputChConfig's, so nothing renames it: named
-	// other than its key, its table's writer finds no channel and the step fails
-	// (outputTableChannel), where it hung before.
+	// declared sql channel is bound the same way since December 2026, at the start
+	// (validateSiteOperator); before that, named other than its key, its table's
+	// writer found no channel and the step failed (outputTableChannel).
 	for i := range pipeConfig {
 		for j := range pipeConfig[i].Apply {
 			for _, outCh := range outputChannelConfigs(&pipeConfig[i].Apply[j]) {
@@ -1083,7 +1083,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 			// 	transformationConfig.OutputChannel.SchemaProvider)
 			sp := cpConfig.GetSchemaProviderSpec(outputChConfig.SchemaProvider)
 
-			if err := firstError(validateSiteOperatorSpec(transformationConfig), validateClaimSetSummaryOperator(cpConfig, pipeSpec, transformationConfig, &outputChConfig)); err != nil {
+			if err := firstError(args.validateSiteOperator(cpConfig, transformationConfig), validateClaimSetSummaryOperator(cpConfig, pipeSpec, transformationConfig, &outputChConfig)); err != nil {
 				return err
 			}
 
@@ -1154,8 +1154,8 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 				}
 				for k := range jrConfig.OutputChannels {
 					outCh := &jrConfig.OutputChannels[k]
-					if len(outCh.Name) == 0 {
-						return fmt.Errorf("configuration error: jetrules operator output channel %d has no name", k)
+					if err := validateJetrulesOutputChannelName(k, outCh); err != nil {
+						return err
 					}
 					err := args.validateOutputChConfig(outCh, cpConfig.GetSchemaProviderSpec(outCh.SchemaProvider))
 					if err != nil {
