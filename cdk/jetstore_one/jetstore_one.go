@@ -540,6 +540,10 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// Add an Errors alarm on each Lambda that runs unattended, once every Lambda is built
 	jsComp.AddLambdaErrorAlarms(stack, alarmAction, props)
 
+	// Add an alarm on each state machine's timed-out and aborted executions, which end before
+	// the status update runs
+	jsComp.AddStateMachineAlarms(stack, alarmAction, props)
+
 	// Send Secrets Manager's RotationFailed events for the four secrets the stack rotates
 	// (AddSecretRotationSchedules) to the alarm topic, when there is one: a rotation that fails
 	// before the rotation Lambda runs has no Errors datapoint

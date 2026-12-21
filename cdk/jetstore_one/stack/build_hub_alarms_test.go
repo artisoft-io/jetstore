@@ -16,8 +16,8 @@ import (
 // A spoke's apiserver gets the name of every alarm the stack creates, suffix included,
 // so the publisher reports this stack's alarms and no other's: the stack below has every
 // alarm the app adds (AddJetStoreAlarms, AddElbAlarms on the UI's load balancer,
-// AddRdsAlarms, AddLambdaErrorAlarms and the hub's own), and each alarm's name is in
-// JETS_HUB_ALARM_NAMES. A stack that is not a spoke gets no list.
+// AddRdsAlarms, AddLambdaErrorAlarms, AddStateMachineAlarms and the hub's own), and each
+// alarm's name is in JETS_HUB_ALARM_NAMES. A stack that is not a spoke gets no list.
 func TestStackAlarmNamesNameEveryAlarm(t *testing.T) {
 	for _, suffix := range []string{"", "Two"} {
 		clearHubSettings(t)
@@ -25,7 +25,7 @@ func TestStackAlarmNamesNameEveryAlarm(t *testing.T) {
 		t.Setenv(transport.EnvHubSpokesJSON, twoSpokes)
 		t.Setenv(transport.EnvHubStackID, "mid-hub")
 		t.Setenv(transport.EnvHubBucket, spokeBucket)
-		stack, jsComp := newAlarmTestStack(t)
+		stack, jsComp := newStateMachineAlarmTestStack(t)
 		jsComp.EcsTaskRole = newSharedTaskRole(stack)
 		props := &JetstoreOneStackProps{StackSuffix: suffix, CpuUtilizationAlarmThreshold: jsii.Number(80),
 			DbMinCapacity: jsii.Number(0.5), DbMaxCapacity: jsii.Number(8)}
@@ -42,6 +42,7 @@ func TestStackAlarmNamesNameEveryAlarm(t *testing.T) {
 		AddElbAlarms(stack, UiElbAlarmPrefix, elb, nil, props)
 		AddJetStoreAlarms(stack, nil, props)
 		jsComp.AddLambdaErrorAlarms(stack, nil, props)
+		jsComp.AddStateMachineAlarms(stack, nil, props)
 		AddRdsAlarms(stack, rds, nil, props)
 
 		listed := jsComp.HubUiEnvironment[transport.EnvHubAlarmNames]

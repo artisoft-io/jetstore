@@ -84,12 +84,14 @@ func TestTheRealStacksToggles(t *testing.T) {
 		}
 	})
 
-	// JETS_SKIP_REPORTS_SM: set, reportsSM goes with its role, policy and log group, and
-	// runreportTaskDefinition with its log group; nothing is added, and what changes
-	// carries JETS_REPORTS_SM_ARN="" or no longer names reportsSM.
+	// JETS_SKIP_REPORTS_SM: set, reportsSM goes with its role, policy, log group and two
+	// execution alarms (AddStateMachineAlarms), and runreportTaskDefinition with its log
+	// group; nothing is added, and what changes carries JETS_REPORTS_SM_ARN="" or no longer
+	// names reportsSM.
 	t.Run("JETS_SKIP_REPORTS_SM", func(t *testing.T) {
 		gone := []string{"reportsSM", "reportsSMRole", "reportsSMRoleDefaultPolicy", "reportsLogs",
-			"runreportTaskDefinition", "RunReportContainerLogGroup"}
+			"runreportTaskDefinition", "RunReportContainerLogGroup",
+			"ReportsSMExecutionsTimedOutAlarm", "ReportsSMExecutionsAbortedAlarm"}
 		res, _ := synthRealStack(t, map[string]string{"JETS_SKIP_REPORTS_SM": "TRUE"})
 		added, removed, _ := changes(t, base, res)
 		if len(added) > 0 {
