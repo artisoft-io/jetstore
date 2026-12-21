@@ -60,10 +60,13 @@ type ComputePipesResult struct {
 	// It is required — validateOutputChannel (actions_start_common.go, the
 	// "sql" arm) errors when it cannot be derived, and the graph build errors
 	// at "channel spec %s not found in Channel Registry" (compute_pipes.go)
-	// when it is absent — and it is guaranteed *different* from OutputChannel,
-	// since the same validator refuses output_channel.name equal to
-	// channel_spec_name. So the two columns are the edge and the shape of what
-	// crosses it, and neither substitutes for the other.
+	// when it is absent. For SinkJetsPartition it is guaranteed *different*
+	// from OutputChannel, since the same validator refuses output_channel.name
+	// equal to channel_spec_name. For SinkDbTable it is not: OutputChannel is
+	// the table key, and the key equals channel_spec_name in every output table
+	// of the rule corpus. So the two columns are the edge and the shape of what
+	// crosses it, and neither substitutes for the other, though for a table they
+	// usually hold the same string.
 	OutputChannelSpec string
 	// OutputLocation is where the data was physically written, as a URI with
 	// env vars already substituted: "s3://<bucket>/<prefix>" for a file sink,
