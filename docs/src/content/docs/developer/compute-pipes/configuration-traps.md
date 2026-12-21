@@ -1,6 +1,6 @@
 ---
 title: "Pipeline configuration traps"
-description: "Seven things a pipeline configuration author meets that read one way and run another: how expression constants and selects are read, output channel names, the dates a rule step writes, aggregates over no rows, stage reads by step id, and rule configuration values."
+description: "Seven things a pipeline configuration author meets that read one way and run another: how expression constants and selects are read, output channel names, the dates a rule step wrote, aggregates over no rows, stage reads by step id, and rule configuration values."
 kind: reference
 sidebar:
   order: 6
@@ -14,7 +14,7 @@ check (`ValidateConfigDocument`, `config_document_validator.go`) warns of it. **
 it warns of traps 1, 2, 3, 6 and 7** (`configTrapFindings`, `config_document_traps.go`). Each is a
 warning, shown in the editor with its JSON Pointer, and never refuses the save: the step may be one
 whose `when` is never true, and the save cannot see what a run supplies, its env or the workspace's
-classes. Traps 4 and 5 depend on the values a run produces, so the save cannot warn of them.
+classes. Trap 4 is removed since 4.1.31, and trap 5 depends on the values a run produces, so the save cannot warn of it.
 
 The counts are of the pipeline configurations in six workspaces, 116 files, on 2026-12-20.
 
@@ -112,44 +112,44 @@ channel name made of env vars is compared before substitution, as the start's ot
 are. The corpus has none of either (0 of 2,869 channels). The `sql` case needs no warning since
 4.1.31.
 
-## 4. A rule step writes a date without leading zeros
+## 4. A rule step wrote a date without leading zeros (before JetStore 4.1.31)
 
-A jetrules step (the native engine; the Go engine is retired) gives each date property it extracts as the text
-`year-month-day` with no leading zeros, `2024-11-6`: the engine's value is read with no column type
-(`RdfNodeNative.Value`, `jetrules_native_adaptor/jetrules_native_func.go`), which formats a date as
-`%d-%d-%d` (`Resource.AsInterface`, `jets/bridge/bridge.go`), and the text is written to the stage as
-it is (`encodeRdfTypeToTxt`, `jetrules_rdf.go`). A date that a step other than a rule step writes is
-`2024-11-06`. A datetime is the engine's ISO text (`Resource.GetDatetimeIsoString`).
+Until JetStore 4.1.31 a jetrules step (the native engine; the Go engine is retired) gave each date
+property it extracts as the text `year-month-day` with no leading zeros, `2024-11-6`: the engine's
+value is read with no column type (`RdfNodeNative.Value`, `jetrules_native_adaptor/jetrules_native_func.go`),
+which formatted a date as `%d-%d-%d` (`Resource.AsInterface`, `jets/bridge/bridge.go`), and the text
+is written to the stage as it is (`encodeRdfTypeToTxt`, `jetrules_rdf.go`). **Since 4.1.31 it writes
+`2024-11-06`**, as every other step does, so the text sorts as a date and a cell holding several dates
+is in date order. A datetime is the engine's ISO text (`Resource.GetDatetimeIsoString`).
 
-Read back as a date the text is the right date: a cast to `date` parses it (`CastToRdfType`), and so
-does PostgreSQL. **As text, it does not sort as a date**: `2024-11-6` is greater than `2024-11-10`, so
-a `max`, `min`, `<` or `>` over the column compares the wrong way. **Give the comparison or the
-aggregate `"as_rdf_type": "date"`**, on the `select` or on the column transformation, so the values
-are compared as dates. A regular expression over the text must allow one or two digits, as in
-`^[0-9]{4}-[0-9]{1,2}`.
+Read back as a date, either form is the right date: a cast to `date` parses it (`CastToRdfType`), and
+so does PostgreSQL. A comparison or an aggregate over a stage written before 4.1.31 still needs
+`"as_rdf_type": "date"`, on the `select` or on the column transformation, because `2024-11-6` is
+greater than `2024-11-10` as text. A regular expression that allows one or two digits,
+`^[0-9]{4}-[0-9]{1,2}`, matches both forms.
 
-**Save-time warning: not cheap.** It is a property of the values a run produces, not of the
-document: which columns are dates is in the workspace's classes. Writing the date with its zeros would
-remove the trap and changes what deployed pipelines write to the stage, so it is a change to schedule
-rather than a warning.
+**Save-time warning: none needed.** The trap is removed at its source.
 
 ## 5. An aggregate over no rows writes a row of nulls
 
 An `aggregate` sends its one row when its input ends, whether or not it read a row
-(`AggregateTransformationPipe.Done`, `pipe_transformation_aggregate.go`). A `count` starts as null and
-becomes a number at its first counted row (`countColumnEval.Update`, `column_evaluators_aggregate.go`),
-and so do a `sum`, a `min`, a `max` and an `avrg`; a value column is null when no row set it. A
-`distinct_count` is the exception: it is 0 (`distinctCountColumnEval.Done`). So:
+(`AggregateTransformationPipe.Done`, `pipe_transformation_aggregate.go`). A `count` is 0 from the
+first row it reads, counted or not (`countColumnEval.Update`, `column_evaluators_aggregate.go`), as a
+`distinct_count` is (`distinctCountColumnEval.Done`). A `sum`, a `min`, a `max` and an `avrg` start as
+null and become a number at their first counted row, and a value column is null when no row set it.
+So:
 
-- **A node that read no record writes one row**, every column null, its counts included. Each node
-  runs the step on its own partition, so a step whose input is spread over more nodes than it has
+- **A node that read no record writes one row**, every column null, its `count`s included: a `count`
+  of a node that read nothing is still null, which is what lets the filter below drop that row. Each
+  node runs the step on its own partition, so a step whose input is spread over more nodes than it has
   records writes such rows.
-- **A count of nothing is null, not 0**: a `count` whose `where` matched no row is null, beside the
-  counts of the same row that did match.
+- **A count of nothing is 0**: a `count` whose `where` matched no row, or whose column was always
+  null, is 0 since JetStore 4.1.31. Before then it was null, beside the counts of the same row that
+  did match.
 
 **Drop the empty row with a filter** after the aggregate, on a count that every read row increments,
 `{"lhs": {"type": "select", "expr": "rows"}, "op": "IS NOT", "rhs": {"type": "value", "expr":
-"NULL"}}`, and read a null count as 0 where the row is used.
+"NULL"}}`. Reading a null count as 0 is now needed only for that empty row.
 
 **Save-time warning: not useful.** Whether a node reads nothing is decided by the run's data, and the
 corpus has 1,375 aggregates: a warning on each would be read by nobody.
