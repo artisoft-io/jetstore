@@ -32,6 +32,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
@@ -168,9 +170,58 @@ func checkNewUniqueIndexes(dbpool *pgxpool.Pool, schemaDef []schema.TableDefinit
 	return all, nil
 }
 
+// uniqueIndexClashMessage is the warning for a unique index the migration
+// does not create, logged and recorded in reported_event. Where
+// client_registry's names clash with a platform client's in another case, it
+// names the platform client as the one to keep (platformClientsToKeep).
 func uniqueIndexClashMessage(c schema.UniqueIndexClash) string {
-	return fmt.Sprintf("%s. Find them with %s, then rename or delete all but one row of each; "+
-		"a later migration creates the index once none is left", c, c.FindQuery)
+	keep := platformClientsToKeep(c)
+	if len(keep) == 0 {
+		return fmt.Sprintf("%s. Find them with %s, then rename or delete all but one row of each; "+
+			"a later migration creates the index once none is left", c, c.FindQuery)
+	}
+	return fmt.Sprintf("%s. Find them with %s, then rename or delete all but one row of each, keeping the "+
+		"platform client, which jets_init_db.sql writes at every base init and the platform's own "+
+		"configurations name: %s; a later migration creates the index once none is left",
+		c, c.FindQuery, strings.Join(keep, "; "))
+}
+
+// platformClients are the clients jets_init_db.sql deletes and inserts again
+// into jetsapi.client_registry at every base init. They are listed in update_db
+// too (platformClients, jets/update_db/platform_clients.go) and in the export
+// of all clients (PlatformClients, jets/datatable/wsfile/save_client_config.go).
+var platformClients = []string{"Any", "JetsA"}
+
+// platformClientsToKeep is, for each group of a clash on client_registry's
+// lower(client) that holds a platform client's name in some case, what to do
+// with it: `keep Any and rename or delete any`. A group that lacks the
+// platform client itself, which a deletion leaves, gets the same advice, since
+// the next base init inserts it beside them while the index does not exist.
+// It is empty for any other clash, which gets the generic advice.
+func platformClientsToKeep(c schema.UniqueIndexClash) []string {
+	if c.Table != "jetsapi.client_registry" || c.Expressions != "lower(client)" {
+		return nil
+	}
+	var keep []string
+	for _, group := range c.Groups {
+		// A group is the clashing rows' clients joined with ", "
+		// (NewUniqueIndexClashes). A client name may hold one, but then a
+		// piece is not a platform client's name, and the group is not one.
+		names := strings.Split(group, ", ")
+		for _, p := range platformClients {
+			if slices.ContainsFunc(names, func(n string) bool { return strings.ToLower(n) != strings.ToLower(p) }) {
+				continue
+			}
+			var others []string
+			for _, n := range names {
+				if n != p {
+					others = append(others, n)
+				}
+			}
+			keep = append(keep, fmt.Sprintf("keep %s and rename or delete %s", p, strings.Join(others, ", ")))
+		}
+	}
+	return keep
 }
 
 // reportUniqueIndexClashes records in reported_event each unique index the

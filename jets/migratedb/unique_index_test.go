@@ -121,3 +121,33 @@ func TestMigrationSkipsAUniqueIndexRowsClashOn(t *testing.T) {
 		t.Errorf("a migration with the index in place: %v\n%s", err, logged.String())
 	}
 }
+
+// A database of the release before the index, which holds the platform client
+// Any and a client any, is migrated: the warning names Any as the one to keep,
+// in the log and in reported_event.
+func TestMigrationNamesThePlatformClientToKeep(t *testing.T) {
+	pool := purgetest.DB(t, "migratedb_platform_clash_test")
+	ctx := context.Background()
+	t.Setenv("JETS_SCHEMA_FILE", filepath.Join(purgetest.JetsDir(), "jets_schema.json"))
+	purgetest.Exec(t, pool, `DROP INDEX jetsapi.`+lowerClientIndex)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.client_registry (client) VALUES ('Any'), ('any'), ('JetsA')`)
+
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	if err := MigrateSystemTables(ctx, pool); err != nil {
+		t.Fatalf("the database was not migrated: %v", err)
+	}
+	const keep = "keeping the platform client, which jets_init_db.sql writes at every base init and the " +
+		"platform's own configurations name: keep Any and rename or delete any; a later migration creates " +
+		"the index once none is left"
+	if !strings.Contains(logged.String(), "is not created: [Any, any]") || !strings.Contains(logged.String(), keep) {
+		t.Errorf("the log does not name Any as the client to keep:\n%s", logged.String())
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM jetsapi.reported_event
+		WHERE event_code = 'unique_index_not_created' AND details->'clashes' = '["Any, any"]'::jsonb
+		  AND message LIKE '%' || $1`, keep).Scan(&n); err != nil || n != 1 {
+		t.Errorf("reported_event holds %d warning(s) naming Any as the client to keep, want 1: %v", n, err)
+	}
+}
