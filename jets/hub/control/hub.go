@@ -315,10 +315,12 @@ func (h *Hub) intakeOne(ctx context.Context, addr transport.Address, folder tran
 		}
 		return h.refuse(ctx, key, stackID, class)
 	}
-	var requestID string
+	var requestID, next string
+	known := true
 	switch r := env.Record.(type) {
 	case *contract.Ack:
 		requestID = r.RequestID
+		next, known = ackStatus(r.Outcome)
 	case *contract.RunbookResult:
 		requestID = r.RequestID
 	}
@@ -334,6 +336,9 @@ func (h *Hub) intakeOne(ctx context.Context, addr transport.Address, folder tran
 	if err != nil {
 		return err
 	}
+	if !known {
+		return h.refuse(ctx, key, stackID, string(contract.RefusedInvalidValue))
+	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err
@@ -342,12 +347,8 @@ func (h *Hub) intakeOne(ctx context.Context, addr transport.Address, folder tran
 	if err = storeRecord(ctx, tx, kind, data, key); err != nil {
 		return err
 	}
-	switch r := env.Record.(type) {
+	switch env.Record.(type) {
 	case *contract.Ack:
-		next := StatusAccepted
-		if r.Outcome == contract.AckRefused {
-			next = StatusRefused
-		}
 		_, err = tx.Exec(ctx, `UPDATE jetsapi.hub_request SET status = $2 WHERE request_id = $1 AND status = $3`,
 			requestID, next, StatusSent)
 	case *contract.RunbookResult:
@@ -358,6 +359,20 @@ func (h *Hub) intakeOne(ctx context.Context, addr transport.Address, folder tran
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// ackStatus is the request status an acknowledgement's outcome moves its
+// request to. Every outcome has its own case, so an outcome added to the
+// contract is not read as one of these: until it gains a case here the intake
+// refuses the acknowledgement, and the request stays sent.
+func ackStatus(outcome string) (string, bool) {
+	switch outcome {
+	case contract.AckAccepted:
+		return StatusAccepted, true
+	case contract.AckRefused:
+		return StatusRefused, true
+	}
+	return "", false
 }
 
 // refuse records an object the intake refused: its key, sender and class.

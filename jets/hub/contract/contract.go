@@ -51,7 +51,8 @@ import (
 // than storing, forwarding or showing it: envelope.kind names the record's
 // fields; detection.detection_kind decides the detection's other fields (the
 // crossChecks); ack.outcome moves the hub's request to accepted or refused
-// (jets/hub/control); and alarm_state.state is what the hub counts as a firing
+// (ackStatus, jets/hub/control, which has a case for each outcome and refuses
+// an acknowledgement whose outcome it has none for); and alarm_state.state is what the hub counts as a firing
 // alarm (transport.MetricFiringAlarms). A value added to one of them is a new version, and
 // its readers are upgraded first: the hubs, and the spokes for a new kind of
 // record a hub sends them.
