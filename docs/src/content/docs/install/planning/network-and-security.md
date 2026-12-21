@@ -12,7 +12,7 @@ shared roles and the network they sit in.
 
 ## IAM roles
 
-Roles are deliberately shared rather than created per component. Six are explicit, and a seventh on a hub or a spoke; the rest are
+Roles are deliberately shared rather than created per component. Seven are explicit, and an eighth on a hub or a spoke; the rest are
 CDK-generated per construct.
 
 | Role | Assumed by | Used by | Key grants |
@@ -20,7 +20,8 @@ CDK-generated per construct.
 | `EcsTaskExecutionRole` | `ecs-tasks` | **All three** Fargate task definitions | ECR pull, `logs:CreateLogStream`, `logs:PutLogEvents` |
 | `EcsTaskRole` | `ecs-tasks` | **All three** Fargate task definitions | S3 read/write on the JetStore bucket and external buckets, external KMS encrypt/decrypt, read of all four secrets, `states:StartExecution` on the stack's state machines, CloudWatch logs |
 | `apiserverTaskRole`, named `JetsApiserverRole<suffix>-<region>` | `ecs-tasks` | The UI task definition, **on a hub or a spoke only** | Every policy of `EcsTaskRole`, attached to it as well, and the hub's S3 and CloudWatch grants (`apiserverHubPolicy`), which no other task holds ([Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/)) |
-| `LambdaExecutionRole` | `lambda` | 9 Lambdas (below) | `AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`, RDS secret read, bucket read/write, external buckets, external KMS |
+| `LambdaExecutionRole` | `lambda` | 8 Lambdas (below) | `AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`, RDS secret read, bucket read/write, external buckets, external KMS, `states:StartExecution` on `*`, `ssm:GetParameter` on the pipeline hold |
+| `StatusUpdateLambdaRole` | `lambda` | `StatusUpdateLambda` alone | The same two managed policies, RDS secret read, read/write on the JetStore bucket, encrypt/decrypt with the `JETS_S3_KMS_KEY_ARN` key when it is set, `states:StartExecution` on the stack's state machines, `ssm:GetParameter` on the pipeline hold, `states:DescribeExecution` on the executions of those state machines |
 | `JetsApiExecutionRole` | account root + external role ARNs | API Gateway callers | `execute-api:Invoke` on the private REST API. Named by `JETS_API_GATEWAY_EXEC_ROLE_NAME` |
 | `InstanceRole` | `ec2` | Infer GPU instances | `AmazonEC2ContainerServiceforEC2Role`, `AmazonSSMManagedInstanceCore` |
 | `LifecycleLambdaRole` | `lambda` | Infer lifecycle hook | `AWSLambdaBasicExecutionRole`, `ec2:AttachVolume`, `ec2:DescribeVolumes`, lifecycle-action completion |
@@ -31,16 +32,27 @@ and run-reports containers all get the same AWS surface. Its consequence is docu
 grants — the `ecs:UpdateService` and `autoscaling:SetDesiredCapacity` permissions the UI needs to
 start and stop the infer server are also held by the cpipes and run-reports tasks.
 
-**Lambdas sharing `LambdaExecutionRole`**: `StatusUpdateLambda`, `RunReportsLambda`,
+**Lambdas sharing `LambdaExecutionRole`**: `RunReportsLambda`,
 `CpipesRunReportsLambda`, `CpipesNodeLambda`, `CpipesNativeNodeLambda`, `CpipesStartShardingLambda`,
 `CpipesStartReducingLambda`, `SqsRegisterKeyLambda`, `ApiGatewayLambda`.
+
+**`StatusUpdateLambda` has a role of its own, `StatusUpdateLambdaRole`, since 2026-12-20**
+(`newStatusUpdateLambdaRole`, `cdk/jetstore_one/stack/status_update_role.go`). Until then it shared
+`LambdaExecutionRole`, so the `states:DescribeExecution` its execution end rule needs reached every
+Lambda of that role. Its role holds what the status update does and nothing else: no external
+bucket and no key of `EXTERNAL_S3_KMS_KEY_ARN`, which the status update does not touch, and
+`states:StartExecution` on the ARNs of the state machines it starts rather than on `*`, named by the
+ARN strings the stack builds before the state machines exist, so that no circular dependency
+arises. `LambdaExecutionRole` keeps the `states:StartExecution` on `*` and the pipeline hold's read
+the status update had put on it, for its Lambdas that start a pipeline (`SqsRegisterKeyLambda`, an
+installation-specific entry).
 
 **Lambdas with their own CDK-generated role** — they set no `Role`, so each gets a dedicated one:
 `SecretRotationLambda`, `PurgeDataLambda`, `RegisterKeyV2Lambda`. Their permissions are granted
 individually (`GrantRead`/`GrantWrite` on secrets, `GrantReadWrite` on the bucket).
 
 Two grants are deliberately unscoped, with the reason recorded in the code: `states:StartExecution`
-on `*` for `StatusUpdateLambda` and `RegisterKeyV2Lambda` (in `NewJetstoreOneStack`), because naming
+on `*` for `LambdaExecutionRole` and `RegisterKeyV2Lambda` (in `NewJetstoreOneStack`), because naming
 the state machine ARNs would create a circular dependency; and `autoscaling:DescribeAutoScalingGroups`
 / `ecs:DescribeCapacityProviders` on `*`, because those actions have no resource types.
 

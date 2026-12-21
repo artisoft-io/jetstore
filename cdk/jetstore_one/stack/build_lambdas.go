@@ -29,6 +29,8 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 	})
 	// The names of the failed-run metrics it writes, which the pipeline alarms watch
 	loaderFailedMetric, serverFailedMetric := props.FailedRunMetricNames()
+	// Its own role, holding what it does (status_update_role.go)
+	jsComp.StatusUpdateLambdaRole = jsComp.newStatusUpdateLambdaRole(stack)
 	// Define the lambda
 	jsComp.StatusUpdateLambda = awslambdago.NewGoFunction(stack, jsii.String("StatusUpdateLambda"), &awslambdago.GoFunctionProps{
 		Description: jsii.String("Lambda function to update job status with jetstore db"),
@@ -73,7 +75,7 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 		},
 		MemorySize:     jsii.Number(256),
 		Timeout:        awscdk.Duration_Minutes(jsii.Number(15)),
-		Role:           jsComp.LambdaExecutionRole,
+		Role:           jsComp.StatusUpdateLambdaRole,
 		Vpc:            jsComp.Vpc,
 		VpcSubnets:     jsComp.PrivateSubnetSelection,
 		SecurityGroups: &[]awsec2.ISecurityGroup{jsComp.VpcEndpointsSg, jsComp.RdsAccessSg, jsComp.InternetAccessSg},
@@ -88,7 +90,6 @@ func (jsComp *JetStoreStackComponents) BuildLambdas(scope constructs.Construct, 
 	if descriptionTagName != nil {
 		awscdk.Tags_Of(jsComp.StatusUpdateLambda).Add(descriptionTagName, jsii.String("JetStore lambda to update the pipeline status upon completion"), nil)
 	}
-	jsComp.RdsSecret.GrantRead(jsComp.StatusUpdateLambda, nil)
 
 	// -----------------------------------------------
 	// Define the Secret Rotation lambda,rotating all secrets that require rotation

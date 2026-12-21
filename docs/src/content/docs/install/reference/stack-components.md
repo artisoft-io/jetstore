@@ -180,9 +180,15 @@ Flattens segmented EDI files into one CSV file per record type before the normal
 Terminal state reporting for every state machine.
 
 - **Deployment**: always built. 256 MB / 15 min.
-- **IAM / SG**: `LambdaExecutionRole` plus `states:StartExecution` on `*`;
+- **IAM / SG**: `StatusUpdateLambdaRole`, its own since 2026-12-20 (it shared `LambdaExecutionRole`
+  before): RDS secret read, read/write on the JetStore bucket, the `JETS_S3_KMS_KEY_ARN` key when
+  set, `states:StartExecution` on the stack's state machines, the pipeline hold's read and
+  `states:DescribeExecution` on the executions of the state machines;
   `VpcEndpointsSg` + `RdsAccessSg` + `InternetAccessSg`; private subnets.
-- **Security**: the `*` on `StartExecution` is a documented circular-dependency workaround.
+- **Security**: the state machines are named by their ARN strings, built before the state machines
+  exist, not by the state machines' attributes, which would be a circular dependency (the state
+  machines invoke this Lambda). Until 2026-12-20 the grant was `StartExecution` on `*`, on the shared
+  role, which keeps it.
 - **Integrations**: Aurora, S3, Step Functions, notification endpoints.
 - **Run manifest**: this Lambda is also where the run manifest is produced, for a compute pipes
   run that completed and for no other terminal status. It is written to
@@ -485,9 +491,10 @@ Rotates all four secrets.
   timed out or was aborted and naming it, and `failure_source` `execution_status`. The failed-run
   metric is written, so `autoLoaderFailed` fires for a loader run and `autoServerFailed` for any
   other. A run no longer `submitted` is left as it is. The rule is always built; it needs no
-  setting. It comes with one IAM statement on `LambdaExecutionRole`, the role `StatusUpdateLambda`
-  shares with the stack's other Lambdas: `states:DescribeExecution` on the executions of those
-  state machines, to read an input too large for its event. The first look for pending pipelines (hourly in the apiserver, and at each
+  setting. It comes with one IAM statement on `StatusUpdateLambdaRole`, the role of
+  `StatusUpdateLambda` alone (on `LambdaExecutionRole`, which the stack's other Lambdas share, until
+  2026-12-20): `states:DescribeExecution` on the executions of those state machines, to read an
+  input too large for its event. The first look for pending pipelines (hourly in the apiserver, and at each
   status update) still marks `timed_out` a run left `submitted` ten minutes past its state
   machine's timeout (`StartPendingTasks`): `JETS_CPIPES_SM_TIMEOUT_MIN` for `cpipesSM` and
   `cpipesNativeSM`, the hour for `reportsSM`. With the rule, that is only a run whose event could

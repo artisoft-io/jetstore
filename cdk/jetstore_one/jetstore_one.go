@@ -475,8 +475,11 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		}))
 	}
 
-	// Also to status update & register key lambda
-	jsComp.StatusUpdateLambda.AddToRolePolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+	// Also to the shared Lambda role & register key lambda. The status update Lambda's own
+	// role names the state machines it starts (newStatusUpdateLambdaRole); the shared role
+	// keeps the statement it carried while the status update Lambda shared it, for its
+	// Lambdas that start a pipeline (SqsRegisterKeyLambda, an installation-specific entry)
+	jsComp.LambdaExecutionRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		Actions: jsii.Strings("states:StartExecution"),
 		// Needed to use ALL resources to avoid circular depedency
 		Resources: jsii.Strings("*"),
@@ -520,6 +523,13 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 			Resources: &[]*string{holdParameterArn},
 		}))
 	}
+	// The shared Lambda role keeps the read it had while the status update Lambda shared it,
+	// for a Lambda of an installation-specific entry on it that starts a pipeline. It is the
+	// statement SqsRegisterKeyLambda's read adds, when there is one, which CDK merges into it
+	jsComp.LambdaExecutionRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		Actions:   jsii.Strings("ssm:GetParameter"),
+		Resources: &[]*string{holdParameterArn},
+	}))
 
 	// ---------------------------------------
 	// Add Secret Rotation Schedules

@@ -94,6 +94,9 @@ type JetStoreStackComponents struct {
 	SourceBucket    awss3.IBucket
 	ExternalBuckets []awss3.IBucket
 	ExternalKmsKeys []awskms.IKey
+	// S3KmsKey is the key of JETS_S3_KMS_KEY_ARN, the one awsi encrypts the objects it
+	// writes with, and the first of ExternalKmsKeys; nil when JETS_S3_KMS_KEY_ARN is unset.
+	S3KmsKey awskms.IKey
 
 	Vpc                     awsec2.IVpc
 	PublicSubnetSelection   *awsec2.SubnetSelection
@@ -172,12 +175,16 @@ type JetStoreStackComponents struct {
 	DeployCpipesPython bool
 
 	// Lambdas Execution Role
-	// applicable to: StatusUpdateLambda, RunReportsLambda, CpipesRunReportsLambda, CpipesNodeLambda,
+	// applicable to: RunReportsLambda, CpipesRunReportsLambda, CpipesNodeLambda,
 	// CpipesNativeNodeLambda, CpipesStartShardingLambda, CpipesStartReducingLambda, SqsRegisterKeyLambda,
 	// ApiGatewayLambda.
 	// Not applicable to SecretRotationLambda, PurgeDataLambda and RegisterKeyV2Lambda: they set no Role
 	// and get a CDK-generated one each, with permissions granted individually.
+	// Not applicable to StatusUpdateLambda either, since 2026-12-20: it runs as
+	// StatusUpdateLambdaRole (status_update_role.go).
 	LambdaExecutionRole awsiam.Role
+	// StatusUpdateLambdaRole is StatusUpdateLambda's role, its own (newStatusUpdateLambdaRole).
+	StatusUpdateLambdaRole awsiam.Role
 
 	StatusUpdateLambda     awslambdago.GoFunction
 	SecretRotationLambda   awslambdago.GoFunction
@@ -537,8 +544,8 @@ func (jsComp *JetStoreStackComponents) ResolveExternalKmsKey(stack awscdk.Stack)
 	kmsArn := os.Getenv("JETS_S3_KMS_KEY_ARN")
 	if len(kmsArn) > 0 {
 		// Provide the ability to use the kms key
-		jsComp.ExternalKmsKeys = append(jsComp.ExternalKmsKeys,
-			awskms.Key_FromKeyArn(stack, jsii.String("existingKmsKey"), jsii.String(kmsArn)))
+		jsComp.S3KmsKey = awskms.Key_FromKeyArn(stack, jsii.String("existingKmsKey"), jsii.String(kmsArn))
+		jsComp.ExternalKmsKeys = append(jsComp.ExternalKmsKeys, jsComp.S3KmsKey)
 		log.Printf("Resolved main external KMS key '%s'\n", kmsArn)
 	}
 	keysArn := os.Getenv("EXTERNAL_S3_KMS_KEY_ARN")

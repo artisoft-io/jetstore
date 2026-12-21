@@ -35,7 +35,9 @@ import (
 // DescribeExecution (FillExecutionEventInput, jets/datatable/execution_status_event.go), so the
 // rule comes with one statement on the Lambda's role: states:DescribeExecution on the
 // executions of the state machines the rule matches, and nothing else. The role is
-// LambdaExecutionRole, which the stack's other Lambdas share.
+// StatusUpdateLambdaRole, the status update Lambda's own (status_update_role.go); until
+// 2026-12-20 it was LambdaExecutionRole, which the stack's other Lambdas share, so the
+// statement reached them too.
 
 // executionEndRuleName is the rule's name, before the stack suffix.
 const executionEndRuleName = "stateMachineExecutionEnded"
@@ -45,8 +47,8 @@ const executionEndRuleName = "stateMachineExecutionEnded"
 // (buildCpipesSMInternal, BuildRunReportsSM) and the stack's ARN strings name
 // (NewJetstoreOneStack). The DescribeExecution statement names their executions by these
 // strings rather than by the state machines' own Name attribute, which would make the
-// Lambdas' shared role depend on the state machines that invoke those Lambdas: a circular
-// dependency CloudFormation refuses (measured 2026-12-20).
+// Lambda's role depend on the state machines that invoke the Lambda: a circular dependency
+// CloudFormation refuses (measured 2026-12-20, on the shared role).
 var executionStateMachineNames = map[string]string{
 	"CpipesSM":       "cpipesSM",
 	"CpipesNativeSM": "cpipesNativeSM",
