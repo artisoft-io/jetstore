@@ -76,9 +76,18 @@ type countColumnEval struct {
 	whereSkipped aggregateRejects
 }
 
+// Update: a count is 0 from the first row it reads, counted or not, so a group
+// whose rows the where rejects, or whose column is null, counts 0, as SQL's count
+// does and as distinct_count does. It was null until 2026-12-20. An aggregate
+// that reads no row at all still writes a null count: a filter on a count IS
+// NOT NULL is how a step drops the row an aggregate writes for a node that read
+// nothing (configuration-traps.md, trap 5).
 func (ctx *countColumnEval) Update(currentValue *[]any, input *[]any) error {
 	if currentValue == nil || input == nil {
 		return fmt.Errorf("error countColumnEval.update cannot have nil currentValue or input")
+	}
+	if (*currentValue)[ctx.outputPos] == nil {
+		(*currentValue)[ctx.outputPos] = int64(0)
 	}
 	// if count(column_name), make sure the column is not nil
 	if ctx.inputPos >= 0 && (*input)[ctx.inputPos] == nil {
@@ -87,12 +96,7 @@ func (ctx *countColumnEval) Update(currentValue *[]any, input *[]any) error {
 	if !whereMatches(ctx.where, *input, &ctx.whereSkipped) {
 		return nil
 	}
-	var count int64
-	c := (*currentValue)[ctx.outputPos]
-	if c != nil {
-		count = c.(int64)
-	}
-	(*currentValue)[ctx.outputPos] = count + 1
+	(*currentValue)[ctx.outputPos] = (*currentValue)[ctx.outputPos].(int64) + 1
 	return nil
 }
 func (ctx *countColumnEval) Done(currentValue *[]any) error {

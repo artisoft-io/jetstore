@@ -980,7 +980,10 @@ func (r *Resource) AsInterface(columnType string) (ret interface{}, err error) {
 			return ret, fmt.Errorf("while getting date details: %v", err)
 		}
 		if columnType == "text" || !check {
-			return fmt.Sprintf("%d-%d-%d", y, m, d), nil
+			// Padded, as every other date a pipeline writes (encodeRdfTypeToTxt,
+			// jets/compute_pipes/jetrules_rdf.go), so the text sorts in date order.
+			// It was %d-%d-%d until 2026-12-20.
+			return fmt.Sprintf("%04d-%02d-%02d", y, m, d), nil
 		}
 		if columnType == "date" {
 			return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC), nil
