@@ -70,7 +70,13 @@ since 2026-12-20, when the variable's read moved from `main` into `NewJetstoreOn
 execution end rule, with the reports state machine's timeout the sweep in `jets/datatable` takes
 (`jetstore_one_execution_end_test.go`); and the status update Lambda's own role, exactly its
 statements, with the shared role keeping all of its own but `states:DescribeExecution`
-(`jetstore_one_status_update_role_test.go`). **What a test cannot hold is
+(`jetstore_one_status_update_role_test.go`); and the shared role's `states:StartExecution` on the
+stack's state machines, covering every ARN its Lambdas carry, and the roles holding the KMS keys
+(`jetstore_one_lambda_role_test.go`). **Every variable a test's shape sets must be in
+`realStackUnset`** (or `realStackEnv`, or a hub setting): `synthRealStackWith` fails the test
+otherwise, because each synth clears exactly that list, and a value it does not clear reaches the
+next synth of the same test. Give each shape its own subtest, so that what it sets is restored when
+the subtest ends. **What a test cannot hold is
 "byte-identical to the commit before the change"**, which needs that commit: these tests hold the
 shape of the change (unset has what it had, set changes exactly the resources named), which is what a
 later commit would break. The A/B synth is still the instrument for the first claim, in the pull
@@ -178,10 +184,12 @@ Three arrangements worth knowing before editing:
 environment without a CloudFormation circular dependency. That makes the **construct-id string the
 contract**: `props.MkId("cpipesSM")` here must match `StateMachineName: props.MkId(stateMachineName)`
 in `buildCpipesSMInternal` (`build_cpipes_sm.go`). Rename one and the ARN points at nothing, at runtime only. The same
-pressure explains the `Resources: "*"` on `states:StartExecution` for `LambdaExecutionRole` and the
-register-key Lambda — the comments there say so. Since 2026-12-20 the status update Lambda has its own
+pressure explains the `Resources: "*"` on `states:StartExecution` for the register-key Lambda — the
+comment there says so — and explained it for `LambdaExecutionRole` until 2026-12-20, when that
+statement came to name the ARN strings (`StateMachineArns`, `stack/status_update_role.go`). Since
+2026-12-20 the status update Lambda has its own
 role (`newStatusUpdateLambdaRole`, `stack/status_update_role.go`), whose `states:StartExecution`
-names those ARN strings instead, and whose `states:DescribeExecution` names the executions by the same
+names those ARN strings too, and whose `states:DescribeExecution` names the executions by the same
 names (`executionStateMachineNames`, `stack/execution_end_rule.go`): a policy on it naming a state
 machine's attribute is the cycle CloudFormation refuses, and `assertions.Template_FromStack` panics on
 it, so `synthRealStack` catches one.

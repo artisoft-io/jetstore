@@ -20,7 +20,7 @@ CDK-generated per construct.
 | `EcsTaskExecutionRole` | `ecs-tasks` | **All three** Fargate task definitions | ECR pull, `logs:CreateLogStream`, `logs:PutLogEvents` |
 | `EcsTaskRole` | `ecs-tasks` | **All three** Fargate task definitions | S3 read/write on the JetStore bucket and external buckets, external KMS encrypt/decrypt, read of all four secrets, `states:StartExecution` on the stack's state machines, CloudWatch logs |
 | `apiserverTaskRole`, named `JetsApiserverRole<suffix>-<region>` | `ecs-tasks` | The UI task definition, **on a hub or a spoke only** | Every policy of `EcsTaskRole`, attached to it as well, and the hub's S3 and CloudWatch grants (`apiserverHubPolicy`), which no other task holds ([Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/)) |
-| `LambdaExecutionRole` | `lambda` | 8 Lambdas (below) | `AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`, RDS secret read, bucket read/write, external buckets, external KMS, `states:StartExecution` on `*`, `ssm:GetParameter` on the pipeline hold |
+| `LambdaExecutionRole` | `lambda` | 8 Lambdas (below) | `AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`, RDS secret read, bucket read/write, external buckets, external KMS, `states:StartExecution` on the stack's state machines (on `*` until 2026-12-20), `ssm:GetParameter` on the pipeline hold |
 | `StatusUpdateLambdaRole` | `lambda` | `StatusUpdateLambda` alone | The same two managed policies, RDS secret read, read/write on the JetStore bucket, encrypt/decrypt with the `JETS_S3_KMS_KEY_ARN` key when it is set, `states:StartExecution` on the stack's state machines, `ssm:GetParameter` on the pipeline hold, `states:DescribeExecution` on the executions of those state machines |
 | `JetsApiExecutionRole` | account root + external role ARNs | API Gateway callers | `execute-api:Invoke` on the private REST API. Named by `JETS_API_GATEWAY_EXEC_ROLE_NAME` |
 | `InstanceRole` | `ec2` | Infer GPU instances | `AmazonEC2ContainerServiceforEC2Role`, `AmazonSSMManagedInstanceCore` |
@@ -43,18 +43,50 @@ Lambda of that role. Its role holds what the status update does and nothing else
 bucket and no key of `EXTERNAL_S3_KMS_KEY_ARN`, which the status update does not touch, and
 `states:StartExecution` on the ARNs of the state machines it starts rather than on `*`, named by the
 ARN strings the stack builds before the state machines exist, so that no circular dependency
-arises. `LambdaExecutionRole` keeps the `states:StartExecution` on `*` and the pipeline hold's read
-the status update had put on it, for its Lambdas that start a pipeline (`SqsRegisterKeyLambda`, an
+arises. `LambdaExecutionRole` keeps the `states:StartExecution` and the pipeline hold's read the
+status update had put on it, for its Lambdas that start a pipeline (`SqsRegisterKeyLambda`, an
 installation-specific entry).
+
+**`LambdaExecutionRole`'s `states:StartExecution` names the same ARN strings since 2026-12-20**
+(`StateMachineArns`, `cdk/jetstore_one/stack/status_update_role.go`): `cpipesSM`, and
+`cpipesNativeSM` and `reportsSM` when the stack builds them. It was on `*` until then. Every path in
+JetStore that starts a pipeline takes the state machine from `JETS_CPIPES_SM_ARN`,
+`JETS_CPIPES_NATIVE_SM_ARN` or `JETS_REPORTS_SM_ARN` (`startStateMachine`,
+`jets/datatable/pipeline_execution.go`), and the stack sets those to the same strings in every
+Lambda's environment, so a Lambda of the role can start what it is told to start. **An
+installation-specific entry on this role that starts a state machine of its own, outside the stack,
+is refused by Step Functions with `AccessDeniedException`**; grant it in that installation's own
+infrastructure.
 
 **Lambdas with their own CDK-generated role** — they set no `Role`, so each gets a dedicated one:
 `SecretRotationLambda`, `PurgeDataLambda`, `RegisterKeyV2Lambda`. Their permissions are granted
 individually (`GrantRead`/`GrantWrite` on secrets, `GrantReadWrite` on the bucket).
 
-Two grants are deliberately unscoped, with the reason recorded in the code: `states:StartExecution`
-on `*` for `LambdaExecutionRole` and `RegisterKeyV2Lambda` (in `NewJetstoreOneStack`), because naming
-the state machine ARNs would create a circular dependency; and `autoscaling:DescribeAutoScalingGroups`
+Two grants are unscoped: `states:StartExecution` on `*` for `RegisterKeyV2Lambda` (in
+`NewJetstoreOneStack`), whose comment gives a circular dependency as the reason, which naming the ARN
+strings rather than the state machines avoids, as `LambdaExecutionRole` does since 2026-12-20; and `autoscaling:DescribeAutoScalingGroups`
 / `ecs:DescribeCapacityProviders` on `*`, because those actions have no resource types.
+
+## KMS keys
+
+`JETS_S3_KMS_KEY_ARN` names the key JetStore encrypts what it writes with; `EXTERNAL_S3_KMS_KEY_ARN`,
+a comma-separated list, names the keys of objects it reads from external buckets or finds in its own
+bucket. `GrantEncryptDecryptExternalKmsKey` (`cdk/jetstore_one/stack/stack_model.go`) grants
+encrypt and decrypt with all of them. The stack imports the keys, so the grants are statements on
+the roles; each key's own policy must also allow the account. Assessed 2026-12-20, by what each
+role's code reads and writes:
+
+| Role | Keys | Why |
+|---|---|---|
+| `LambdaExecutionRole` | all | The compute pipes Lambdas, the run-reports Lambdas and the installation-specific entries read and write the external buckets as well as the stack's |
+| `EcsTaskRole` (and `apiserverTaskRole` on a hub or a spoke) | all | The apiserver, the compute pipes server task and the run-reports task read and write the external buckets |
+| `registerKeyV2`'s own role | all | It reads only the stack's bucket (the schema triggers, a site hook's files beside the sentinel), and has no grant on an external bucket, but an object another system put in the stack's bucket may be encrypted with an external key |
+| The segmented EDI pre-processor's own role | all | The same: the stack's bucket only, where a raw file may arrive under any key |
+| `StatusUpdateLambdaRole` | `JETS_S3_KMS_KEY_ARN` only | It reads and writes only what JetStore wrote in the stack's bucket |
+| The state machines' roles | none, since 2026-12-20 | A state machine reads and writes no object: its states invoke Lambdas and run an ECS task, each with its own role. The grant it had until then was never used |
+
+`SqsRegisterKeyLambda` runs as `LambdaExecutionRole`, which holds the keys; the grant it was also
+given until 2026-12-20 added the same statement to the same policy, and its removal changes nothing.
 
 ## Network and security groups
 

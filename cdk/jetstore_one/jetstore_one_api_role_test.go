@@ -55,13 +55,9 @@ func TestTheRealStacksApiGatewayRoleIsNamedVerbatim(t *testing.T) {
 // the API's optional settings. Until 2026-12-20 the Lambda and its log group were built
 // before the name was read, and the grants added to the shared role.
 func TestTheRealStacksApiGatewayRoleNameUnset(t *testing.T) {
-	nothing, nothingOut := synthRealStack(t, nil)
-	if roles := systemAccountRoles(nothing); len(roles) != 0 {
-		t.Errorf("nothing set: roles SystemAccountRole... %v, want none", roles)
-	}
-	if hasResourceOfType(nothing, "AWS::ApiGateway::RestApi") {
-		t.Error("nothing set: a REST API")
-	}
+	// One subtest a shape, so that what a shape sets is restored when its subtest ends
+	var nothing, nothingOut, resources, outputs map[string]map[string]any
+	t.Run("nothing set", func(t *testing.T) { nothing, nothingOut = synthRealStack(t, nil) })
 	set := map[string]string{
 		"JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA":     "TRUE",
 		"JETS_API_GATEWAY_CODECOMMIT_REPO_ARN":    "arn:aws:codecommit:us-east-2:999999999999:a-repo",
@@ -70,7 +66,16 @@ func TestTheRealStacksApiGatewayRoleNameUnset(t *testing.T) {
 	for k, v := range apiGatewayOn {
 		set[k] = v
 	}
-	resources, outputs := synthRealStack(t, set)
+	t.Run("the entry set and no role name", func(t *testing.T) { resources, outputs = synthRealStack(t, set) })
+	if nothing == nil || resources == nil {
+		t.Fatal("a shape did not synthesise")
+	}
+	if roles := systemAccountRoles(nothing); len(roles) != 0 {
+		t.Errorf("nothing set: roles SystemAccountRole... %v, want none", roles)
+	}
+	if hasResourceOfType(nothing, "AWS::ApiGateway::RestApi") {
+		t.Error("nothing set: a REST API")
+	}
 	for id, r := range resources {
 		for _, prefix := range []string{"ApiGatewayLambda", "ApiLambdaLogGroup", "ApiTestLambda", "TestLambdaExecutionRole", "SystemAccountRole"} {
 			if strings.HasPrefix(id, prefix) {

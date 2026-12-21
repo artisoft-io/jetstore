@@ -227,7 +227,9 @@ func (jsComp *JetStoreStackComponents) BuildRegisterKeyLambdas(scope constructs.
 				Target:         jsComp.SqsRegisterKeyLambda,
 			})
 		}
-		//* This may not be needed since LambdaExecutionRole should already have permissions to access kms key
-		jsComp.GrantEncryptDecryptExternalKmsKey(jsComp.SqsRegisterKeyLambda)
+		// No KMS grant here: the Lambda runs as LambdaExecutionRole, which has every key of
+		// GrantEncryptDecryptExternalKmsKey already (NewJetstoreOneStack). The grant this held
+		// until 2026-12-20 added the same statement to the same policy, which CDK drops as a
+		// duplicate, so the template is unchanged.
 	}
 }
