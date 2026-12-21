@@ -11,6 +11,8 @@ import (
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	"github.com/aws/aws-lambda-go/lambda"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/sfn"
 	"go.uber.org/zap"
 )
 
@@ -78,12 +80,39 @@ func main() {
 // one of the state machines that timed out or was aborted arrives as its "Step
 // Functions Execution Status Change" event, whose execution input carries the
 // errorUpdate above (datatable.StatusUpdateArgumentsFromExecutionEvent). The run is then
-// recorded failed only if it is still submitted.
+// recorded failed only if it is still submitted. An event that does not include the input,
+// too large for it, has it read with DescribeExecution (describeExecutionInput).
+
+// describeExecutionInput returns the input of the execution executionArn, with Step
+// Functions' DescribeExecution, which the stack allows this Lambda on the executions of its
+// state machines (AddExecutionEndRule).
+func describeExecutionInput(ctx context.Context, executionArn string) (string, error) {
+	cfg, err := awsconfig.LoadDefaultConfig(ctx)
+	if err != nil {
+		return "", fmt.Errorf("while loading the SDK configuration: %v", err)
+	}
+	out, err := sfn.NewFromConfig(cfg).DescribeExecution(ctx, &sfn.DescribeExecutionInput{
+		ExecutionArn: &executionArn,
+	})
+	if err != nil {
+		return "", err
+	}
+	if out.Input == nil {
+		return "", fmt.Errorf("DescribeExecution returned no input")
+	}
+	return *out.Input, nil
+}
 
 func handler(ctx context.Context, arguments map[string]any) (err error) {
 	logger.Info("Starting in ", zap.String("AWS Region", c.AWSRegion))
 	var executionEnd *datatable.FailureInfo
 	if datatable.IsExecutionStatusEvent(arguments) {
+		// Retried by Lambda, as an asynchronous invocation is, when the input cannot be read:
+		// the next attempt may read it.
+		if err := datatable.FillExecutionEventInput(ctx, arguments, describeExecutionInput); err != nil {
+			logger.Error("while reading the input of the execution status change event:", zap.NamedError("error", err))
+			return err
+		}
 		update, failure, err := datatable.StatusUpdateArgumentsFromExecutionEvent(arguments)
 		if err != nil {
 			// Not retried: the event will not change. The run, if there is one, stays
