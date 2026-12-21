@@ -106,8 +106,6 @@ pipelineConfigLoop:
 				"source_period_key":          sourcePeriodKey,
 				"status":                     "submitted",
 				"user_email":                 "system",
-				"serverCompletedMetric":      "autoServerCompleted",
-				"serverFailedMetric":         "autoServerFailed",
 			}
 			if len(fileKey) > 0 {
 				data["main_input_file_key"] = fileKey
@@ -178,8 +176,6 @@ pipelineConfigLoop:
 				"source_period_key":          sourcePeriodKey,
 				"status":                     "submitted",
 				"user_email":                 "system",
-				"serverCompletedMetric":      "autoServerCompleted",
-				"serverFailedMetric":         "autoServerFailed",
 			}
 			if len(fileKey) > 0 {
 				data["main_input_file_key"] = fileKey
