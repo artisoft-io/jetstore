@@ -42,3 +42,11 @@ as it is, so **a `sum` over a column of numeric text holds its first value and i
 one**, in either engine, logging each. Every cell read from a CSV file is a text, so a `sum` over a
 stage file's column needs `as_rdf_type` to make the running total a number, and the node refuses
 `as_rdf_type`.
+
+## An int `sum` wraps at 64 bits
+
+Go's `add` sums two ints as Go's `int` and `int64` do, wrapping on overflow: one past the largest
+int64 is the smallest. **The node's `sum` wraps the same way since 2026-12-20**
+(`expressions._wrap_int64`, as the `+`, `-` and `*` operators do); until then it used Python's
+unbounded int and answered a larger number where Go answered a negative one. A `sum` with a double
+in it is a double, in both engines, and does not wrap.

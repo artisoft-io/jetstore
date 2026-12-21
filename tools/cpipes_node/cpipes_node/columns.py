@@ -615,6 +615,10 @@ def _add(lhs: Any, rhs: Any) -> Any:
     takes the right verbatim, and every other pair is an error naming both
     types in Go's words. The error is the caller's to report: `sumColumnEval`
     ignores the value and keeps the sum of the others.
+
+    An int sum wraps at 64 bits, as Go's `int` and `int64` do, rather than
+    growing as Python's int would (`expressions._wrap_int64`, which the
+    arithmetic operators use too).
     """
     if rhs is None:
         return lhs
@@ -624,13 +628,13 @@ def _add(lhs: Any, rhs: Any) -> Any:
         raise _unsupported_add(lhs, rhs)
     if isinstance(lhs, int):
         if isinstance(rhs, int):
-            return lhs + rhs
+            return expressions._wrap_int64(lhs + rhs)
         if isinstance(rhs, float):
             return float(lhs) + rhs
         if isinstance(rhs, str):
             # `strconv.Atoi`, not `String2Int`: `add` takes no `'1.0'` for an int.
             try:
-                return lhs + expressions.go_parse_int(rhs)
+                return expressions._wrap_int64(lhs + expressions.go_parse_int(rhs))
             except expressions.ExpressionError as exc:
                 raise _AddFailed(str(exc)) from exc
     elif isinstance(lhs, float):

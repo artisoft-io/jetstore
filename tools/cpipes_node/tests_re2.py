@@ -182,7 +182,10 @@ def test_a_pattern_go_refuses_is_refused_as_invalid(pattern):
 #: of an error. A Unicode class whose name Go does not know is Go's
 #: `invalid character class range` (since 2026-12-20; it was refused as
 #: unsupported), measured over 21,173 patterns naming classes: no difference
-#: but where `(?i)` meets a non-ASCII character first.
+#: but where `(?i)` meets a non-ASCII character first. That one is deferred too
+#: since 2026-12-20, so the pattern's own error wins: measured over 30,000
+#: patterns starting `(?i)` and naming non-ASCII characters, 23,505 of them
+#: ones Go refuses, no difference (6,463 before).
 GO_ERRORS = [
     ("\\p{Foo}", "invalid character class range: `\\p{Foo}`"),
     ("a\\P{^Nope}b", "invalid character class range: `\\P{^Nope}`"),
@@ -198,6 +201,15 @@ GO_ERRORS = [
     ("\\pN(a", "missing closing ): `\\pN(a`"),
     ("[\\p{L}", "missing closing ]: `[\\p{L}`"),
     ("\\p{L}{2000}", "invalid repeat count: `{2000}`"),
+    # Nor does a non-ASCII character under (?i).
+    ("(?i)\u00e9(", "missing closing ): `(?i)\u00e9(`"),
+    ("(?i)\u00e9{2000}", "invalid repeat count: `{2000}`"),
+    ("(?i)(\u00e9{10}){200}", "invalid repeat count: `{200}`"),
+    ("(?i)[\u00e9-\u00ff", "missing closing ]: `[\u00e9-\u00ff`"),
+    ("(?i)[\u00e0-\u00ff]**", "invalid nested repetition operator: `**`"),
+    ("(?i)\u00e9\\q", "invalid escape sequence: `\\q`"),
+    ("(?i)\\x{212a})", "unexpected ): `(?i)\\x{212a})`"),
+    ("(?i)\u00e9\\p{Foo}", "invalid character class range: `\\p{Foo}`"),
     ("a**", "invalid nested repetition operator: `**`"),
     ("a*+", "invalid nested repetition operator: `*+`"),
     ("a*?+", "invalid nested repetition operator: `*?+`"),
@@ -267,6 +279,19 @@ def test_a_refusal_names_what_go_names(pattern, message):
 @pytest.mark.parametrize("pattern", NOT_ANSWERED)
 def test_a_pattern_needing_a_unicode_table_is_not_answered(pattern):
     with pytest.raises(re2.PatternUnsupported):
+        re2.compile_re2(pattern)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "names"),
+    [
+        ("(?i)\u00e9\\pL", "non-ASCII"),
+        ("\\pL(?i)\u00e9", "Unicode class"),
+        ("(?i)[a\u00e9]\\p{Greek}", "non-ASCII"),
+    ],
+)
+def test_the_first_construct_not_answered_is_the_one_named(pattern, names):
+    with pytest.raises(re2.PatternUnsupported, match=names):
         re2.compile_re2(pattern)
 
 
