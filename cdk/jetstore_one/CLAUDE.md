@@ -66,9 +66,11 @@ four toggles' changes, `JETS_UI_HEALTH_CHECK_GRACE_PERIOD_SEC`, `JETS_SKIP_REPOR
 `JETS_VPC_ENDPOINTS_EXCLUDE` and `DEPLOY_CPIPES_PYTHON` (`TestTheRealStacksToggles`);
 `JETS_API_GATEWAY_EXEC_ROLE_NAME` (`jetstore_one_api_role_test.go`); the alarm topic, every alarm
 sending to it when `JETS_SNS_ALARM_TOPIC_ARN` is set (`jetstore_one_alarm_topic_test.go`, possible
-since 2026-12-20, when the variable's read moved from `main` into `NewJetstoreOneStack`); and the
+since 2026-12-20, when the variable's read moved from `main` into `NewJetstoreOneStack`); the
 execution end rule, with the reports state machine's timeout the sweep in `jets/datatable` takes
-(`jetstore_one_execution_end_test.go`). **What a test cannot hold is
+(`jetstore_one_execution_end_test.go`); and the status update Lambda's own role, exactly its
+statements, with the shared role keeping all of its own but `states:DescribeExecution`
+(`jetstore_one_status_update_role_test.go`). **What a test cannot hold is
 "byte-identical to the commit before the change"**, which needs that commit: these tests hold the
 shape of the change (unset has what it had, set changes exactly the resources named), which is what a
 later commit would break. The A/B synth is still the instrument for the first claim, in the pull
@@ -176,8 +178,13 @@ Three arrangements worth knowing before editing:
 environment without a CloudFormation circular dependency. That makes the **construct-id string the
 contract**: `props.MkId("cpipesSM")` here must match `StateMachineName: props.MkId(stateMachineName)`
 in `buildCpipesSMInternal` (`build_cpipes_sm.go`). Rename one and the ARN points at nothing, at runtime only. The same
-pressure explains the `Resources: "*"` on `states:StartExecution` for the status-update and
-register-key Lambdas — the comments there say so.
+pressure explains the `Resources: "*"` on `states:StartExecution` for `LambdaExecutionRole` and the
+register-key Lambda — the comments there say so. Since 2026-12-20 the status update Lambda has its own
+role (`newStatusUpdateLambdaRole`, `stack/status_update_role.go`), whose `states:StartExecution`
+names those ARN strings instead, and whose `states:DescribeExecution` names the executions by the same
+names (`executionStateMachineNames`, `stack/execution_end_rule.go`): a policy on it naming a state
+machine's attribute is the cycle CloudFormation refuses, and `assertions.Template_FromStack` panics on
+it, so `synthRealStack` catches one.
 
 **`ReportsSmArn` is empty and `jsComp.ReportsSM` is nil when `JETS_SKIP_REPORTS_SM` is on**
 (`SkipReportsSMFromEnv`, `stack/stack_model.go`). Every container and Lambda then carries

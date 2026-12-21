@@ -72,7 +72,8 @@ written; it was sent before.
 Functions' `DescribeExecution` (`FillExecutionEventInput`,
 `jets/datatable/execution_status_event.go`). The stack allows the status update Lambda's role
 `states:DescribeExecution` on the executions of the state machines the rule matches, and nothing
-else; the role is `LambdaExecutionRole`, which the stack's other Lambdas share. When the input cannot
+else; the role is `StatusUpdateLambdaRole`, the status update Lambda's own (until 2026-12-20 it was
+`LambdaExecutionRole`, which the stack's other Lambdas share). When the input cannot
 be read the Lambda returns the error, so Lambda retries the event, twice. An event the Lambda cannot
 read otherwise (an execution not started by the apiserver) is logged and not retried.
 
