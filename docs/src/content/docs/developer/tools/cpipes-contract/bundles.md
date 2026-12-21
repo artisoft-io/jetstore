@@ -80,7 +80,7 @@ Adding rows by hand would contradict its own header; a generator for it does not
 | `go_struct`, `type_token` | The operator, keyed as `types.csv` keys it. |
 | `corpus_files`, `corpus_prod_files` | Files using the operator; the second excludes `test/`. A bundle attested only under `test/` is weaker evidence. |
 | `corpus_instances` | Instance count: the useful figure for column operators, where files are not the unit. |
-| `instances_direct`, `instances_in_case`, `instances_in_map_reduce` | Where those instances sit. An operator attested only under a nesting site is a different claim from one attested in an operator's `columns`: `avrg`, `max` and `min` appear only inside a `case`, and a third of `count`'s instances are a map-reduce phase. |
+| `instances_direct`, `instances_in_case`, `instances_in_map_reduce` | Where those instances sit. An operator attested only under a nesting site is a different claim from one attested in an operator's `columns`: `avrg`, `max` and `min` appear only inside a `case`, and a third of `count`'s instances are a map-reduce phase. Measured again on 2026-12-20, the corpus puts no aggregate in a `case`: `max` and `min` sit in an `aggregate`'s `columns` and `avrg` is attested nowhere (see the bundles design). |
 | `nests` | The nested column-list fields this operator carries, or `-`. Only `case` and `map_reduce` are non-empty: these are the two needing a sub-type per bundle. |
 | `observed_hosts` | For a column operator, which pipe operators host it and how often. The evidence for `columns_range`. |
 | `observed_columns`, `observed_columns_in_case` | For a pipe operator, the column operators seen in its `columns`, and those seen *only* nested inside a `case` under it. |

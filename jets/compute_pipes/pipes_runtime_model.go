@@ -246,7 +246,7 @@ func (ctx *BuilderContext) BuildComputeGraph() error {
 func (ctx *BuilderContext) BuildPipeTransformationEvaluator(source *InputChannel, jetsPartitionKey any,
 	partitionResultCh chan ComputePipesResult, spec *TransformationSpec) (PipeTransformationEvaluator, error) {
 
-	// Construct the pipe transformation
+	spec = ownTransformationSpec(spec) // this build's own copy, its constructor writes to it
 	// log.Println("**& BuildPipeTransformationEvaluator for", spec.Type, "source:", source.name, "jetsPartitionKey:", jetsPartitionKey, "output:", spec.Output)
 
 	// Get the output channel

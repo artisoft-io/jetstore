@@ -41,7 +41,9 @@ import (
 //     input format or encoding that cannot give it (2026-12-03,
 //     validateSourcePosition), a filter whose when compares with a literal
 //     that does not parse, such as an unquoted word (2026-12-10,
-//     validateFilterWhenLiterals), and
+//     validateFilterWhenLiterals), a case column whose branches write one
+//     column with a count or a distinct_count and with another kind of column
+//     (2026-12-20, validateCaseColumnKinds), and
 //     an output table column whose rdf_type is outside schema.PgTypeNames. Each reads the document and nothing else: not the
 //     env, not a step's when, not the schema event. Both start paths call
 //     ValidatePipeSpecConfig before a step runs and neither succeeds without
@@ -219,6 +221,7 @@ var configDocumentChecks = []struct {
 	{"cpipes_config_source_position", validateSourcePosition},
 	{"cpipes_config_sqlite_lookup", validateSqliteLookups},
 	{"cpipes_config_filter_when", validateFilterWhenLiterals},
+	{"cpipes_config_case_column_kind", validateCaseColumnKinds},
 }
 
 // validateConditionalStepsHavePipes is ValidatePipeSpecConfig's first check.

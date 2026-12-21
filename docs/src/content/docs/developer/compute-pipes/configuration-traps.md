@@ -157,6 +157,16 @@ So:
   or not a row took the branch (`caseExprEvaluator.rowRead`, `column_evaluators_case_expr.go`), and a
   `distinct_count` there writes its count (`caseExprEvaluator.Done`). Before JetStore 4.1.31 the
   `count` was null and the `distinct_count` wrote the values it held, not their count.
+- **Across the branches of a `case`, a `count` or a `distinct_count` shares its column only with its
+  own kind.** Each keeps its own kind of value in the column while the rows are read, an int64 or the
+  set of values seen, and reads it back as that kind. Another kind of column writing there (a
+  `distinct_count` beside a `count`, a `sum`, a `min`, a `max`, a `value`) stopped the pipeline with
+  a panic at the next row the count's branch took, or mixed its value with the count's; beside a
+  `count`, an `avrg` ignored every value, the count's 0 being one it cannot average with. The start
+  refuses such a `case`, naming the column and the two kinds, and the save with it (`validateCaseColumnKinds`, `case_column_kinds.go`, finding
+  `cpipes_config_case_column_kind`). The other aggregates and the columns that are not aggregates
+  may share a column across the branches: a value one cannot combine with is ignored and logged.
+  The corpus puts no aggregate in a `case` (2026-12-20).
 
 **Drop the empty row with a filter** after the aggregate, on a count that every read row increments,
 `{"lhs": {"type": "select", "expr": "rows"}, "op": "IS NOT", "rhs": {"type": "value", "expr":
