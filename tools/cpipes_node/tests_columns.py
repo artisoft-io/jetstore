@@ -200,14 +200,14 @@ def test_an_operator_outside_the_subset_names_the_task_that_owes_it():
         columns.build_record_expression(
             expr(
                 lhs=expr(type="select", expr="a"),
-                op="+",
-                rhs=expr(type="value", expr="1"),
+                op="CONTAINS",
+                rhs=expr(type="value", expr="'1'"),
             ),
             SOURCE,
             None,
         )
-    assert "'+'" in str(exc.value)
-    assert expressions.OWED_ELSEWHERE["+"] in str(exc.value)
+    assert "'CONTAINS'" in str(exc.value)
+    assert expressions.OWED_ELSEWHERE["CONTAINS"] in str(exc.value)
 
 
 @pytest.mark.parametrize("leaf", ["expr_proxy", "function"])

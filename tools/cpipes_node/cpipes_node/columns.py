@@ -100,7 +100,28 @@ class ColumnFailed(ColumnError):
     Raised per record rather than per step, which is what makes
     `map_record`'s `on_error` policy able to see it: `pass_through`, `drop` and
     `fail` are three answers to this exception and to nothing else.
+
+    **An operator's error while a record is evaluated is one of these** (an
+    invalid pattern, `LENGTH` of a number, a text that is not a number): Go's
+    evaluators return it as the column's error, and `map_record` applies its
+    policy to every such error (`MapRecordTransformationPipe.Apply`). Until
+    2026-12-20 it reached `map_record` as an `ExpressionError`, which is not a
+    `ColumnError`, and ended the run whatever the policy said.
     """
+
+
+def _record_failure(
+    exc: expressions.ExpressionError, context: str = ""
+) -> ColumnFailed:
+    """An operator's error on one record, as the column's error.
+
+    `ExpressionUnsupported` is not one: it is this node failing where Go would
+    have answered, so no policy may stand in for Go's answer, and it is raised
+    on unchanged (`expressions.compile_pattern` says the same of a default).
+    """
+    if isinstance(exc, expressions.ExpressionUnsupported):
+        raise exc
+    return ColumnFailed(f"{context}{exc}")
 
 
 # --- the record expression --------------------------------------------------
@@ -333,7 +354,12 @@ class EvalColumn(_Base):
     output_pos: int
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
-        current_value[self.output_pos] = self.expr.eval(record)
+        try:
+            value = self.expr.eval(record)
+        except expressions.ExpressionError as exc:
+            # Go's `evalExprColumnEval.Update` returns the error as it is.
+            raise _record_failure(exc) from exc
+        current_value[self.output_pos] = value
 
 
 @dataclass
@@ -352,12 +378,13 @@ class CaseColumn(_Base):
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
         for i, (when, then) in enumerate(self.legs):
+            context = f"while evaluating case_expr when clause #{i}: "
             try:
                 answer = when.eval(record)
             except ColumnError as exc:
-                raise ColumnFailed(
-                    f"while evaluating case_expr when clause #{i}: {exc}"
-                ) from exc
+                raise ColumnFailed(f"{context}{exc}") from exc
+            except expressions.ExpressionError as exc:
+                raise _record_failure(exc, context) from exc
             if expressions.to_bool(answer):
                 for evaluator in then:
                     evaluator.update(current_value, record)
@@ -419,12 +446,13 @@ def _where_holds(where: Any, record: list[Any], what: str) -> bool:
     """
     if where is None:
         return True
+    context = f"while evaluating where on {what} aggregate: "
     try:
         answer = where.eval(record)
     except ColumnError as exc:
-        raise ColumnFailed(
-            f"while evaluating where on {what} aggregate: {exc}"
-        ) from exc
+        raise ColumnFailed(f"{context}{exc}") from exc
+    except expressions.ExpressionError as exc:
+        raise _record_failure(exc, context) from exc
     if answer is None:
         return False
     if not isinstance(answer, int) or isinstance(answer, bool):
@@ -457,7 +485,10 @@ def _add(lhs: Any, rhs: Any) -> Any:
         if isinstance(rhs, float):
             return float(lhs) + rhs
         if isinstance(rhs, str):
-            return lhs + expressions.string_to_int(rhs)
+            try:
+                return lhs + expressions.string_to_int(rhs)
+            except expressions.ExpressionError as exc:
+                raise _record_failure(exc, "add: ") from exc
     elif isinstance(lhs, float):
         if isinstance(rhs, (int, float)):
             return lhs + rhs

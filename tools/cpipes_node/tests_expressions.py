@@ -265,9 +265,9 @@ def test_a_pair_the_go_operator_says_nothing_about_is_refused():
 
 def test_an_unsupported_operator_is_refused_by_name_and_names_its_owner():
     with pytest.raises(ExpressionUnsupported) as exc:
-        evaluate_when(binary(value("1"), "+", value("2")), {})
+        evaluate_when(binary(value("'abc'"), "CONTAINS", value("'b'")), {})
     message = str(exc.value)
-    assert "'+'" in message
+    assert "'CONTAINS'" in message
     assert "the expression and column evaluator work" in message
     # And the message says what the subset *is*, so the author can tell a typo
     # from a token this node has not taken on.
@@ -377,15 +377,54 @@ def test_the_supported_operators_are_a_subset_of_the_engines():
     assert owed <= known, sorted(owed - known)
 
 
-def _go_leaf_types() -> set[str]:
+def _go_leaf_switch() -> tuple[str, str]:
+    """The leaf-type switch of `BuildExprNodeEvaluator`, and its indentation.
+
+    The body runs from the `case spec.Type !=` branch to its `default:`, and the
+    switch's own clauses are the `case` lines at the indentation of its
+    `switch strings.ToUpper(spec.Type)`: the `SELECT` clause holds a switch of
+    its own, whose clauses are deeper and test no token.
+    """
     source = go_source("jets/compute_pipes/eval_expression.go")
     body = source.split("case spec.Type !=", 1)[1].split("default:", 1)[0]
-    return {m.upper() for m in re.findall(r'^\s*case "([A-Z_]+)":', body, re.MULTILINE)}
+    switch = re.search(
+        r"^(\s*)switch strings\.ToUpper\(spec\.Type\) \{", body, re.MULTILINE
+    )
+    assert switch, "the leaf switch is not found: eval_expression.go has changed shape"
+    return body, switch.group(1)
+
+
+def _go_leaf_types() -> set[str]:
+    body, _indent = _go_leaf_switch()
+    tokens: set[str] = set()
+    for match in _CASE_CLAUSE.finditer(body):
+        for quoted in re.findall(r'"([^"]+)"', match.group(1)):
+            tokens.add(quoted.upper())
+    return tokens
+
+
+def test_the_leaf_switch_is_read_whole():
+    """Every clause of the leaf switch is one the parse reads, whatever their number.
+
+    **This replaces a count**, as `test_the_operator_switch_is_read_whole` did
+    for the operators: the test asserted 5 leaf types, which holds until JetStore
+    adds one. What it stood for is that the parse is not empty and misses
+    nothing, and that is a relation: each `case` at the switch's indentation is
+    a clause over quoted tokens the parse understood.
+    """
+    body, indent = _go_leaf_switch()
+    clauses = re.findall(rf"^{indent}case\b", body, re.MULTILINE)
+    parsed = re.findall(rf"^{indent}case \"", body, re.MULTILINE)
+    assert clauses, "no case clause found: the leaf switch has changed shape"
+    assert len(parsed) == len(clauses), (
+        "a case clause of the leaf switch is not one over quoted tokens"
+    )
+    assert len(_CASE_CLAUSE.findall(body)) == len(clauses)
+    assert len(_go_leaf_types()) >= len(clauses)
 
 
 def test_the_supported_leaf_types_are_a_subset_of_the_engines():
     go_leaves = _go_leaf_types()
-    assert len(go_leaves) == 5, sorted(go_leaves)
     assert expressions.SUPPORTED_LEAF_TYPES <= go_leaves
     unowned = (
         go_leaves - expressions.SUPPORTED_LEAF_TYPES - set(expressions.OWED_ELSEWHERE)
