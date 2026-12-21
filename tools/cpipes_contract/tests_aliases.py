@@ -2,7 +2,8 @@
 
 The aliases themselves are not in this repository, so these tests use a made-up
 mapping, and the last one checks the committed data rather than the mapping: every
-workspace a citation names is either ArtiSoft's own or a neutral `org<N>_ws`.
+workspace a citation names is either JetStore's own (`corpus.PLATFORM_WORKSPACES`) or a
+neutral `org<N>_ws`.
 """
 
 import csv
@@ -10,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-from cpipes_contract import aliases
+from cpipes_contract import aliases, corpus
 
 HERE = Path(__file__).parent
 
@@ -87,7 +88,8 @@ def test_a_malformed_file_is_refused(tmp_path):
 def test_the_committed_data_names_only_neutral_workspaces():
     """A library regenerated without the alias file would cite the directories by
     their names on disk. This is the check that it was not committed that way."""
-    allowed = re.compile(r"^(jets_ws|org[0-9]+_ws)$")
+    # JetStore's own workspaces are named as they are; every other is `org<N>_ws`.
+    neutral = re.compile(r"^org[0-9]+_ws$")
     cited = re.compile(r"workspaces/([A-Za-z0-9_]+)")
     found: set[str] = set()
     for name in ("fragments/library.jsonl", "fragments/library.curated.jsonl"):
@@ -107,4 +109,6 @@ def test_the_committed_data_names_only_neutral_workspaces():
                 found.update(cited.findall(value) if "/" in value else [value])
     found.discard("-")
     assert found, "no workspace citation was found: the check reads nothing"
-    assert sorted(w for w in found if not allowed.match(w)) == []
+    assert sorted(
+        w for w in found if w not in corpus.PLATFORM_WORKSPACES and not neutral.match(w)
+    ) == []
