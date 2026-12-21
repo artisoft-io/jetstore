@@ -195,7 +195,9 @@ concurrently, and check the bucket's notification configuration afterwards.
 **The blast radius is the bucket.** One bucket policy, one KMS key, one versioning and lifecycle
 configuration, one set of access logs, and one request-rate budget covering both environments. A
 lifecycle rule written for UAT retention applies to PROD objects under a different prefix unless it is
-scoped.
+scoped. The rules `JETS_S3_LIFECYCLE_JSON` sets are scoped by the prefixes it names, and each stack's
+carry its `JETS_STACK_SUFFIX` in their IDs, so two stacks on one bucket keep each other's rules
+([Bucket lifecycle rules](/docs/install/reference/stack-components/#bucket-lifecycle-rules-optional)).
 
 **Keep the removal policy in mind.** A bucket named by `JETS_BUCKET_NAME` is imported and never
 destroyed by any stack — which is the right behaviour here, and the reason the shared bucket should

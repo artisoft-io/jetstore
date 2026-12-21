@@ -28,6 +28,7 @@ These are checked together and reported as a list before CDK is reached; any one
 | `JETS_DB_VERSION` | only if set — an engine version `major.minor`, such as `15.17` (`ParseDbVersion`, `cdk/jetstore_one/stack/db_version.go`) |
 | `JETS_DB_MAINTENANCE_WINDOW` | only if set — `ddd:hh24:mi-ddd:hh24:mi` in UTC, such as `sun:07:00-sun:07:30` (`ValidateMaintenanceWindow`, the same file) |
 | `EXTERNAL_BUCKETS` | only if set — a comma-separated list of bucket names, each refused if it is empty (two commas together, or one at either end), if it is `jetstore_bucket`, or if it is not a bucket name S3 accepts: 3 to 255 letters, digits, dots, hyphens or underscores, with no spaces, no `s3://` and no path (`ExternalBucketNames`, `cdk/jetstore_one/stack/stack_model.go`) |
+| `JETS_S3_LIFECYCLE_JSON` | only if set — a JSON object from an object-key prefix to a positive whole number of days; refused if it is not one, if a key is empty, starts with `/`, has leading or trailing whitespace or is given twice, or if it has more than 1000 entries (`S3LifecycleRulesFromEnv`, `cdk/jetstore_one/stack/s3_lifecycle.go`). Unset, empty or `{}` sets no rule; see [Bucket lifecycle rules](/docs/install/reference/stack-components/#bucket-lifecycle-rules-optional) |
 
 **`jetstore_bucket` is refused in `EXTERNAL_BUCKETS` because it is not a bucket.** In a pipeline
 configuration it means the deployment's own bucket and is resolved when the pipeline runs; the
