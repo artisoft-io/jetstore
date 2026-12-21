@@ -1,6 +1,6 @@
 ---
 title: "Values and operators"
-description: "What the rule engine computes for dates read from text, date casts, sums, doubles, text and its characters, substrings, regular expressions, arithmetic, exp, ln and pow, comparisons, ties, lookups and text read as a bool."
+description: "What the rule engine computes for dates read from text, ages, date casts, sums, doubles, text and its characters, substrings, regular expressions, arithmetic, exp, ln and pow, comparisons, ties, lookups and text read as a bool."
 kind: reference
 sidebar:
   order: 2
@@ -11,6 +11,38 @@ settled on 2026-10-22, when the C++ and Go engines were compared value by value 
 decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engine/)); what the Go engine did is kept as history, and a Go file
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
+
+## `age_as_of` compares the month and day — 2026-12-20
+
+**`(?dob age_as_of ?asOf)` is the difference of the two years, less one when the as-of date's
+month and day come before the birth date's**, so the age goes up by one on the birthday itself.
+Until then it compared the day of the year (`AgeAsOfVisitor`, `jets/rete/expr_op_others.h`), which
+counts 29 February in a leap year, so when one of the two years was a leap year and the other was
+not, a birthday after February was a day off:
+
+| Born | As of | Was | Is |
+|---|---|---|---|
+| 2000-12-31 (a leap year) | 2025-12-31 | 24 | 25 |
+| 2000-03-01 (a leap year) | 2025-03-01 | 24 | 25 |
+| 2001-03-02 | 2024-03-01 (a leap year) | 23, a day early | 22 |
+| 2001-03-01 | 2024-02-29 | 23, a day early | 22 |
+| 2001-12-31 | 2024-12-30 (a leap year) | 23, a day early | 22 |
+
+- **Someone born on 29 February is a year older on 1 March in a year with no 29 February**, not
+  on 28 February: 1 March is the first month and day that does not come before 29 February. That
+  is what PostgreSQL's `age()` gives, and what the operator gave before, so no age of someone born
+  on 29 February changes. On 29 February of a leap year they are a year older, as before.
+- **Every other pair of dates gives what it gave before**: a birth and an as-of date in years that
+  are both leap years or both not, any date in January or February before the 29th, and every day
+  that is neither the birthday nor the day before it. The ages that change are on one day a year
+  for a given birth date: the birthday, one year too young before, when the birth year is a leap
+  year and the as-of year is not; or the day before the birthday, one year too old before, when
+  the as-of year is a leap year and the birth year is not. A threshold such as `[?age >= 65]` is
+  reached on the birthday in both cases, where it was reached a day late or a day early.
+- **Two dates, or null**, as before: a date that is not a date, and anything but two dates, give
+  null (*Undefined behaviour and the last throwing catch-alls give null*, below).
+- **`age_in_months_as_of` is not changed** and still compares the day of the year.
+- The rows are `ExprOpTest.AgeAsOfComparesTheMonthAndDay` in `jets/rete/expr_op_test.cc`.
 
 ## `sorted_head` checks its configuration before its subject — 2026-12-13
 
