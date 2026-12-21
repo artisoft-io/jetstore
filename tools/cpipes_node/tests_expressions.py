@@ -360,10 +360,11 @@ def test_nearly_equal_is_transcribed():
 def test_a_pair_the_go_operator_says_nothing_about_is_refused():
     # Go's opEqual switches on both sides and coerces a string to the other
     # side's numeric type. A bool against a string is in no arm, so this node
-    # refuses it by naming both types rather than answering by Python's rules.
-    with pytest.raises(ExpressionError, match="cannot compare"):
+    # refuses it in Go's words rather than answering by Python's rules
+    # (`tests_comparison_errors.py` holds every pair).
+    with pytest.raises(ExpressionError, match="opEqual incompatible types: bool and string"):
         evaluate_when(binary(value("$FLAG"), "==", value("'x'")), {"$FLAG": True})
-    with pytest.raises(ExpressionError, match="string is not a double"):
+    with pytest.raises(ExpressionError, match="opEqual string and double, string not a double"):
         evaluate_when(binary(value("'abc'"), "==", value("1.5")), {})
 
 

@@ -338,7 +338,7 @@ def write_parquet_to(
         if len(row) != width:
             raise WriterError(
                 f"error: len(row) {len(row)} does not match len(builders) {width} "
-                "in WriteParquetPartition"
+                "in WriteParquetPartitionV2"
             )
         for i, cell in enumerate(row):
             cells[i].append(None if cell is None else encode_rdf_type_to_txt(cell))

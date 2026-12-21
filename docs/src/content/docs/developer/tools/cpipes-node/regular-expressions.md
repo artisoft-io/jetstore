@@ -37,14 +37,24 @@ and the whole pattern only for a parenthesis that does not pair. A nested repeti
 operators, `` invalid nested repetition operator: `**` `` for `a**`, an escape names the escape as
 far as Go read it, and a class range names the range. Measured against `regexp.Compile` (Go 1.27.5)
 over 30,000 generated patterns, with no difference besides the `\p` and `\P` below, which Go refuses
-when the class name is not one of its tables and the node refuses as not evaluated whatever the name.
+when the class name is not one of its tables.
+
+**A Unicode class whose name Go does not know is refused as invalid, with Go's error** (since
+2026-12-20; until then it was refused as not evaluated, which ended the run where Go lets the
+`default` answer): `` invalid character class range: `\p{Foo}` ``. The node reads the name as Go's
+`parseUnicodeClass` does (one letter, or up to the next `}`, a leading `^` dropped) and looks it up
+after Go's `canonicalName`, which ignores case, `_`, `-` and spaces, in `unicode_names.NAMES`: the
+257 names Go 1.27.5 accepts (Unicode 17.0.0), its categories, scripts, category aliases, `Any`,
+`Assigned` and `ASCII`. Measured against `regexp.Compile` over 10,419 patterns naming classes,
+6,526 of them ones Go accepts: no difference. That table follows Go's Unicode version and is
+regenerated when the toolchain's changes.
 
 Three kinds of pattern Go accepts are refused as **not evaluated by this node**, because an exact
 answer needs Unicode tables Python does not have:
 
 | Pattern | Why |
 |---|---|
-| `\p{…}`, `\P{…}` | the Unicode classes |
+| `\p{…}`, `\P{…}` naming a class Go knows | the Unicode classes |
 | a non-ASCII character under `(?i)`, as a literal or in a class range | Go folds it by Unicode's simple case folding (for ASCII letters the node folds exactly, KELVIN SIGN and LONG S included) |
 | a pattern near Go's size or nesting limits | the node refuses well below them rather than estimate near them |
 

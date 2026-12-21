@@ -29,7 +29,9 @@ read by another engine's rules.
 **What Go accepts and this module refuses** (`PatternUnsupported`), each
 because an exact answer would need Unicode tables Python does not have:
 
-* `\\p{…}` and `\\P{…}`, the Unicode classes;
+* `\\p{…}` and `\\P{…}`, the Unicode classes, when the name is one Go knows
+  (`unicode_names.NAMES`); a name Go does not know is refused as invalid, with
+  Go's error, because Go refuses it too;
 * under `(?i)`, a pattern naming any non-ASCII character, as a literal or in a
   class range, since Go folds it by simple case folding;
 * a pattern too large or too deeply nested to be sure Go compiles it.
@@ -49,6 +51,8 @@ from __future__ import annotations
 import bisect
 import functools
 from dataclasses import dataclass, field
+
+from .unicode_names import NAMES as _UNICODE_CLASS_NAMES
 
 #: `unicode.MaxRune`.
 MAX_RUNE = 0x10FFFF
@@ -244,6 +248,10 @@ class _Parser:
         self.flags = _Flags()
         self.stack: list[_Frame] = []
         self.top = _Frame(self.flags, capture=False)
+        #: The first Unicode class Go knows, if any. Refused once the whole
+        #: pattern has parsed, so a pattern Go refuses later is refused as Go
+        #: refuses it, with Go's error.
+        self.unicode_class_seen: str | None = None
 
     def invalid(self, what: str, expr: str | None = None) -> PatternInvalid:
         """`syntax.Error`: the code, then the text Go names, by default the pattern.
@@ -412,6 +420,10 @@ class _Parser:
         if self.stack:
             raise self.invalid("missing closing )")
         whole = self.alternate(self.top)
+        if self.unicode_class_seen is not None:
+            raise self.unsupported(
+                f"a Unicode class (\\p, \\P), {self.unicode_class_seen},"
+            )
         if whole.size > MAX_SIZE or whole.height > MAX_HEIGHT:
             raise self.unsupported(
                 "a size or nesting depth near Go's limits (maxSize, maxHeight)"
@@ -521,13 +533,40 @@ class _Parser:
             self.push(_empty(END_TEXT))
             self.i += 2
         elif nxt in ("p", "P"):
-            raise self.unsupported("a Unicode class (\\p, \\P)")
+            self.i = self.unicode_class(i)
+            self.push(_class([]))  # a stand-in: the pattern is refused at the end
         elif nxt and nxt.lower() in _PERL:
             self.push(_class(self.group(_PERL[nxt.lower()], nxt.isupper())))
             self.i += 2
         else:
             cp, self.i = self.parse_escape(i)
             self.literal(cp)
+
+    def unicode_class(self, i: int) -> int:
+        """`parseUnicodeClass` at `\\p` or `\\P`: where the pattern continues.
+
+        Go reads the name as one rune or as the text up to the next `}`, drops
+        a leading `^`, and looks it up (`unicodeTable`). A name it does not
+        find is `ErrInvalidCharRange`, raised here and naming the escape as Go
+        cuts it (`\\pX`, `\\p{Name}`, or the rest of the pattern when no `}`
+        closes it). A name it finds is a class this module has no table for: it
+        is remembered, and the pattern refused as unsupported once it has parsed.
+        """
+        s = self.s
+        if i + 2 < len(s) and s[i + 2] == "{":
+            end = s.find("}", i)
+            if end < 0:
+                raise self.invalid("invalid character class range", s[i:])
+            seq, name = s[i : end + 1], s[i + 3 : end]
+        else:
+            seq = s[i : i + 3]
+            name = seq[2:]
+        name = name.removeprefix("^")
+        if _canonical_name(name) not in _UNICODE_CLASS_NAMES:
+            raise self.invalid("invalid character class range", seq)
+        if self.unicode_class_seen is None:
+            self.unicode_class_seen = seq
+        return i + len(seq)
 
     def group(self, ranges: tuple[_Range, ...], negated: bool) -> list[_Range]:
         """`appendGroup`: fold the positive class under (?i), then negate."""
@@ -627,7 +666,8 @@ class _Parser:
                     j = close + 2
                     continue
             if s.startswith(("\\p", "\\P"), j):
-                raise self.unsupported("a Unicode class (\\p, \\P)")
+                j = self.unicode_class(j)
+                continue
             if j + 1 < len(s) and s[j] == "\\" and s[j + 1].lower() in _PERL:
                 ranges.extend(self.group(_PERL[s[j + 1].lower()], s[j + 1].isupper()))
                 j += 2
@@ -656,6 +696,20 @@ class _Parser:
         if self.s[j] == "\\":
             return self.parse_escape(j)
         return ord(self.s[j]), j + 1
+
+
+def _canonical_name(name: str) -> str:
+    """`canonicalName`: `_`, `-` and space dropped, the first other character
+    upper-cased and the rest lower-cased, ASCII letters only."""
+    out: list[str] = []
+    for ch in name:
+        if ch in "_- ":
+            continue
+        if not out:
+            out.append(ch.upper() if "a" <= ch <= "z" else ch)
+        else:
+            out.append(ch.lower() if "A" <= ch <= "Z" else ch)
+    return "".join(out)
 
 
 def _repeat_is_valid(node: _Node, n: int) -> bool:

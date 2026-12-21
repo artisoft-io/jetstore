@@ -242,42 +242,93 @@ def nearly_equal(a: float, b: float) -> bool:
     return diff / (abs(a) + abs(b)) < 1e-10
 
 
-def _coerce_pair(lhs: Any, rhs: Any) -> tuple[Any, Any]:
-    """Go's comparison coercion, for the pairs a guard can produce.
+#: Go's operator type for each comparison, and the one it calls. `opNotEqual`
+#: calls `opEqual` with the same sides; `opGT` and `opGE` call `opLT` and
+#: `opLE` with the sides swapped, so `a > b` is answered, and fails, as `b < a`.
+_COMPARISONS: dict[str, tuple[str, str | None]] = {
+    "==": ("opEqual", None),
+    "!=": ("opNotEqual", "opEqual"),
+    "<": ("opLT", None),
+    "<=": ("opLE", None),
+    ">": ("opGT", "opLT"),
+    ">=": ("opGE", "opLE"),
+}
 
-    `opEqual` and its four ordering siblings each switch on both sides and
-    coerce a string to the other side's numeric type, failing loudly when the
-    string is not a number. That is mirrored for (str, number) in both
-    directions and for the numeric pairs; **any other pair raises**, naming
-    both types, rather than being compared by Python's own rules — a silent
-    answer here is a `when` that decided on semantics neither engine states.
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _number_kind(value: Any) -> str:
+    """How Go's comparison errors name a number's type: `int` or `double`."""
+    return "double" if isinstance(value, float) else "int"
+
+
+def _coerce_pair(name: str, lhs: Any, rhs: Any) -> tuple[Any, Any]:
+    """Go's comparison coercion, for the pairs a guard can produce, in the words
+    of `name` (`opEqual`, `opLT` or `opLE`).
+
+    Each operator switches on both sides and coerces a string to the other
+    side's numeric type, failing when the string is not a number. That is
+    mirrored for (str, number) in both directions and for the numeric pairs,
+    and every pair Go rejects raises Go's own text. **A pair Go answers and this
+    node does not** (a time against a text or a time) raises
+    `ExpressionUnsupported`, so no `on_error` policy stands in for Go's answer.
     """
     if isinstance(lhs, str) and isinstance(rhs, str):
         return lhs, rhs
-    lhs_num = isinstance(lhs, (int, float)) and not isinstance(lhs, bool)
-    rhs_num = isinstance(rhs, (int, float)) and not isinstance(rhs, bool)
-    if lhs_num and rhs_num:
+    if _is_number(lhs) and _is_number(rhs):
         return lhs, rhs
-    if isinstance(lhs, str) and rhs_num:
-        return _as_number(lhs, rhs), rhs
-    if lhs_num and isinstance(rhs, str):
-        return lhs, _as_number(rhs, lhs)
-    raise ExpressionError(
-        f"cannot compare {type(lhs).__name__} with {type(rhs).__name__}: "
-        "the Go operator coerces a string to the other side's numeric type and "
-        "states nothing about this pair"
-    )
+    if isinstance(lhs, str):
+        if _is_number(rhs):
+            return _as_number(name, lhs, rhs, f"string and {_number_kind(rhs)}"), rhs
+        if _is_time(rhs) and name != "opEqual":
+            raise _time_comparison(name)
+        raise ExpressionError(f"{name} string and {_go_type(rhs)}, rejected")
+    if _is_number(lhs):
+        if isinstance(rhs, str):
+            return lhs, _as_number(name, rhs, lhs, f"{_number_kind(lhs)} and string")
+        raise ExpressionError(f"{name} {_go_type(lhs)} and {_go_type(rhs)}, rejected")
+    if _is_time(lhs):
+        if isinstance(rhs, str) or _is_time(rhs):
+            raise _time_comparison(name)
+        if name == "opEqual":
+            raise ExpressionError(f"opEqual datetime and {_go_type(rhs)}, rejected")
+    if name == "opEqual":
+        raise ExpressionError(
+            f"opEqual incompatible types: {_go_type(lhs)} and {_go_type(rhs)}, rejected"
+        )
+    raise ExpressionError(f"{name} incompatible types, rejected")
 
 
-def _as_number(text: str, like: Any) -> Any:
+def _as_number(name: str, text: str, like: Any, pair: str) -> Any:
     """The string side of a comparison, read as Go reads it: `strconv.ParseFloat`
-    against a double, `utils.String2Int` against an int."""
+    against a double, `utils.String2Int` against an int, and Go's error.
+
+    The words are each operator's own and are copied, irregular as they are:
+    `opEqual` says `an int`, `opLT` and `opLE` say `a int`, and `opLT` alone
+    leaves out the parse error for a text on the left of an int.
+    """
     if isinstance(like, float):
         try:
             return go_parse_float(text)
         except ExpressionError as exc:
-            raise ExpressionError(f"string is not a double: {exc}") from exc
-    return go_string_to_int(text)
+            raise ExpressionError(f"{name} {pair}, string not a double: {exc}") from exc
+    try:
+        return go_string_to_int(text)
+    except ExpressionError as exc:
+        if name == "opEqual":
+            raise ExpressionError(f"{name} {pair}, string not an int: {exc}") from exc
+        if name == "opLT" and pair == "string and int":
+            raise ExpressionError(f"{name} {pair}, string not a int") from exc
+        raise ExpressionError(f"{name} {pair}, string not a int: {exc}") from exc
+
+
+def _time_comparison(name: str) -> ExpressionUnsupported:
+    return ExpressionUnsupported(
+        f"{name} of a time and a text or a time: Go reads the text with "
+        "rdf.ParseDate and answers; this node does not compare times"
+    )
 
 
 #: `_compare`'s answer for a NaN on either side: no ordering holds, as Go's
@@ -285,14 +336,18 @@ def _as_number(text: str, like: Any) -> Any:
 _UNORDERED = 2
 
 
-def _compare(lhs: Any, rhs: Any) -> int:
-    """-1, 0 or 1, after coercion, or `_UNORDERED` for a NaN.
+def _compare(name: str, lhs: Any, rhs: Any) -> int:
+    """-1, 0 or 1 for `lhs` against `rhs`, after `name`'s coercion, or
+    `_UNORDERED` for a NaN.
 
     Float equality is `NearlyEqual`'s, which is false for a NaN. A NaN on either
-    side holds no ordering: `opLT` and `opLE` compare with Go's `<` and `<=`,
-    and `opGT` and `opGE` are those with the sides swapped.
+    side holds no ordering: `opLT` and `opLE` compare with Go's `<` and `<=`.
+    **A double against a text compares the double on the left with the text's
+    number on the right**, whichever side the text is on, which is what Go's
+    `opLT` and `opLE` do since their double-and-string arms were corrected (they
+    compared the two the other way round).
     """
-    left, right = _coerce_pair(lhs, rhs)
+    left, right = _coerce_pair(name, lhs, rhs)
     if isinstance(left, float) or isinstance(right, float):
         if math.isnan(left) or math.isnan(right):
             return _UNORDERED
@@ -303,28 +358,39 @@ def _compare(lhs: Any, rhs: Any) -> int:
     return -1 if left < right else 1
 
 
-def _op_equal(lhs: Any, rhs: Any) -> int:
-    # `opEqual` answers 0 when either side is nil, so `NULL == NULL` is false.
-    # Transcribed deliberately: it is surprising, it is what the engine does,
-    # and `IS` is the operator that answers the nil question.
-    if lhs is None or rhs is None:
-        return 0
-    return 1 if _compare(lhs, rhs) == 0 else 0
+def _comparison(op: str, want: tuple[int, ...]):  # type: ignore[no-untyped-def]
+    """The operator `op`, as Go builds it: its own switch, or the one it calls.
 
+    `want` is the answers of `_compare` that make it true, for the operator
+    that does the comparing and with the sides that operator is given: `>` is
+    `opLT` of the swapped sides, so it holds on -1. An error from the operator
+    called is wrapped as Go wraps it (`opGT Eval using opLT: ...`).
+    """
+    name, via = _COMPARISONS[op]
+    swapped = op in (">", ">=")
 
-def _op_not_equal(lhs: Any, rhs: Any) -> int:
-    if lhs is None or rhs is None:
-        return 0
-    return 0 if _compare(lhs, rhs) == 0 else 1
-
-
-def _ordering(want: tuple[int, ...]):  # type: ignore[no-untyped-def]
-    def op(lhs: Any, rhs: Any) -> int:
+    def evaluate(lhs: Any, rhs: Any) -> int:
+        # Every comparison answers 0 when either side is nil, so `NULL == NULL`
+        # is false. Transcribed deliberately: it is surprising, it is what the
+        # engine does, and `IS` is the operator that answers the nil question.
         if lhs is None or rhs is None:
             return 0
-        return 1 if _compare(lhs, rhs) in want else 0
+        sides = (rhs, lhs) if swapped else (lhs, rhs)
+        if via is None:
+            return 1 if _compare(name, *sides) in want else 0
+        try:
+            answer = _compare(via, *sides)
+        except ExpressionUnsupported:
+            raise
+        except ExpressionError as exc:
+            raise ExpressionError(f"{name} Eval using {via}: {exc}") from exc
+        return 1 if answer in want else 0
 
-    return op
+    return evaluate
+
+
+_op_equal = _comparison("==", (0,))
+_op_not_equal = _comparison("!=", (-1, 1, _UNORDERED))
 
 
 def _op_and(lhs: Any, rhs: Any) -> int:
@@ -925,10 +991,10 @@ def _op_div(lhs: Any, rhs: Any) -> Any:
 SUPPORTED_OPERATORS: dict[str, Any] = {
     "==": _op_equal,
     "!=": _op_not_equal,
-    "<": _ordering((-1,)),
-    "<=": _ordering((-1, 0)),
-    ">": _ordering((1,)),
-    ">=": _ordering((0, 1)),
+    "<": _comparison("<", (-1,)),
+    "<=": _comparison("<=", (-1, 0)),
+    ">": _comparison(">", (-1,)),
+    ">=": _comparison(">=", (-1, 0)),
     "AND": _op_and,
     "OR": _op_or,
     "NOT": _op_not,

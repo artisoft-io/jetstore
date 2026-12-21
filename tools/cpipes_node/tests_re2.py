@@ -139,10 +139,24 @@ GO_REFUSES = [
 ]
 
 #: Patterns Go accepts and this node does not answer, each needing a Unicode table.
+#: A class name is looked up as Go's `canonicalName` reads it: case, `_`, `-` and
+#: spaces ignored, a category alias or a script, `Any`, `Assigned`, `ASCII`.
 NOT_ANSWERED = [
     "\\pL",
     "\\p{Greek}",
     "[\\PL]",
+    "\\p{greek}",
+    "\\p{Letter}",
+    "\\p{^Han}",
+    "\\p{Old_Italic}",
+    "\\p{old-italic}",
+    "\\p{ascii}",
+    "\\pN",
+    "[\\P{Any}]",
+    "\\p{ L u }",
+    "\\p{Assigned}",
+    "\\p{LC}",
+    "\\p{lc}",
     "(?i)\u00e9",
     "(?i)[\u00e0-\u00ff]",
     "(?i)\\x{212a}",
@@ -165,8 +179,25 @@ def test_a_pattern_go_refuses_is_refused_as_invalid(pattern):
 #: for a parenthesis that does not pair; every other error names the part it is
 #: about, and a nested repetition names both operators. A differential of 30,000
 #: random patterns over these characters found no other difference in the text
-#: of an error, besides the `\P` and `\p` this module refuses as unsupported.
+#: of an error. A Unicode class whose name Go does not know is Go's
+#: `invalid character class range` (since 2026-12-20; it was refused as
+#: unsupported), measured over 21,173 patterns naming classes: no difference
+#: but where `(?i)` meets a non-ASCII character first.
 GO_ERRORS = [
+    ("\\p{Foo}", "invalid character class range: `\\p{Foo}`"),
+    ("a\\P{^Nope}b", "invalid character class range: `\\P{^Nope}`"),
+    ("\\pX", "invalid character class range: `\\pX`"),
+    ("\\p", "invalid character class range: `\\p`"),
+    ("[\\p{Greekk}]", "invalid character class range: `\\p{Greekk}`"),
+    ("\\p{Greek", "invalid character class range: `\\p{Greek`"),
+    ("[a\\p{Latin", "invalid character class range: `\\p{Latin`"),
+    ("\\p{}", "invalid character class range: `\\p{}`"),
+    ("\\p{^}", "invalid character class range: `\\p{^}`"),
+    # A class Go knows does not hide a later error: Go refuses the pattern.
+    ("\\p{L}x\\p{Qq}", "invalid character class range: `\\p{Qq}`"),
+    ("\\pN(a", "missing closing ): `\\pN(a`"),
+    ("[\\p{L}", "missing closing ]: `[\\p{L}`"),
+    ("\\p{L}{2000}", "invalid repeat count: `{2000}`"),
     ("a**", "invalid nested repetition operator: `**`"),
     ("a*+", "invalid nested repetition operator: `*+`"),
     ("a*?+", "invalid nested repetition operator: `*?+`"),
@@ -256,3 +287,15 @@ def test_matching_is_linear_where_backtracking_is_exponential():
 
 def test_a_compiled_pattern_is_cached_by_its_text():
     assert re2.compile_re2("^[A-Z]$") is re2.compile_re2("^[A-Z]$")
+
+
+def test_every_class_name_go_knows_is_known_and_its_variants_too():
+    """`unicode_names.NAMES` is Go's lookup, canonical; a variant of each name
+    that `canonicalName` folds to it is a class Go answers."""
+    from cpipes_node.unicode_names import NAMES
+
+    assert len(NAMES) == 257
+    for name in NAMES:
+        for spelling in (name, name.lower(), name.upper(), "_" + name, " ".join(name)):
+            with pytest.raises(re2.PatternUnsupported):
+                re2.compile_re2(f"\\p{{{spelling}}}")

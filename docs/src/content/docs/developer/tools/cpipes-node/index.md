@@ -88,3 +88,5 @@ it. It becomes a deployment's runtime when the CDK deployment can select a Pytho
   how `COUNT_MATCHING_REGEX` reads its pattern as RE2, and what it refuses.
 - [Expressions in the Python node](/docs/developer/tools/cpipes-node/expressions/): the operators it
   evaluates, arithmetic as Go evaluates it, and what `on_error` does with an operator's error.
+- [Aggregates in the Python node](/docs/developer/tools/cpipes-node/aggregates/): `count` and
+  `sum`, and what each does with a value it cannot add and a `where` it cannot evaluate.
