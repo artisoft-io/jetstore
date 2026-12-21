@@ -1276,9 +1276,12 @@ func TestTheRegistryConstructionReadsTheSiteDeclaration(t *testing.T) {
 	// thing that says somebody looked. Four since December 2026: when_false_channels.go
 	// (transformationOutputChannels) names every channel an operator writes, so a
 	// table can say its operator was passed over by its when, and it reads a site
-	// step's declared channels as the executors do.
-	if len(plural) != 4 {
-		t.Errorf("the derived subject is %d file(s) %v, and it was four when this "+
+	// step's declared channels as the executors do. Five since 2026-12-20:
+	// config_document_traps.go (namedOutputChannels) warns at save of an output
+	// channel the step's start refuses by its name, and of a site step's declared
+	// channel with no name, which its build refuses.
+	if len(plural) != 5 {
+		t.Errorf("the derived subject is %d file(s) %v, and it was five when this "+
 			"assertion was written; a file joining or leaving the set has to be "+
 			"reckoned with rather than absorbed", len(plural), sortedKeys(plural))
 	}

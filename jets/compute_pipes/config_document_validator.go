@@ -62,6 +62,14 @@ import (
 //     or more, which can never fire because the Lambda stops the node first
 //     (killSwitchMinWarning, which each step's start logs too); a warning
 //     because a run that ends in time is not affected (2026-11-29);
+//   - five of the pipeline configuration traps, as the developer guide's page
+//     of them numbers them (configTrapFindings, 2026-12-20): an unquoted literal
+//     or a static_list of unquoted numbers looked up by IN (trap 1), a select of
+//     $VAR over a step's rows (trap 2), an output channel whose name is empty or
+//     its channel_spec_name (trap 3), a stage read by read_step_id with other
+//     columns than its writer's spec (trap 6), and a bare string under rdf:type
+//     in a rule_config (trap 7). None fires on the 116 configurations of the
+//     six workspaces measured on 2026-12-20;
 //   - every field ComputePipesConfig does not know, which the start ignores: a
 //     misspelt key is a setting that silently does not apply. Each is named
 //     with its JSON Pointer (unknownConfigFields); until 2026-11-14 only the
@@ -156,6 +164,7 @@ func ValidateConfigDocument(content string) []wsvalidate.Finding {
 		}
 	}
 	findings = append(findings, claimSetSummaryDocumentFindings(&cfg)...)
+	findings = append(findings, configTrapFindings(&cfg)...)
 	unknown := unknownConfigFields([]byte(content))
 	for _, path := range unknown {
 		findings = append(findings, wsvalidate.Finding{

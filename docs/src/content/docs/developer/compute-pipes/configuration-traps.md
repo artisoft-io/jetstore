@@ -10,8 +10,11 @@ sidebar:
 it, that a workspace author met while writing a reference workspace's pipelines: what the
 configuration says, what the run does, the code that does it, and what to write instead. A file named
 without a directory is in `jets/compute_pipes/`. Each entry also says whether the workspace IDE's save
-check (`ValidateConfigDocument`, `config_document_validator.go`) could warn of it cheaply. None of
-these warnings exists yet.
+check (`ValidateConfigDocument`, `config_document_validator.go`) warns of it. **Since JetStore 4.1.31
+it warns of traps 1, 2, 3, 6 and 7** (`configTrapFindings`, `config_document_traps.go`). Each is a
+warning, shown in the editor with its JSON Pointer, and never refuses the save: the step may be one
+whose `when` is never true, and the save cannot see what a run supplies, its env or the workspace's
+classes. Traps 4 and 5 depend on the values a run produces, so the save cannot warn of them.
 
 The counts are of the pipeline configurations in six workspaces, 116 files, on 2026-12-20.
 
@@ -39,11 +42,18 @@ double, and anything else is an integer. So:
 number compared with a number column is written unquoted, as most of the corpus does (344 comparisons
 of a column with an unquoted number).
 
-**Save-time warning: cheap.** `checkExprLiterals` already walks a filter's `when`; walking every
-expression of the document would refuse the unquoted word everywhere, because it fails at every start.
-A warning for a `static_list` of unquoted numbers compared with a `select` is cheap too, and has no
-case in the corpus to flag falsely (0 such lists). The save cannot tell whether the column is text,
-because a channel's column types come from the workspace's classes, so it stays a warning.
+**Save-time warning: yes, two of them, since 4.1.31.**
+
+- `cpipes_config_unquoted_literal`: a `value` leaf or a `static_list` entry that does not parse, in
+  any expression of the document other than a filter's `when`, which the save refuses instead. A
+  value naming an env var (`$`) is not read, because the run resolves it.
+- `cpipes_config_unquoted_number_list`: a `static_list` holding unquoted numbers that `IN` or
+  `IN_NO_CASE` compares with a `select`, in an expression over a step's rows. A list compared with an
+  env var, in a step's `when` for instance, is not warned of: `nbr_partitions` is a number.
+
+The save cannot tell whether the column is text, because a channel's column types come from the
+workspace's classes, so the second stays a warning. Neither fires on the corpus (0 unparsed literals
+outside filters; 0 of the 56 `static_list` comparisons hold an unquoted number).
 
 ## 2. A `select` of `$VAR` reads a column in a row expression, and the variable elsewhere
 
@@ -62,10 +72,11 @@ expression is (`BuildExprNodeEvaluator`, `eval_expression.go`):
 **To use a variable's value in a row expression, write a `value`**: `{"type": "value", "expr":
 "${VAR}"}` is the variable's value, with its type when it is not a text (`parseValue`).
 
-**Save-time warning: cheap.** Where an expression sits in the document says which of the two it is, so
-a walk can warn of every `select` of `$` in a row expression. The corpus has none today (0 in row
-expressions; 312 in env expressions, which are correct), so the warning would flag no current
-configuration, and a configuration that means it can ignore it.
+**Save-time warning: yes, since 4.1.31** (`cpipes_config_select_env_var`). Where an expression sits in
+the document says which of the two it is (`envExpressionFields`): the env expressions are those listed
+above, and every other expression is over a step's rows. The save warns of every `select` of `$` in a
+row expression. The corpus has none (0 in row expressions; 312 in env expressions, which are correct
+and are not warned of), and a configuration that means it can ignore the warning.
 
 ## 3. An output channel's name and its `channel_spec_name`
 
@@ -78,7 +89,12 @@ One rule, and the case that used to point the other way.
   `Totals.partial` for spec `Totals`. The save does not check it (0 such channels in the
   corpus).
 - **A `sql` channel has no name of its own: it is named by its `output_table_key`**, and takes its
-  spec from that output table's `channel_spec_name` (`validateOutputChConfig`). Since JetStore 4.1.31
+  spec from that output table's `channel_spec_name` (`validateOutputChConfig`). A jetrules step's
+  `jetrules_config.output_channels` may hold `sql` entries too, as may an `anonymize` step's
+  `keys_output_channel` and a `clustering` step's `correlation_output_channel`. **At JetStore 4.1.30
+  and before, a table only such an entry names has no writer**: the step's start kept only the tables
+  an `output_channel` names (`SelectActiveOutputTable`, `actions_start_common.go`), so the channel
+  was written and nothing drained it. Since 4.1.31 those tables are kept too. Since JetStore 4.1.31
   the table's writer drains the channel named by the table's `key` (`outputTableChannel`,
   `output_table_channel.go`), so the key and the spec name may differ, and two tables may share one
   channel spec. **At JetStore 4.1.30 and before, a table whose `key` differs from its
@@ -87,9 +103,14 @@ One rule, and the case that used to point the other way.
   On those versions give an output table a `key` equal to its `channel_spec_name`, as every output
   table in the corpus that a step writes does.
 
-**Save-time warning: cheap**, for the first rule: it reads only the document. A channel name made of
-env vars would be compared before substitution, as the start's other document checks are. The `sql`
-case needs no warning since 4.1.31.
+**Save-time warning: yes, since 4.1.31**, for the first rule (`cpipes_config_output_channel_name`): the
+channels the start checks, an apply's `output_channel` (not a jetrules step's, which its
+`output_channels` replace), the jetrules, `anonymize` and `clustering` further channels and an
+authored error channel, as written and with each `conditional_config` entry merged in. It warns too
+of a site operator's declared channel with no name, which the step's build refuses on a node. A
+channel name made of env vars is compared before substitution, as the start's other document checks
+are. The corpus has none of either (0 of 2,869 channels). The `sql` case needs no warning since
+4.1.31.
 
 ## 4. A rule step writes a date without leading zeros
 
@@ -146,11 +167,14 @@ are read into the wrong columns, and a text value in a text column passes unnoti
 
 **Read a stage with the spec it was written with**, or keep the two specs' column lists identical.
 
-**Save-time warning: cheap where the specs list their columns.** The start already follows
-`write_step_id` to `read_step_id` across the document's steps (`validateOriginalHeadersStagePath`,
-`actions_start_common.go`), and comparing the writer's and the reader's columns is the same walk. A
-spec with `class_name` takes its columns from the workspace's class at the start, so for those the
-check belongs in the start rather than the save. The corpus has 463 reads by step id.
+**Save-time warning: yes, since 4.1.31, where both specs list their columns**
+(`cpipes_config_stage_read_columns`). The save follows each `read_step_id`, of a main input or a merge
+channel, to the stage output channels whose `write_step_id` it is, and compares the reading channel's
+spec with each writer's, naming the first column that differs. A spec with `class_name`,
+`same_columns_as_input` or `has_dynamic_columns` takes its columns from elsewhere at the start, and a
+writer with `use_original_headers` writes the file's own, so those are not compared: for them the
+check belongs in the start rather than the save. The corpus has 460 reads by step id, 111 of them
+between two specs that list their columns, and all 111 agree.
 
 ## 7. A bare string in a rule configuration is text
 
@@ -166,6 +190,7 @@ A JSON number or boolean is refused.
 (`ParseRdfNodeValue`, `jetrules_interface.go`, lists the types). The same holds in a rules unit test's
 rule configuration, which goes through the same function (`jets/rulestest/harness/run.go`).
 
-**Save-time warning: cheap** for the `rule_config` of a `.pc.json`: a bare string under `rdf:type` is
-never meant, and the corpus has none (0; the two values of the corpus written so are text by design).
-The tables are not workspace files the save sees.
+**Save-time warning: yes, since 4.1.31**, for the `rule_config` of a `.pc.json`
+(`cpipes_config_rule_config_type`): a bare string under `rdf:type` is never meant. The corpus has none
+(its one `rdf:type` is typed; the two bare strings of the corpus are text by design, under other
+properties, and are not warned of). The tables are not workspace files the save sees.
