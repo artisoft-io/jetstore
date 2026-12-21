@@ -49,6 +49,9 @@ const (
 	// The secret rotation Lambda (cdk/jetstore_one/lambdas/rotate_secret),
 	// for the four secrets it rotates and every step of a rotation.
 	SourceRotateSecret = "rotate_secret"
+	// The update_db binary, for what it finds while loading JetStore's own
+	// init script, jets_init_db.sql.
+	SourceUpdateDb = "update_db"
 )
 
 // The event codes in use.
@@ -79,6 +82,13 @@ const (
 	// Reported by every migration until none does, and the migration that
 	// finds none creates it. A warning.
 	UniqueIndexNotCreated = "unique_index_not_created"
+	// A platform client of jets_init_db.sql (Any, JetsA) that the script did
+	// not insert, because a client of the installation holds its name in
+	// another letter case and the unique index on lower(client) refuses a
+	// second; details name both. Reported by every base init until the other
+	// client is renamed or deleted, and that init inserts the platform
+	// client. A warning.
+	PlatformClientNotInserted = "platform_client_not_inserted"
 	// The secrets rotated and an apiserver task did not reload them (the API
 	// secret, the database connection, the restricted logins or the
 	// encryption key). An error.

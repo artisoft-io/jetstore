@@ -95,6 +95,10 @@ const baseInitScript = "base__workspace_init_db.sql"
 // the workspace's base__workspace_init_db.sql and the registry scripts of
 // every asset package installed in the workspace (packageInitScripts).
 //
+// After jets_init_db.sql it warns of each platform client the script did not
+// insert because a client holds its name in another letter case
+// (reportPlatformClientsHeldInAnotherCase), and goes on.
+//
 // It returns the package scripts it ran, as paths relative to process_config/,
 // so that the client scripts run in the same invocation skip them
 // (InitializeJetsapiDb, InitializeJetsapiDb4Clients).
@@ -115,6 +119,9 @@ func InitializeBaseJetsapiDb(dbpool, wsPool *pgxpool.Pool, jetsDbInitPath *strin
 		if err != nil {
 			return nil, err
 		}
+		// A platform client the script skipped, because a client holds its
+		// name in another letter case, is warned of; the init goes on.
+		reportPlatformClientsHeldInAnotherCase(context.Background(), dbpool)
 	}
 	if err := loadConfig(wsPool, *jetsDbInitPath, baseInitScript); err != nil {
 		return nil, err

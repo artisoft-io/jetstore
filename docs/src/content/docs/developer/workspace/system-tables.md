@@ -329,6 +329,15 @@ SELECT lower(client), string_agg(client, ', ') FROM jetsapi.client_registry
 GROUP BY lower(client) HAVING count(*) > 1;
 ```
 
+**The platform clients `Any` and `JetsA`** are deleted and inserted again by `jets/jets_init_db.sql` at
+every base init (a new release, a workspace compile, a reset). Once the index exists, a client of the
+installation named `any` or `jetsa` in another case, made after the platform client was deleted, keeps
+the platform client out: the script's insert skips it rather than fail, since a failed statement rolls
+the whole script back and stops a new release's start. **Since 2026-12-20 update_db warns of it** after
+the script (`reportPlatformClientsHeldInAnotherCase`, `jets/update_db/platform_clients.go`), in its log
+and as a row of [`reported_event`](#table-reported_event) (`platform_client_not_inserted`), at every base
+init until the other client is renamed or deleted; the init that follows inserts the platform client.
+
 Its `schema_provider_json`, like `client_org_registry`'s and `workspace_registry`'s, is a **global
 configuration**: a schema provider merged below each configuration of a run when the run starts
 (`applyGlobalConfig`, `jets/compute_pipes/global_config.go`). It is saved through the update
@@ -827,7 +836,7 @@ row is for the agent layer, and for anyone who queries the database rather than 
   database shows it, because the run's status was recorded before the step failed: a status update
   whose output registration `input_registry` refused leaves its run `completed`. A **warning** is
   one the component went on past, because failing the pipeline for it would be worse.
-- **`source`** is the component (`status_update`, `migratedb`, `apiserver`, `rotate_secret`), **`event_code`** what happened, as a
+- **`source`** is the component (`status_update`, `migratedb`, `update_db`, `apiserver`, `rotate_secret`), **`event_code`** what happened, as a
   stable code. A new kind of event adds a code to `jets/reportedevent`; the codes in use:
 
 | `event_code` | Severity | Source | What it means |
@@ -839,6 +848,7 @@ row is for the agent layer, and for anyone who queries the database rather than 
 | `pending_tasks_not_started` | warning | `status_update`, `apiserver` | The pipelines waiting as `pending` were not started by this status update, the apiserver's hourly start, or its start when the pipeline hold was released (`details.trigger`); the next one tries again. |
 | `check_constraint_not_valid` | warning | `migratedb` | A system table's CHECK constraint is `NOT VALID` because rows violate it (above); reported by every migration until none does. |
 | `unique_index_not_created` | warning | `migratedb` | A system table's unique index was not created because rows hold the same value of it, such as two clients differing only in letter case (see [`client_registry`](#table-client_registry)); `details.clashes` names the rows' values. Reported by every migration until none does, and that migration creates it. |
+| `platform_client_not_inserted` | warning | `update_db` | A platform client of `jets_init_db.sql` (`Any`, `JetsA`) was not inserted by the base init, because a client holds its name in another letter case and the unique index on `lower(client)` refuses a second (see [`client_registry`](#table-client_registry)); `details` names the platform client (`client`), the clients holding its name (`held_by`) and the index. Reported by every base init until none does (since 2026-12-20). |
 | `secret_rotation_failed` | error | `apiserver` | The secrets rotated and an apiserver task did not reload them: the API secret, the database connection, the restricted logins or the encryption key. It tries again every hour, and reports each failure, until it reloads them. |
 | `session_deletions_failed` | error | `apiserver` | A run of the user deletions stopped before it finished; the sessions it did not reach stay queued in `session_deletion`. |
 | `workspace_status_not_written` | error | `apiserver` | A workspace compile or client configuration load finished after its request was answered, and its status was not written to `workspace_registry`, which still reads in progress. |
