@@ -121,7 +121,7 @@ def to_int_with_env(value: Any, env: Mapping[str, Any] | None) -> int:
     is told the same number.
     """
     if isinstance(value, str):
-        return string_to_int(substitute(value, env))
+        return go_string_to_int(substitute(value, env))
     if isinstance(value, bool):
         # Go's ToInt has no bool case and returns `unsupported type: bool`.
         raise ExpressionError(f"unsupported type: {type(value).__name__}")
@@ -130,27 +130,6 @@ def to_int_with_env(value: Any, env: Mapping[str, Any] | None) -> int:
     if isinstance(value, float):
         return int(value)
     raise ExpressionError(f"unsupported type: {type(value).__name__}")
-
-
-def string_to_int(text: str) -> int:
-    """`utils.String2Int`: an int, or a float truncated toward zero.
-
-    The float fallback is the Go function's and exists so that `"1.0"` parses
-    for an integer field; NaN and infinity are refused there and are refused
-    here, because `int(float('nan'))` raises in Python and returns a
-    platform-dependent value in Go.
-    """
-    try:
-        return int(text)
-    except ValueError:
-        pass
-    try:
-        value = float(text)
-    except ValueError as exc:
-        raise ExpressionError(f"error parsing {text} as int value: {exc}") from exc
-    if math.isnan(value) or math.isinf(value):
-        raise ExpressionError(f"error parsing {text} as int value: value is NaN or Inf")
-    return int(value)
 
 
 def to_bool(value: Any) -> bool:
@@ -166,9 +145,11 @@ def to_bool(value: Any) -> bool:
     if isinstance(value, str):
         if value.upper() == "TRUE":
             return True
+        # `utils.String2Double`, whose error Go drops: a text that is not a
+        # number, `' 1'` or `1e400` among them, is 0 and so false.
         try:
-            return float(value) > 0
-        except ValueError:
+            return go_parse_float(value) > 0
+        except ExpressionError:
             return False
     if isinstance(value, (int, float)):
         return value > 0
@@ -238,12 +219,12 @@ def parse_value_with_env(
         return text
     if "." in expr:
         try:
-            return float(expr)
-        except ValueError as exc:
+            return go_parse_float(expr)
+        except ExpressionError as exc:
             raise ExpressionError(f"error: expecting a double: {expr}") from exc
     try:
-        return int(expr)
-    except ValueError as exc:
+        return go_parse_int(expr, "ParseInt")
+    except ExpressionError as exc:
         raise ExpressionError(f"error: expecting an int: {expr}") from exc
 
 
@@ -289,21 +270,34 @@ def _coerce_pair(lhs: Any, rhs: Any) -> tuple[Any, Any]:
 
 
 def _as_number(text: str, like: Any) -> Any:
+    """The string side of a comparison, read as Go reads it: `strconv.ParseFloat`
+    against a double, `utils.String2Int` against an int."""
     if isinstance(like, float):
         try:
-            return float(text)
-        except ValueError as exc:
-            raise ExpressionError(f"string is not a double: {text!r}") from exc
-    return string_to_int(text)
+            return go_parse_float(text)
+        except ExpressionError as exc:
+            raise ExpressionError(f"string is not a double: {exc}") from exc
+    return go_string_to_int(text)
+
+
+#: `_compare`'s answer for a NaN on either side: no ordering holds, as Go's
+#: `<` and `<=` answer false for a NaN, and it is not 0, so `==` is false too.
+_UNORDERED = 2
 
 
 def _compare(lhs: Any, rhs: Any) -> int:
-    """-1, 0 or 1, after coercion. Float equality is `NearlyEqual`'s."""
+    """-1, 0 or 1, after coercion, or `_UNORDERED` for a NaN.
+
+    Float equality is `NearlyEqual`'s, which is false for a NaN. A NaN on either
+    side holds no ordering: `opLT` and `opLE` compare with Go's `<` and `<=`,
+    and `opGT` and `opGE` are those with the sides swapped.
+    """
     left, right = _coerce_pair(lhs, rhs)
-    if (isinstance(left, float) or isinstance(right, float)) and nearly_equal(
-        float(left), float(right)
-    ):
-        return 0
+    if isinstance(left, float) or isinstance(right, float):
+        if math.isnan(left) or math.isnan(right):
+            return _UNORDERED
+        if nearly_equal(float(left), float(right)):
+            return 0
     if left == right:
         return 0
     return -1 if left < right else 1
@@ -548,6 +542,44 @@ def _wrap_int64(value: int) -> int:
     return ((value - _INT64_MIN) % (1 << 64)) + _INT64_MIN
 
 
+def _go_quote(text: str) -> str:
+    """`strconv.Quote`, which is how a `strconv` error names its input.
+
+    A printable rune is kept, as Go's `IsPrint` keeps it (letters, marks,
+    numbers, punctuation, symbols and the ASCII space, which is what
+    `str.isprintable` keeps); `"` and `\\` are escaped, and every other rune is
+    written as Go writes it.
+    """
+    out = ['"']
+    for ch in text:
+        code = ord(ch)
+        if ch in ('"', "\\"):
+            out.append("\\" + ch)
+        elif ch.isprintable():
+            out.append(ch)
+        elif ch in _GO_QUOTE_ESCAPES:
+            out.append(_GO_QUOTE_ESCAPES[ch])
+        elif code < 0x20 or code == 0x7F:
+            out.append(f"\\x{code:02x}")
+        elif code < 0x10000:
+            out.append(f"\\u{code:04x}")
+        else:
+            out.append(f"\\U{code:08x}")
+    out.append('"')
+    return "".join(out)
+
+
+_GO_QUOTE_ESCAPES = {
+    "\a": "\\a",
+    "\b": "\\b",
+    "\f": "\\f",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+    "\v": "\\v",
+}
+
+
 def go_parse_float(text: str) -> float:
     """`strconv.ParseFloat(text, 64)`, refusing what Go refuses.
 
@@ -563,13 +595,32 @@ def go_parse_float(text: str) -> float:
             value = float.fromhex(text.replace("_", ""))
         else:
             raise ExpressionError(
-                f'strconv.ParseFloat: parsing "{text}": invalid syntax'
+                f"strconv.ParseFloat: parsing {_go_quote(text)}: invalid syntax"
             )
     except OverflowError:
         value = math.inf
     if math.isinf(value):
         raise ExpressionError(
-            f'strconv.ParseFloat: parsing "{text}": value out of range'
+            f"strconv.ParseFloat: parsing {_go_quote(text)}: value out of range"
+        )
+    return value
+
+
+def go_parse_int(text: str, func: str = "Atoi") -> int:
+    """`strconv.Atoi`, or `strconv.ParseInt(text, 10, 64)`: one function on amd64.
+
+    A sign and ASCII digits, in the int64 range. Narrower than `int`, which
+    takes surrounding spaces, `_` between digits and Unicode digits. `func`
+    names the Go function in the error, as Go's own error does.
+    """
+    if not _GO_ATOI.fullmatch(text):
+        raise ExpressionError(
+            f"strconv.{func}: parsing {_go_quote(text)}: invalid syntax"
+        )
+    value = int(text)
+    if not _INT64_MIN <= value <= _INT64_MAX:
+        raise ExpressionError(
+            f"strconv.{func}: parsing {_go_quote(text)}: value out of range"
         )
     return value
 
@@ -577,21 +628,27 @@ def go_parse_float(text: str) -> float:
 def go_string_to_int(text: str) -> int:
     """`utils.String2Int` as Go parses: `Atoi`, then `ParseFloat` truncated.
 
-    `string_to_int` above is the same function read through Python's `int` and
-    `float`, which take what Go refuses (`' 5'`, `'1_0'` for `Atoi`); the
-    arithmetic operators use this one. A float outside the int64 range converts
-    as amd64 converts it, to the smallest int64.
+    Every reading of a text as an int that Go makes through `String2Int` makes
+    it through this one: `ToIntWithEnv`, a comparison with an int, and the
+    arithmetic operators. A float outside the int64 range converts as amd64
+    converts it, to the smallest int64. The error is Go's, both parses named.
     """
-    if _GO_ATOI.fullmatch(text):
-        value = int(text)
-        if _INT64_MIN <= value <= _INT64_MAX:
-            return value
+    try:
+        return go_parse_int(text)
+    except ExpressionError as exc:
+        atoi_error = exc
     try:
         number = go_parse_float(text)
     except ExpressionError as exc:
-        raise ExpressionError(f"error parsing {text} as int value: {exc}") from exc
+        raise ExpressionError(
+            f"error parsing {text} as int value: {atoi_error}, "
+            f"also error parsing as float: {exc}"
+        ) from exc
     if math.isnan(number) or math.isinf(number):
-        raise ExpressionError(f"error parsing {text} as int value: value is NaN or Inf")
+        raise ExpressionError(
+            f"error parsing {text} as int value: {atoi_error}, "
+            "also error parsing as float: value is NaN or Inf"
+        )
     if -(2.0**63) <= number < 2.0**63:
         return int(number)
     return _INT64_MIN

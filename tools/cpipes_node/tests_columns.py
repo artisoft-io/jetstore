@@ -385,6 +385,140 @@ def test_case_with_no_legs_is_refused():
         build(expr(type="case", name="x"))
 
 
+def kind_is(kind: str) -> Spec:
+    return expr(
+        lhs=expr(type="select", expr="a"),
+        op="==",
+        rhs=expr(type="value", expr=f"'{kind}'"),
+    )
+
+
+def case_on_a(then: list, else_expr: list | None = None) -> Spec:
+    """One branch, for the rows whose `a` is `'a'`; Go's `caseSpec`."""
+    return expr(
+        type="case",
+        name="x",
+        case_expr=[Spec(when=kind_is("a"), then=then)],
+        else_expr=else_expr,
+    )
+
+
+COUNT_X = expr(type="count", name="x", expr="*")
+COUNT_Y = expr(type="count", name="y", expr="*")
+VALUE_Y = expr(type="value", name="y", expr="'a'")
+ROWS = [["a"], ["a"], ["a"], ["b"], ["b"]]
+ONLY_B = [["b"], ["b"]]
+
+
+@pytest.mark.parametrize(
+    ("spec", "rows", "want"),
+    [
+        pytest.param(case_on_a([COUNT_X]), ROWS, 3, id="count in the branch taken"),
+        pytest.param(case_on_a([VALUE_Y], [COUNT_X]), ROWS, 2, id="count in else"),
+        pytest.param(
+            case_on_a([COUNT_X]), ONLY_B, 0, id="count in a branch no row took"
+        ),
+        pytest.param(
+            case_on_a([COUNT_Y], [COUNT_X]), [["a"]], 0, id="count in else no row took"
+        ),
+        pytest.param(
+            case_on_a([COUNT_X], [COUNT_Y]),
+            [],
+            None,
+            id="count in a case that read no row",
+        ),
+        pytest.param(
+            case_on_a(
+                [
+                    expr(
+                        type="case",
+                        name="x",
+                        case_expr=[Spec(when=kind_is("c"), then=[COUNT_X])],
+                    )
+                ]
+            ),
+            ROWS,
+            0,
+            id="count in a nested case no row took",
+        ),
+        pytest.param(
+            case_on_a(
+                [
+                    expr(
+                        type="case",
+                        name="x",
+                        case_expr=[Spec(when=kind_is("b"), then=[COUNT_X])],
+                    )
+                ]
+            ),
+            ONLY_B,
+            0,
+            id="count in a nested case whose outer branch no row took",
+        ),
+        pytest.param(
+            case_on_a([expr(type="value", name="x", expr="'v'")]),
+            ROWS,
+            "v",
+            id="a value in a branch is unchanged",
+        ),
+    ],
+)
+def test_a_case_tells_every_branch_a_row_was_read(spec: Spec, rows: list, want: object):
+    """Go's `TestCaseAggregateIsDone`, its rows over the types this node builds.
+
+    The case reads each row, tells every branch it did (`rowRead`), and calls
+    `done` on every branch at the end (`doneBranches`): a count in a branch no
+    row took is 0 once a row is read, and null when none was.
+    """
+    evaluator = build(spec)
+    row: list = [None, None]
+    for record in rows:
+        evaluator.update(row, record)
+    evaluator.done(row)
+    assert row[0] == want
+
+
+class _Closing:
+    """An evaluator that records its `done` and may fail in it."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.closed = 0
+        self.fail = fail
+
+    def update(self, current_value: list, record: list) -> None:
+        return None
+
+    def done(self, current_value: list) -> None:
+        self.closed += 1
+        if self.fail:
+            raise ColumnFailed("boom")
+
+
+def test_a_case_closes_every_branch_taken_or_not():
+    then, other = _Closing(), _Closing()
+    evaluator = columns.CaseColumn(
+        legs=((kind_is_built("a"), (then,)),), else_legs=(other,)
+    )
+    evaluator.update([None, None], ["a"])
+    evaluator.done([None, None])
+    assert (then.closed, other.closed) == (1, 1)
+
+
+def test_a_case_names_the_branch_whose_done_failed():
+    evaluator = columns.CaseColumn(
+        legs=((kind_is_built("a"), (_Closing(fail=True),)),), else_legs=()
+    )
+    with pytest.raises(ColumnFailed, match="done on case_expr then clause #0: boom"):
+        evaluator.done([None, None])
+    evaluator = columns.CaseColumn(legs=(), else_legs=(_Closing(fail=True),))
+    with pytest.raises(ColumnFailed, match="done on case_expr else clause: boom"):
+        evaluator.done([None, None])
+
+
+def kind_is_built(kind: str) -> object:
+    return columns.build_record_expression(kind_is(kind), SOURCE, None)
+
+
 def test_case_reports_which_leg_failed():
     evaluator = build(
         case(
@@ -470,10 +604,22 @@ def test_a_where_clause_that_is_not_an_int_raises_where_go_panics():
 
 
 def test_a_where_clause_evaluating_to_null_drops_the_value():
+    # The row is read and not counted, so the count is 0 rather than null
+    # (`countColumnEval.rowRead`, Go since 2026-12-20).
     spec = expr(type="count", name="x", expr="*", where=expr(type="value", expr="NULL"))
     row: list = [None, None]
     build(spec).update(row, ["p"])
-    assert row[0] is None
+    assert row[0] == 0
+
+
+def test_a_count_that_read_no_row_is_null_and_one_that_counted_none_is_zero():
+    evaluator = build(expr(type="count", name="x", expr="b"))
+    untouched: list = [None, None]
+    evaluator.done(untouched)
+    assert untouched[0] is None
+    row: list = [None, None]
+    evaluator.update(row, ["p", None])
+    assert row[0] == 0
 
 
 @pytest.mark.parametrize(
@@ -514,6 +660,27 @@ def test_sum_over_a_text_column_fails_on_the_second_record_as_it_does_in_go():
     assert row[0] == "1"
     with pytest.raises(ColumnFailed, match="unsupported types: \\(str, str\\)"):
         evaluator.update(row, ["2"])
+
+
+@pytest.mark.parametrize(
+    ("first", "text", "message"),
+    [
+        (1, "1.0", 'add: strconv.Atoi: parsing "1.0": invalid syntax'),
+        (1, " 2", 'add: strconv.Atoi: parsing " 2": invalid syntax'),
+        (1, "1_0", 'add: strconv.Atoi: parsing "1_0": invalid syntax'),
+        (1.5, " 2", 'add: strconv.ParseFloat: parsing " 2": invalid syntax'),
+        (1.5, "-nan", 'add: strconv.ParseFloat: parsing "-nan": invalid syntax'),
+    ],
+)
+def test_sum_reads_a_text_as_go_s_add_does(first: object, text: str, message: str):
+    """`add` reads a text with `strconv.Atoi` beside an int, not `String2Int`,
+    and with `strconv.ParseFloat` beside a double: Go's error, word for word."""
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [None, None]
+    evaluator.update(row, [first])
+    with pytest.raises(ColumnFailed) as caught:
+        evaluator.update(row, [text])
+    assert str(caught.value) == message
 
 
 def test_sum_refuses_a_pair_nothing_states_can_be_added():

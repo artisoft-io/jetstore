@@ -42,6 +42,7 @@ from cpipes_node.operators.transformations import (
     PartitionWriter,
     SeamNotWired,
     _external_bucket,
+    map_record_error_message,
 )
 from cpipes_node.runtime import (
     BuilderEnv,
@@ -383,7 +384,16 @@ def test_the_error_ladder_reports_up_to_the_cap_and_then_stops():
     assert pipe.error_count == 5
     assert len(errors.channel.records) == 2
     message_at = PROCESS_ERROR_COLUMNS.index("error_message")
-    assert errors.channel.records[0][message_at].startswith("error selectColumnEval")
+    # `mapRecordErrorMessage`: Go stores the evaluator's text after `map_record: `.
+    assert errors.channel.records[0][message_at].startswith(
+        "map_record: error selectColumnEval"
+    )
+
+
+def test_a_stored_message_carries_the_map_record_prefix_once():
+    """`mapRecordErrorMessage` prefixes a message that does not already start so."""
+    assert map_record_error_message(ValueError("bad")) == "map_record: bad"
+    assert map_record_error_message(ValueError("map_record: bad")) == "map_record: bad"
 
 
 def test_an_operator_with_no_error_channel_still_counts_and_does_not_raise():

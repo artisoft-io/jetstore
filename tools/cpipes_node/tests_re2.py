@@ -160,6 +160,79 @@ def test_a_pattern_go_refuses_is_refused_as_invalid(pattern):
         re2.compile_re2(pattern)
 
 
+#: (pattern, Go's error after `error parsing regexp: `), measured with
+#: `regexp.Compile` (Go 1.27.5) on 2026-12-20. Go names the whole pattern only
+#: for a parenthesis that does not pair; every other error names the part it is
+#: about, and a nested repetition names both operators. A differential of 30,000
+#: random patterns over these characters found no other difference in the text
+#: of an error, besides the `\P` and `\p` this module refuses as unsupported.
+GO_ERRORS = [
+    ("a**", "invalid nested repetition operator: `**`"),
+    ("a*+", "invalid nested repetition operator: `*+`"),
+    ("a*?+", "invalid nested repetition operator: `*?+`"),
+    ("a+?*?", "invalid nested repetition operator: `+?*?`"),
+    ("xa{2}{3}", "invalid nested repetition operator: `{2}{3}`"),
+    ("a{2}*", "invalid nested repetition operator: `{2}*`"),
+    ("a*{2}", "invalid nested repetition operator: `*{2}`"),
+    ("(a**)", "invalid nested repetition operator: `**`"),
+    ("ab??*", "invalid nested repetition operator: `??*`"),
+    ("a{2}?{3}", "invalid nested repetition operator: `{2}?{3}`"),
+    ("a{100}{100}", "invalid nested repetition operator: `{100}{100}`"),
+    ("*", "missing argument to repetition operator: `*`"),
+    ("+a", "missing argument to repetition operator: `+`"),
+    ("a|*", "missing argument to repetition operator: `*`"),
+    ("(*)", "missing argument to repetition operator: `*`"),
+    ("(?:*)", "missing argument to repetition operator: `*`"),
+    ("{2}", "missing argument to repetition operator: `{2}`"),
+    ("a{2,1}", "invalid repeat count: `{2,1}`"),
+    ("a{1001}", "invalid repeat count: `{1001}`"),
+    ("a{2}{1001}", "invalid repeat count: `{1001}`"),
+    ("(a{100}){100}", "invalid repeat count: `{100}`"),
+    ("((a{10}){10}){11}", "invalid repeat count: `{11}`"),
+    ("a{0,1001}", "invalid repeat count: `{0,1001}`"),
+    ("(a{2}){501}?", "invalid repeat count: `{501}?`"),
+    ("a)", "unexpected ): `a)`"),
+    ("(a", "missing closing ): `(a`"),
+    ("a(?:b", "missing closing ): `a(?:b`"),
+    ("[a-", "missing closing ]: `[a-`"),
+    ("x[]", "missing closing ]: `[]`"),
+    ("b[ac", "missing closing ]: `[ac`"),
+    ("a[b-a]", "invalid character class range: `b-a`"),
+    ("[[:foo:]]", "invalid character class range: `[:foo:]`"),
+    ("[[:^foo:]]", "invalid character class range: `[:^foo:]`"),
+    ("a\\", "trailing backslash at end of expression: ``"),
+    ("\\C", "invalid escape sequence: `\\C`"),
+    ("a\\1", "invalid escape sequence: `\\1`"),
+    ("\\8", "invalid escape sequence: `\\8`"),
+    ("a{2}x\\q", "invalid escape sequence: `\\q`"),
+    ("\\x", "invalid escape sequence: `\\x`"),
+    ("\\xg1", "invalid escape sequence: `\\xg1`"),
+    ("a\\x1", "invalid escape sequence: `\\x1`"),
+    ("\\x{", "invalid escape sequence: `\\x{`"),
+    ("\\x{}", "invalid escape sequence: `\\x{}`"),
+    ("\\x{zz}", "invalid escape sequence: `\\x{z`"),
+    ("\\x{110000}", "invalid escape sequence: `\\x{110000`"),
+    ("[a-\\q]", "invalid escape sequence: `\\q`"),
+    ("[\\x{110000}]", "invalid escape sequence: `\\x{110000`"),
+    ("a(?P<nb", "invalid named capture: `(?P<nb`"),
+    ("(?P<1-a>x)", "invalid named capture: `(?P<1-a>`"),
+    ("(?P<>x)", "invalid named capture: `(?P<>`"),
+    ("(?<a b>x)", "invalid named capture: `(?<a b>`"),
+    ("a(?zb)", "invalid or unsupported Perl syntax: `(?z`"),
+    ("(?i", "invalid or unsupported Perl syntax: `(?i`"),
+    ("(?i-)", "invalid or unsupported Perl syntax: `(?i-)`"),
+    ("(?--i)", "invalid or unsupported Perl syntax: `(?--`"),
+    ("(?P=a)", "invalid or unsupported Perl syntax: `(?P`"),
+]
+
+
+@pytest.mark.parametrize(("pattern", "message"), GO_ERRORS)
+def test_a_refusal_names_what_go_names(pattern, message):
+    with pytest.raises(re2.PatternInvalid) as caught:
+        re2.compile_re2(pattern)
+    assert str(caught.value) == f"error parsing regexp: {message}"
+
+
 @pytest.mark.parametrize("pattern", NOT_ANSWERED)
 def test_a_pattern_needing_a_unicode_table_is_not_answered(pattern):
     with pytest.raises(re2.PatternUnsupported):

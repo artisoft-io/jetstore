@@ -21,9 +21,9 @@ from cpipes_node.expressions import (
     ExpressionError,
     ExpressionUnsupported,
     evaluate_when,
+    go_string_to_int,
     nearly_equal,
     parse_value_with_env,
-    string_to_int,
     substitute,
     to_bool,
     to_int_with_env,
@@ -121,15 +121,122 @@ def test_nbr_rows_does_no_arithmetic_which_is_what_d_217_rests_on():
         to_int_with_env("250 + 1", env)
 
 
-def test_string_to_int_mirrors_the_float_fallback_and_refuses_nan():
-    assert string_to_int("12") == 12
-    assert string_to_int("12.9") == 12
-    assert string_to_int("-12.9") == -12
+def test_string2int_mirrors_the_float_fallback_and_refuses_nan():
+    assert go_string_to_int("12") == 12
+    assert go_string_to_int("12.9") == 12
+    assert go_string_to_int("-12.9") == -12
     for bad in ("NaN", "Inf", "-Inf"):
         with pytest.raises(ExpressionError, match="NaN or Inf"):
-            string_to_int(bad)
+            go_string_to_int(bad)
     with pytest.raises(ExpressionError, match="error parsing"):
-        string_to_int("twelve")
+        go_string_to_int("twelve")
+
+
+# --- texts read as Go's strconv reads them ------------------------------------
+#
+# Every expected answer below is Go's, measured on 2026-12-20 with a program
+# calling `utils.String2Int`, `ToBool`, `strconv.Atoi`, `strconv.ParseFloat`, a
+# `value` node's `parseValue` and the comparison operators of
+# `BuildEvalOperator` (Go 1.27.5), over 82 texts and 4,592 cases. The node
+# answered every case as Go does, except one Go arm it does not copy: `opLT`
+# and `opLE` with a double on the left and a text on the right compare the
+# two the wrong way round (`1.5 < '5'` is 0 in Go), which is a defect of the Go
+# operator and is reported rather than transcribed.
+
+#: Texts Python's `int` or `float` reads and Go's `strconv` refuses.
+GO_REFUSES_AS_A_NUMBER = [
+    *(" 5", "5 ", "\t1", "1\n", "1__0", "_1"),
+    *("-nan", "+nan", "\u0665", "1e400"),
+]
+
+
+def test_string2int_states_both_parses_in_its_error_as_go_does():
+    with pytest.raises(ExpressionError) as caught:
+        go_string_to_int(" 5")
+    assert str(caught.value) == (
+        'error parsing  5 as int value: strconv.Atoi: parsing " 5": invalid syntax, '
+        'also error parsing as float: strconv.ParseFloat: parsing " 5": invalid syntax'
+    )
+    with pytest.raises(ExpressionError) as caught:
+        go_string_to_int("nan")
+    assert str(caught.value) == (
+        'error parsing nan as int value: strconv.Atoi: parsing "nan": invalid syntax, '
+        "also error parsing as float: value is NaN or Inf"
+    )
+    with pytest.raises(ExpressionError, match=re.escape('parsing "a\\"b\\x01"')):
+        go_string_to_int('a"b\x01')
+
+
+@pytest.mark.parametrize("text", GO_REFUSES_AS_A_NUMBER)
+def test_a_comparison_with_a_number_refuses_what_strconv_refuses(text: str):
+    for number in (5, 1.5):
+        for op in ("==", "<", ">="):
+            with pytest.raises(ExpressionError):
+                expressions.SUPPORTED_OPERATORS[op](text, number)
+
+
+@pytest.mark.parametrize(
+    ("op", "lhs", "rhs", "want"),
+    [
+        ("==", "1_000", 1000, 1),  # String2Int: Atoi refuses, ParseFloat reads it
+        ("==", "+5", 5, 1),
+        ("==", "0x1p-2", 0.25, 1),
+        ("<", "1e-400", 1.5, 1),  # an underflow is zero and no error
+        ("<", "-9223372036854775809", 0, 1),  # past int64, as amd64 converts it
+        ("==", "nan", 1.5, 0),
+        ("!=", "nan", 1.5, 1),
+        ("<", "nan", 1.5, 0),
+        ("<=", "nan", 1.5, 0),
+        (">", 1.5, "NaN", 0),  # no ordering holds for a NaN
+        (">=", 0.0, "nan", 0),
+        ("<", "nan", 0.0, 0),
+    ],
+)
+def test_a_comparison_reads_its_text_as_go_does(
+    op: str, lhs: object, rhs: object, want: int
+):
+    assert expressions.SUPPORTED_OPERATORS[op](lhs, rhs) == want
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (" 1", False),
+        ("1e400", False),
+        ("-nan", False),
+        ("inf", True),
+        ("0x1p0", True),
+        ("1_0", True),
+    ],
+)
+def test_to_bool_reads_a_text_as_string2double_does(text: str, want: bool):
+    # `String2Double`'s error is dropped, so a text Go refuses is 0 and false.
+    assert to_bool(text) is want
+
+
+@pytest.mark.parametrize("text", [" 5", "1_0", "+-1", "9223372036854775808"])
+def test_a_literal_int_is_read_as_parseint_reads_it(text: str):
+    with pytest.raises(ExpressionError, match="expecting an int"):
+        parse_value_with_env(text, None)
+
+
+@pytest.mark.parametrize("text", [" 1.5", "1.5 ", "1.5__0", "1e400.0"])
+def test_a_literal_double_is_read_as_parsefloat_reads_it(text: str):
+    with pytest.raises(ExpressionError, match="expecting a double"):
+        parse_value_with_env(text, None)
+
+
+def test_a_literal_reads_what_go_reads():
+    assert parse_value_with_env("+5", None) == 5
+    assert parse_value_with_env("1_0.5", None) == 10.5
+    assert parse_value_with_env("-9223372036854775808", None) == -(2**63)
+
+
+def test_nbr_rows_is_read_as_string2int_reads_it():
+    assert to_int_with_env("1_000", {}) == 1000
+    for text in (" 250", "250 ", "-nan"):
+        with pytest.raises(ExpressionError, match="error parsing"):
+            to_int_with_env(text, {})
 
 
 def test_to_bool_is_the_go_functions_table():

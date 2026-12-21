@@ -245,8 +245,17 @@ class _Parser:
         self.stack: list[_Frame] = []
         self.top = _Frame(self.flags, capture=False)
 
-    def invalid(self, what: str) -> PatternInvalid:
-        return PatternInvalid(f"error parsing regexp: {what}: `{self.s}`")
+    def invalid(self, what: str, expr: str | None = None) -> PatternInvalid:
+        """`syntax.Error`: the code, then the text Go names, by default the pattern.
+
+        Go names the whole pattern only for a parenthesis that does not pair
+        (`ErrMissingParen`, `ErrUnexpectedParen`). Every other error names the
+        part of the pattern it is about, each as its `&Error{...}` in `parse.go`
+        cuts it, and each call site below passes that part.
+        """
+        return PatternInvalid(
+            f"error parsing regexp: {what}: `{self.s if expr is None else expr}`"
+        )
 
     def unsupported(self, what: str) -> PatternUnsupported:
         return PatternUnsupported(
@@ -264,13 +273,25 @@ class _Parser:
         else:
             self.push(_class([(cp, cp)]))
 
-    def repeat(self, op: str, lo: int, hi: int, last_repeat: bool) -> None:
+    def repeat(
+        self, op: str, lo: int, hi: int, before: int, after: int, last_repeat: int
+    ) -> None:
         """`parser.repeat`: Go refuses a repetition of a repetition (`a**`) and
-        one with nothing before it, at the start of a group or an alternative."""
-        if last_repeat:
-            raise self.invalid("invalid nested repetition operator")
+        one with nothing before it, at the start of a group or an alternative.
+
+        `before` is where this operator starts, `after` where the pattern goes
+        on (past a non-greedy `?`), and `last_repeat` where the operator just
+        before it started, or -1. Go names the operator in the errors, and for
+        a nested repetition both operators: `**` in `a**`, not the pattern.
+        """
+        if last_repeat >= 0:
+            raise self.invalid(
+                "invalid nested repetition operator", self.s[last_repeat:after]
+            )
         if not self.top.items:
-            raise self.invalid("missing argument to repetition operator")
+            raise self.invalid(
+                "missing argument to repetition operator", self.s[before:after]
+            )
         sub = self.top.items[-1]
         if op == "*":
             lo, hi, size = 0, -1, 2 + sub.size
@@ -288,7 +309,7 @@ class _Parser:
             and (lo >= 2 or hi >= 2)
             and not _repeat_is_valid(node, MAX_REPEAT)
         ):
-            raise self.invalid("invalid repeat count")
+            raise self.invalid("invalid repeat count", self.s[before:after])
         self.top.items[-1] = _Item(node, max(1, size), 1 + sub.height)
 
     @staticmethod
@@ -328,9 +349,9 @@ class _Parser:
 
     def parse(self) -> _Node:
         s = self.s
-        last_repeat = False
+        last_repeat = -1
         while self.i < len(s):
-            repeat = False
+            repeat = -1
             c = s[self.i]
             if c == "(":
                 if s.startswith("(?", self.i):
@@ -361,11 +382,12 @@ class _Parser:
             elif c == "[":
                 self.parse_class()
             elif c in "*+?":
+                before = self.i
                 self.i += 1
                 if self.i < len(s) and s[self.i] == "?":
                     self.i += 1  # non-greedy: the same answer
-                self.repeat(c, 0, 0, last_repeat)
-                repeat = True
+                self.repeat(c, 0, 0, before, self.i, last_repeat)
+                repeat = before
             elif c == "{":
                 parsed = self.parse_repeat()
                 if parsed is None:
@@ -373,13 +395,14 @@ class _Parser:
                     self.i += 1
                 else:
                     lo, hi, end = parsed
+                    before = self.i
                     if lo < 0 or lo > MAX_REPEAT or hi > MAX_REPEAT or (0 <= hi < lo):
-                        raise self.invalid("invalid repeat count")
+                        raise self.invalid("invalid repeat count", s[before:end])
                     self.i = end
                     if self.i < len(s) and s[self.i] == "?":
                         self.i += 1
-                    self.repeat("{", lo, hi, last_repeat)
-                    repeat = True
+                    self.repeat("{", lo, hi, before, self.i, last_repeat)
+                    repeat = before
             elif c == "\\":
                 self.parse_backslash()
             else:
@@ -404,13 +427,13 @@ class _Parser:
         if starts_with_p or starts_with_name:
             end = t.find(">")
             if end < 0:
-                raise self.invalid("invalid named capture")
+                raise self.invalid("invalid named capture", t)
             name = t[4 if starts_with_p else 3 : end]
             # `isValidCaptureName`: one or more ASCII letters, digits or `_`.
             if not name or not all(
                 ch == "_" or (ch.isascii() and ch.isalnum()) for ch in name
             ):
-                raise self.invalid("invalid named capture")
+                raise self.invalid("invalid named capture", t[: end + 1])
             self.open_group(capture=True)
             self.i = start + end + 1
             return
@@ -447,7 +470,8 @@ class _Parser:
                 return
             else:
                 break
-        raise self.invalid("invalid or unsupported Perl syntax")
+        # Go names the text read so far, up to the rune that stopped it.
+        raise self.invalid("invalid or unsupported Perl syntax", s[start:j])
 
     def parse_repeat(self) -> tuple[int, int, int] | None:
         """`parseRepeat`: `{n}`, `{n,}` or `{n,m}`, else None and `{` is literal."""
@@ -487,7 +511,7 @@ class _Parser:
             self.push(_empty(NO_WORD_BOUNDARY))
             self.i += 2
         elif nxt == "C":
-            raise self.invalid("invalid escape sequence: `\\C`")
+            raise self.invalid("invalid escape sequence", "\\C")
         elif nxt == "Q":
             end = s.find("\\E", i + 2)
             for ch in s[i + 2 :] if end < 0 else s[i + 2 : end]:
@@ -517,11 +541,11 @@ class _Parser:
         s = self.s
         j = i + 1
         if j >= len(s):
-            raise self.invalid("trailing backslash at end of expression")
+            raise self.invalid("trailing backslash at end of expression", "")
         c = s[j]
         j += 1
         if c in "1234567" and (j >= len(s) or s[j] not in "01234567"):
-            raise self.invalid(f"invalid escape sequence: `\\{c}`")  # a backreference
+            raise self.invalid("invalid escape sequence", s[i:j])  # a backreference
         if c in "01234567":
             r = int(c)
             for _ in range(2):
@@ -537,35 +561,44 @@ class _Parser:
             return simple[c], j
         if c.isascii() and not c.isalnum():
             return ord(c), j  # escaped punctuation is itself, `\_` included
-        raise self.invalid(f"invalid escape sequence: `\\{c}`")
+        raise self.invalid("invalid escape sequence", s[i:j])
 
     def parse_hex(self, i: int, j: int) -> tuple[int, int]:
+        """`\\x`: two hex digits, or any number in braces.
+
+        Go names the escape as far as it read it, the rune that stopped it
+        included: `\\x{z` for `\\x{zz}`, `\\x{110000` for a rune past the
+        last.
+        """
         s = self.s
-        bad = self.invalid(f"invalid escape sequence: `{s[i : j + 1]}`")
+
+        def bad(end: int) -> PatternInvalid:
+            return self.invalid("invalid escape sequence", s[i:end])
+
         hexdigits = "0123456789abcdefABCDEF"
         if j >= len(s):
-            raise bad
+            raise bad(j)
         if s[j] == "{":
             j += 1
             digits = ""
             while True:
                 if j >= len(s):
-                    raise bad
+                    raise bad(j)
                 c = s[j]
                 j += 1
                 if c == "}":
                     break
                 if c not in hexdigits:
-                    raise bad
+                    raise bad(j)
                 digits += c
                 if int(digits, 16) > MAX_RUNE:
-                    raise bad
+                    raise bad(j)
             if not digits:
-                raise bad
+                raise bad(j)
             return int(digits, 16), j
         pair = s[j : j + 2]
         if len(pair) < 2 or any(c not in hexdigits for c in pair):
-            raise bad
+            raise bad(j + len(pair))
         return int(pair, 16), j + 2
 
     def parse_class(self) -> None:
@@ -588,7 +621,7 @@ class _Parser:
                     posix = _POSIX.get(name[1:] if negative else name)
                     if posix is None:
                         raise self.invalid(
-                            f"invalid character class range: `{s[j : close + 2]}`"
+                            "invalid character class range", s[j : close + 2]
                         )
                     ranges.extend(self.group(posix, negative))
                     j = close + 2
@@ -599,12 +632,13 @@ class _Parser:
                 ranges.extend(self.group(_PERL[s[j + 1].lower()], s[j + 1].isupper()))
                 j += 2
                 continue
+            rng = j
             lo, j = self.class_char(j)
             hi = lo
             if j + 1 < len(s) and s[j] == "-" and s[j + 1] != "]":
                 hi, j = self.class_char(j + 1)
                 if hi < lo:
-                    raise self.invalid("invalid character class range")
+                    raise self.invalid("invalid character class range", s[rng:j])
             if self.flags.fold:
                 ranges.extend(_fold_ascii(lo, hi, self.s))
             else:
@@ -613,9 +647,12 @@ class _Parser:
         self.push(_class(_negate(ranges) if negated else ranges))
 
     def class_char(self, j: int) -> tuple[int, int]:
-        """`parseClassChar`: an escape or one rune."""
+        """`parseClassChar`: an escape or one rune.
+
+        Go names the whole class, from its `[` to the end of the pattern.
+        """
         if j >= len(self.s):
-            raise self.invalid("missing closing ]")
+            raise self.invalid("missing closing ]", self.s[self.i :])
         if self.s[j] == "\\":
             return self.parse_escape(j)
         return ord(self.s[j]), j + 1
