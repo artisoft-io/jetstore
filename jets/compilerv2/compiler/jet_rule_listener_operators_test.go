@@ -3,6 +3,8 @@ package compiler
 import (
 	"strings"
 	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/jetrules/rete"
 )
 
 // The list parses, has no repeat, and has the size of the C++ factory: 33 binary and 25
@@ -145,5 +147,73 @@ func TestOperators_ExpLnAndPow(t *testing.T) {
 		"[R9]: (?x rdfType ex:Item).(?x ex:code ?c) -> (?x ex:out (log ?c));\n")
 	if len(errs) != 1 || !strings.Contains(errs[0], "log is not a unary operator") {
 		t.Fatalf("expected log to be refused, got %v", errs)
+	}
+}
+
+// A property named like an operator compiles, and the name means the property where a
+// triple's predicate is and the operator where an expression's is: operator names are
+// identifiers in the grammar (binaryOp and unaryOp in JetRule.g4), not keywords. A lookup
+// column named age_as_of becomes a resource of that name (ExitColumnDefinitions), read
+// as a predicate, and a declared resource named age_in_months_as_of is written by a
+// consequent whose object calls the operator of that name. Declared, with
+// autoAddResources off, so the names resolve to the declarations.
+func TestOperators_APropertyNamedLikeAnOperatorCompiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "main.jr", strings.Join([]string{
+		`resource rdfType = "rdf:type";`,
+		`resource ex:Item = "ex:Item";`,
+		`resource ex:row = "ex:row";`,
+		`resource ex:dob = "ex:dob";`,
+		`resource ex:dos = "ex:dos";`,
+		`resource ex:years = "ex:years";`,
+		`resource age_in_months_as_of = "age_in_months_as_of";`,
+		`lookup_table ex:MeasureLookup {`,
+		`  $csv_file = "lookups/measures.csv",`,
+		`  $key = ["lookup_key"],`,
+		`  $columns = ["lookup_key" as text, "age_as_of" as text]`,
+		`};`,
+		`[K1]: (?x rdfType ex:Item).(?x ex:row ?row).(?row age_as_of ?a).[(to_lower ?a) == "period_start"].` +
+			`(?x ex:dob ?b).(?x ex:dos ?d) -> (?x ex:years (?b age_as_of ?d)).(?x age_in_months_as_of (?b age_in_months_as_of ?d));`,
+	}, "\n"))
+	c := NewCompiler(dir, "main.jr", false, false, false)
+	if err := c.Compile(); err != nil {
+		t.Fatalf("compile: %v\n%s", err, c.ErrorLog().String())
+	}
+	model := c.JetRuleModel()
+	byKey := map[int]string{}
+	for _, r := range model.Resources {
+		if r.Type == "resource" {
+			byKey[r.Key] = r.Value
+		}
+	}
+	var rule *rete.JetruleNode
+	for _, r := range model.Jetrules {
+		if r.Name == "K1" {
+			rule = r
+		}
+	}
+	if rule == nil {
+		t.Fatalf("rule K1 is not in the model")
+	}
+	predicates := map[string]bool{}
+	for _, a := range rule.Antecedents {
+		predicates[byKey[a.PredicateKey]] = true
+	}
+	if !predicates["age_as_of"] {
+		t.Errorf("no antecedent of K1 reads the property age_as_of: %v", predicates)
+	}
+	ops := map[string]string{}
+	for _, q := range rule.Consequents {
+		if q.ObjectExpr == nil || q.ObjectExpr.Type != "binary" {
+			t.Errorf("consequent %s: object is not a binary expression: %+v", byKey[q.PredicateKey], q.ObjectExpr)
+			continue
+		}
+		ops[byKey[q.PredicateKey]] = q.ObjectExpr.Op
+	}
+	want := map[string]string{"ex:years": "age_as_of", "age_in_months_as_of": "age_in_months_as_of"}
+	for p, op := range want {
+		if ops[p] != op {
+			t.Errorf("consequent writing %s: operator %q, want %q (all: %v)", p, ops[p], op, ops)
+		}
 	}
 }

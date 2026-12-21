@@ -12,6 +12,60 @@ decided (see [The retired Go engine](/docs/developer/engine/rule-engine/go-engin
 it names is at the tag `go-engine-final`. The list of operators is the generated
 [JetRules operators](/docs/developer/reference/generated/jetrules-operators/) page.
 
+## `age_in_months_as_of` counts whole months — 2026-12-20
+
+**`(?dob age_in_months_as_of ?asOf)` is the number of whole months from the birth date to the
+as-of date**: the number of months from the birth month to the as-of month, less one when the as-of
+date's day comes before the birth date's, so the age goes up by one each month on the day of the
+month the person was born on. Until then
+it compared the day of the year (`AgeInMonthsAsOfVisitor`, `jets/rete/expr_op_others.h`). When the
+as-of date's day of the year was at most the birth date's it gave the whole years less one, times
+12, plus the as-of month, which left out the months from the birth month to the end of the year;
+otherwise it gave the months from the birth month to the as-of month and ignored the day. So it was up to 11
+months too young, or a month too old:
+
+| Born | As of | Was | Is |
+|---|---|---|---|
+| 2000-07-27 | 2020-04-27 | 232 | 237 (19 years and 9 months) |
+| 1960-06-15 | 2025-06-15, the birthday | 774 | 780 (65 years) |
+| 1960-06-15 | 2025-06-14 | 774 | 779 |
+| 2000-07-27 | 2020-08-26 | 241 | 240, a day before the month |
+| 1990-12-20 | 2025-12-19 | 420 (35 years) | 419 (34 years and 11 months) |
+| 2025-05-05 | 2025-05-05, the day of birth | -7 | 0 |
+
+- **A day the as-of month does not have is not reached in it.** Born on the 31st, a month counts
+  on the 31st, and in a shorter month on the 1st of the next: born 2025-01-31, the age is 0 on
+  28 February, 1 on 1 March, 2 on 30 April and 3 on 1 May. That is the rule `age_as_of` follows for
+  someone born on 29 February, who is a year older on 1 March in a year that has no 29 February,
+  and it is what PostgreSQL's `age()` gives: its years times 12 plus its months equal this operator
+  on every pair of dates from a birth in 1996 to 2001 and an as-of date in 2024 or 2025, 1,602,352
+  pairs, measured 2026-12-20 against PostgreSQL 15.
+- **The age in months divided by 12, rounded down, is `age_as_of`**, for every pair of dates. A
+  rule that divides it by 12 for an age in years gets the age `age_as_of` gives.
+- **Before the birth date it is negative**, -1 on the day before birth and from a month before,
+  as `age_as_of` is -1 on the day before birth. PostgreSQL's `age()` gives 0 months there.
+- **Two dates, or null**, as before: the birth date may be text that reads as a date, and text that
+  does not, a date that is not a date, and anything but a date give null.
+- **What changes, measured over every birth date from 1940 to 2025 and every as-of date of 2024
+  and 2025 on or after it** (22,695,357 pairs, 2026-12-20): 64.4% of the results change, 26.3% by one
+  month down and 38.2% by one to eleven months up. The age in years, the months divided by 12,
+  changes for 0.55% of the pairs, on a few days a year for a given birth date. It goes a year up,
+  where it was a year too young: on the birthday itself, for a birth in any month but December,
+  unless the as-of year is a leap year, the birth year is not, and the birthday is after February;
+  on the day after the birthday too, when the birth year is a leap year, the as-of year is not, and
+  the birthday is after February; and on 1 March for someone born on 29 February, in a year with no
+  29 February. It goes a year down, where it was a year too old, on the days of December before a
+  December birthday.
+- The rows are `ExprOpTest.AgeInMonthsAsOfCountsWholeMonths` and
+  `ExprOpTest.AgeInMonthsAsOfIsAgeAsOfInYears` in `jets/rete/expr_op_test.cc`, and
+  `ExprOpTest.AgeVisistorTest4`, which asserted 232, now asserts 237.
+
+**A property may be named like an operator.** Operator names are identifiers in the grammar, not
+keywords (`binaryOp` and `unaryOp` in `jets/compilerv2/compiler/JetRule.g4`), so a lookup column or
+a resource named `age_as_of` compiles, and is the property where a triple's predicate is and the
+operator where an expression's is: `TestOperators_APropertyNamedLikeAnOperatorCompiles` in
+`jets/compilerv2/compiler/jet_rule_listener_operators_test.go`.
+
 ## `age_as_of` compares the month and day — 2026-12-20
 
 **`(?dob age_as_of ?asOf)` is the difference of the two years, less one when the as-of date's
@@ -41,7 +95,8 @@ not, a birthday after February was a day off:
   reached on the birthday in both cases, where it was reached a day late or a day early.
 - **Two dates, or null**, as before: a date that is not a date, and anything but two dates, give
   null (*Undefined behaviour and the last throwing catch-alls give null*, below).
-- **`age_in_months_as_of` is not changed** and still compares the day of the year.
+- ~~**`age_in_months_as_of` is not changed** and still compares the day of the year.~~ It counts
+  whole months since the same day (*`age_in_months_as_of` counts whole months*, above).
 - The rows are `ExprOpTest.AgeAsOfComparesTheMonthAndDay` in `jets/rete/expr_op_test.cc`.
 
 ## `sorted_head` checks its configuration before its subject — 2026-12-13
