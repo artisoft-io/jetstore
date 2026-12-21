@@ -179,6 +179,16 @@ struct MultiLookupRandVisitor: public boost::static_visitor<RDFTTYPE>, public No
 // A date that is not a date (not-a-date, or an infinity) is null too, either operand
 // (2026-11-27), as date arithmetic on one is (date_plus_days in expr_op_arithmetics.h):
 // boost threw std::out_of_range from year() of it, which failed the session.
+//
+// The age is the difference of the years, less one when the as-of date's month and day
+// come before the birth date's (2026-12-20), so it goes up by one on the birthday itself.
+// Someone born on 29 February is a year older on 1 March in a year that has no 29
+// February, not on 28 February: (3, 1) is the first month and day not before (2, 29).
+// That is what PostgreSQL's age() gives, and what this operator gave before.
+// Until 2026-12-20 it compared the day of the year, which counts 29 February in a leap
+// year, so when one of the two years was a leap year and the other not, a birthday after
+// February was a day off: born 2000-03-01 (a leap year) was 24 on 2025-03-01 rather than
+// 25, and born 2001-03-02 was 23 on 2024-03-01, a day early. Every other date is as it was.
 // --------------------------------------------------------------------------------------
 struct AgeAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
@@ -192,7 +202,9 @@ struct AgeAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallback
     auto birthday = lhs.data;
     auto asOf = rhs.data;
     int age = asOf.year() - birthday.year();
-    if(asOf.day_of_year() < birthday.day_of_year()) age -= 1;
+    int asOfMonth = asOf.month().as_number();
+    int birthMonth = birthday.month().as_number();
+    if(asOfMonth < birthMonth or (asOfMonth == birthMonth and asOf.day() < birthday.day())) age -= 1;
     return rdf::LInt32{ age };
   }
 

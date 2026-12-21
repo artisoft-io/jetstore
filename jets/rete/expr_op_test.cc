@@ -501,6 +501,61 @@ TEST_F(ExprOpTest, AgeVisistorTest2) {
   auto res = boost::apply_visitor(op, rdf::RdfAstType(lhs), rdf::RdfAstType(rhs));
   EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(19)));
 }
+
+// age_as_of compares the month and day (2026-12-20), so the age goes up on the birthday
+// itself whether or not either year is a leap year, and someone born on 29 February is a
+// year older on 1 March in a year with no 29 February, as PostgreSQL's age() gives.
+// Until then it compared the day of the year, and the rows marked "was" were a day off.
+TEST_F(ExprOpTest, AgeAsOfComparesTheMonthAndDay) {
+  AgeAsOfVisitor op(this->rete_session.get(), nullptr);
+  struct Row { int by, bm, bd, ay, am, ad, age; char const* why; };
+  Row rows[] = {
+    // the birthday, the day before and the day after, no leap year between the two
+    {1960,  6, 15, 2025,  6, 15, 65, "the birthday"},
+    {1960,  6, 15, 2025,  6, 14, 64, "the day before"},
+    {1960,  6, 15, 2025,  6, 16, 65, "the day after"},
+    {1961,  6, 15, 2026,  6, 15, 65, "the birthday, neither a leap year"},
+    {1961,  6, 15, 2026,  6, 14, 64, "the day before, neither a leap year"},
+    // 31 December and 1 January
+    {2000, 12, 31, 2025, 12, 31, 25, "31 December, born in a leap year (was 24)"},
+    {2000, 12, 31, 2025, 12, 30, 24, "30 December, born 31 December in a leap year"},
+    {2001, 12, 31, 2024, 12, 31, 23, "31 December, as of a leap year"},
+    {2001, 12, 31, 2024, 12, 30, 22, "the day before 31 December, as of a leap year (was 23)"},
+    {2000,  1,  1, 2025,  1,  1, 25, "1 January"},
+    {2000,  1,  1, 2024, 12, 31, 24, "31 December, born 1 January"},
+    // a birthday after February when one year is a leap year and the other is not
+    {2000,  3,  1, 2025,  3,  1, 25, "1 March, born in a leap year (was 24)"},
+    {2000,  3,  1, 2025,  2, 28, 24, "28 February, born 1 March in a leap year"},
+    {2001,  3,  1, 2024,  3,  1, 23, "1 March, as of a leap year"},
+    {2001,  3,  1, 2024,  2, 29, 22, "29 February, born 1 March (was 23)"},
+    {2001,  3,  2, 2024,  3,  1, 22, "the day before 2 March, as of a leap year (was 23)"},
+    {2001,  3,  2, 2024,  3,  2, 23, "2 March, as of a leap year"},
+    {2004,  7,  4, 2028,  7,  4, 24, "both leap years"},
+    {2004,  7,  4, 2028,  7,  3, 23, "the day before, both leap years"},
+    // born on 29 February
+    {2000,  2, 29, 2025,  2, 28, 24, "28 February, born 29 February, no 29 February this year"},
+    {2000,  2, 29, 2025,  3,  1, 25, "1 March, born 29 February, no 29 February this year"},
+    {2000,  2, 29, 2024,  2, 29, 24, "29 February, born 29 February"},
+    {2000,  2, 29, 2024,  2, 28, 23, "28 February, born 29 February, a leap year"},
+    {2000,  2, 29, 2024,  3,  1, 24, "1 March, born 29 February, a leap year"},
+    // February before the 29th is the same in every year
+    {2000,  2, 28, 2025,  2, 28, 25, "28 February, born in a leap year"},
+    {2001,  2, 28, 2024,  2, 28, 23, "28 February, as of a leap year"},
+    {2001,  2, 28, 2024,  2, 27, 22, "27 February, born 28 February"},
+    // the same day and before the birth date
+    {2025,  5,  5, 2025,  5,  5,  0, "the day of birth"},
+    {2025,  5,  5, 2025,  5,  4, -1, "the day before birth"},
+  };
+  for(auto const& r: rows) {
+    rdf::LDate lhs(rdf::date(r.by, r.bm, r.bd));
+    rdf::LDate rhs(rdf::date(r.ay, r.am, r.ad));
+    auto res = boost::apply_visitor(op, rdf::RdfAstType(lhs), rdf::RdfAstType(rhs));
+    EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(r.age)))
+      << r.by << "-" << r.bm << "-" << r.bd << " age_as_of "
+      << r.ay << "-" << r.am << "-" << r.ad << ": " << r.why;
+  }
+}
+
 TEST_F(ExprOpTest, AgeVisistorTest3) {
   AgeInMonthsAsOfVisitor op(this->rete_session.get(), nullptr);
   rdf::LDate lhs(rdf::date(2000, 7, 27));
