@@ -78,13 +78,13 @@ Two rules, and they point in opposite directions.
   `Totals.partial` for spec `Totals`. The save does not check it (0 such channels in the
   corpus).
 - **A `sql` channel has no name of its own: it is named by its `output_table_key`**, and takes its
-  spec from that output table's `channel_spec_name` (`validateOutputChConfig`). The table's writer
-  then reads the channel named by the table's `channel_spec_name` (`StartComputePipes`,
-  `compute_pipes.go`). So **give an output table a `key` equal to its `channel_spec_name`**. At
-  JetStore 4.1.30 nothing refuses a table whose two differ; its step fails at its start when no
-  channel of the spec's name is in use (`channel_spec_name '…' not found for Output table`), and
-  blocks when one is, because the transformation writes to a channel nothing reads. Every output table
-  in the corpus has the two equal.
+  spec from that output table's `channel_spec_name` (`validateOutputChConfig`). At JetStore 4.1.30
+  the table's writer reads the channel named by the table's `channel_spec_name` (`StartComputePipes`,
+  `compute_pipes.go`), and every channel spec is also a channel of the step, so **a table whose `key`
+  differs from its `channel_spec_name` hangs its step**: the transformation sends its rows on the
+  channel named by the key, which nothing reads, and nothing refuses the configuration. **Give an
+  output table a `key` equal to its `channel_spec_name`**, as every output table in the corpus that a
+  step writes does.
 
 **Save-time warning: cheap**, for both: each reads only the document. A channel name made of env vars
 would be compared before substitution, as the start's other document checks are.
