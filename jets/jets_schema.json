@@ -1956,7 +1956,7 @@
       },
       {
         "columnName": "output_channel_spec",
-        "description": "The output's channel_spec_name: the shape of what crosses the edge. Required and, for an output_channel, guaranteed different from output_channel",
+        "description": "The output's channel_spec_name: the shape of what crosses the edge. For db_table, the output table's channel_spec_name, required by the run's start; it may equal output_channel, the table key, and usually does. For jets_partition, the output_channel's channel_spec_name, which the run's start refuses when it equals the output_channel name, so the two always differ. Empty for output_file: a merged file names no channel spec",
         "dataType": "text",
         "default": "''",
         "isNotNull": true
@@ -3661,7 +3661,7 @@
       },
       {
         "columnName": "source",
-        "description": "The component that reported it: status_update, migratedb, ...",
+        "description": "The component that reported it, one of the sources jets/reportedevent declares: status_update (a run's status update), migratedb (the system tables' migration, by the apiserver or update_db), update_db (the base init, jets_init_db.sql), apiserver (its start and its background work) or rotate_secret (the secret rotation Lambda).",
         "dataType": "text",
         "isNotNull": true
       },

@@ -338,6 +338,17 @@ the script (`reportPlatformClientsHeldInAnotherCase`, `jets/update_db/platform_c
 and as a row of [`reported_event`](#table-reported_event) (`platform_client_not_inserted`), at every base
 init until the other client is renamed or deleted; the init that follows inserts the platform client.
 
+**Where the names that clash include a platform client's, the migration's warning says to keep the
+platform client**, since 2026-12-20 (`platformClientsToKeep`, `jets/migratedb/migrate.go`): the
+platform's own configurations name it, and a base init inserts it again when it is deleted. For
+`Any` and `any` the warning ends:
+
+```text
+... then rename or delete all but one row of each, keeping the platform client, which
+jets_init_db.sql writes at every base init and the platform's own configurations name: keep Any and
+rename or delete any; a later migration creates the index once none is left
+```
+
 Its `schema_provider_json`, like `client_org_registry`'s and `workspace_registry`'s, is a **global
 configuration**: a schema provider merged below each configuration of a run when the run starts
 (`applyGlobalConfig`, `jets/compute_pipes/global_config.go`). It is saved through the update
@@ -824,6 +835,24 @@ without the index; before that column, two rows of steps reading the same stage 
 `cpipes_step_id`, told apart only by their order.
 
 Depend on `pipeline_config`, `pipeline_execution_status`
+
+## Table `pipeline_execution_channel_details`
+
+One row per edge of a worker's compute graph: the channel it read (`input_channel`) and the output it
+wrote, so a run's data flow can be read back (`AggregateChannelResults`,
+`jets/compute_pipes/compute_pipes_results.go`). `output_type` says how to read the output's columns:
+
+| `output_type` | `output_channel` | `output_channel_spec` |
+|---|---|---|
+| `db_table` | the output table's `key` | the output table's `channel_spec_name`, which the run's start requires. It may be the same string as the key, and usually is. |
+| `jets_partition` | the `output_channel`'s `name` | the `output_channel`'s `channel_spec_name`. The run's start refuses a name equal to it (`validateOutputChConfig`, `jets/compute_pipes/actions_start_common.go`), so the two always differ. |
+| `output_file` | the output file's `key` | empty: a merged file names no channel spec. |
+
+So the two columns are the edge and the shape of what crosses it, and neither stands for the other;
+before 2026-12-20 the schema's description said they always differ, which holds for `jets_partition`
+only.
+
+Depend on `pipeline_execution_details`
 
 ## Table `session_registry`
 
