@@ -420,7 +420,7 @@ WHERE sd.reason = 'user'
 -- another case. The insert then skips the platform client rather than fail
 -- the script, which would stop a new release's start, and update_db warns of
 -- it (reportPlatformClientsHeldInAnotherCase, jets/update_db). The platform
--- clients are listed there too (platformClients).
+-- clients are listed in jets/platformclient (platformclient.Names).
 DELETE FROM jetsapi.client_registry WHERE client IN ('Any', 'JetsA');
 INSERT INTO jetsapi.client_registry (
    client,     details) VALUES

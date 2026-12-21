@@ -36,6 +36,7 @@ import (
 	"strings"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
+	"github.com/artisoft-io/jetstore/jets/platformclient"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/jackc/pgx/v5"
@@ -186,17 +187,13 @@ func uniqueIndexClashMessage(c schema.UniqueIndexClash) string {
 		c, c.FindQuery, strings.Join(keep, "; "))
 }
 
-// platformClients are the clients jets_init_db.sql deletes and inserts again
-// into jetsapi.client_registry at every base init. They are listed in update_db
-// too (platformClients, jets/update_db/platform_clients.go) and in the export
-// of all clients (PlatformClients, jets/datatable/wsfile/save_client_config.go).
-var platformClients = []string{"Any", "JetsA"}
-
 // platformClientsToKeep is, for each group of a clash on client_registry's
-// lower(client) that holds a platform client's name in some case, what to do
-// with it: `keep Any and rename or delete any`. A group that lacks the
-// platform client itself, which a deletion leaves, gets the same advice, since
-// the next base init inserts it beside them while the index does not exist.
+// lower(client) that holds a platform client's name in some case
+// (platformclient.Names: the clients jets_init_db.sql deletes and inserts
+// again into jetsapi.client_registry at every base init), what to do with it:
+// `keep Any and rename or delete any`. A group that lacks the platform client
+// itself, which a deletion leaves, gets the same advice, since the next base
+// init inserts it beside them while the index does not exist.
 // It is empty for any other clash, which gets the generic advice.
 func platformClientsToKeep(c schema.UniqueIndexClash) []string {
 	if c.Table != "jetsapi.client_registry" || c.Expressions != "lower(client)" {
@@ -208,7 +205,7 @@ func platformClientsToKeep(c schema.UniqueIndexClash) []string {
 		// (NewUniqueIndexClashes). A client name may hold one, but then a
 		// piece is not a platform client's name, and the group is not one.
 		names := strings.Split(group, ", ")
-		for _, p := range platformClients {
+		for _, p := range platformclient.Names() {
 			if slices.ContainsFunc(names, func(n string) bool { return strings.ToLower(n) != strings.ToLower(p) }) {
 				continue
 			}
