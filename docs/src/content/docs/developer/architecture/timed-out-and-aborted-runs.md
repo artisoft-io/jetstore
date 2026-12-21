@@ -115,6 +115,13 @@ then writes it `submitted`, and a start that fails at once records the run `fail
 run keeps the status its update recorded. Until then the run was written back to `submitted`, its
 failure details kept, and the sweep below marked it `timed_out` once its time-out had passed.
 
+The other write is conditional in the same way. When the start itself fails, `StartPendingTasks`
+records the run `failed` with the start's error as its failure details (`pendingToFailedSQL`,
+`recordFailedStart` in `jets/datatable/pending_tasks_failed_start.go`), and since 2026-12-20 only
+if the run is still `pending`. A start can return an error after its execution has begun, and that
+execution's status update may already have recorded the run; it keeps that status and its details,
+and `StartPendingTasks` logs that it did. Until then such a run was written `failed` over them.
+
 ## The sweep, the backstop
 
 Each look for pending pipelines (`StartPendingTasks`, hourly in the apiserver and at each status

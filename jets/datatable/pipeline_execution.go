@@ -591,10 +591,10 @@ func (ctx *DataTableContext) StartPendingTasks() (err error) {
 		// Start the state machine
 		err = ctx.startStateMachine(&task)
 		if err != nil {
-			_, err2 := ctx.Dbpool.Exec(context.Background(),
-				`UPDATE jetsapi.pipeline_execution_status SET (status, failure_details, last_update) = ($1, $2, DEFAULT) WHERE key = $3`,
-				"failed", err.Error(), task.Key)
-			if err2 != nil {
+			// Record the run failed, if it is still pending: a run its execution's
+			// status update recorded meanwhile keeps its status (pendingToFailedSQL,
+			// pending_tasks_failed_start.go)
+			if err2 := ctx.recordFailedStart(task.Key, err); err2 != nil {
 				return fmt.Errorf("failed to update pipeline status for failed start: %v", err)
 			}
 			continue

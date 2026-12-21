@@ -21,6 +21,21 @@ The `dev` extra brings `pytest`, which the test suite needs; `pip install -e .` 
 commands without it. With `uv`, `uv venv .venv && uv pip install --python .venv/bin/python -e '.[dev]'`
 does the same.
 
+The install puts the command `cpipes-contract` in `.venv/bin/`: `pyproject.toml`'s
+`[project.scripts]` names it as `cpipes_contract.main:main`. The commands on this page run it as
+`.venv/bin/cpipes-contract`, which needs no activated environment. Two other forms run the same
+function with the same arguments and exit status:
+
+```bash
+source .venv/bin/activate && cpipes-contract check   # the command on the activated PATH
+.venv/bin/python -m cpipes_contract check            # the package's __main__.py
+```
+
+`python -m cpipes_contract` works with any interpreter that can import the package, so it is the
+form to use from an environment installed elsewhere. Until 2026-12-20 the package had no
+`__main__.py`, and that form, which the code's own comments and some pages here write, stopped
+with *No module named cpipes_contract.__main__*.
+
 ## Name the corpus's workspaces
 
 The matrix, the fragment and repair libraries and the templates name the corpus's
