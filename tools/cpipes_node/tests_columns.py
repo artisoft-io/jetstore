@@ -640,6 +640,31 @@ def test_sum_adds_the_pairs_go_s_add_states(values: list, total: object):
     assert row[0] == total
 
 
+_INT64_MAX = (1 << 63) - 1
+_INT64_MIN = -(1 << 63)
+
+
+@pytest.mark.parametrize(
+    ("values", "total"),
+    [
+        ([_INT64_MAX, 1], _INT64_MIN),
+        ([_INT64_MIN, -1], _INT64_MAX),
+        ([_INT64_MAX, _INT64_MAX], -2),
+        ([_INT64_MAX, "1"], _INT64_MIN),
+        ([_INT64_MAX - 1, 1], _INT64_MAX),
+        ([_INT64_MAX, 1.0], float(_INT64_MAX) + 1.0),
+    ],
+)
+def test_an_int_sum_wraps_at_64_bits_as_go_s_add_does(values: list, total: object):
+    """Go's `int` is 64 bits and wraps on overflow; a double does not wrap."""
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [None, None]
+    for value in values:
+        evaluator.update(row, [value])
+    assert row[0] == total
+    assert type(row[0]) is type(total)
+
+
 def _ignored(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == "cpipes_node.columns"]
 

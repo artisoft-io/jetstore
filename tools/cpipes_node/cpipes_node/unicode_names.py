@@ -8,7 +8,9 @@ as `\p{name}`. A name outside it is one Go refuses as invalid
 (`ErrInvalidCharRange`); a name in it is one Go answers and `re2.py` does not.
 
 Regenerate it when the Go toolchain moves to a new Unicode version: the set
-grows with `unicode.Scripts`.
+grows with `unicode.Scripts`. `tests_unicode_names.py` says when, by comparing
+it with what `go run ./tools/cpipes_node/unicode_names_go` prints (the names and
+`unicode.Version`); it skips when `go` is not on PATH.
 """
 
 from __future__ import annotations

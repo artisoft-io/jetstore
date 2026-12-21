@@ -47,7 +47,12 @@ after Go's `canonicalName`, which ignores case, `_`, `-` and spaces, in `unicode
 257 names Go 1.27.5 accepts (Unicode 17.0.0), its categories, scripts, category aliases, `Any`,
 `Assigned` and `ASCII`. Measured against `regexp.Compile` over 10,419 patterns naming classes,
 6,526 of them ones Go accepts: no difference. That table follows Go's Unicode version and is
-regenerated when the toolchain's changes.
+regenerated when the toolchain's changes. **`tests_unicode_names.py` says when** (since
+2026-12-20): it runs `go run ./tools/cpipes_node/unicode_names_go`, which prints the names Go's
+`regexp/syntax` accepts and Go's `unicode.Version`, and fails when either differs from the table,
+naming the names gained and lost. It skips, saying so, when `go` is not on `PATH`. On a Go upgrade
+that keeps Unicode 17.0.0 it passes; on one that moves to a new Unicode version it fails until the
+table and `UNICODE_VERSION` are regenerated from that program's output.
 
 Three kinds of pattern Go accepts are refused as **not evaluated by this node**, because an exact
 answer needs Unicode tables Python does not have:
@@ -57,6 +62,14 @@ answer needs Unicode tables Python does not have:
 | `\p{…}`, `\P{…}` naming a class Go knows | the Unicode classes |
 | a non-ASCII character under `(?i)`, as a literal or in a class range | Go folds it by Unicode's simple case folding (for ASCII letters the node folds exactly, KELVIN SIGN and LONG S included) |
 | a pattern near Go's size or nesting limits | the node refuses well below them rather than estimate near them |
+
+**A refusal waits for the whole pattern to parse** (since 2026-12-20 for a non-ASCII character
+under `(?i)`; the `\p` classes before it), so a pattern Go refuses is refused as invalid with Go's
+error, as `` missing closing ): `(?i)é(` `` and `` invalid repeat count: `{2000}` `` for
+`(?i)é{2000}`, and the `default` answers as in Go. Measured against `regexp.Compile` (Go 1.27.5) over
+30,000 generated patterns starting `(?i)` and naming non-ASCII characters, 23,505 of them ones Go
+refuses: no difference, where 6,463 had been refused as not evaluated, ending the run. When a
+pattern holds more than one construct the node does not evaluate, the first one is named.
 
 **No `default` answers a refusal**: Go would have counted, and a default would be a different count. A
 constant pattern is refused when the graph is built; one read from a column is refused at the row

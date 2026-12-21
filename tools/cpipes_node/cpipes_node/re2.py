@@ -203,19 +203,13 @@ def _negate(ranges: list[_Range]) -> list[_Range]:
     return out
 
 
-def _fold_ascii(lo: int, hi: int, pattern: str) -> list[_Range]:
+def _fold_ascii(lo: int, hi: int) -> list[_Range]:
     """`appendFoldedRange` for a range of ASCII runes, exactly.
 
-    A range reaching beyond ASCII is refused: Go folds it by Unicode's simple
-    case folding, and an approximation of that table would be a different
-    answer for some text with nothing to say so.
+    The caller, `_Parser.fold`, never passes a range reaching beyond ASCII: Go
+    folds it by Unicode's simple case folding, and an approximation of that
+    table would be a different answer for some text with nothing to say so.
     """
-    if hi >= 0x80:
-        raise PatternUnsupported(
-            f"the pattern {pattern!r} is case-insensitive and names a non-ASCII "
-            "character; Go folds it by Unicode's simple case folding, which this "
-            "node does not have, so it does not evaluate the pattern"
-        )
     out = [(lo, hi)]
     for cp in range(lo, hi + 1):
         ch = chr(cp)
@@ -248,10 +242,11 @@ class _Parser:
         self.flags = _Flags()
         self.stack: list[_Frame] = []
         self.top = _Frame(self.flags, capture=False)
-        #: The first Unicode class Go knows, if any. Refused once the whole
-        #: pattern has parsed, so a pattern Go refuses later is refused as Go
-        #: refuses it, with Go's error.
-        self.unicode_class_seen: str | None = None
+        #: The first construct Go answers and this module does not (a Unicode
+        #: class Go knows, a non-ASCII character under `(?i)`), if any. Refused
+        #: once the whole pattern has parsed, so a pattern Go refuses later is
+        #: refused as Go refuses it, with Go's error.
+        self.deferred: PatternUnsupported | None = None
 
     def invalid(self, what: str, expr: str | None = None) -> PatternInvalid:
         """`syntax.Error`: the code, then the text Go names, by default the pattern.
@@ -271,13 +266,35 @@ class _Parser:
             "node does not evaluate"
         )
 
+    def defer(self, refusal: PatternUnsupported) -> None:
+        """Remember the first refusal, raised once the pattern has parsed."""
+        if self.deferred is None:
+            self.deferred = refusal
+
+    def fold(self, lo: int, hi: int) -> list[_Range]:
+        """`appendFoldedRange`: exact for ASCII; a range reaching beyond it is
+        deferred, since Go folds it by Unicode's simple case folding, which this
+        module does not have. The range is kept unfolded meanwhile: the pattern
+        is refused before anything matches with it."""
+        if hi >= 0x80:
+            self.defer(
+                PatternUnsupported(
+                    f"the pattern {self.s!r} is case-insensitive and names a "
+                    "non-ASCII character; Go folds it by Unicode's simple case "
+                    "folding, which this node does not have, so it does not "
+                    "evaluate the pattern"
+                )
+            )
+            return [(lo, hi)]
+        return _fold_ascii(lo, hi)
+
     def push(self, item: _Item) -> None:
         self.top.items.append(item)
 
     def literal(self, cp: int) -> None:
         """`parser.literal`: one rune, folded under (?i)."""
         if self.flags.fold and (cp >= 0x80 or chr(cp).isalpha()):
-            self.push(_class(_fold_ascii(cp, cp, self.s)))
+            self.push(_class(self.fold(cp, cp)))
         else:
             self.push(_class([(cp, cp)]))
 
@@ -420,10 +437,8 @@ class _Parser:
         if self.stack:
             raise self.invalid("missing closing )")
         whole = self.alternate(self.top)
-        if self.unicode_class_seen is not None:
-            raise self.unsupported(
-                f"a Unicode class (\\p, \\P), {self.unicode_class_seen},"
-            )
+        if self.deferred is not None:
+            raise self.deferred
         if whole.size > MAX_SIZE or whole.height > MAX_HEIGHT:
             raise self.unsupported(
                 "a size or nesting depth near Go's limits (maxSize, maxHeight)"
@@ -550,7 +565,7 @@ class _Parser:
         find is `ErrInvalidCharRange`, raised here and naming the escape as Go
         cuts it (`\\pX`, `\\p{Name}`, or the rest of the pattern when no `}`
         closes it). A name it finds is a class this module has no table for: it
-        is remembered, and the pattern refused as unsupported once it has parsed.
+        is deferred, and the pattern refused as unsupported once it has parsed.
         """
         s = self.s
         if i + 2 < len(s) and s[i + 2] == "{":
@@ -564,15 +579,14 @@ class _Parser:
         name = name.removeprefix("^")
         if _canonical_name(name) not in _UNICODE_CLASS_NAMES:
             raise self.invalid("invalid character class range", seq)
-        if self.unicode_class_seen is None:
-            self.unicode_class_seen = seq
+        self.defer(self.unsupported(f"a Unicode class (\\p, \\P), {seq},"))
         return i + len(seq)
 
     def group(self, ranges: tuple[_Range, ...], negated: bool) -> list[_Range]:
         """`appendGroup`: fold the positive class under (?i), then negate."""
         out: list[_Range] = []
         for lo, hi in ranges:
-            out.extend(_fold_ascii(lo, hi, self.s) if self.flags.fold else [(lo, hi)])
+            out.extend(self.fold(lo, hi) if self.flags.fold else [(lo, hi)])
         return _negate(out) if negated else out
 
     def parse_escape(self, i: int) -> tuple[int, int]:
@@ -680,7 +694,7 @@ class _Parser:
                 if hi < lo:
                     raise self.invalid("invalid character class range", s[rng:j])
             if self.flags.fold:
-                ranges.extend(_fold_ascii(lo, hi, self.s))
+                ranges.extend(self.fold(lo, hi))
             else:
                 ranges.append((lo, hi))
         self.i = j + 1
