@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -43,8 +44,13 @@ func (cpCtx *ComputePipesContext) NewS3DeviceManager() error {
 		return fmt.Errorf("while loading aws configuration (in NewS3DeviceManager): %v", err)
 	}
 	// Create the uploader
-	s3Uploader := NewS3DeviceUploader(s3.NewFromConfig(cfg))
+	cpCtx.startS3DeviceManager(NewS3DeviceUploader(s3.NewFromConfig(cfg)))
+	return nil
+}
 
+// startS3DeviceManager starts the pool of S3DeviceWorker over s3Uploader and
+// its result collector, and sets cpCtx.S3DeviceMgr.
+func (cpCtx *ComputePipesContext) startS3DeviceManager(s3Uploader *transfermanager.Client) {
 	// Create the s3 device manager
 	var clientsWg sync.WaitGroup
 	s3DeviceManager := &S3DeviceManager{
@@ -58,33 +64,51 @@ func (cpCtx *ComputePipesContext) NewS3DeviceManager() error {
 	// Create a channel for the workers to report results
 	cpCtx.ChResults.S3PutObjectResultCh = make(chan ComputePipesResult, 10000)
 	s3WorkersResultCh := make(chan ComputePipesResult)
-	// Collect the results from all the workers
+	// Collect the results from all the workers.
+	//
+	// The collector reads every result until the pool closes s3WorkersResultCh,
+	// keeping the first error. A worker that fails reports to this unbuffered
+	// channel before it returns, so the collector must not stop at the first
+	// error: until 2026-12-20 it did, and every other worker blocked for ever on
+	// its own report, a second failure or its final count. The shard did not
+	// hang, as the collector still sent its result, but the blocked workers
+	// stayed in a reused Lambda environment. The jetrules pool's collector
+	// (NewJrPoolManager) had the same shape and was fixed on 2026-12-19.
 	go func() {
 		var partCount int64
 		var err error
 		for workerResult := range s3WorkersResultCh {
 			partCount += workerResult.PartsCount
-			if workerResult.Err != nil {
+			if workerResult.Err != nil && err == nil {
 				err = workerResult.Err
-				break
 			}
 		}
-		// Send out the collected result
-		select {
-		case cpCtx.ChResults.S3PutObjectResultCh <- ComputePipesResult{
-			PartsCount: partCount,
-			Err:        err}:
-			if err != nil {
-				// Interrupt the whole process, there's been an error writing a file part
-				// Avoid closing a closed channel
-				select {
-				case <-cpCtx.Done:
-				default:
-					close(cpCtx.Done)
-				}
+		if err != nil {
+			// Interrupt the whole process, there's been an error writing a file part.
+			// A failing worker has closed done already.
+			// Avoid closing a closed channel
+			select {
+			case <-cpCtx.Done:
+			default:
+				close(cpCtx.Done)
 			}
-		case <-cpCtx.Done:
-			log.Printf("Collecting results from S3DeviceWorker interrupted")
+		}
+		// Send out the collected result. S3PutObjectResultCh is buffered and
+		// takes this one result, so the send is tried before done is looked at:
+		// done is closed by then when an upload failed, and until 2026-12-20 a
+		// select between the two dropped the error half the time (it still
+		// reached ErrCh).
+		result := ComputePipesResult{
+			PartsCount: partCount,
+			Err:        err}
+		select {
+		case cpCtx.ChResults.S3PutObjectResultCh <- result:
+		default:
+			select {
+			case cpCtx.ChResults.S3PutObjectResultCh <- result:
+			case <-cpCtx.Done:
+				log.Printf("Collecting results from S3DeviceWorker interrupted")
+			}
 		}
 		close(cpCtx.ChResults.S3PutObjectResultCh)
 	}()
@@ -107,5 +131,4 @@ func (cpCtx *ComputePipesContext) NewS3DeviceManager() error {
 	}()
 	// Set the S3DeviceManager to ComputePipesContext so it's avail when cpipes wind down
 	cpCtx.S3DeviceMgr = s3DeviceManager
-	return nil
 }
