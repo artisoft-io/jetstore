@@ -19,6 +19,16 @@ not the channel's name, so the key and the spec name may differ, and two tables 
 spec. Until December 2026 the writer read the channel named by `channel_spec_name`, so a table whose key
 differed from it passed validation and then hung the run: the step blocked on a send nothing read.
 
+The step's further channels write a table the same way: a jetrules step's
+`jetrules_config.output_channels`, which replace its `output_channel`, an `anonymize` step's
+`keys_output_channel` and a `clustering` step's `correlation_output_channel`, each when it is of type
+`sql`, and a site operator's declared channel of type `sql`, whose `name` must then be its
+`output_table_key`, because nothing renames it: the table's writer fails, naming the key, when no
+channel has that name. The step's start keeps the tables those channels
+name with the ones its `output_channel`s name (`SelectActiveOutputTable`, `actions_start_common.go`).
+Until December 2026 it kept only the latter, so a table only a further channel named had no writer,
+and the channel was written with nothing to drain it.
+
 The sharding step prepares each table before any node runs (`PrepareOutoutTable`,
 `write_table.go`): it creates a table that does not exist, and adds missing columns to one that does
 when `check_schema_changed` is set. The rows are then copied in by each node.
