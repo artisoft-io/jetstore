@@ -72,7 +72,8 @@ execution end rule, with the reports state machine's timeout the sweep in `jets/
 statements, with the shared role keeping all of its own but `states:DescribeExecution`
 (`jetstore_one_status_update_role_test.go`); and the shared role's `states:StartExecution` on the
 stack's state machines, covering every ARN its Lambdas carry, and the roles holding the KMS keys
-(`jetstore_one_lambda_role_test.go`). **Every variable a test's shape sets must be in
+(`jetstore_one_lambda_role_test.go`). The register-key Lambda's `states:StartExecution` on the same ARNs, and
+the state machines' roles holding no data grant (`jetstore_one_sm_grants_test.go`). **Every variable a test's shape sets must be in
 `realStackUnset`** (or `realStackEnv`, or a hub setting): `synthRealStackWith` fails the test
 otherwise, because each synth clears exactly that list, and a value it does not clear reaches the
 next synth of the same test. Give each shape its own subtest, so that what it sets is restored when
@@ -184,9 +185,9 @@ Three arrangements worth knowing before editing:
 environment without a CloudFormation circular dependency. That makes the **construct-id string the
 contract**: `props.MkId("cpipesSM")` here must match `StateMachineName: props.MkId(stateMachineName)`
 in `buildCpipesSMInternal` (`build_cpipes_sm.go`). Rename one and the ARN points at nothing, at runtime only. The same
-pressure explains the `Resources: "*"` on `states:StartExecution` for the register-key Lambda — the
-comment there says so — and explained it for `LambdaExecutionRole` until 2026-12-20, when that
-statement came to name the ARN strings (`StateMachineArns`, `stack/status_update_role.go`). Since
+pressure explained the `Resources: "*"` on `states:StartExecution` for `LambdaExecutionRole` and the
+register-key Lambda until 2026-12-20, when both statements came to name the ARN strings
+(`StateMachineArns`, `stack/status_update_role.go`). Since
 2026-12-20 the status update Lambda has its own
 role (`newStatusUpdateLambdaRole`, `stack/status_update_role.go`), whose `states:StartExecution`
 names those ARN strings too, and whose `states:DescribeExecution` names the executions by the same

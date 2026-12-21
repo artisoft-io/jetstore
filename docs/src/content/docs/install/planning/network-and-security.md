@@ -62,10 +62,35 @@ infrastructure.
 `SecretRotationLambda`, `PurgeDataLambda`, `RegisterKeyV2Lambda`. Their permissions are granted
 individually (`GrantRead`/`GrantWrite` on secrets, `GrantReadWrite` on the bucket).
 
-Two grants are unscoped: `states:StartExecution` on `*` for `RegisterKeyV2Lambda` (in
-`NewJetstoreOneStack`), whose comment gives a circular dependency as the reason, which naming the ARN
-strings rather than the state machines avoids, as `LambdaExecutionRole` does since 2026-12-20; and `autoscaling:DescribeAutoScalingGroups`
-/ `ecs:DescribeCapacityProviders` on `*`, because those actions have no resource types.
+**`RegisterKeyV2Lambda`'s `states:StartExecution` names the same ARN strings since 2026-12-20**
+(`StateMachineArns`, in `NewJetstoreOneStack`). It was on `*` until then, for the circular
+dependency the ARN strings avoid. A registration starts its pipelines through `startStateMachine`,
+from the three variables of the Lambda's environment, and so does a site entry of
+`JETS_REGISTER_KEY_LAMBDA_ENTRY`, which wraps the stock handler (`registerkey.Run`). A site hook that
+starts a state machine outside the stack is refused with `AccessDeniedException`, as on
+`LambdaExecutionRole`; grant it in that installation's own infrastructure.
+
+One grant is unscoped: `autoscaling:DescribeAutoScalingGroups` / `ecs:DescribeCapacityProviders` on
+`*`, because those actions have no resource types.
+
+## The state machines' roles
+
+Each state machine has a CDK-generated role, which holds what its states call and nothing else:
+`lambda:InvokeFunction` on the Lambdas it invokes, `ecs:RunTask` on its task definition with the
+`ecs:StopTask`, `ecs:DescribeTasks`, `events:*` rule and `iam:PassRole` on the task's two roles a
+`RUN_JOB` task needs, and its log delivery. **No data grant, since 2026-12-20**: the compute pipes
+machines' roles held read and write on the stack's bucket and the external buckets
+(`EXTERNAL_BUCKETS`) and read of the database secret, and none was used. A state machine's states
+invoke Lambdas and run an ECS task, each with its own role, and pass their payloads inline; the
+sharding and reducing maps iterate over `$.cpipesCommands`, the start Lambdas' result, and not over
+a file. The reports machine never had them.
+
+Re-enabling the distributed maps commented out in `buildCpipesSMInternal`
+(`cdk/jetstore_one/stack/build_cpipes_sm.go`) would need some back: a distributed map reading its
+items from S3 reads the file with the state machine's role, so it needs `s3:GetObject` on that
+file's prefix in the stack's bucket, and the `JETS_S3_KMS_KEY_ARN` key when it is set; a map
+writing its results to S3 needs `s3:PutObject` there too. Neither needs an external bucket or the
+secret.
 
 ## KMS keys
 

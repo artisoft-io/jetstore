@@ -490,15 +490,14 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		Actions:   jsii.Strings("states:StartExecution"),
 		Resources: &startableArns,
 	}))
+	// The register-key Lambda's own role names the same ARNs: a registration starts its
+	// pipelines through startStateMachine, from the three variables of its environment, and
+	// so does a site entry of JETS_REGISTER_KEY_LAMBDA_ENTRY, which wraps the stock handler
+	// (registerkey.Run). It was on "*" until 2026-12-20, for the circular dependency the ARN
+	// strings avoid.
 	jsComp.RegisterKeyV2Lambda.AddToRolePolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Actions: jsii.Strings("states:StartExecution"),
-		// Needed to use ALL resources to avoid circular depedency
-		Resources: jsii.Strings("*"),
-		// Resources: &[]*string{
-		// 	jsComp.CpipesSM.StateMachineArn(),
-		// 	jsComp.CpipesNativeSM.StateMachineArn(),
-		// 	jsComp.ReportsSM.StateMachineArn(),
-		// },
+		Actions:   jsii.Strings("states:StartExecution"),
+		Resources: &startableArns,
 	}))
 
 	// ---------------------------------------
