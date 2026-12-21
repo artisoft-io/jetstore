@@ -135,7 +135,7 @@ var (
 	vocabSubjectTypes    = []string{"feed", "pipeline", "stage", "run", "table", "column", "worker", "edge"}
 	vocabCauseCategories = []string{"source_delivery_failure", "source_content_change", "transport_failure", "parse_failure", "validation_breach", "transformation_defect", "infrastructure_failure", "dependency_failure", "capacity_or_cost_deviation", "benign_variation"}
 	vocabLoci            = []string{"run_not_started", "step_never_started", "worker_not_terminated", "worker_failed", "sink_failed_under_completed_worker", "rows_lost_silently", "per_record_failures_reported", "per_record_failures_unreportable", "written_not_arrived", "delivery_overdue", "delivery_departs_profile", "job_failed", "main_input_empty", "run_error_reported"}
-	vocabFailureSources  = []string{"lambda_error_message", "ecs_stopped_reason", "cause_text", "plain_string", "unstructured", "none", "node_error_message", "job"}
+	vocabFailureSources  = []string{"lambda_error_message", "ecs_stopped_reason", "cause_text", "plain_string", "unstructured", "none", "node_error_message", "job", "execution_status"}
 	vocabRunStatuses     = []string{"running", "paused", "completed", "failed", "aborted"}
 	vocabStepStatuses    = []string{"pending", "running", "waiting", "awaiting_confirmation", "awaiting_input", "completed", "failed", "skipped", "denied", "interrupted"}
 	vocabStepTypes       = []string{"query", "ddl", "assert", "wait", "repeat", "pause", "manual", "start_pending", "start_pipeline", "put_schema_event", "compile"}
@@ -224,7 +224,7 @@ var registry = []Field{
 		Meaning: "The Step Functions error class of a failed run (pipeline_execution_status.failure_class).",
 		Review:  "An error type name the platform computes, with no space; failure_details, the prose beside it, is not sent."},
 	{Scope: string(KindPipelineRun), Name: "failure_source", Type: FieldOpenEnum, Vocabulary: vocabFailureSources,
-		Meaning: "Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself (pipeline_execution_status.failure_source).",
+		Meaning: "Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job, execution_status. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself; execution_status, a run whose state machine execution timed out or was aborted, recorded from the execution's status change event (pipeline_execution_status.failure_source).",
 		Review:  "A closed vocabulary of the platform (the FailureSource constants of jets/datatable)."},
 	{Scope: string(KindPipelineRun), Name: "start_time", Type: FieldTimestamp, Required: true,
 		Meaning: "When the run was submitted, in UTC.",

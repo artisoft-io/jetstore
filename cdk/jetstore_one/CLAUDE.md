@@ -63,8 +63,12 @@ entry point for a claim about the whole stack, and `synthRealStackWith` takes op
 What the tests hold today: the apiserver's role copy with the hub on and off (`jetstore_one_hub_test.go`);
 the two defaulting Lambda entries (`TestTheRealStacksLambdaEntries`, bundled; see *Lambdas* below);
 four toggles' changes, `JETS_UI_HEALTH_CHECK_GRACE_PERIOD_SEC`, `JETS_SKIP_REPORTS_SM`,
-`JETS_VPC_ENDPOINTS_EXCLUDE` and `DEPLOY_CPIPES_PYTHON` (`TestTheRealStacksToggles`); and
-`JETS_API_GATEWAY_EXEC_ROLE_NAME` (`jetstore_one_api_role_test.go`). **What a test cannot hold is
+`JETS_VPC_ENDPOINTS_EXCLUDE` and `DEPLOY_CPIPES_PYTHON` (`TestTheRealStacksToggles`);
+`JETS_API_GATEWAY_EXEC_ROLE_NAME` (`jetstore_one_api_role_test.go`); the alarm topic, every alarm
+sending to it when `JETS_SNS_ALARM_TOPIC_ARN` is set (`jetstore_one_alarm_topic_test.go`, possible
+since 2026-12-20, when the variable's read moved from `main` into `NewJetstoreOneStack`); and the
+execution end rule, with the reports state machine's timeout the sweep in `jets/datatable` takes
+(`jetstore_one_execution_end_test.go`). **What a test cannot hold is
 "byte-identical to the commit before the change"**, which needs that commit: these tests hold the
 shape of the change (unset has what it had, set changes exactly the resources named), which is what a
 later commit would break. The A/B synth is still the instrument for the first claim, in the pull

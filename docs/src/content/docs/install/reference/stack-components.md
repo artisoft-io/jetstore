@@ -365,7 +365,9 @@ Rotates all four secrets.
   a task definition.
 - **Security**: ECS tasks run in isolated subnets with `AssignPublicIp: false`; every failure path is
   caught by `MkCatchProps` and routed to the status-update Lambda, so failures are recorded rather
-  than silent. Execution logging goes to a dedicated log group with 3-month retention.
+  than silent. An execution that times out or is stopped is not a failure of any task, and reaches
+  the status-update Lambda by the execution end rule instead (*Operations*, below). Execution
+  logging goes to a dedicated log group with 3-month retention.
 - **Integrations**: ECS, Lambda, Aurora (through the tasks).
 
 ## Load balancer and WAF
@@ -470,13 +472,25 @@ Rotates all four secrets.
   They are for the one way a run ends that the status update does not see. Each task of a state
   machine routes its own failure to the status update, but an execution that runs past the state
   machine's timeout, or that is stopped (`StopExecution`, from the console or the API), ends where
-  it is, so the status update never runs: the run writes no failed-run metric, raises no
-  `autoServerFailed`, and stays `submitted` on Pipeline Status. It is marked `timed_out` by the
-  first look for pending pipelines (hourly in the apiserver, and at each status update) once it has
-  been `submitted` ten minutes longer than `JETS_CPIPES_SM_TIMEOUT_MIN` (`StartPendingTasks`), a
-  stopped run included. The execution's
-  history, in the Step Functions console, says where it stopped. Like the other alarms, they notify
-  only when `JETS_SNS_ALARM_TOPIC_ARN` is set, and a spoke publishes their states to its hub.
+  it is, so no task runs the status update. Since 2026-12-20 the execution end rule (below) runs it
+  instead, and the run is recorded `failed`; before then it stayed `submitted` until it was marked
+  `timed_out`, with no failed-run metric. The execution's history, in the Step Functions console,
+  says where it stopped. Like the other alarms, they notify only when `JETS_SNS_ALARM_TOPIC_ARN` is
+  set, and a spoke publishes their states to its hub.
+- **Execution end rule** (`AddExecutionEndRule`, `execution_end_rule.go`, since 2026-12-20): an
+  EventBridge rule on the default bus, `stateMachineExecutionEnded` plus the stack suffix, on the
+  *Step Functions Execution Status Change* events of the state machines the stack builds whose
+  status is `TIMED_OUT` or `ABORTED`. Its target is `StatusUpdateLambda`, which reads the run from
+  the execution's input and records it `failed`, with failure details saying whether the execution
+  timed out or was aborted and naming it, and `failure_source` `execution_status`. The failed-run
+  metric is written, so `autoServerFailed` fires (for a loader run too: the execution's input does
+  not say it is one). A run no longer `submitted` is left as it is. The rule is always built; it
+  needs no setting. The first look for pending pipelines (hourly in the apiserver, and at each
+  status update) still marks `timed_out` a run left `submitted` ten minutes past its state
+  machine's timeout (`StartPendingTasks`): `JETS_CPIPES_SM_TIMEOUT_MIN` for `cpipesSM` and
+  `cpipesNativeSM`, the hour for `reportsSM`. With the rule, that is only a run whose event could
+  not be recorded. [Timed-out and aborted runs](/docs/developer/architecture/timed-out-and-aborted-runs/)
+  describes the path.
 - **Secret rotation failures** (`AddSecretRotationFailedRule`, `jetstore_alarms.go`, since
   2026-12-17): an EventBridge rule on the default bus, `secretRotationFailed` plus the stack suffix,
   that sends each `RotationFailed` event Secrets Manager logs for one of the stack's four secrets to

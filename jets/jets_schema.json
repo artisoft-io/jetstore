@@ -1555,7 +1555,7 @@
       },
       {
         "columnName": "failure_source",
-        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
+        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job, execution_status. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself; execution_status, a run whose state machine execution timed out or was aborted, recorded by the stack's execution status rule. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
         "dataType": "text"
       },
       {
@@ -2948,7 +2948,7 @@
       },
       {
         "columnName": "failure_source",
-        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
+        "description": "Where failure_details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job, execution_status. The first five are the arm of the status-update decoder that produced it; none is a run that carried no failure object; node_error_message, the error_message of the first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline (the purge, register keys) recorded itself; execution_status, a run whose state machine execution timed out or was aborted, recorded by the stack's execution status rule. A closed vocabulary, the FailureSource constants of jets/datatable, so the shape of the prose in failure_details is declared rather than guessed.",
         "dataType": "text"
       },
       {
@@ -3897,7 +3897,7 @@
       },
       {
         "columnName": "failure_source",
-        "description": "Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself (pipeline_execution_status.failure_source).",
+        "description": "Where the run's failure details came from, one of: lambda_error_message, ecs_stopped_reason, cause_text, plain_string, unstructured, none, node_error_message, job, execution_status. The first five are the arm of the status-update decoder that produced them; none, a run that carried no failure object; node_error_message, the error of the run's first failed node, put ahead of the decoded text; job, the error a job that is not a pipeline recorded itself; execution_status, a run whose state machine execution timed out or was aborted, recorded from the execution's status change event (pipeline_execution_status.failure_source).",
         "dataType": "text"
       },
       {

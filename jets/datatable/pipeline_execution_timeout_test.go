@@ -57,3 +57,61 @@ func TestStartPendingTasksTimesOut(t *testing.T) {
 		t.Errorf("a run within the timeout has last_update %v, moved from about %v", lastUpdate, before.Add(-fresh))
 	}
 }
+
+// A run of the reports state machine times out after the reports timeout, a fixed hour,
+// and a run of a cpipes state machine after the cpipes timeout, whatever the other is: a
+// run says which state machine runs it by its process (process_config.state_machine_name).
+// A run whose process row is gone takes the cpipes timeout. The cpipes timeout is set
+// longer than the reports one here, as JETS_CPIPES_SM_TIMEOUT_MIN=120 sets it, so that a
+// reports run past the reports timeout and within the cpipes one tells the two apart.
+func TestStartPendingTasksTimesOutEachStateMachineByItsOwnTimeout(t *testing.T) {
+	saved := cpipesTimeoutMin
+	cpipesTimeoutMin = 130
+	t.Cleanup(func() { cpipesTimeoutMin = saved })
+
+	pool := purgetest.DB(t, "pipeline_execution_timeout_sm_test")
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.process_config
+		(process_name, state_machine_name, main_rules, is_rule_set, output_tables, user_email)
+		VALUES ('reports_proc', 'reportsSM', '', 0, '{}', 'u@example.com'),
+		       ('cpipes_proc', 'cpipesSM', '', 0, '{}', 'u@example.com'),
+		       ('native_proc', 'cpipesNativeSM', '', 0, '{}', 'u@example.com')`)
+	insert := func(sessionId, process string, age time.Duration) {
+		purgetest.Exec(t, pool, `INSERT INTO jetsapi.pipeline_execution_status
+			(pipeline_config_key, main_input_registry_key, main_input_file_key, merged_input_registry_keys,
+			 client, process_name, main_object_type, session_id, source_period_key, status, user_email, last_update)
+			VALUES (1, 1, 'k', '{}', 'c1', $1, 'Claim', $2, 1, 'submitted', 'u@example.com', now() - $3::interval)`,
+			process, sessionId, age.String())
+	}
+	minutes := func(m int) time.Duration { return time.Duration(m) * time.Minute }
+	cases := []struct {
+		sessionId, process string
+		age                time.Duration
+		want               string
+	}{
+		{"reports-past", "reports_proc", minutes(reportsTimeoutMin + 5), "timed_out"},
+		{"reports-within", "reports_proc", minutes(reportsTimeoutMin - 5), "submitted"},
+		{"cpipes-past-reports", "cpipes_proc", minutes(reportsTimeoutMin + 5), "submitted"},
+		{"cpipes-past", "cpipes_proc", minutes(cpipesTimeoutMin + 5), "timed_out"},
+		{"native-past-reports", "native_proc", minutes(reportsTimeoutMin + 5), "submitted"},
+		{"native-past", "native_proc", minutes(cpipesTimeoutMin + 5), "timed_out"},
+		{"gone-past-reports", "gone_proc", minutes(reportsTimeoutMin + 5), "submitted"},
+		{"gone-past", "gone_proc", minutes(cpipesTimeoutMin + 5), "timed_out"},
+	}
+	for _, c := range cases {
+		insert(c.sessionId, c.process, c.age)
+	}
+	ctx := &DataTableContext{Dbpool: pool}
+	if err := ctx.StartPendingTasks(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		var status string
+		if err := pool.QueryRow(context.Background(), `SELECT status
+			FROM jetsapi.pipeline_execution_status WHERE session_id = $1`, c.sessionId).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if status != c.want {
+			t.Errorf("%s: a run of %s submitted %v ago is %q, want %q", c.sessionId, c.process, c.age, status, c.want)
+		}
+	}
+}
