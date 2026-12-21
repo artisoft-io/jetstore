@@ -67,11 +67,7 @@ func (ctx *S3DeviceWriter) WritePartition(writer func(w io.Writer)) {
 			cpErr = fmt.Errorf("while streaming partition to s3 key %s: %v", s3FileName, err)
 			log.Println(cpErr)
 			ctx.errCh <- cpErr
-			select {
-			case <-ctx.doneCh:
-			default:
-				close(ctx.doneCh)
-			}
+			closeDone(ctx.doneCh)
 			return
 		}
 
@@ -115,7 +111,7 @@ func (ctx *S3DeviceWriter) WritePartition(writer func(w io.Writer)) {
 gotError:
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
-	close(ctx.doneCh)
+	closeDone(ctx.doneCh)
 
 }
 
@@ -123,7 +119,7 @@ func (ctx *S3DeviceWriter) WriteParquetPartitionV2(fout io.Writer) {
 	gotError := func(err error) {
 		log.Println(err)
 		ctx.errCh <- err
-		close(ctx.doneCh)
+		closeDone(ctx.doneCh)
 	}
 	nbrRows := ctx.spec.OutputChannel.NbrRowsInRecord
 	// log.Printf("*** WriteParquetPartitionV2: calling WriteParquetPartitionV3 with nbrRowPerRecord of %d\n", nbrRows)
@@ -211,7 +207,7 @@ func (ctx *S3DeviceWriter) WriteCsvPartition(fout io.Writer) {
 gotError:
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
-	close(ctx.doneCh)
+	closeDone(ctx.doneCh)
 }
 
 // stageCsvRowLength is the length WriteCsvPartition pads a row of a stage file
@@ -339,5 +335,5 @@ func (ctx *S3DeviceWriter) WriteFixedWidthPartition(fout io.Writer) {
 gotError:
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
-	close(ctx.doneCh)
+	closeDone(ctx.doneCh)
 }

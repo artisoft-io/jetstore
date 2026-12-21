@@ -86,12 +86,7 @@ func (cpCtx *ComputePipesContext) startS3DeviceManager(s3Uploader *transfermanag
 		if err != nil {
 			// Interrupt the whole process, there's been an error writing a file part.
 			// A failing worker has closed done already.
-			// Avoid closing a closed channel
-			select {
-			case <-cpCtx.Done:
-			default:
-				close(cpCtx.Done)
-			}
+			closeDone(cpCtx.Done)
 		}
 		// Send out the collected result. S3PutObjectResultCh is buffered and
 		// takes this one result, so the send is tried before done is looked at:

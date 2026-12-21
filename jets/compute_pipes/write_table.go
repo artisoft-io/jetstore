@@ -141,11 +141,8 @@ func (wt *WriteTableSource) WriteTable(dbpool *pgxpool.Pool, done chan struct{},
 			log.Println("Last pending row is: ()redacted for privacy)")
 		}
 		wt.errCh <- fmt.Errorf("while writing to database at count %d: %v", wt.count, err)
-		select {
-		case <-wt.done:
+		if !closeDone(done) {
 			log.Println("write table source interrupted")
-		default:
-			close(done)
 		}
 		log.Println("**!@@ ERROR writing to database, writing to copy2DbResultCh (ComputePipesResult) recCount", recCount)
 		r := wt.result()

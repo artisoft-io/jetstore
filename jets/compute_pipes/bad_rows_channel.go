@@ -92,12 +92,7 @@ func (ctx *BadRowsChannel) Write(nodeId int) {
 gotError:
 	log.Println(cpErr)
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.doneCh:
-	default:
-		close(ctx.doneCh)
-	}
+	closeDone(ctx.doneCh)
 
 }
 

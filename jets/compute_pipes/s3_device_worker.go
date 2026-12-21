@@ -120,11 +120,6 @@ gotError:
 	// time.
 	resultCh <- ComputePipesResult{Err: cpErr}
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.done:
-	default:
-		close(ctx.done)
-	}
+	closeDone(ctx.done)
 	return cpErr
 }
