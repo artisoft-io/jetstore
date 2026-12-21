@@ -44,3 +44,4 @@ In the order they were recorded:
 - [A jetrules step that fails in two workers at once](/docs/developer/compute-pipes/notes/jetrules-worker-errors/)
 - [An S3 upload that fails in the partition writers' workers](/docs/developer/compute-pipes/notes/s3-worker-errors/)
 - [Two failures closing a node's done channel](/docs/developer/compute-pipes/notes/done-channel-close/)
+- [Comparing values of two types: <, <=, >, >=, == and !=](/docs/developer/compute-pipes/notes/comparison-operators/)

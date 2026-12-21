@@ -605,7 +605,7 @@ func (op *opLT) Eval(lhs any, rhs any) (any, error) {
 			if err != nil {
 				return nil, fmt.Errorf("opLT double and string, string not a double: %v", err)
 			}
-			if v < lhsv {
+			if lhsv < v {
 				return 1, nil
 			}
 			return 0, nil
@@ -817,7 +817,7 @@ func (op *opLE) Eval(lhs any, rhs any) (any, error) {
 			if err != nil {
 				return nil, fmt.Errorf("opLE double and string, string not a double: %v", err)
 			}
-			if v <= lhsv {
+			if lhsv <= v {
 				return 1, nil
 			}
 			return 0, nil
