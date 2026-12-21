@@ -51,13 +51,16 @@ FAILING = {
             )
         ],
     ),
-    "an aggregate's where clause": Cfg(
-        type="count",
-        name="b",
-        expr="*",
-        where=Cfg(lhs=select("a"), op="<", rhs=value("1.5")),
-    ),
 }
+
+#: Not a record error: a `where` that cannot be evaluated skips the row, and
+#: `add` ignores a value it cannot add (`aggregateRejects`, Go since 2026-12-20).
+AN_AGGREGATE_WHERE = Cfg(
+    type="count",
+    name="b",
+    expr="*",
+    where=Cfg(lhs=select("a"), op="<", rhs=value("1.5")),
+)
 
 RECORD = ["x", "p", "a("]
 
@@ -124,9 +127,21 @@ def test_filter_applies_no_policy_and_fails_as_go_s_does():
         pipe.apply(["x", "p"])
 
 
-@pytest.mark.parametrize("on_error", ["pass_through", "drop"])
-def test_a_sum_adding_a_text_that_is_not_a_number_is_a_record_error(on_error: str):
-    # `add` reads a text on the right as the int on the left; `x` is not one.
+@pytest.mark.parametrize("on_error", ["pass_through", "drop", "fail"])
+def test_a_sum_adding_a_text_that_is_not_a_number_ignores_the_value(on_error: str):
+    # `add` reads a text on the right as the int on the left; `x` is not one, so
+    # the value is ignored and the sum held is kept: no record error, whatever
+    # the policy (it was one until 2026-12-20).
     pipe = build(Cfg(type="sum", name="b", expr="a"), on_error)
     pipe.apply(["x", 3, "c"])
-    assert pipe.error_count == 1
+    assert pipe.error_count == 0
+    assert list(pipe.output.channel.records) == [["x", 3, "c"]]
+
+
+@pytest.mark.parametrize("on_error", ["pass_through", "drop", "fail"])
+def test_an_aggregate_where_that_cannot_be_evaluated_skips_the_row(on_error: str):
+    # `x < 1.5` cannot be evaluated: the row is not counted, and is no error.
+    pipe = build(AN_AGGREGATE_WHERE, on_error)
+    pipe.apply(list(RECORD))
+    assert pipe.error_count == 0
+    assert list(pipe.output.channel.records) == [RECORD]

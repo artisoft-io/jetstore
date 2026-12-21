@@ -72,12 +72,15 @@ duplication is one dataclass and is recorded as debt.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 from . import expressions
 from .errors import NodeError
+
+log = logging.getLogger(__name__)
 
 
 class ColumnError(NodeError):
@@ -431,6 +434,59 @@ def _row_read(evaluator: Any, current_value: list[Any]) -> None:
         row_read(current_value)
 
 
+#: `maxAggregateRejectsLogged`: how many ignored values, or skipped rows, an
+#: aggregate column logs before it says it stops reporting them.
+MAX_AGGREGATE_REJECTS_LOGGED = 10
+
+
+@dataclass
+class AggregateRejects:
+    """`aggregateRejects`: the values an aggregate ignores and the rows it skips.
+
+    **An aggregate does not fail the pipeline on invalid input** (Go since
+    2026-12-20): a value it cannot add is ignored and the value held is kept, as
+    a map column nullifies a value that fails its cast, and a row whose `where`
+    cannot be evaluated does not match it. Each is logged, the first ten in
+    Go's words and then one line saying the reports stop. Until then both
+    raised `ColumnFailed` here, as they failed the step in Go.
+    """
+
+    op: str
+    column: str
+    count: int = 0
+
+    def reject(self, value: Any, err: Exception) -> None:
+        """`aggregateRejects.reject`: one value ignored."""
+        self.count += 1
+        if self.count <= MAX_AGGREGATE_REJECTS_LOGGED:
+            log.info(
+                "%s aggregate on column '%s': value ignored: %s (%s): %s",
+                self.op, self.column, value, expressions._go_type(value), err,
+            )
+        elif self.count == MAX_AGGREGATE_REJECTS_LOGGED + 1:
+            log.info(
+                "%s aggregate on column '%s': more than %d values ignored, stop "
+                "reporting them",
+                self.op, self.column, MAX_AGGREGATE_REJECTS_LOGGED,
+            )
+
+    def skip_row(self, err: Exception) -> None:
+        """`aggregateRejects.skipRow`: one row skipped for its `where`."""
+        self.count += 1
+        if self.count <= MAX_AGGREGATE_REJECTS_LOGGED:
+            log.info(
+                "%s aggregate on column '%s': row skipped, its where cannot be "
+                "evaluated: %s",
+                self.op, self.column, err,
+            )
+        elif self.count == MAX_AGGREGATE_REJECTS_LOGGED + 1:
+            log.info(
+                "%s aggregate on column '%s': more than %d rows skipped for their "
+                "where, stop reporting them",
+                self.op, self.column, MAX_AGGREGATE_REJECTS_LOGGED,
+            )
+
+
 @dataclass
 class CountColumn(_Base):
     """`countColumnEval`: count the records, or the non-null values of a column.
@@ -439,18 +495,25 @@ class CountColumn(_Base):
     non-null values, which is the Go builder's own distinction. The running
     total lives **in the output cell** rather than on this object, because the
     Go evaluator says in terms that the operator must be stateless — and that is
-    what lets one evaluator serve a `group_by`'s several bundles.
+    what lets one evaluator serve a `group_by`'s several bundles. What lives on
+    the object is the count of rows skipped for the `where`, which Go keeps on
+    the evaluator too.
     """
 
     input_pos: int
     output_pos: int
     where: Any = None
+    name: str = ""
+    where_skipped: AggregateRejects = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.where_skipped = AggregateRejects("count", self.name)
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
         self.row_read(current_value)
         if self.input_pos >= 0 and record[self.input_pos] is None:
             return
-        if not _where_holds(self.where, record, "count"):
+        if not _where_holds(self.where, record, "count", self.where_skipped):
             return
         current_value[self.output_pos] += 1
 
@@ -470,40 +533,65 @@ class CountColumn(_Base):
 
 @dataclass
 class SumColumn(_Base):
-    """`sumColumnEval`, over `add`'s type pairs."""
+    """`sumColumnEval`, over `add`'s type pairs.
+
+    A value `add` cannot add is ignored and logged, and the sum of the others is
+    kept (`aggregateRejects`).
+    """
 
     input_pos: int
     output_pos: int
     where: Any = None
+    name: str = ""
+    where_skipped: AggregateRejects = field(init=False)
+    rejects: AggregateRejects = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.where_skipped = AggregateRejects("sum", self.name)
+        self.rejects = AggregateRejects("sum", self.name)
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
         value = record[self.input_pos]
         if value is None:
             return
-        if not _where_holds(self.where, record, "sum"):
+        if not _where_holds(self.where, record, "sum", self.where_skipped):
             return
-        current_value[self.output_pos] = _add(current_value[self.output_pos], value)
+        try:
+            total = _add(current_value[self.output_pos], value)
+        except _AddFailed as exc:
+            # Ignore the value, keep the sum of the others.
+            self.rejects.reject(value, exc)
+            return
+        current_value[self.output_pos] = total
 
 
-def _where_holds(where: Any, record: list[Any], what: str) -> bool:
-    """An aggregate's `where`, which is **not** `filter`'s test and says so.
+def _where_holds(
+    where: Any, record: list[Any], what: str, skipped: AggregateRejects
+) -> bool:
+    """`whereMatches`: an aggregate's `where`, which is **not** `filter`'s test.
 
-    `filter` asks `ToBool(resp)`; every aggregate asks `w.(int) != 1`, so a
+    `filter` asks `ToBool(resp)`; every aggregate asks `w.(int) == 1`, so a
     `where` yielding `2` retains a row in a filter and drops it from a sum. The
     asymmetry is the Go engine's and is transcribed rather than reconciled,
     because reconciling it would make this node answer a document differently
-    from the engine it is measured against. Go's type assertion *panics* on a
-    non-int; this raises, which is the same refusal with a name on it.
+    from the engine it is measured against.
+
+    **A `where` that cannot be evaluated skips the row and is logged**, as Go's
+    does since 2026-12-20 (a text compared with a number, say). Two errors are
+    not: a refusal (`ExpressionUnsupported`, `ColumnUnsupported`) is this node
+    failing where Go would have answered, and a `where` that evaluates to
+    something other than an int is a type assertion that *panics* in Go, which
+    this raises as `ColumnFailed` with a name on it.
     """
     if where is None:
         return True
-    context = f"while evaluating where on {what} aggregate: "
     try:
         answer = where.eval(record)
-    except ColumnError as exc:
-        raise ColumnFailed(f"{context}{exc}") from exc
-    except expressions.ExpressionError as exc:
-        raise _record_failure(exc, context) from exc
+    except (expressions.ExpressionUnsupported, ColumnUnsupported):
+        raise
+    except (ColumnError, expressions.ExpressionError) as exc:
+        skipped.skip_row(exc)
+        return False
     if answer is None:
         return False
     if not isinstance(answer, int) or isinstance(answer, bool):
@@ -515,22 +603,25 @@ def _where_holds(where: Any, record: list[Any], what: str) -> bool:
     return answer == 1
 
 
+class _AddFailed(ColumnError):
+    """`add` returned an error: the value is ignored, not the record failed."""
+
+
 def _add(lhs: Any, rhs: Any) -> Any:
     """`add`, over the pairs that function states and no others.
 
     A string right-hand side is parsed to the left's type as Go's `strconv`
     parses it (`Atoi` for an int, `ParseFloat` for a double), a null left-hand side
     takes the right verbatim, and every other pair is an error naming both
-    types — which is `expressions._coerce_pair`'s rule one operator over, and
-    for its reason: a silent answer here is a sum over values nothing states can
-    be added.
+    types in Go's words. The error is the caller's to report: `sumColumnEval`
+    ignores the value and keeps the sum of the others.
     """
     if rhs is None:
         return lhs
     if lhs is None:
         return rhs
     if isinstance(lhs, bool) or isinstance(rhs, bool):
-        raise ColumnFailed(f"add called with unsupported types: ({lhs!r}, {rhs!r})")
+        raise _unsupported_add(lhs, rhs)
     if isinstance(lhs, int):
         if isinstance(rhs, int):
             return lhs + rhs
@@ -541,7 +632,7 @@ def _add(lhs: Any, rhs: Any) -> Any:
             try:
                 return lhs + expressions.go_parse_int(rhs)
             except expressions.ExpressionError as exc:
-                raise _record_failure(exc, "add: ") from exc
+                raise _AddFailed(str(exc)) from exc
     elif isinstance(lhs, float):
         if isinstance(rhs, (int, float)):
             return lhs + rhs
@@ -549,10 +640,14 @@ def _add(lhs: Any, rhs: Any) -> Any:
             try:
                 return lhs + expressions.go_parse_float(rhs)
             except expressions.ExpressionError as exc:
-                raise _record_failure(exc, "add: ") from exc
-    raise ColumnFailed(
-        f"add called with unsupported types: ({type(lhs).__name__}, "
-        f"{type(rhs).__name__})"
+                raise _AddFailed(str(exc)) from exc
+    raise _unsupported_add(lhs, rhs)
+
+
+def _unsupported_add(lhs: Any, rhs: Any) -> _AddFailed:
+    return _AddFailed(
+        f"add called with unsupported types: ({expressions._go_type(lhs)}, "
+        f"{expressions._go_type(rhs)})"
     )
 
 
@@ -748,6 +843,7 @@ def _build_count(
         build_record_expression(
             getattr(spec, "where", None), source_columns, env, source_name
         ),
+        name=spec.name,
     )
 
 
@@ -771,6 +867,7 @@ def _build_sum(
         build_record_expression(
             getattr(spec, "where", None), source_columns, env, source_name
         ),
+        name=spec.name,
     )
 
 
@@ -782,8 +879,9 @@ _CAST_REFUSAL = (
     "(writers.encode_rdf_type_to_txt), so a cast changes what is *written* only "
     "where it fails — **but it changes what an aggregate can add**: `add`'s "
     "switch has no string case on the left, so a `sum` over a column of numeric "
-    "text errors on its second record in either engine unless the cast makes the "
-    "running total a number. A QC pipeline summing a money column off a stage "
+    "text holds its first value and ignores every later one (each logged) in "
+    "either engine unless the cast makes the running total a number. A QC "
+    "pipeline summing a money column off a stage "
     "file therefore needs the numeric arms of CastToRdfType, which this node "
     "does not have yet."
 )

@@ -35,7 +35,7 @@ as Python's `int` and `float` do (since 2026-12-20; until then the comparisons, 
 | a comparison with a double, `/`, `+ - *` beside a double | `strconv.ParseFloat` | `'0x1p-2'` is 0.25 |
 | a text as a decision (`filter`, a `case` leg, `AND`, `OR`, `NOT`) | `utils.String2Double`, whose error is dropped | a text that is not a number is false |
 | a literal `value` | `strconv.ParseFloat` when it holds a `.`, else `strconv.ParseInt` | `1_0` is an error, `1_0.5` is 10.5 |
-| `sum` beside an int, beside a double | `strconv.Atoi`, `strconv.ParseFloat` | `'1.0'` is not an int to add |
+| `sum` beside an int, beside a double | `strconv.Atoi`, `strconv.ParseFloat` | `'1.0'` is not an int to add, and is ignored ([Aggregates](/docs/developer/tools/cpipes-node/aggregates/)) |
 
 So `' 5'`, `'5 '`, `'1__0'`, `'-nan'`, `'١'` and `'1e400'` are not numbers anywhere, where Python
 reads all six. An error carries Go's text: `error parsing  5 as int value: strconv.Atoi: parsing " 5":
@@ -48,9 +48,34 @@ Compared with Go on 2026-12-20 (`String2Int`, `ToBool`, `strconv.Atoi`, `strconv
 literal's `parseValue`, and the six comparisons and `AND`, `OR`, `NOT` of `BuildEvalOperator`), over
 82 texts and 4,592 cases: the same answer and the same error text everywhere but one Go arm, which
 the node does not copy. **Go's `opLT` and `opLE` with a double on the left and a text on the right
-compare them the wrong way round**: `1.5 < '5'` is 0, and so `'5' > 1.5` is 0, because `opGT` and
-`opGE` swap their sides. The node answers 1. That is a defect of the Go operator, reported for repair
-in Go rather than reproduced here.
+compared them the wrong way round until 2026-12-20**: `1.5 < '5'` was 0, and so `'5' > 1.5` was 0,
+because `opGT` and `opGE` swap their sides. The node answers 1, as the corrected Go does.
+
+## The error of a comparison
+
+**A comparison that fails says so in Go's words, operator by operator** (since 2026-12-20; until
+then the node wrote its own, such as `cannot compare bool with str`). Each of Go's six operators has
+its own text, and they are copied as they are, irregular wording included:
+
+| Comparison | The error |
+|---|---|
+| `'abc' == 2` | `opEqual string and int, string not an int: error parsing abc as int value: …` |
+| `'abc' != 1.5` | `opNotEqual Eval using opEqual: opEqual string and double, string not a double: strconv.ParseFloat: parsing "abc": invalid syntax` |
+| `'abc' < 2` | `opLT string and int, string not a int` (Go gives no parse error here) |
+| `2 <= 'abc'` | `opLE int and string, string not a int: error parsing abc as int value: …` |
+| `'abc' > 1.5` | `opGT Eval using opLT: opLT double and string, string not a double: …` (the sides swapped, as `opGT` calls `opLT`) |
+| `true == 'x'` | `opEqual incompatible types: bool and string, rejected` |
+
+The node has one integer type and names it `int`, as Go names an env var's or a count's. **A literal
+is an `int64` in Go**, so Go's text for `'abc' == 2` written with a literal `2` says
+`string and int64, string not an int64`.
+
+All six were compared with Go on 2026-12-20 over every ordered pair of seven values (four texts, an
+int, a double, a bool), 294 cases: the same answer or the same error text in every case.
+
+**A time compared with a text or a time is refused as not evaluated by this node**: Go reads the text
+with `rdf.ParseDate` and answers, and the node has no `ParseDate`. A time compared with anything else
+is Go's rejection, in Go's words.
 
 ## Arithmetic
 
@@ -98,7 +123,11 @@ error ended the run whatever the policy said. The message written is the error's
 | `drop` | not sent | counted and written |
 | `fail` | not sent | ends the run |
 
-**A refusal is not an error of the record**: a pattern the node cannot answer, or the time and integer
-pair above, ends the run whatever the policy, because Go would have answered and no policy may stand
-in for its answer. `filter` and `partition_writer` apply no policy, in Go or here: an operator's
+**A refusal is not an error of the record**: a pattern the node cannot answer, the time and integer
+pair above, or a time compared with a text, ends the run whatever the policy, because Go would have
+answered and no policy may stand in for its answer.
+
+**Nor is an aggregate's failure to use a value** (since 2026-12-20, as in Go): a `where` that cannot
+be evaluated skips the row, and a value `sum` cannot add is ignored, each logged, under any policy
+([Aggregates in the Python node](/docs/developer/tools/cpipes-node/aggregates/)). `filter` and `partition_writer` apply no policy, in Go or here: an operator's
 error fails the step.

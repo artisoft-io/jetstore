@@ -640,55 +640,180 @@ def test_sum_adds_the_pairs_go_s_add_states(values: list, total: object):
     assert row[0] == total
 
 
-def test_sum_over_a_text_column_fails_on_the_second_record_as_it_does_in_go():
+def _ignored(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "cpipes_node.columns"]
+
+
+def test_sum_over_a_text_column_holds_its_first_value_and_ignores_the_rest_as_go_does(
+    caplog: pytest.LogCaptureFixture,
+):
     """**This is a fact about the Go engine rather than about this one.**
 
     `add`'s switch has cases for `int`, `int64` and `float64` on the *left* and
     none for `string`. A null running total takes the first value verbatim — and
     uncast, when the spec states no `as_rdf_type` — so summing a column of
-    numeric *text* leaves a string on the left and the second record errors.
+    numeric *text* leaves a string on the left and `add` fails on every later
+    record. **Since 2026-12-20 Go ignores and logs each such value**
+    (`aggregateRejects`) where it failed the step, so the sum is the first text.
 
     Every cell read out of a CSV is text, so this reaches the authored QC pipelines directly: a QC
     pipeline summing a money column off a stage file must state
     `as_rdf_type: double`, and `as_rdf_type` is refused by this node's subset. It
     is asserted here rather than left to be met inside a pipeline, because the
-    failure is on the *second* record and a one-row test would pass.
+    difference is on the *second* record and a one-row test would pass.
     """
     evaluator = build(expr(type="sum", name="x", expr="a"))
     row: list = [None, None]
-    evaluator.update(row, ["1"])
-    assert row[0] == "1"
-    with pytest.raises(ColumnFailed, match="unsupported types: \\(str, str\\)"):
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, ["1"])
         evaluator.update(row, ["2"])
+    assert row[0] == "1"
+    assert _ignored(caplog) == [
+        (
+            "sum aggregate on column 'x': value ignored: 2 (string): "
+            "add called with unsupported types: (string, string)"
+        )
+    ]
 
 
 @pytest.mark.parametrize(
     ("first", "text", "message"),
     [
-        (1, "1.0", 'add: strconv.Atoi: parsing "1.0": invalid syntax'),
-        (1, " 2", 'add: strconv.Atoi: parsing " 2": invalid syntax'),
-        (1, "1_0", 'add: strconv.Atoi: parsing "1_0": invalid syntax'),
-        (1.5, " 2", 'add: strconv.ParseFloat: parsing " 2": invalid syntax'),
-        (1.5, "-nan", 'add: strconv.ParseFloat: parsing "-nan": invalid syntax'),
+        (1, "1.0", 'strconv.Atoi: parsing "1.0": invalid syntax'),
+        (1, " 2", 'strconv.Atoi: parsing " 2": invalid syntax'),
+        (1, "1_0", 'strconv.Atoi: parsing "1_0": invalid syntax'),
+        (1.5, " 2", 'strconv.ParseFloat: parsing " 2": invalid syntax'),
+        (1.5, "-nan", 'strconv.ParseFloat: parsing "-nan": invalid syntax'),
     ],
 )
-def test_sum_reads_a_text_as_go_s_add_does(first: object, text: str, message: str):
+def test_sum_reads_a_text_as_go_s_add_does(
+    first: object, text: str, message: str, caplog: pytest.LogCaptureFixture
+):
     """`add` reads a text with `strconv.Atoi` beside an int, not `String2Int`,
-    and with `strconv.ParseFloat` beside a double: Go's error, word for word."""
+    and with `strconv.ParseFloat` beside a double: a text it cannot read is
+    ignored and logged with Go's error, word for word, and the sum is kept."""
     evaluator = build(expr(type="sum", name="x", expr="a"))
     row: list = [None, None]
-    evaluator.update(row, [first])
-    with pytest.raises(ColumnFailed) as caught:
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [first])
         evaluator.update(row, [text])
-    assert str(caught.value) == message
+        evaluator.update(row, [first])
+    assert row[0] == first + first
+    assert _ignored(caplog) == [
+        f"sum aggregate on column 'x': value ignored: {text} (string): {message}"
+    ]
 
 
-def test_sum_refuses_a_pair_nothing_states_can_be_added():
+def test_sum_ignores_a_pair_nothing_states_can_be_added(caplog: pytest.LogCaptureFixture):
     evaluator = build(expr(type="sum", name="x", expr="a"))
     row: list = [None, None]
-    evaluator.update(row, [1])
-    with pytest.raises(ColumnFailed, match="unsupported types"):
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [1])
         evaluator.update(row, [{"not": "a number"}])
+    assert row[0] == 1
+    assert _ignored(caplog)[0].endswith("add called with unsupported types: (int, dict)")
+
+
+def test_a_bool_is_not_a_number_to_add(caplog: pytest.LogCaptureFixture):
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [1, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [True])
+    assert row[0] == 1
+    assert _ignored(caplog) == [
+        (
+            "sum aggregate on column 'x': value ignored: True (bool): "
+            "add called with unsupported types: (int, bool)"
+        )
+    ]
+
+
+def test_an_aggregate_reports_ten_values_and_then_says_it_stops(
+    caplog: pytest.LogCaptureFixture,
+):
+    """`maxAggregateRejectsLogged`: ten lines, then one, then none."""
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [None, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [1])
+        for _ in range(25):
+            evaluator.update(row, ["z"])
+        evaluator.update(row, [2])
+    assert row[0] == 3
+    lines = _ignored(caplog)
+    assert len(lines) == columns.MAX_AGGREGATE_REJECTS_LOGGED + 1 == 11
+    assert lines[-1] == (
+        "sum aggregate on column 'x': more than 10 values ignored, stop reporting them"
+    )
+
+
+def _where_on_a_number(kind: str, column: str = "a") -> Spec:
+    return expr(
+        type=kind,
+        name="x",
+        expr=column,
+        where=expr(
+            lhs=expr(type="select", expr="b"),
+            op="<",
+            rhs=expr(type="value", expr="1.5"),
+        ),
+    )
+
+
+@pytest.mark.parametrize("kind", ["count", "sum"])
+def test_a_where_that_cannot_be_evaluated_skips_the_row_as_go_s_does(
+    kind: str, caplog: pytest.LogCaptureFixture
+):
+    """`whereMatches`: a row whose `where` fails does not match it, and is
+    logged; the rows around it are counted as before (Go since 2026-12-20)."""
+    evaluator = build(_where_on_a_number(kind))
+    row: list = [None, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [5, "1"])
+        evaluator.update(row, [7, "x"])
+        evaluator.update(row, [9, "1.2"])
+    assert row[0] == (2 if kind == "count" else 14)
+    assert _ignored(caplog) == [
+        (
+            f"{kind} aggregate on column 'x': row skipped, its where cannot be "
+            "evaluated: opLT string and double, string not a double: "
+            'strconv.ParseFloat: parsing "x": invalid syntax'
+        )
+    ]
+
+
+def test_a_where_skips_ten_rows_aloud_and_then_says_it_stops(
+    caplog: pytest.LogCaptureFixture,
+):
+    evaluator = build(_where_on_a_number("count", "*"))
+    row: list = [None, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        for _ in range(12):
+            evaluator.update(row, [1, "x"])
+    assert row[0] == 0
+    lines = _ignored(caplog)
+    assert len(lines) == 11
+    assert lines[-1] == (
+        "count aggregate on column 'x': more than 10 rows skipped for their where, "
+        "stop reporting them"
+    )
+
+
+def test_a_where_this_node_cannot_answer_still_stops_the_run():
+    """A refusal is not a skipped row: Go would have answered, so the row may
+    not be skipped in its place."""
+    spec = expr(
+        type="count",
+        name="x",
+        expr="*",
+        where=expr(
+            lhs=expr(type="select", expr="a"),
+            op="COUNT_MATCHING_REGEX",
+            rhs=expr(type="select", expr="b"),
+        ),
+    )
+    with pytest.raises(expressions.ExpressionUnsupported):
+        build(spec).update([None, None], ["x", "\\p{L}"])
 
 
 def test_sum_needs_a_column_name():
@@ -697,9 +822,3 @@ def test_sum_needs_a_column_name():
     with pytest.raises(ColumnError, match="must have Expr"):
         build(expr(type="sum", name="x"))
 
-
-def test_a_bool_is_not_a_number_to_add():
-    evaluator = build(expr(type="sum", name="x", expr="a"))
-    row: list = [1, None]
-    with pytest.raises(ColumnFailed, match="unsupported types"):
-        evaluator.update(row, [True])
