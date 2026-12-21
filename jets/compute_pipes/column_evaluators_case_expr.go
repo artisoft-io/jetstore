@@ -90,6 +90,11 @@ func (ctx *BuilderContext) BuildCaseExprTCEvaluator(source *InputChannel, outCh 
 		}
 		elseExpr[i] = expr
 	}
+	// Refused at the start too (validateCaseColumnKinds): this is for a
+	// configuration that reaches the builder without passing there.
+	if err := checkCaseKinds(spec); err != nil {
+		return nil, fmt.Errorf("configuration error: %v", err)
+	}
 	return &caseExprEvaluator{
 		caseExpr: caseExpr,
 		elseExpr: elseExpr,
