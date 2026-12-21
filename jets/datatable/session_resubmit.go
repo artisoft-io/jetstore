@@ -19,32 +19,29 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ResubmitPipelineStmt copies the runs of session $3 into session $1 with status
-// pending, for user $2 and workspace $4. resubmit_pipeline (jets/apiserver) used
-// it until 2026-12-20; both resubmissions now copy with resubmitRemappedStmt,
-// which is this statement with the replaced configurations mapped. The workspace binding is taken as it
-// stands now rather than copied from the run being resubmitted: a resubmission
-// runs under today's compiled workspace, and copying the old row's version would
-// assert the opposite. merged_input_registry_keys is not copied: the merged
-// inputs are resolved when the run starts.
-const ResubmitPipelineStmt = resubmitStmtHead + `pipeline_config_key` + resubmitStmtTail
-
-// resubmitRemappedStmt is ResubmitPipelineStmt with the pipeline
-// configuration of each run mapped: a run whose pipeline_config_key is in $5
-// is copied with the key at the same position in $6
-// (resolveReplacedPipelines), any other with its own.
-const resubmitRemappedStmt = resubmitStmtHead +
-	`COALESCE((SELECT m.n FROM unnest($5::int[], $6::int[]) AS m(o, n) WHERE m.o = pipeline_config_key), pipeline_config_key)` +
-	resubmitStmtTail
-
-const resubmitStmtHead = `INSERT INTO jetsapi.pipeline_execution_status (
+// resubmitRemappedStmt copies the runs of session $3 into session $1 with
+// status pending, for user $2 and workspace $4, with the pipeline configuration
+// of each run mapped: a run whose pipeline_config_key is in $5 is copied with
+// the key at the same position in $6 (resolveReplacedPipelines, remapKeys), any
+// other with its own. Both resubmissions copy with it: resubmit_pipeline
+// (ResubmitPipeline) and Resubmit as Pending (ResubmitSessionsAsPending).
+//
+// The workspace binding is taken as it stands now rather than copied from the
+// run being resubmitted: a resubmission runs under today's compiled workspace,
+// and copying the old row's version would assert the opposite.
+// merged_input_registry_keys is not copied: the merged inputs are resolved when
+// the run starts.
+//
+// Until 2026-12-20 it was built on ResubmitPipelineStmt, the same copy with no
+// mapping, which resubmit_pipeline executed until it too copied with this one
+// (jetstore#2892); executed by nothing after that, it was removed.
+const resubmitRemappedStmt = `INSERT INTO jetsapi.pipeline_execution_status (
 		pipeline_config_key, main_input_registry_key, main_input_file_key,
 		client, process_name, main_object_type, input_session_id, request_id, session_id, source_period_key, status, user_email,
 		workspace_name, workspace_version)
 	(SELECT
-		`
-
-const resubmitStmtTail = `, main_input_registry_key, main_input_file_key,
+		COALESCE((SELECT m.n FROM unnest($5::int[], $6::int[]) AS m(o, n) WHERE m.o = pipeline_config_key), pipeline_config_key),
+		main_input_registry_key, main_input_file_key,
 		client, process_name, main_object_type, input_session_id, request_id, $1, source_period_key, 'pending', $2,
 		NULLIF($4, ''), (SELECT MAX(version) FROM jetsapi.workspace_version)
 	FROM jetsapi.pipeline_execution_status WHERE session_id = $3 )`

@@ -61,22 +61,30 @@ export function resubmitAnswerOf(raw: unknown): ResubmitAnswer | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
   const body = raw as Record<string, unknown>;
   if (body["resubmitted"] === undefined) return null;
-  const remapped = Array.isArray(body["remapped"]) ? (body["remapped"] as unknown[]) : [];
   return {
     resubmitted: numberOf(body["resubmitted"]),
     sessions: listOf(body["sessions"]),
     noRun: listOf(body["no_run"]),
     alreadyPending: listOf(body["already_pending"]),
-    remapped: remapped
-      .filter((r): r is Record<string, unknown> => r !== null && typeof r === "object" && !Array.isArray(r))
-      .map((r) => ({
-        sessionId: String(r["session_id"] ?? ""),
-        newSessionId: String(r["new_session_id"] ?? ""),
-        run: numberOf(r["run"]),
-        from: numberOf(r["pipeline_config_key"]),
-        to: numberOf(r["replaced_by"]),
-      })),
+    remapped: remappedRunsOf(body["remapped"]),
   };
+}
+
+/**
+ * Reads an answer's `remapped` list; empty when it is absent or not a list.
+ * Both resubmissions answer one (`ResubmitSessionsAsPending`, `ResubmitPipeline`).
+ */
+export function remappedRunsOf(raw: unknown): RemappedRun[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((r): r is Record<string, unknown> => r !== null && typeof r === "object" && !Array.isArray(r))
+    .map((r) => ({
+      sessionId: String(r["session_id"] ?? ""),
+      newSessionId: String(r["new_session_id"] ?? ""),
+      run: numberOf(r["run"]),
+      from: numberOf(r["pipeline_config_key"]),
+      to: numberOf(r["replaced_by"]),
+    }));
 }
 
 const sessions = (n: number): string => `${n} session${n === 1 ? "" : "s"}`;
@@ -84,6 +92,13 @@ const sessions = (n: number): string => `${n} session${n === 1 ? "" : "s"}`;
 /** The remaps, as `run N: pipeline A → B`. */
 export function remapLines(remapped: RemappedRun[]): string[] {
   return remapped.map((r) => `run ${r.run}: pipeline ${r.from} → ${r.to}`);
+}
+
+/** The sentence naming each remap, without its full stop; empty for none. */
+export function remapSentence(remapped: RemappedRun[]): string {
+  const n = remapped.length;
+  if (n === 0) return "";
+  return `${n} run${n === 1 ? "" : "s"} copied with the pipeline configuration that replaced ${n === 1 ? "its own" : "their own"}: ${remapLines(remapped).join(", ")}`;
 }
 
 /**
@@ -103,12 +118,7 @@ export function resubmitSummary(answer: ResubmitAnswer): string {
   if (answer.alreadyPending.length > 0) {
     parts.push(`${sessions(answer.alreadyPending.length)} already pending, skipped (${answer.alreadyPending.join(", ")})`);
   }
-  if (answer.remapped.length > 0) {
-    const n = answer.remapped.length;
-    parts.push(
-      `${n} run${n === 1 ? "" : "s"} copied with the pipeline configuration that replaced ${n === 1 ? "its own" : "their own"}: ${remapLines(answer.remapped).join(", ")}`,
-    );
-  }
+  if (answer.remapped.length > 0) parts.push(remapSentence(answer.remapped));
   return parts.join(". ") + ".";
 }
 

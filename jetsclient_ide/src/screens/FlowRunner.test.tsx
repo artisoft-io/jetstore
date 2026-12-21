@@ -303,6 +303,18 @@ function stubServer(overrides: { missing?: string[] } = {}) {
       case "workspace_insert_rows":
         return new Response("{}", { status: 200 });
 
+      // Pipeline Status's Resubmit, answering one run copied with the
+      // configuration that replaced its own (since 2026-12-20).
+      case "resubmit_pipeline":
+        return new Response(
+          JSON.stringify({
+            session_id: "9010",
+            pipeline_config_keys: [11],
+            remapped: [{ session_id: "sess-1", new_session_id: "9010", run: 41, pipeline_config_key: 1, replaced_by: 11 }],
+          }),
+          { status: 200 },
+        );
+
       case "fetch_file_from_stage": {
         const stagePath = String((body["data"] as { stage_file_path: string }[])[0]!.stage_file_path);
         return stagePath in stageFiles
@@ -1339,6 +1351,20 @@ describe("home_filters in the app", () => {
     // A string, not `["sess-1"]`. `jets/apiserver/api_tables.go`'s
     // `resubmit_pipeline` type-asserts it and answers 400 for a list.
     expect(rows[0]!["session_id"]).toBe("sess-1");
+  });
+
+  it("says which run Resubmit copied with the pipeline configuration that replaced its own", async () => {
+    // The flow's host passes the answer on since 2026-12-20, as Home's does,
+    // so the escape can read `remapped` (`pipelineResubmit.ts`).
+    await walkToTheTable();
+    await screen.findByText("sess-1");
+    fireEvent.click(screen.getAllByRole("checkbox", { name: ROW_BOX })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Resubmit" }));
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe(
+      "Resubmitted as session 9010. " +
+        "1 run copied with the pipeline configuration that replaced its own: run 41: pipeline 1 → 11.",
+    );
   });
 
   it("asks for a request id list in the app's own prompt, and filters on the answer", async () => {

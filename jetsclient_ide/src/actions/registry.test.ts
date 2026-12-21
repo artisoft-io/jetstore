@@ -191,6 +191,9 @@ describe("the production registry", () => {
       // query result. A sixth `ValueSchema` member was the alternative — four
       // fields for one site — and `ruleConfig.ts` records why not.
       "resolveProcessConfigKey",
+      // Twenty-one, 2026-12-20: Pipeline Status's Resubmit, whose answer
+      // names the runs copied with another pipeline configuration.
+      "resubmitPipeline",
       // Twenty, 2026-12-20: Resubmit as Pending, whose notification is the
       // server's answer, a body a post step would drop.
       "resubmitSessionsAsPending",

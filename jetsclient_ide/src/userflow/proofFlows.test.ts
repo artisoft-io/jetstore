@@ -31,6 +31,7 @@ import {
   setIdFilter,
   updateHomeFilters,
 } from "../actions/homeFilters";
+import { resubmitPipeline } from "../actions/pipelineResubmit";
 import { downloadMapping, loadRawRows } from "../actions/fileMapping";
 import {
   readXlsxSheetOption,
@@ -1062,7 +1063,9 @@ describe("start_pipeline, end to end", () => {
  */
 describe("home_filters, end to end", () => {
   const registry: EscapeRegistry = {
-    actions: { updateHomeFilters },
+    // `resubmitPipeline` since 2026-12-20: Resubmit's notification is the
+    // server's answer, which a `post` step drops (`pipelineResubmit.ts`).
+    actions: { updateHomeFilters, resubmitPipeline },
     initializers: { seedFromHomeFilters },
     rowInitializers: {},
     validators: { homeFiltersFormValidator },

@@ -533,7 +533,9 @@ describe("the flows' action documents", () => {
     // `session_id must be string in resubmit_pipeline`.
     const steps = (homeFilters as ActionDocument).actions["resubmitPipeline"]!.steps;
     expect(steps[0]).toEqual({ do: "set", key: "session_id", value: { fromKey: "session_id" } });
-    expect(steps[1]!.do).toBe("post");
+    // An escape since 2026-12-20, which posts what the `post` step posted and
+    // reads the answer it dropped (`pipelineResubmit.ts`).
+    expect(steps[1]).toEqual({ do: "escape", name: "resubmitPipeline" });
   });
 
   it("holds fileMappingUF's one state action plus the three its table and dialog reach", () => {
@@ -676,6 +678,8 @@ describe("the flows' action documents", () => {
     // confirmation is the body of a server preview, which a `post` drops.
     // **Nine the same day**: *Purge Organization*'s `previewOrgPurge`, and
     // **ten**: the source configuration's `previewSourceConfigPurge`.
+    // **Eleven since 2026-12-20**: the Pipeline Status table's *Resubmit*,
+    // `resubmitPipeline`, whose notification is the answer a `post` drops.
     expect([...new Set(escapes)].sort()).toEqual([
       "copySchemaEvent",
       "downloadMapping",
@@ -685,6 +689,7 @@ describe("the flows' action documents", () => {
       "previewOrgPurge",
       "previewSourceConfigPurge",
       "readXlsxSheetOption",
+      "resubmitPipeline",
       "saveSourceConfigForFileType",
       "updateHomeFilters",
     ]);
