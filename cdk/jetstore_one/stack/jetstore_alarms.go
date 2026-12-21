@@ -327,8 +327,8 @@ func (jsComp *JetStoreStackComponents) AddLambdaErrorAlarms(stack awscdk.Stack, 
 // ten minutes past its state machine's timeout (timeOutSubmittedSQL,
 // jets/datatable/pipeline_execution.go), and nothing wrote a failed-run metric. Since then the
 // execution end rule (AddExecutionEndRule, execution_end_rule.go) sends each such end to the
-// status update, which records the run failed and writes autoServerFailed's metric (a loader
-// run's too: the execution input carries no cpipes env to tell it is one); these alarms still
+// status update, which records the run failed and writes the failed-run metric,
+// autoLoaderFailed's for a loader run and autoServerFailed's for any other; these alarms still
 // name the execution. Step Functions counts both ends of an execution in its own
 // metrics, ExecutionsTimedOut and ExecutionsAborted (namespace AWS/States, dimension
 // StateMachineArn), so each state machine that runs a pipeline or reports gets an alarm on

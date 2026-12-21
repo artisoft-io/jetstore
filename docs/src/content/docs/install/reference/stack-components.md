@@ -483,9 +483,11 @@ Rotates all four secrets.
   status is `TIMED_OUT` or `ABORTED`. Its target is `StatusUpdateLambda`, which reads the run from
   the execution's input and records it `failed`, with failure details saying whether the execution
   timed out or was aborted and naming it, and `failure_source` `execution_status`. The failed-run
-  metric is written, so `autoServerFailed` fires (for a loader run too: the execution's input does
-  not say it is one). A run no longer `submitted` is left as it is. The rule is always built; it
-  needs no setting. The first look for pending pipelines (hourly in the apiserver, and at each
+  metric is written, so `autoLoaderFailed` fires for a loader run and `autoServerFailed` for any
+  other. A run no longer `submitted` is left as it is. The rule is always built; it needs no
+  setting. It comes with one IAM statement on `LambdaExecutionRole`, the role `StatusUpdateLambda`
+  shares with the stack's other Lambdas: `states:DescribeExecution` on the executions of those
+  state machines, to read an input too large for its event. The first look for pending pipelines (hourly in the apiserver, and at each
   status update) still marks `timed_out` a run left `submitted` ten minutes past its state
   machine's timeout (`StartPendingTasks`): `JETS_CPIPES_SM_TIMEOUT_MIN` for `cpipesSM` and
   `cpipesNativeSM`, the hour for `reportsSM`. With the rule, that is only a run whose event could
