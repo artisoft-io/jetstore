@@ -1,6 +1,6 @@
 ---
 title: "Counting array elements in an expression"
-description: "The COUNT_ELEMENTS and COUNT_MATCHING_REGEX expression operators: counting, per row, the elements of a multi-valued column, and those matching a regular expression, so an aggregate can count per element."
+description: "The COUNT_ELEMENTS and COUNT_MATCHING_REGEX expression operators, and LENGTH of an array: counting, per row, the elements of a multi-valued column, and those matching a regular expression, so an aggregate can count per element."
 kind: reference
 sidebar:
   order: 7
@@ -36,7 +36,8 @@ text as it is, any other value as it is written to a csv file (`encodeRdfTypeToT
 pattern with `^` and `$` to test the whole element.
 
 - **The pattern is read on every row**, so it may come from a column, a lookup or an env var, and may
-  differ from row to row. (`APPLY_REGEX` keeps the first pattern it compiles, so it may not.)
+  differ from row to row. `APPLY_REGEX` reads its pattern the same way since 2026-12-20; before, it
+  kept the first pattern it compiled, so a pattern from a column was read from the first row only.
 - **A null pattern gives null, not 0**: with no pattern, nothing was checked.
 - **A pattern that is not a text, or does not compile, is an error**, so the expression's `default`
   applies when it has one.
@@ -69,6 +70,24 @@ The pattern is a quoted text: see
 [Pipeline configuration traps](/docs/developer/compute-pipes/configuration-traps/#1-an-unquoted-value-without--is-a-number)
 for how an unquoted value is read.
 
-Neither operator existed before 2026-12-20, and an unknown operator name is refused when the
+## The length of an array
+
+`LENGTH` (`opLength`, `eval_operators_other.go`) gives the length of a text, in bytes, and since
+2026-12-20 **the number of elements of an array**: every element, null and blank ones included. Before,
+it refused an array, so the expression's `default` applied when it had one, and it was an error otherwise.
+
+| `arg` | `LENGTH` | `COUNT_ELEMENTS` |
+|---|---|---|
+| `"A1B2"` | 4 | 1 |
+| `["A1", null, "", "B2"]` | 4 | 2 |
+| `[]` | 0 | 0 |
+| null | 0 | 0 |
+
+So `LENGTH` counts the elements a list holds, and `COUNT_ELEMENTS` counts those present. Any other
+type, a number or a date, is still refused.
+
+## Before 2026-12-20
+
+Neither counting operator existed before 2026-12-20, and an unknown operator name is refused when the
 expression is built, so no existing expression changes meaning. The Python compute node
 (`tools/cpipes_node`) declares the operators it evaluates, and does not evaluate these two.

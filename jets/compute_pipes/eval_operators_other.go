@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/date_utils"
@@ -97,8 +98,15 @@ func (op *opApplyFormat) Eval(lhs any, rhs any) (any, error) {
 	}
 }
 
+// Operator APPLY_REGEX -- binary operator: the leftmost match of the regular
+// expression rhs in the text lhs, or nil when there is none. The pattern is read
+// on every call, so it may come from a column and differ from row to row. The
+// last pattern compiled is kept in last, so a constant pattern is compiled once
+// and compared, not looked up, on later rows; a pattern that differs is taken
+// from GetCompiledRegex, which caches every pattern it compiles. last is atomic
+// because an evaluator may be shared by goroutines.
 type opApplyRegex struct {
-	re *regexp.Regexp
+	last atomic.Pointer[regexp.Regexp]
 }
 
 var regexCache *sync.Map = new(sync.Map)
@@ -122,19 +130,21 @@ func (op *opApplyRegex) Eval(lhs any, rhs any) (any, error) {
 	if lhs == nil || rhs == nil {
 		return nil, nil
 	}
-	var err error
 	switch lhsv := lhs.(type) {
 	case string:
 		switch rhsv := rhs.(type) {
 		case string:
-			if op.re == nil {
-				op.re, err = GetCompiledRegex(rhsv)
+			re := op.last.Load()
+			if re == nil || re.String() != rhsv {
+				var err error
+				re, err = GetCompiledRegex(rhsv)
 				if err != nil {
 					return nil, err
 				}
+				op.last.Store(re)
 			}
 			// log.Println("apply regex on:", lhsv)
-			vv := op.re.FindString(lhsv)
+			vv := re.FindString(lhsv)
 			if len(vv) == 0 {
 				return nil, nil
 			} else {
@@ -200,7 +210,10 @@ func (op *opToArray) Eval(lhs any, rhs any) (any, error) {
 	return result, nil
 }
 
-// Operator length() -- unary operator
+// Operator length() -- unary operator: the length of a text, in bytes, or the
+// number of elements of an array, every element counted, null and blank ones
+// included (COUNT_ELEMENTS counts only the elements present). A null value has
+// length 0. Any other type is refused.
 type opLength struct{}
 
 func (op *opLength) Eval(lhs any, _ any) (any, error) {
@@ -210,8 +223,12 @@ func (op *opLength) Eval(lhs any, _ any) (any, error) {
 	switch lhsv := lhs.(type) {
 	case string:
 		return len(lhsv), nil
+	case []any:
+		return len(lhsv), nil
+	case []string:
+		return len(lhsv), nil
 	}
-	return nil, fmt.Errorf("opLength expecting string argument, rejected")
+	return nil, fmt.Errorf("opLength expecting string or array argument, got %T, rejected", lhs)
 }
 
 // Operator NEW_UUID -- unary operator
