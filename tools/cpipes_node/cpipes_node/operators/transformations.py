@@ -99,6 +99,23 @@ ON_ERROR_VALUES = (ON_ERROR_PASS_THROUGH, ON_ERROR_DROP, ON_ERROR_FAIL)
 #: this is the built-in's, and the two are different numbers on purpose.
 MAP_RECORD_DEFAULT_MAX_ERROR_COUNT = 20
 
+#: `mapRecordErrorPrefix`: what starts every message map_record stores, so a
+#: stored row says which operator wrote it whatever the evaluator's own text.
+MAP_RECORD_ERROR_PREFIX = "map_record: "
+
+
+def map_record_error_message(exc: Exception) -> str:
+    """`mapRecordErrorMessage`: the error's own text after the prefix, once.
+
+    Go also names the output column of a `map` column's rejection
+    (`mappingColumnError.namedMessage`); this node builds no `map` column
+    (`columns.REFUSED`), so the prefix is the whole of the difference.
+    """
+    message = str(exc)
+    if message.startswith(MAP_RECORD_ERROR_PREFIX):
+        return message
+    return MAP_RECORD_ERROR_PREFIX + message
+
 
 class SeamNotWired(StartupError):
     """A built-in transformation needs something the dispatch does not pass.
@@ -177,7 +194,10 @@ class MapRecordPipe:
             return
         if self.env is None or self.error_channel is None:
             return
-        self.env.report_error(self.error_channel, RowLevelError(error_message=str(exc)))
+        self.env.report_error(
+            self.error_channel,
+            RowLevelError(error_message=map_record_error_message(exc)),
+        )
 
     def done(self) -> None:
         return None
@@ -653,8 +673,8 @@ class PartitionWriter(Transformation):
         document changing under a later reader.
 
         **The starter's defaults are applied here and applying them twice is
-        harmless**, which is why no discriminator is needed. `validateOutput
-        ChannelConfig` fills `format`, `compression` and `delimiter` only where
+        harmless**, which is why no discriminator is needed.
+        `validateOutputChConfig` fills `format`, `compression` and `delimiter` only where
         they are empty, and a document that came from a starter has them filled
         already — so the same code is right for the local driver, which has no
         starter in front of it (the node-as-starter shape one field over).
@@ -1165,7 +1185,7 @@ def _builder(env: Any, token: str) -> Any:
 def _output_channel_settings(output_channel: Any) -> dict[str, Any]:
     """The authored output channel's writer settings, with the starter's defaults.
 
-    The defaults are `validateOutputChannelConfig`'s, by channel type, and only
+    The defaults are `validateOutputChConfig`'s, by channel type, and only
     where a value is empty: a `stage` channel is `headerless_csv` + `snappy`, an
     `output` channel requires a format and defaults to `none`, and a `parquet`
     format clears the compression and the delimiter in both. A `memory` channel

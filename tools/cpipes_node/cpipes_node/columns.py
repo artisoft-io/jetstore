@@ -366,17 +366,21 @@ class EvalColumn(_Base):
 class CaseColumn(_Base):
     """`caseExprEvaluator`: the first leg whose `when` holds, else the else-legs.
 
-    `done` is a no-op even though a leg may hold an aggregate, which is the Go
-    evaluator's own behaviour: `caseExprEvaluator.Done` returns nil without
-    reaching its clauses. Transcribed rather than repaired — a `case` around a
-    `sum` closes nothing in either engine, and diverging here would make the
-    conformance instrument disagree about a document nobody has authored.
+    **A case tells every branch that a row was read, and closes every branch**
+    (`rowRead` and `doneBranches`, Go since 2026-12-20). Until then Go's `Done`
+    returned nil without reaching its clauses, and this class copied it. A
+    `count` in a branch the row did not take is therefore 0 once a row is read,
+    as a count whose `where` rejects every row is, and stays null when no row
+    was read; and an aggregate in a branch writes its value at `done`, taken or
+    not. Two branches may write one column, so each `done` leaves a value it has
+    already written as it is.
     """
 
     legs: tuple[tuple[Any, tuple[ColumnEvaluator, ...]], ...]
     else_legs: tuple[ColumnEvaluator, ...]
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
+        self.row_read(current_value)
         for i, (when, then) in enumerate(self.legs):
             context = f"while evaluating case_expr when clause #{i}: "
             try:
@@ -391,6 +395,40 @@ class CaseColumn(_Base):
                 return
         for evaluator in self.else_legs:
             evaluator.update(current_value, record)
+
+    def row_read(self, current_value: list[Any]) -> None:
+        """`caseExprEvaluator.rowRead`: tell every branch's row readers, nested
+        cases included, that a row was read."""
+        for _when, then in self.legs:
+            for evaluator in then:
+                _row_read(evaluator, current_value)
+        for evaluator in self.else_legs:
+            _row_read(evaluator, current_value)
+
+    def done(self, current_value: list[Any]) -> None:
+        """`caseExprEvaluator.doneBranches`: `done` on every branch, in order."""
+        for i, (_when, then) in enumerate(self.legs):
+            for evaluator in then:
+                try:
+                    evaluator.done(current_value)
+                except ColumnError as exc:
+                    raise ColumnFailed(
+                        f"while calling done on case_expr then clause #{i}: {exc}"
+                    ) from exc
+        for evaluator in self.else_legs:
+            try:
+                evaluator.done(current_value)
+            except ColumnError as exc:
+                raise ColumnFailed(
+                    f"while calling done on case_expr else clause: {exc}"
+                ) from exc
+
+
+def _row_read(evaluator: Any, current_value: list[Any]) -> None:
+    """Go's `rowReader` assertion: only an evaluator that has `row_read` hears it."""
+    row_read = getattr(evaluator, "row_read", None)
+    if row_read is not None:
+        row_read(current_value)
 
 
 @dataclass
@@ -409,12 +447,25 @@ class CountColumn(_Base):
     where: Any = None
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
+        self.row_read(current_value)
         if self.input_pos >= 0 and record[self.input_pos] is None:
             return
         if not _where_holds(self.where, record, "count"):
             return
-        current = current_value[self.output_pos]
-        current_value[self.output_pos] = (0 if current is None else current) + 1
+        current_value[self.output_pos] += 1
+
+    def row_read(self, current_value: list[Any]) -> None:
+        """`countColumnEval.rowRead`: a row was read, so the count is 0 if it
+        was not yet a number.
+
+        A count is 0 from the first row it reads, counted or not, as SQL's count
+        is (Go since 2026-12-20; it was null until then). A count that read no
+        row is still null, which is how a step drops the row an aggregate writes
+        for a node that read nothing. A case calls this for a count in a branch
+        the row did not take.
+        """
+        if current_value[self.output_pos] is None:
+            current_value[self.output_pos] = 0
 
 
 @dataclass
@@ -467,7 +518,8 @@ def _where_holds(where: Any, record: list[Any], what: str) -> bool:
 def _add(lhs: Any, rhs: Any) -> Any:
     """`add`, over the pairs that function states and no others.
 
-    A string right-hand side is parsed to the left's type, a null left-hand side
+    A string right-hand side is parsed to the left's type as Go's `strconv`
+    parses it (`Atoi` for an int, `ParseFloat` for a double), a null left-hand side
     takes the right verbatim, and every other pair is an error naming both
     types — which is `expressions._coerce_pair`'s rule one operator over, and
     for its reason: a silent answer here is a sum over values nothing states can
@@ -485,8 +537,9 @@ def _add(lhs: Any, rhs: Any) -> Any:
         if isinstance(rhs, float):
             return float(lhs) + rhs
         if isinstance(rhs, str):
+            # `strconv.Atoi`, not `String2Int`: `add` takes no `'1.0'` for an int.
             try:
-                return lhs + expressions.string_to_int(rhs)
+                return lhs + expressions.go_parse_int(rhs)
             except expressions.ExpressionError as exc:
                 raise _record_failure(exc, "add: ") from exc
     elif isinstance(lhs, float):
@@ -494,9 +547,9 @@ def _add(lhs: Any, rhs: Any) -> Any:
             return lhs + rhs
         if isinstance(rhs, str):
             try:
-                return lhs + float(rhs)
-            except ValueError as exc:
-                raise ColumnFailed(f"add: string is not a double: {rhs!r}") from exc
+                return lhs + expressions.go_parse_float(rhs)
+            except expressions.ExpressionError as exc:
+                raise _record_failure(exc, "add: ") from exc
     raise ColumnFailed(
         f"add called with unsupported types: ({type(lhs).__name__}, "
         f"{type(rhs).__name__})"

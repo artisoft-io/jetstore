@@ -1,6 +1,6 @@
 ---
 title: Expressions in the Python node
-description: The expression operators the Python node evaluates, arithmetic as Go evaluates it, the one pair it refuses, and what map_record's on_error does with an operator's error on a record.
+description: The expression operators the Python node evaluates, arithmetic and comparisons as Go evaluates them, the one pair it refuses, how a text is read as a number, and what map_record's on_error does with an operator's error on a record.
 kind: reference
 sidebar:
   order: 5
@@ -22,6 +22,35 @@ sidebar:
 `ABS`, `CONTAINS`, `CONTAINS_NO_CASE`, `NEW_UUID`, `DISTANCE_MONTHS`, `APPLY_FORMAT`,
 `APPLY_REGEX`, `FIND_AND_REPLACE`, `TO_ARRAY`, `TO_DATE`, and the `expr_proxy` and `function`
 leaves are refused.
+
+## A text read as a number
+
+**Every place Go reads a text as a number with `strconv`, the node reads it as `strconv` does**, not
+as Python's `int` and `float` do (since 2026-12-20; until then the comparisons, `to_bool`, literals,
+`nbr_rows` and `sum` read it through Python):
+
+| Where | Go reads it with | So |
+|---|---|---|
+| a comparison with an int, `nbr_rows`, `+ - *` beside an int | `utils.String2Int`: `strconv.Atoi`, else `strconv.ParseFloat` truncated | `'1.9'` is 1, `'1_000'` is 1000 |
+| a comparison with a double, `/`, `+ - *` beside a double | `strconv.ParseFloat` | `'0x1p-2'` is 0.25 |
+| a text as a decision (`filter`, a `case` leg, `AND`, `OR`, `NOT`) | `utils.String2Double`, whose error is dropped | a text that is not a number is false |
+| a literal `value` | `strconv.ParseFloat` when it holds a `.`, else `strconv.ParseInt` | `1_0` is an error, `1_0.5` is 10.5 |
+| `sum` beside an int, beside a double | `strconv.Atoi`, `strconv.ParseFloat` | `'1.0'` is not an int to add |
+
+So `' 5'`, `'5 '`, `'1__0'`, `'-nan'`, `'١'` and `'1e400'` are not numbers anywhere, where Python
+reads all six. An error carries Go's text: `error parsing  5 as int value: strconv.Atoi: parsing " 5":
+invalid syntax, also error parsing as float: strconv.ParseFloat: parsing " 5": invalid syntax`.
+
+**A NaN holds no ordering**: `<`, `<=`, `>` and `>=` are false with a NaN on either side, and `==`
+is false, as in Go. Until 2026-12-20 the node answered `1.5 > 'nan'` true.
+
+Compared with Go on 2026-12-20 (`String2Int`, `ToBool`, `strconv.Atoi`, `strconv.ParseFloat`, a
+literal's `parseValue`, and the six comparisons and `AND`, `OR`, `NOT` of `BuildEvalOperator`), over
+82 texts and 4,592 cases: the same answer and the same error text everywhere but one Go arm, which
+the node does not copy. **Go's `opLT` and `opLE` with a double on the left and a text on the right
+compare them the wrong way round**: `1.5 < '5'` is 0, and so `'5' > 1.5` is 0, because `opGT` and
+`opGE` swap their sides. The node answers 1. That is a defect of the Go operator, reported for repair
+in Go rather than reproduced here.
 
 ## Arithmetic
 
@@ -60,7 +89,8 @@ The four operators were compared with Go's on 2026-12-20 over every pair from a 
 An operator can fail on one record: a pattern that does not compile, `LENGTH` of a number, a text
 that is not a number. In Go the column's evaluator returns the error and `map_record` applies its
 `on_error` policy to it, and **since 2026-12-20 the Python node does the same**. Before, such an
-error ended the run whatever the policy said.
+error ended the run whatever the policy said. The message written is the error's own text after
+`map_record: `, as Go's `mapRecordErrorMessage` writes it.
 
 | `on_error` | The record | The error |
 |---|---|---|

@@ -270,3 +270,9 @@ the engines compares bytes.
 The authored column vocabulary is **six of the contract's fifteen types**: `select`, `value`, `eval`,
 `case`, `count`, `sum`. The other nine are refused by name with the reason, and the union of the two
 sets is asserted against the contract's own index, so a sixteenth type is refused by existing.
+
+**A `count` is 0 from the first row it reads**, counted or not, and null only when it read no row;
+**a `case` tells every branch that a row was read and calls `done` on every branch**, taken or not,
+so a `count` in a branch no row took is 0. Both are Go's since 2026-12-20 (`countColumnEval.rowRead`,
+`caseExprEvaluator.doneBranches`), and the node's since the same day: until then a count whose
+`where` rejected every row was null, and a case reached no branch at `done`.

@@ -953,7 +953,7 @@ def _refuse_what_cannot_be_merged(
             "is no decoder for it in the standard library, and treating it as "
             "uncompressed would write a file every reader accepts and none can "
             "parse. A stage channel's compression defaults to snappy in the "
-            "starter (validateOutputChannel), so an authored pipeline that wants "
+            "starter (validateOutputChConfig), so an authored pipeline that wants "
             "a mergeable stage must set compression: none."
         )
     if in_format.startswith("parquet") and nbr_files > 1:
