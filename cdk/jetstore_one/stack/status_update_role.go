@@ -40,9 +40,13 @@ import (
 // for executionStateMachineNames).
 //
 // LambdaExecutionRole keeps the statements the status update put on it while it shared the
-// role (states:StartExecution on every state machine, the pipeline hold's parameter), but for
+// role (states:StartExecution, the pipeline hold's parameter), but for
 // states:DescribeExecution: another Lambda of that role may start a pipeline
-// (SqsRegisterKeyLambda, or an installation-specific entry) and may have relied on them.
+// (SqsRegisterKeyLambda, or an installation-specific entry) and may have relied on them. Its
+// states:StartExecution names the same ARNs as this role's (StateMachineArns), since every
+// path that starts a pipeline takes the state machine from those three variables
+// (startStateMachine, jets/datatable/pipeline_execution.go); it was on every state machine
+// ("*") until 2026-12-20.
 
 // newStatusUpdateLambdaRole is StatusUpdateLambda's role, with its grants but the two added
 // where they are granted.
@@ -60,7 +64,7 @@ func (jsComp *JetStoreStackComponents) newStatusUpdateLambdaRole(stack awscdk.St
 	if jsComp.S3KmsKey != nil {
 		jsComp.S3KmsKey.GrantEncryptDecrypt(role)
 	}
-	if arns := jsComp.statusUpdateStartableStateMachineArns(); len(arns) > 0 {
+	if arns := jsComp.StateMachineArns(); len(arns) > 0 {
 		role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 			Actions:   jsii.Strings("states:StartExecution"),
 			Resources: &arns,
@@ -69,10 +73,12 @@ func (jsComp *JetStoreStackComponents) newStatusUpdateLambdaRole(stack awscdk.St
 	return role
 }
 
-// statusUpdateStartableStateMachineArns are the ARNs of the state machines the status update
-// may start, the ones its environment names: cpipesSM, and cpipesNativeSM and reportsSM when
-// the stack builds them (their ARN strings are empty otherwise, NewJetstoreOneStack).
-func (jsComp *JetStoreStackComponents) statusUpdateStartableStateMachineArns() []*string {
+// StateMachineArns are the ARN strings of the stack's state machines, the ones the
+// environment of every component that starts a pipeline names (JETS_CPIPES_SM_ARN,
+// JETS_CPIPES_NATIVE_SM_ARN, JETS_REPORTS_SM_ARN): cpipesSM, and cpipesNativeSM and reportsSM
+// when the stack builds them (their ARN strings are empty otherwise, NewJetstoreOneStack).
+// They are what the status update's role and LambdaExecutionRole may start.
+func (jsComp *JetStoreStackComponents) StateMachineArns() []*string {
 	var arns []*string
 	for _, arn := range []string{jsComp.CpipesSmArn, jsComp.CpipesNativeSmArn, jsComp.ReportsSmArn} {
 		if arn != "" {

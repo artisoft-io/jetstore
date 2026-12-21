@@ -56,7 +56,11 @@ func sorted(s ...string) []string {
 }
 
 func TestTheRealStacksToggles(t *testing.T) {
-	base, _ := synthRealStack(t, nil)
+	// One subtest a shape, so that what a shape sets is restored when its subtest ends
+	var base map[string]map[string]any
+	if !t.Run("nothing set", func(t *testing.T) { base, _ = synthRealStack(t, nil) }) {
+		t.FailNow()
+	}
 
 	// JETS_UI_HEALTH_CHECK_GRACE_PERIOD_SEC: unset leaves the grace period to CDK, which
 	// gives a service behind a load balancer 60 seconds; set, the UI service alone takes it.

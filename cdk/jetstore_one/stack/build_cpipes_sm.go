@@ -391,6 +391,10 @@ func (jsComp *JetStoreStackComponents) buildCpipesSMInternal(stack awscdk.Stack,
 	jsComp.SourceBucket.GrantReadWrite(cpipesSM.Role(), nil)
 	jsComp.GrantReadWriteFromExternalBuckets(stack, cpipesSM.Role())
 	jsComp.RdsSecret.GrantRead(cpipesSM.Role(), nil)
-	jsComp.GrantEncryptDecryptExternalKmsKey(cpipesSM.Role())
+	// No KMS key: the state machine reads and writes no S3 object itself (its states invoke
+	// Lambdas and run an ECS task, each with its own role, and the distributed maps that
+	// would read the bucket are commented out above), so the keys of JETS_S3_KMS_KEY_ARN and
+	// EXTERNAL_S3_KMS_KEY_ARN it was given until 2026-12-20 (GrantEncryptDecryptExternalKmsKey)
+	// were never used.
 	return
 }

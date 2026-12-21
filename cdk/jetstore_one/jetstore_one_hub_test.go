@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -46,8 +47,11 @@ var realStackEnv = map[string]string{
 }
 
 // realStackUnset are variables that would take the synth to the network, or change
-// what it builds, when the shell running the test has them set.
-var realStackUnset = []string{"JETS_GIT_ACCESS", "JETS_VPC_ID", "JETS_STACK_ID", "JETS_STACK_SUFFIX", "JETS_BUCKET_NAME",
+// what it builds, when the shell running the test has them set. Every variable a test's
+// shape sets is one of them (or of realStackEnv, or a hub or spoke setting), which
+// synthRealStackWith checks: each synth sets them all empty first, so a shape cannot carry
+// a value into the next synth of the same test.
+var realStackUnset = []string{"CPIPES_LAMBDA_ECR_REPO_ARN", "JETS_GIT_ACCESS", "JETS_VPC_ID", "JETS_STACK_ID", "JETS_STACK_SUFFIX", "JETS_BUCKET_NAME",
 	"JETS_API_GATEWAY_LAMBDA_ENTRY", "JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY", "JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY",
 	"JETS_SNS_ALARM_TOPIC_ARN", "DEPLOY_CPIPES_NATIVE", "JETS_ELB_MODE", "JETS_CERT_ARN", "BASTION_HOST_KEYPAIR_NAME",
 	"JETS_CPIPES_NODE_LAMBDA_ENTRY", "JETS_REGISTER_KEY_LAMBDA_ENTRY", "JETS_API_GATEWAY_EXEC_ROLE_NAME",
@@ -78,7 +82,13 @@ func synthRealStack(t *testing.T, set map[string]string) (resources, outputs map
 // synthRealStackWith is synthRealStack with opts.
 func synthRealStackWith(t *testing.T, set map[string]string, opts synthOptions) (resources, outputs map[string]map[string]any) {
 	t.Helper()
-	for _, name := range append(slices.Clone(realStackUnset), append(hubtransport.HubSettingNames(), hubtransport.SpokeSettingNames()...)...) {
+	cleared := append(slices.Clone(realStackUnset), append(hubtransport.HubSettingNames(), hubtransport.SpokeSettingNames()...)...)
+	for _, name := range append(slices.Sorted(maps.Keys(set)), opts.unset...) {
+		if _, required := realStackEnv[name]; !required && !slices.Contains(cleared, name) {
+			t.Fatalf("the shape sets %s, which is not in realStackUnset: a synth after this one in the same test would inherit it", name)
+		}
+	}
+	for _, name := range cleared {
 		t.Setenv(name, "")
 	}
 	for k, v := range realStackEnv {

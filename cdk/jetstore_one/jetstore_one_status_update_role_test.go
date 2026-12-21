@@ -10,7 +10,7 @@ import (
 // The status update Lambda's role (newStatusUpdateLambdaRole, stack/status_update_role.go):
 // StatusUpdateLambda runs as a role no other Lambda has, holding what the status update does
 // and nothing else, and LambdaExecutionRole keeps every statement it had but
-// states:DescribeExecution.
+// states:DescribeExecution, its states:StartExecution on the same state machines.
 
 // policyStatementsOf returns the statements of the template's policies attached to role,
 // by their actions, as JSON: the resources of each statement of those actions, as JSON.
@@ -125,13 +125,15 @@ func TestTheStatusUpdateLambdaHasItsOwnRole(t *testing.T) {
 				}
 			}
 
-			// The shared role keeps what the status update put on it, but DescribeExecution
+			// The shared role keeps what the status update put on it, but DescribeExecution, and
+			// starts the stack's state machines, as the status update does (it started every
+			// state machine, "*", until 2026-12-20)
 			sharedText := jsonText(t, policyStatementsOf(t, resources, shared))
 			if strings.Contains(sharedText, "states:DescribeExecution") {
 				t.Error("the shared role still has states:DescribeExecution")
 			}
 			sharedStatements := policyStatementsOf(t, resources, shared)
-			for action, resource := range map[string]string{`"states:StartExecution"`: `"*"`, `"ssm:GetParameter"`: hold} {
+			for action, resource := range map[string]string{`"states:StartExecution"`: list(startable), `"ssm:GetParameter"`: hold} {
 				if !slices.Equal(sharedStatements[action], []string{resource}) {
 					t.Errorf("the shared role: %s on %v, want %s alone", action, sharedStatements[action], resource)
 				}

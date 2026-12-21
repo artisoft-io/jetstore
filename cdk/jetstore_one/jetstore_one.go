@@ -478,16 +478,17 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// Also to the shared Lambda role & register key lambda. The status update Lambda's own
 	// role names the state machines it starts (newStatusUpdateLambdaRole); the shared role
 	// keeps the statement it carried while the status update Lambda shared it, for its
-	// Lambdas that start a pipeline (SqsRegisterKeyLambda, an installation-specific entry)
+	// Lambdas that start a pipeline (SqsRegisterKeyLambda, an installation-specific entry).
+	// It names the same ARNs, the ones those Lambdas' environment carries: a pipeline is
+	// started on the ARN of JETS_CPIPES_SM_ARN, JETS_CPIPES_NATIVE_SM_ARN or
+	// JETS_REPORTS_SM_ARN (startStateMachine, jets/datatable/pipeline_execution.go). They are
+	// the ARN strings rather than the state machines' attributes: the state machines invoke
+	// Lambdas of this role, so naming the attributes would be a circular dependency. Until
+	// 2026-12-20 the statement was on "*" for that reason.
+	startableArns := jsComp.StateMachineArns()
 	jsComp.LambdaExecutionRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Actions: jsii.Strings("states:StartExecution"),
-		// Needed to use ALL resources to avoid circular depedency
-		Resources: jsii.Strings("*"),
-		// Resources: &[]*string{
-		// 	jsComp.CpipesSM.StateMachineArn(),
-		// 	jsComp.CpipesNativeSM.StateMachineArn(),
-		// 	jsComp.ReportsSM.StateMachineArn(),
-		// },
+		Actions:   jsii.Strings("states:StartExecution"),
+		Resources: &startableArns,
 	}))
 	jsComp.RegisterKeyV2Lambda.AddToRolePolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		Actions: jsii.Strings("states:StartExecution"),

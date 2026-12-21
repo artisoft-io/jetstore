@@ -27,8 +27,15 @@ func alarmActions(resources map[string]map[string]any) map[string][]any {
 }
 
 func TestTheRealStacksAlarmsSendToTheTopic(t *testing.T) {
-	without, _ := synthRealStack(t, nil)
-	with, _ := synthRealStack(t, map[string]string{"JETS_SNS_ALARM_TOPIC_ARN": testAlarmTopicArn})
+	// One subtest a shape, so that what a shape sets is restored when its subtest ends
+	var without, with map[string]map[string]any
+	t.Run("without a topic", func(t *testing.T) { without, _ = synthRealStack(t, nil) })
+	t.Run("with a topic", func(t *testing.T) {
+		with, _ = synthRealStack(t, map[string]string{"JETS_SNS_ALARM_TOPIC_ARN": testAlarmTopicArn})
+	})
+	if without == nil || with == nil {
+		t.Fatal("a shape did not synthesise")
+	}
 
 	withoutActions, withActions := alarmActions(without), alarmActions(with)
 	var withoutIds, withIds []string

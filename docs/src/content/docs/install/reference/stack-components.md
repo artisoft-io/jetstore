@@ -188,7 +188,7 @@ Terminal state reporting for every state machine.
 - **Security**: the state machines are named by their ARN strings, built before the state machines
   exist, not by the state machines' attributes, which would be a circular dependency (the state
   machines invoke this Lambda). Until 2026-12-20 the grant was `StartExecution` on `*`, on the shared
-  role, which keeps it.
+  role, which keeps a `StartExecution` of its own, on the same ARN strings since that day.
 - **Integrations**: Aurora, S3, Step Functions, notification endpoints.
 - **Run manifest**: this Lambda is also where the run manifest is produced, for a compute pipes
   run that completed and for no other terminal status. It is written to
@@ -368,7 +368,8 @@ Rotates all four secrets.
 
 - **IAM / SG**: CDK-generated roles per machine, plus an explicit `ecs:RunTask` statement scoped to
   the task definition ARN — added because a state machine must be allowed to run *all revisions* of
-  a task definition.
+  a task definition. The compute pipes machines' roles hold no KMS key since 2026-12-20: a state
+  machine reads no object (see [KMS keys](/docs/install/planning/network-and-security/#kms-keys)).
 - **Security**: ECS tasks run in isolated subnets with `AssignPublicIp: false`; every failure path is
   caught by `MkCatchProps` and routed to the status-update Lambda, so failures are recorded rather
   than silent. An execution that times out or is stopped is not a failure of any task, and reaches
