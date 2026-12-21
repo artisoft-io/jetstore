@@ -1,6 +1,10 @@
 package compute_pipes
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+)
 
 // outputTableChannel is the channel an output table's writer drains: the one
 // named by the table's key.
@@ -29,4 +33,21 @@ func (r *ChannelRegistry) outputTableChannel(tbl *TableSpec) (*Channel, error) {
 			"no output_channel of type sql names output_table_key '%s'", tbl.Key, tbl.Key)
 	}
 	return ch, nil
+}
+
+// newOutputTableWriter is the writer of output table tbl, draining ch, the
+// table's channel (outputTableChannel).
+//
+// The DAG edge it reports is from that channel to the output table, named by
+// its key rather than by tableIdentifier: the table name is env-var substituted
+// and is not unique across the output_tables entries of a config. It reports
+// WhenFalse from this registry's count of the operators that were to write ch
+// (writtenOnlyByWhenFalse).
+func (r *ChannelRegistry) newOutputTableWriter(ch *Channel, tableIdentifier pgx.Identifier, tbl *TableSpec,
+	done chan struct{}, errCh chan error) *WriteTableSource {
+	wt := NewWriteTableSource(ch.Channel, tableIdentifier, ch.Config.Columns,
+		ch.Name, tbl.Key, tbl.ChannelSpecName, done, errCh)
+	name := ch.Name
+	wt.whenFalse = func() bool { return r.writtenOnlyByWhenFalse(name) }
+	return wt
 }

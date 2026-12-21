@@ -32,8 +32,13 @@ type WriteTableSource struct {
 	inputChannel  string
 	outputChannel string
 	channelSpec   string
-	errCh         chan error
-	done          chan struct{}
+	// whenFalse, when set, says whether every operator that was to write the
+	// writer's channel was passed over by its when (writtenOnlyByWhenFalse). It
+	// is read once the channel has closed, when the operators have all been
+	// built or passed over.
+	whenFalse func() bool
+	errCh     chan error
+	done      chan struct{}
 }
 
 func NewWriteTableSource(source <-chan []any, tableIdentifier pgx.Identifier, columns []string,
@@ -151,6 +156,7 @@ func (wt *WriteTableSource) WriteTable(dbpool *pgxpool.Pool, done chan struct{},
 	// log.Println("** DONE writing to database, writing to copy2DbResultCh (ComputePipesResult)")
 	r := wt.result()
 	r.CopyRowCount = recCount
+	r.WhenFalse = recCount == 0 && wt.whenFalse != nil && wt.whenFalse()
 	copy2DbResultCh <- r
 }
 

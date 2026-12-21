@@ -10,7 +10,8 @@ sidebar:
 check what produced it. Anything here that changes is a breaking change for them, which is why
 the document carries a version and why this page states what is guaranteed and what is not.
 
-Added 2026-09-21. `inputs` and `files_read` added 2026-12-04, within `v1` (§3.3).
+Added 2026-09-21. `inputs` and `files_read` added 2026-12-04, within `v1` (§3.3). An entry's
+`when_false` added 2026-12-20, within `v1` (§3.4).
 
 ---
 
@@ -136,6 +137,7 @@ handle two shapes to learn one thing, and the authored split is recoverable from
 | `sinks_count` | How many sink instances the run folded into this deliverable. A splitter writing one output channel into many partitions reports one each |
 | `error_message` | What the writers reported for this deliverable, if anything. A completed run can still have carried an error on a channel |
 | `note` | The manifest's own reservation about the entry, in prose. Empty is the ordinary case |
+| `when_false` | `true` when nothing was written because the operator writing this deliverable was passed over by its `when`, on every worker. Absent otherwise. See §3.4 |
 
 ### 3.3 The inputs
 
@@ -160,6 +162,30 @@ An `inputs` entry is one registered input, as `pipeline_execution_status` names 
 key, or under the stage folder the step reads, as listed when the run started, each with its size in
 bytes. It is the sharding step's list alone: a merged input is named in `inputs`, and its files are
 not listed here.
+
+### 3.4 A deliverable passed over by its `when`
+
+**Added 2026-12-20, as a new field within `v1`.** An operator of a pipeline may carry a `when`, and
+one whose `when` is false is not run: a database load meant to be skipped on some runs is written
+this way. Its table's writer still runs, finds nothing on its channel, and records what an empty load
+records. So such an entry is `written: true`, with `records_count: 0` and `sinks_count` as usual,
+exactly as a load that ran and matched no row; `when_false: true` is what tells the two apart.
+
+It is `true` only when every operator that was to write the deliverable was passed over, on every
+worker of every step that writes it. One that ran makes the count a measurement, and the field is
+absent. **It is omitted rather than written `false`**, so a manifest of a run that passed over
+nothing is byte for byte what it was before the field existed, and an absent `when_false` reads the
+same in a manifest written before 2026-12-20 and in one written since: the run is not known to have
+passed the deliverable over.
+
+Two cases it does not cover. A whole step whose `when` is false is not run at all, so its tables
+have no writer, and an entry written only by that step is `written: false`; the run's
+`pipeline_execution_status.skipped_steps` names the step. And a table fed by the built-in error
+reporting (`jetsapi.process_errors` through the synthesised error channels) never carries the
+field, since its rows arrive from many operators through one channel.
+
+The field is read from `jetsapi.pipeline_execution_channel_details.when_false`. A database whose
+`update_db` has not added that column still gets a manifest, without the field.
 
 ## 4. `records_count: null` is not zero
 
