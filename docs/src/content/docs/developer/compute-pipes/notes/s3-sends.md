@@ -63,10 +63,12 @@ clock. Another copy to the same key whose upload was created inside that window 
 and would fail; that is a second writer of the same object at the same moment. A listing or an abort
 that fails is logged and does not fail the copy. A creation sent once lists nothing.
 
-JetStore adds no lifecycle rule to a bucket, and a client bucket's own lifecycle policy is the
-client's. An upload left behind in a way the copy cannot see, for example by a process stopped
+JetStore adds no lifecycle rule to a bucket unless the deployment sets `JETS_S3_LIFECYCLE_JSON`
+([Bucket lifecycle rules](/docs/install/reference/stack-components/#bucket-lifecycle-rules-optional)),
+and then only rules of its own, under the prefixes named; a client bucket's other lifecycle rules are
+the client's. An upload left behind in a way the copy cannot see, for example by a process stopped
 between the creation and its abort, is ended only by such a rule, if the bucket has one
-(`AbortIncompleteMultipartUpload`).
+(`AbortIncompleteMultipartUpload`, which each of the deployment's own rules carries, at 7 days).
 
 ## A body is re-read from its start, and a stream is sent once
 

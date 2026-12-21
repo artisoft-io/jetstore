@@ -115,6 +115,12 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// 	encryption: s3.BucketEncryption.S3_MANAGED,
 	// 	blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL
 	// });
+	// The expiration rules of JETS_S3_LIFECYCLE_JSON, refused here when they do not parse.
+	// Unset, there are none and neither kind of bucket changes (stack/s3_lifecycle.go).
+	lifecycleRules, err := jetstorestack.S3LifecycleRulesFromEnv()
+	if err != nil {
+		log.Panicf("Terminated due to an invalid env variable: %v", err)
+	}
 	bucketName := os.Getenv("JETS_BUCKET_NAME")
 	if bucketName == "" {
 		sb := awss3.NewBucket(stack, props.MkId("JetStoreBucket"), &awss3.BucketProps{
@@ -124,6 +130,7 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 			Versioned:         jsii.Bool(true),
 			// AccessControl: awss3.BucketAccessControl_BUCKET_OWNER_FULL_CONTROL,
 			ServerAccessLogsPrefix: jsii.String("AccessLogs/"),
+			LifecycleRules:         jetstorestack.CreatedBucketLifecycleRules(props.LifecycleRulePrefix(), lifecycleRules),
 		})
 		if phiTagName != nil {
 			awscdk.Tags_Of(sb).Add(phiTagName, jsii.String("true"), nil)
@@ -138,6 +145,7 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		jsComp.SourceBucket = sb
 	} else {
 		jsComp.SourceBucket = awss3.Bucket_FromBucketName(stack, jsii.String("ExistingBucket"), jsii.String(bucketName))
+		jsComp.BuildImportedBucketLifecycle(stack, props, lifecycleRules)
 	}
 	awscdk.NewCfnOutput(stack, jsii.String("JetStoreBucketName"), &awscdk.CfnOutputProps{
 		Value: jsComp.SourceBucket.BucketName(),
@@ -613,6 +621,16 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_PIVOT_YEAR_TIME_PARSING (optional, pivot year used in date_util.ParseDateTime function)
 // JETS_ADMIN_EMAIL (optional, email of build-in admin, default: admin)
 // JETS_BUCKET_NAME (optional, use existing bucket by name, create new bucket if empty)
+// JETS_S3_LIFECYCLE_JSON (optional, default none) expiration rules for the JetStore bucket, a JSON
+//   object from object-key prefix to whole days, e.g. {"jetstore/stage/process_name=": 15, "jetstore/output/": 90}.
+//   Keys are taken verbatim, so a folder's prefix ends in "/" ("jetstore/in" also matches "jetstore/input/").
+//   Each rule, with ID jetstore<JETS_STACK_SUFFIX>-<n> by sorted prefix, expires current versions after the
+//   days given, noncurrent versions after 1 day and incomplete multipart uploads after 7. A created bucket
+//   takes them in its LifecycleRules; an imported one (JETS_BUCKET_NAME) gets them from a custom resource
+//   (lambdas/s3_lifecycle), which keeps every rule it did not write, and runs during cdk deploy only, when
+//   the value changes. Unset, empty or {}: no rule and no resource. A value that is not an object of
+//   positive whole days, has a key that is empty, starts with "/" or is given twice, or has more than 1000
+//   entries stops the synth (S3LifecycleRulesFromEnv, stack/s3_lifecycle.go).
 // JETS_CERT_ARN (not required unless JETS_ELB_MODE==public)
 // JETS_CPIPES_TASK_CPU allocated cpu in vCPU units
 // JETS_CPIPES_TASK_MEM_LIMIT_MB memory limit, based on fargate table
@@ -917,6 +935,7 @@ func main() {
 	log.Println("env ENVIRONMENT:", os.Getenv("ENVIRONMENT"))
 	log.Println("env JETS_ADMIN_EMAIL:", os.Getenv("JETS_ADMIN_EMAIL"))
 	log.Println("env JETS_BUCKET_NAME:", os.Getenv("JETS_BUCKET_NAME"))
+	log.Println("env JETS_S3_LIFECYCLE_JSON:", os.Getenv("JETS_S3_LIFECYCLE_JSON"))
 	log.Println("env JETS_CERT_ARN:", os.Getenv("JETS_CERT_ARN"))
 	log.Println("env JETS_CPIPES_TASK_CPU:", os.Getenv("JETS_CPIPES_TASK_CPU"))
 	log.Println("env JETS_CPIPES_TASK_MEM_LIMIT_MB:", os.Getenv("JETS_CPIPES_TASK_MEM_LIMIT_MB"))
@@ -1095,6 +1114,10 @@ func main() {
 		log.Println("Warning: env var JETS_CUSTOM_BUTTONS_CONFIG_JSON is not valid JSON; it is passed to the UI service unchanged and the apiserver will serve no custom buttons")
 	}
 	if _, err := jetstorestack.ExternalBucketNames(os.Getenv("EXTERNAL_BUCKETS")); err != nil {
+		hasErr = true
+		errMsg = append(errMsg, err.Error())
+	}
+	if _, err := jetstorestack.S3LifecycleRulesFromEnv(); err != nil {
 		hasErr = true
 		errMsg = append(errMsg, err.Error())
 	}

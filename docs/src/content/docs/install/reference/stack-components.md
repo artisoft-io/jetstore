@@ -402,7 +402,8 @@ Rotates all four secrets.
   `DisallowPublicAccess()`, and `RemovalPolicy_DESTROY` with `AutoDeleteObjects`. An **imported**
   bucket is never destroyed. `EXTERNAL_BUCKETS` and `EXTERNAL_S3_KMS_KEY_ARN` extend read/write and
   KMS grants to third-party buckets; a name in `EXTERNAL_BUCKETS` that is not a bucket stops the
-  synth (see [Required variables](/docs/install/reference/required-variables/)).
+  synth (see [Required variables](/docs/install/reference/required-variables/)). No lifecycle rule
+  is set unless `JETS_S3_LIFECYCLE_JSON` is; see [Bucket lifecycle rules](#bucket-lifecycle-rules-optional).
 - **Aurora Serverless v2 Postgres**: isolated subnets, `StorageEncrypted`, `DeletionProtection`,
   parameter `rds.force_ssl=1`, CloudWatch `postgresql` log export with 3-month retention, credentials
   in a rotated `DatabaseSecret`. Version from `JETS_DB_VERSION` (`major.minor`, default 15.10), or
@@ -412,6 +413,76 @@ Rotates all four secrets.
   (32, punctuation excluded), plus the RDS `DatabaseSecret`. All four are on the same rotation
   schedule.
 - **VPC**: `RestrictDefaultSecurityGroup: true` and **flow logs on all traffic**.
+
+## Bucket lifecycle rules (optional)
+
+Expires objects of the JetStore bucket by key prefix, from `JETS_S3_LIFECYCLE_JSON`. Without a rule,
+what a pipeline leaves under the stage prefix is kept for ever.
+
+- **The value** is a JSON object from an object-key prefix to an expiration in whole days:
+  `{"jetstore/stage/process_name=": 15, "jetstore/output/": 90}`. Keys are taken **verbatim** and S3
+  matches them as plain prefixes, so a folder's prefix should end in `/`: `jetstore/in` also matches
+  `jetstore/input/`. A value that is not an object of positive whole numbers, a key that is empty,
+  starts with `/`, has leading or trailing whitespace or is given twice, or more than 1000 entries (S3's
+  limit for a bucket) stops the synth with a message naming the variable (`S3LifecycleRulesFromEnv`,
+  `cdk/jetstore_one/stack/s3_lifecycle.go`; the parser is `ParseRules` in `jets/s3lifecycle`).
+- **Unset, empty or `{}`, the deployment sets nothing**: the bucket's lifecycle configuration is left
+  as it is, and the template is the one the stack synthesised before the variable existed. A site
+  that manages its bucket's rules itself leaves it unset.
+- **Each rule** has the ID `jetstore<JETS_STACK_SUFFIX>-<n>`, numbered in the sorted order of the
+  prefixes, is enabled, is filtered by the prefix, expires current objects after the days given,
+  expires noncurrent versions 1 day after they become noncurrent, and removes the parts of a multipart
+  upload not completed after 7 days. **The bucket is versioned when the stack creates it**, so an
+  expiration there makes the object a noncurrent version under a delete marker, and the
+  noncurrent-version expiration removes it a day later; on an unversioned bucket that part of the
+  rule has nothing to act on.
+- **A created bucket** (`JETS_BUCKET_NAME` unset) carries the rules in its own `LifecycleRules`, set by
+  CloudFormation with the bucket.
+- **An imported bucket** (`JETS_BUCKET_NAME` set), which CloudFormation cannot configure, gets a custom
+  resource, `JetStoreBucketLifecycle` (`Custom::S3BucketLifecycle`), backed by the Go Lambda
+  `S3LifecycleLambda` (`cdk/jetstore_one/lambdas/s3_lifecycle`), bundled like the stack's other Go
+  Lambdas, with its own role and a log group kept three months. The Lambda runs outside the VPC: it
+  calls S3's API and answers CloudFormation, and needs nothing in the VPC. A bucket policy that
+  refuses requests not made through a VPC endpoint refuses it too, and the deployment fails and rolls
+  back.
+- **It changes only its own rules.** S3 replaces a bucket's whole lifecycle configuration on every
+  write, so the Lambda reads the configuration, removes the rules whose ID is this stack's prefix
+  (`jetstore<JETS_STACK_SUFFIX>-`) followed by digits, adds the rules of the value, and writes it back.
+  **Every other rule is written back exactly as it was read**: the site's own rules, and the rules of
+  another stack on the same bucket, whose suffix gives them another prefix. On a Delete it removes its
+  own rules and, when no rule is left, deletes the configuration. A merge that would leave more than
+  1000 rules on the bucket is refused, and the deployment fails and rolls back.
+- **IAM**: `s3:GetLifecycleConfiguration` and `s3:PutLifecycleConfiguration` on the bucket's ARN only
+  (deleting the configuration is authorised by the second), and the basic execution role's log
+  permissions. `cdk/bootstrap_aws` is unchanged: the deploy role only assumes the CDK roles, and the
+  CDK execution role creates the Lambda and its role. **A site whose CDK bootstrap narrowed the
+  execution policy must let it create a Lambda function and an IAM role.**
+
+**When the Lambda runs.** Only during `cdk deploy`, and only when CloudFormation sees the custom
+resource change:
+
+- **Create**, on the first deployment that sets the variable;
+- **Update**, when its value changes (the rules are compared in a canonical form, so other spacing or
+  key order is not a change), or when the bucket or the stack suffix does;
+- **Delete**, when the variable is unset, `JETS_BUCKET_NAME` is unset, or the stack is destroyed.
+
+A redeployment with the value unchanged does not run it. So **a rule of this stack's edited by hand
+stays edited until the value changes**, and one deleted by hand stays deleted; there is deliberately
+no setting that rewrites the rules on every deployment. The read and the write have no conditional
+form: **do not edit the bucket's lifecycle rules by hand while a deployment is running**, or the edit
+may be lost. A call that fails fails the deployment, and the rollback runs the Lambda again with the
+previous value, which restores the previous rules.
+
+**Two cautions about what to expire.**
+
+- **Expiring the input prefix** makes the files under it impossible to resubmit once they are gone: a
+  registration in the database still names the file, and the file is no longer there.
+- **Expiring a domain entity's prefix sooner than a pipeline's lookback** makes that pipeline read
+  fewer periods than it is configured for, with no error: the older files are simply not found.
+
+**Run manifests are not under the stage prefix.** They are written under `JETS_s3_RUN_MANIFEST_PREFIX`
+(default: the input prefix with `/input` replaced by `/run_manifests`), so a rule on
+`<stage>/process_name=` does not reach them.
 
 ## Operations
 
