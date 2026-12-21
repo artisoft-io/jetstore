@@ -73,6 +73,11 @@ import (
 //     columns than its writer's spec (trap 6), and a bare string under rdf:type
 //     in a rule_config (trap 7). None fires on the 116 configurations of the
 //     six workspaces measured on 2026-12-20;
+//   - two aggregate columns of one list writing one output column with kinds
+//     the start does not refuse, two counts or a sum and a min, which add into
+//     one value (aggregateColumnSharingFindings, 2026-12-20). The start says
+//     nothing of it: a pipeline that runs, runs unchanged. One in the 116
+//     configurations of the six workspaces measured on 2026-12-20;
 //   - every field ComputePipesConfig does not know, which the start ignores: a
 //     misspelt key is a setting that silently does not apply. Each is named
 //     with its JSON Pointer (unknownConfigFields); until 2026-11-14 only the
@@ -168,6 +173,7 @@ func ValidateConfigDocument(content string) []wsvalidate.Finding {
 	}
 	findings = append(findings, claimSetSummaryDocumentFindings(&cfg)...)
 	findings = append(findings, configTrapFindings(&cfg)...)
+	findings = append(findings, aggregateColumnSharingFindings(&cfg)...)
 	unknown := unknownConfigFields([]byte(content))
 	for _, path := range unknown {
 		findings = append(findings, wsvalidate.Finding{
