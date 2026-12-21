@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsrds"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssecretsmanager"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssns"
+	sfn "github.com/aws/aws-cdk-go/awscdk/v2/awsstepfunctions"
 	jsii "github.com/aws/jsii-runtime-go"
 )
 
@@ -313,6 +314,115 @@ func (jsComp *JetStoreStackComponents) AddLambdaErrorAlarms(stack awscdk.Stack, 
 		})
 		if alarmAction != nil {
 			alarm.AddAlarmAction(alarmAction)
+		}
+	}
+}
+
+// State machine execution alarms
+// ------------------------------
+// A state machine execution that times out or is aborted stops where it is: a task's
+// States.ALL catch (MkCatchProps) catches the errors of its own state, not the end of the
+// execution, so the status update never runs. The run's row in pipeline_execution_status
+// then stays submitted until StartPendingTasks marks it timed_out, which it does once the row
+// has been submitted ten minutes longer than JETS_CPIPES_SM_TIMEOUT_MIN (timeOutSubmittedSQL,
+// jets/datatable/pipeline_execution.go); nothing writes a failed-run metric, so
+// autoServerFailed does not fire. Step Functions counts both ends of an execution in its own
+// metrics, ExecutionsTimedOut and ExecutionsAborted (namespace AWS/States, dimension
+// StateMachineArn), so each state machine that runs a pipeline or reports gets an alarm on
+// each. The timeout is the state machine's own: cpipesSM's and cpipesNativeSM's
+// JETS_CPIPES_SM_TIMEOUT_MIN, 60 minutes by default (buildCpipesSMInternal), and reportsSM's
+// one hour (BuildRunReportsSM). An abort is a StopExecution, from the console or the API.
+//
+// Every state machine field of JetStoreStackComponents is listed in stateMachineAlarms, or in
+// stateMachineAlarmExcluded with its reason, so the coverage test can tell an exclusion from an
+// omission.
+
+// stateMachineAlarmPeriodMinutes is the period of the state machine alarms, the period of the
+// event-driven alarms above.
+const stateMachineAlarmPeriodMinutes = 5
+
+// stateMachineAlarm is one state machine to watch. Field names the JetStoreStackComponents field
+// the state machine is held in, and gives the alarms their names.
+type stateMachineAlarm struct {
+	Field        string
+	StateMachine sfn.StateMachine
+}
+
+// stateMachineAlarmExcluded names the state machine fields of JetStoreStackComponents
+// deliberately left without the execution alarms, with the reason. None is today.
+var stateMachineAlarmExcluded = map[string]string{}
+
+// stateMachineAlarmMetrics are the two metrics alarmed on each state machine: the end of an
+// execution that the status update does not see. Suffix is the end of the alarm's name.
+var stateMachineAlarmMetrics = []struct {
+	Suffix string
+	What   string
+	Metric func(sfn.StateMachine, *awscloudwatch.MetricOptions) awscloudwatch.Metric
+}{
+	{"ExecutionsTimedOut", "an execution ran past the state machine's timeout",
+		func(sm sfn.StateMachine, o *awscloudwatch.MetricOptions) awscloudwatch.Metric {
+			return sm.MetricTimedOut(o)
+		}},
+	{"ExecutionsAborted", "an execution was stopped (StopExecution)",
+		func(sm sfn.StateMachine, o *awscloudwatch.MetricOptions) awscloudwatch.Metric {
+			return sm.MetricAborted(o)
+		}},
+}
+
+// stateMachineAlarms lists every state machine that runs a pipeline or reports, built or not: a
+// state machine the deployment did not build (cpipesNativeSM without DEPLOY_CPIPES_NATIVE,
+// reportsSM with JETS_SKIP_REPORTS_SM) has a nil StateMachine and is skipped by
+// AddStateMachineAlarms.
+func (jsComp *JetStoreStackComponents) stateMachineAlarms() []stateMachineAlarm {
+	return []stateMachineAlarm{
+		{Field: "CpipesSM", StateMachine: jsComp.CpipesSM},
+		{Field: "CpipesNativeSM", StateMachine: jsComp.CpipesNativeSM},
+		{Field: "ReportsSM", StateMachine: jsComp.ReportsSM},
+	}
+}
+
+// stateMachineAlarmNames are the names of the alarms AddStateMachineAlarms may create, for
+// every state machine listed, built or not (stackAlarmNames).
+func (jsComp *JetStoreStackComponents) stateMachineAlarmNames(props *JetstoreOneStackProps) []string {
+	var names []string
+	for _, sa := range jsComp.stateMachineAlarms() {
+		for _, m := range stateMachineAlarmMetrics {
+			names = append(names, *props.MkId(sa.Field + m.Suffix))
+		}
+	}
+	return names
+}
+
+// AddStateMachineAlarms adds, on each state machine the stack built, an alarm on its
+// ExecutionsTimedOut and one on its ExecutionsAborted: one execution, summed over five
+// minutes, in one datapoint. Missing data -- no execution ending that way -- is not breaching.
+// Like every other alarm here, each is created whether or not JETS_SNS_ALARM_TOPIC_ARN is set,
+// and sends to the topic only when it is.
+func (jsComp *JetStoreStackComponents) AddStateMachineAlarms(stack awscdk.Stack, alarmAction awscloudwatch.IAlarmAction, props *JetstoreOneStackProps) {
+	for _, sa := range jsComp.stateMachineAlarms() {
+		if sa.StateMachine == nil {
+			continue
+		}
+		for _, m := range stateMachineAlarmMetrics {
+			alarm := awscloudwatch.NewAlarm(stack, props.MkId(sa.Field+m.Suffix+"Alarm"), &awscloudwatch.AlarmProps{
+				AlarmName:         props.MkId(sa.Field + m.Suffix),
+				EvaluationPeriods: jsii.Number(1),
+				DatapointsToAlarm: jsii.Number(1),
+				Threshold:         jsii.Number(1),
+				AlarmDescription: jsii.String(fmt.Sprintf(
+					"%s %s >= 1 for 1 datapoints within %d minutes: %s, so its status update did not run "+
+						"and its run stays submitted until it is marked timed_out; see the execution's history",
+					sa.Field, m.Suffix, stateMachineAlarmPeriodMinutes, m.What)),
+				ComparisonOperator: awscloudwatch.ComparisonOperator_GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+				TreatMissingData:   awscloudwatch.TreatMissingData_NOT_BREACHING,
+				Metric: m.Metric(sa.StateMachine, &awscloudwatch.MetricOptions{
+					Period:    awscdk.Duration_Minutes(jsii.Number(stateMachineAlarmPeriodMinutes)),
+					Statistic: jsii.String("Sum"),
+				}),
+			})
+			if alarmAction != nil {
+				alarm.AddAlarmAction(alarmAction)
+			}
 		}
 	}
 }

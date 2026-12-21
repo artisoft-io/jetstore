@@ -240,8 +240,9 @@ func (jsComp *JetStoreStackComponents) ApiserverRole() awsiam.Role {
 // stackAlarmNames are the names of every CloudWatch alarm the stack may create, with
 // the stack's suffix (props.MkId): AddJetStoreAlarms, AddElbAlarms on the UI's load
 // balancer, AddRdsAlarms, AddLambdaErrorAlarms for every Lambda it may watch, built or
-// not, and the hub's own when the stack is a hub. The publisher reads the states of
-// these alarms and no others (jets/hub/publish), because an account may hold the alarms
+// not, AddStateMachineAlarms for every state machine it may watch, built or not, and
+// the hub's own when the stack is a hub. The publisher reads the states of these
+// alarms and no others (jets/hub/publish), because an account may hold the alarms
 // of several stacks and only their names tell them apart: with JETS_STACK_SUFFIX unset
 // a name has no suffix, so no rule on the name alone would do. A name listed for an
 // alarm the deployment did not build reads nothing.
@@ -263,6 +264,7 @@ func (jsComp *JetStoreStackComponents) stackAlarmNames(props *JetstoreOneStackPr
 	for _, la := range jsComp.lambdaErrorAlarms() {
 		names = append(names, *props.MkId(la.Field + "Errors"))
 	}
+	names = append(names, jsComp.stateMachineAlarmNames(props)...)
 	if hub {
 		for _, a := range hubAlarms {
 			names = append(names, *props.MkId("hub" + a.metric))

@@ -403,7 +403,8 @@ Rotates all four secrets.
 
 ## Operations
 
-- **Alarms** (`jetstore_alarms.go`): pipeline failures (`autoLoaderFailed`, `autoServerFailed`), ELB
+- **Alarms** (`jetstore_alarms.go`): pipeline failures (`autoLoaderFailed`, `autoServerFailed`), state
+  machine executions timed out or stopped, ELB
   target response time / 5XX / unhealthy hosts, and RDS disk queue depth, CPU (above
   `JETS_CPU_UTILIZATION_ALARM_THRESHOLD` percent, default 60), serverless capacity and freeable memory. Each fires an SNS action only when `JETS_SNS_ALARM_TOPIC_ARN` is set.
 - **Failed-run alarms** (`AddJetStoreAlarms`, `jetstore_alarms.go`): `autoLoaderFailed` and
@@ -420,7 +421,8 @@ Rotates all four secrets.
   the same. **Before 2026-12-19 neither alarm could fire**: their metrics were written by the loader
   and the rules server, both removed in release 3.1.0, and even then with dimensions the alarms do
   not name. A run that fails before the status update runs, or whose status update fails, raises
-  `StatusUpdateLambdaErrors` instead (below).
+  `StatusUpdateLambdaErrors` instead (below), and a run whose state machine execution timed out or
+  was stopped raises the state machine alarms (below).
 - **Lambda error alarms** (`AddLambdaErrorAlarms`, `jetstore_alarms.go`): one alarm on the `Errors`
   metric of each Lambda that runs unattended and whose failure nothing else records, named
   `<field>Errors` plus the stack suffix (`PurgeDataLambdaErrors`, for one). It fires on any error:
@@ -452,6 +454,29 @@ Rotates all four secrets.
   **Set `JETS_SNS_ALARM_TOPIC_ARN`.** Without it these alarms, like the others, exist and change
   state in the CloudWatch console but notify nobody, and a failure that left no row in the database
   is then seen only by someone reading the Lambda's log.
+- **State machine alarms** (`AddStateMachineAlarms`, `jetstore_alarms.go`, since 2026-12-20): two
+  alarms on each state machine the stack builds, one on its `ExecutionsTimedOut` metric and one on
+  its `ExecutionsAborted` metric (namespace `AWS/States`, dimension `StateMachineArn`), named
+  `<field>ExecutionsTimedOut` and `<field>ExecutionsAborted` plus the stack suffix
+  (`CpipesSMExecutionsTimedOut`, for one). Each fires on one such execution in a five-minute
+  period, and a period with none does not count.
+
+  | State machine | Field | Built | Timeout |
+  |---|---|---|---|
+  | `cpipesSM` | `CpipesSM` | always | `JETS_CPIPES_SM_TIMEOUT_MIN`, 60 minutes by default |
+  | `cpipesNativeSM` | `CpipesNativeSM` | with `DEPLOY_CPIPES_NATIVE` | the same |
+  | `reportsSM` | `ReportsSM` | unless `JETS_SKIP_REPORTS_SM` | 1 hour |
+
+  They are for the one way a run ends that the status update does not see. Each task of a state
+  machine routes its own failure to the status update, but an execution that runs past the state
+  machine's timeout, or that is stopped (`StopExecution`, from the console or the API), ends where
+  it is, so the status update never runs: the run writes no failed-run metric, raises no
+  `autoServerFailed`, and stays `submitted` on Pipeline Status. It is marked `timed_out` by the
+  first look for pending pipelines (hourly in the apiserver, and at each status update) once it has
+  been `submitted` ten minutes longer than `JETS_CPIPES_SM_TIMEOUT_MIN` (`StartPendingTasks`), a
+  stopped run included. The execution's
+  history, in the Step Functions console, says where it stopped. Like the other alarms, they notify
+  only when `JETS_SNS_ALARM_TOPIC_ARN` is set, and a spoke publishes their states to its hub.
 - **Secret rotation failures** (`AddSecretRotationFailedRule`, `jetstore_alarms.go`, since
   2026-12-17): an EventBridge rule on the default bus, `secretRotationFailed` plus the stack suffix,
   that sends each `RotationFailed` event Secrets Manager logs for one of the stack's four secrets to
