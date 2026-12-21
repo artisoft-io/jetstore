@@ -152,10 +152,14 @@ const dataTableActionCount = 37
 //
 // The method markers are written as calls, so that ".DeleteSessions(" does not
 // match datatable.CapabilityDeleteSession.
+//
+// "server.dbpool" and ".ReserveSessionId(" were markers until 2026-12-20, when
+// resubmit_pipeline's copy, the last inline arm to reach either, moved into
+// datatable.ResubmitPipeline; that call is the marker now. Put "server.dbpool"
+// back when an inline arm reaches the pool again.
 var apiserverEffectMarkers = []string{
-	"server.dbpool",
 	"awsi.",
-	".ReserveSessionId(",
+	".ResubmitPipeline(",
 	".StartPendingTasks(",
 	".PreviewSessionDeletion(",
 	".DeleteSessions(",
@@ -375,9 +379,8 @@ func TestEveryEffectMarkerMatchesTheDispatch(t *testing.T) {
 // TestInlineArmsGateBeforeTheyAct can fail.
 func TestArmOrderSeesAnEffectAheadOfTheGate(t *testing.T) {
 	effects := map[string]string{
-		"server.dbpool":            `tx, err := server.dbpool.Begin(context.TODO())`,
 		"awsi.":                    `obj, err := awsi.DownloadBufFromS3(path)`,
-		".ReserveSessionId(":       `sid, err := datatable.ReserveSessionId(server.pool)`,
+		".ResubmitPipeline(":       `results, code, err = ctx.ResubmitPipeline(sid, user, ws)`,
 		".StartPendingTasks(":      `err = ctx.StartPendingTasks()`,
 		".PreviewSessionDeletion(": `results, code, err = ctx.PreviewSessionDeletion(&a)`,
 		".DeleteSessions(":         `results, code, err = ctx.DeleteSessions(&a, user)`,

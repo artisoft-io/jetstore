@@ -670,9 +670,14 @@ pipelines that match none are deleted, and the script's that match none inserted
 values changed in the script is therefore a new row with a new key, and the old one is deleted. A
 script written before that date still deletes the client's pipelines and inserts them again.
 
-**A run whose pipeline no longer exists is refused.** A run recorded before a load of the old kind, or
-a run of a pipeline deleted since, names a key no `pipeline_config` row has. *Resubmit* and *Resubmit
-as Pending* refuse it (`CheckResubmittable`, `jets/datatable/utils.go`), as does the run's start
+**A run whose pipeline no longer exists is resubmitted with the one that replaced it, or refused.** A
+run recorded before a load of the old kind, or a run of a pipeline deleted since, names a key no
+`pipeline_config` row has. *Resubmit as Pending* (since 2026-12-19) and *Resubmit* (since 2026-12-20)
+copy it with the client's pipeline of the run's process whose main process input has the org,
+`object_type` and `source_type` of the run's main input (`resolveReplacedPipelines`,
+`jets/datatable/session_resubmit.go`), and answer with both keys; when none or several match, they
+refuse it naming the run. Before those dates both refused it (`CheckResubmittable`,
+`jets/datatable/utils.go`, which still does). The run's start refuses it too
 (`pipelineMissing`, `jets/compute_pipes/actions_start_common.go`), naming the run and its session:
 start the pipeline again instead. The rules step reads the pipeline's rule configuration by the same
 key (`readPipelineRuleConfig`, `jets/compute_pipes/pipe_transformation_jetrules.go`) and fails when

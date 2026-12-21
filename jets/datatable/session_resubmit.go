@@ -20,8 +20,9 @@ import (
 )
 
 // ResubmitPipelineStmt copies the runs of session $3 into session $1 with status
-// pending, for user $2 and workspace $4. resubmit_pipeline (jets/apiserver) and
-// ResubmitSessionsAsPending both use it. The workspace binding is taken as it
+// pending, for user $2 and workspace $4. resubmit_pipeline (jets/apiserver) used
+// it until 2026-12-20; both resubmissions now copy with resubmitRemappedStmt,
+// which is this statement with the replaced configurations mapped. The workspace binding is taken as it
 // stands now rather than copied from the run being resubmitted: a resubmission
 // runs under today's compiled workspace, and copying the old row's version would
 // assert the opposite. merged_input_registry_keys is not copied: the merged
@@ -48,8 +49,9 @@ const resubmitStmtTail = `, main_input_registry_key, main_input_file_key,
 		NULLIF($4, ''), (SELECT MAX(version) FROM jetsapi.workspace_version)
 	FROM jetsapi.pipeline_execution_status WHERE session_id = $3 )`
 
-// RemappedRun is a run that Resubmit as Pending copied with the pipeline
-// configuration that replaced its own (resolveReplacedPipelines).
+// RemappedRun is a run that Resubmit as Pending, or since 2026-12-20
+// resubmit_pipeline (ResubmitPipeline), copied with the pipeline configuration
+// that replaced its own (resolveReplacedPipelines).
 type RemappedRun struct {
 	SessionId    string `json:"session_id"`     // the session resubmitted
 	NewSessionId string `json:"new_session_id"` // the session of the copy
@@ -120,6 +122,19 @@ func resolveReplacedPipelines(ctx context.Context, tx pgx.Tx, sessionId string) 
 	return remaps, refusal, rows.Err()
 }
 
+// remapKeys are the arguments $5 and $6 of resubmitRemappedStmt: the
+// configuration each of remaps names, and the one that replaced it, at the same
+// position. resubmit_pipeline (ResubmitPipeline) and ResubmitSessionsAsPending
+// both copy with them.
+func remapKeys(remaps []RemappedRun) (from, to []int) {
+	from = make([]int, len(remaps))
+	to = make([]int, len(remaps))
+	for i, r := range remaps {
+		from[i], to[i] = r.From, r.To
+	}
+	return from, to
+}
+
 // ResubmitSessionsAsPending is resubmit_sessions_as_pending. It reads the
 // selected session ids as delete_sessions does (session_id on each data row, a
 // string or a list) and, in one transaction, copies each session's own runs
@@ -173,11 +188,7 @@ func (ctx *DataTableContext) ResubmitSessionsAsPending(action *DataTableAction, 
 			log.Printf("resubmit_sessions_as_pending: reading the pipelines of the runs of %s: %v", id, err)
 			return nil, http.StatusInternalServerError, fmt.Errorf("error while reading the runs of session %s", id)
 		}
-		from := make([]int, len(remaps))
-		to := make([]int, len(remaps))
-		for i, r := range remaps {
-			from[i], to[i] = r.From, r.To
-		}
+		from, to := remapKeys(remaps)
 		// A pending copy of a run is one of its pipeline, or of the pipeline
 		// that replaced it, on the same main input.
 		var runs int

@@ -106,24 +106,7 @@
           "do": "confirm",
           "message": "Resubmit the runs of the selected sessions as pending? Each run is copied into a new session with status pending, and nothing starts it: delete the sessions it replaces if needed, then press Check Pending on Pipelines Status. A file's session has no run and is skipped, as is a run already pending."
         },
-        {
-          "do": "post",
-          "endpoint": "/dataTable",
-          "action": "resubmit_sessions_as_pending",
-          "spinner": true,
-          "refresh": false,
-          "data": {
-            "rows": "fields",
-            "fields": {
-              "session_id": { "fromKeyList": "sessionRegistryTable" }
-            }
-          }
-        },
-        {
-          "do": "notify",
-          "level": "info",
-          "message": "Resubmitted as pending: the runs wait on Pipelines Status until Check Pending starts them"
-        }
+        { "do": "escape", "name": "resubmitSessionsAsPending" }
       ]
     },
     "previewPurge": {
