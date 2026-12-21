@@ -223,14 +223,30 @@ when a type's count disagrees with `types.csv`, when the curation drops a part o
 or fewer corpus instances, or when a historical source named in `recovered_sources.csv` cannot be
 read.
 
-**The corpus is every workspace under the root you pass.** `fragments` and `corpus` both read
-`workspaces/*/pipes_config/**` below `--corpus`, so the library and the matrix's counts describe the
-same set only when both are measured over the same root. When a checkout holds workspaces that are
-not part of the measured corpus, or a workspace whose content must not be published with the
-tooling, stage a copy of the workspaces that are (copies, not links) and pass that root. The
-historical source in `recovered_sources.csv` is read with `git show`, so its workspace's copy needs
-the repository's history: a `git clone --no-checkout` of it, with its `.git` moved into the staged
-directory, is enough.
+**The corpus is the workspaces the alias file maps, with JetStore's own.** `corpus`, `fragments`,
+`bundles` and `validate` all read `workspaces/*/pipes_config/**` below `--corpus`, and with
+`CPIPES_CONTRACT_ALIASES` set they read only the workspace directories the alias file has an entry
+for, together with `jets_ws`, whose name is public and needs none (`PLATFORM_WORKSPACES` in
+`cpipes_contract/corpus.py`). A checkout may hold other workspaces beside the corpus, ones whose
+content must not be published with the tooling among them: each one the alias file does not map is
+skipped, so it adds nothing to the matrix's counts and none of its configurations reaches the
+fragment library. Every command that walks the corpus prints one line on stderr naming the
+workspaces it counted and the ones it skipped:
+
+```text
+corpus: counted the workspaces the alias file maps: acme_ws, jets_ws; skipped, not in the alias file: other_ws
+```
+
+**Without the alias file every workspace present is counted**, as before 2026-12-20, and the line
+names them all, so a reader sees what went in. A library regenerated that way cites the workspaces
+by their names on disk, which the test suite refuses to accept as committed. Until 2026-12-20 the
+walk always counted every workspace below the root, and the way to measure a subset was to stage a
+copy of it; that still works, and is still how to measure a set the alias file does not describe
+(copies, not links).
+
+The historical source in `recovered_sources.csv` is read with `git show`, so the workspace it names
+needs the repository's history: in a staged copy, a `git clone --no-checkout` of it, with its
+`.git` moved into the staged directory, is enough.
 
 **The library is regenerated, never edited.** `library.curated.jsonl` is the output of a rule
 (`curate` in `cpipes_contract/fragments.py`), not a reviewed selection: deprecated parts are

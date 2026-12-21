@@ -17,11 +17,16 @@ with a `ref_struct` says where a child of that type is found, and the child's ow
 discriminator says which row it is. So the matrix measures itself, and the reach of the
 walk is exactly the coverage of the matrix — `unreachable` in the report below is the
 worklist for the matrix extraction, not a bug.
+
+**And only the workspaces the alias file names are the corpus** (`workspaces` below),
+with JetStore's own: a checkout may hold others beside them, and the walk must not
+count them or carry their configurations into the fragment library.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,8 +72,79 @@ def jetstore_assets() -> frozenset[str]:
     return frozenset(p.name for p in JETSTORE_ASSETS.glob("*.pc.json"))
 
 
+# The workspaces that are JetStore's own rather than a deployment's. Their names are
+# public, so the committed data names them as they are on disk
+# (`test_the_committed_data_names_only_neutral_workspaces` in `tests_aliases.py`), the
+# alias file has no entry for them, and they are counted whenever they are present.
+PLATFORM_WORKSPACES = frozenset({"jets_ws"})
+
+
+@dataclass(frozen=True)
+class Selection:
+    """Which workspace directories below a root are the corpus, and which are not."""
+
+    counted: tuple[str, ...]
+    skipped: tuple[str, ...]
+    # True when the alias file chose `counted`; False when every workspace was taken.
+    by_aliases: bool
+
+    def describe(self) -> str:
+        counted = ", ".join(self.counted) or "none"
+        if not self.by_aliases:
+            return (
+                f"corpus: {aliases.ENV} is unset, so every workspace present is counted: "
+                f"{counted}"
+            )
+        line = f"corpus: counted the workspaces the alias file maps: {counted}"
+        if self.skipped:
+            line += f"; skipped, not in the alias file: {', '.join(self.skipped)}"
+        return line
+
+
+def workspaces(root: Path) -> Selection:
+    """The workspace directories under `root/workspaces` that the corpus is drawn from.
+
+    **The corpus is the workspaces the alias file names**, together with JetStore's own
+    (`PLATFORM_WORKSPACES`). A checkout may hold other workspaces beside them, whose
+    content is not part of the measured corpus or must not be published with this
+    package: walking every directory below the root would count them into the matrix
+    and record their configurations in the fragment library. Each directory the alias
+    file does not map is skipped, and `describe` names it.
+
+    Without the alias file there is nothing to choose by, so every workspace present is
+    counted, and `describe` names them all, so a reader sees what went in.
+    """
+    base = root / "workspaces"
+    present = (
+        sorted(d.name for d in base.iterdir() if d.is_dir() and not d.name.startswith("."))
+        if base.is_dir()
+        else []
+    )
+    names = aliases.load()
+    if not names:
+        return Selection(tuple(present), (), False)
+    counted = [w for w in present if w in names.forward or w in PLATFORM_WORKSPACES]
+    skipped = [w for w in present if w not in counted]
+    return Selection(tuple(counted), tuple(skipped), True)
+
+
+# The lines `report` has printed: one walk calls `config_files` more than once (the
+# `corpus` command, then `measure`), and the selection is worth saying once.
+_reported: set[str] = set()
+
+
+def report(selection: Selection) -> None:
+    """Print, once per process, which workspaces went into the corpus."""
+    line = selection.describe()
+    if line not in _reported:
+        _reported.add(line)
+        print(line, file=sys.stderr)
+
+
 def config_files(root: Path) -> tuple[list[Path], list[Path]]:
-    """Split the workspaces' `.pc.json` into (live, retired).
+    """Split the corpus workspaces' `.pc.json` into (live, retired).
+
+    The workspaces are `workspaces(root)`'s, and which they were is printed once.
 
     An installed copy of a JetStore-owned configuration is neither: it is not the
     workspace's material, and counting it would make the corpus depend on whether the
@@ -77,7 +153,14 @@ def config_files(root: Path) -> tuple[list[Path], list[Path]]:
     live: list[Path] = []
     retired: list[Path] = []
     assets = jetstore_assets()
-    for path in sorted((root / "workspaces").rglob("*.pc.json")):
+    selection = workspaces(root)
+    report(selection)
+    found = [
+        path
+        for ws in selection.counted
+        for path in (root / "workspaces" / ws).rglob("*.pc.json")
+    ]
+    for path in sorted(found):
         if path.parent.name == LIVE_PARENT and path.name in assets:
             continue
         (live if LIVE_PARENT in path.parts else retired).append(path)

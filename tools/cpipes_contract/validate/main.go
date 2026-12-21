@@ -3,7 +3,8 @@
 // engine's Go side will use, so the schema is proven in the language that
 // consumes it. A real config that fails means the schema is wrong, not the
 // config; live means workspaces/*/pipes_config/** and excludes
-// the retired documents under */data/.
+// the retired documents under */data/. With -workspaces, only the workspaces
+// it names are walked.
 //
 // Run from the JetStore repo root:
 //
@@ -32,7 +33,23 @@ func main() {
 	corpusRoot := flag.String("corpus", "../..", "root holding workspaces/")
 	negatives := flag.String("negatives", "tools/cpipes_contract/negative_suite.json",
 		"the negative suite; empty to skip")
+	only := flag.String("workspaces", "",
+		"comma-separated workspace directories to walk; unset walks every one "+
+			"(`python -m cpipes_contract validate` sets it to the workspaces the alias file maps)")
 	flag.Parse()
+	// Set, even to nothing, the flag is the corpus: the workspaces `corpus.workspaces`
+	// chose. Unset, every workspace below -corpus is walked, as before the flag existed.
+	var counted map[string]bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "workspaces" {
+			counted = map[string]bool{}
+			for _, ws := range strings.Split(*only, ",") {
+				if ws = strings.TrimSpace(ws); ws != "" {
+					counted[ws] = true
+				}
+			}
+		}
+	})
 
 	fh, err := os.Open(*schemaPath)
 	if err != nil {
@@ -56,18 +73,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	var files []string
-	pattern := filepath.Join(*corpusRoot, "workspaces", "*", "pipes_config")
-	dirs, _ := filepath.Glob(pattern)
-	for _, dir := range dirs {
-		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".pc.json") {
-				files = append(files, path)
-			}
-			return nil
-		})
-	}
-	sort.Strings(files)
+	files := corpusFiles(*corpusRoot, counted)
 	if len(files) == 0 {
 		fmt.Fprintln(os.Stderr, "no corpus files found; check -corpus")
 		os.Exit(2)
@@ -145,4 +151,26 @@ func main() {
 	if fails > 0 {
 		os.Exit(1)
 	}
+}
+
+// corpusFiles lists the live corpus below root: every `.pc.json` under
+// `workspaces/*/pipes_config/`, at any depth, sorted. A nil `counted` takes every
+// workspace; otherwise only the workspace directories it names.
+func corpusFiles(root string, counted map[string]bool) []string {
+	var files []string
+	pattern := filepath.Join(root, "workspaces", "*", "pipes_config")
+	dirs, _ := filepath.Glob(pattern)
+	for _, dir := range dirs {
+		if counted != nil && !counted[filepath.Base(filepath.Dir(dir))] {
+			continue
+		}
+		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".pc.json") {
+				files = append(files, path)
+			}
+			return nil
+		})
+	}
+	sort.Strings(files)
+	return files
 }

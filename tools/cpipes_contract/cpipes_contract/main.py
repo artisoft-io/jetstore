@@ -80,7 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         "--corpus",
         type=Path,
         required=True,
-        help="root holding workspaces/; only workspaces/*/pipes_config/** is counted",
+        help="root holding workspaces/; only workspaces/*/pipes_config/** is counted, "
+        "and with CPIPES_CONTRACT_ALIASES set only the workspaces it maps",
     )
     corpus_cmd.add_argument(
         "--apply",
@@ -657,10 +658,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate":
         import subprocess
 
+        # The validator walks the same workspaces `corpus` and `fragments` count.
+        selection = corpus_mod.workspaces(args.code / args.corpus)
+        corpus_mod.report(selection)
         proc = subprocess.run(
             [
                 "go", "run", "./tools/cpipes_contract/validate",
                 "-schema", str(args.schema), "-corpus", str(args.corpus),
+                "-workspaces", ",".join(selection.counted),
             ],
             cwd=args.code,
         )

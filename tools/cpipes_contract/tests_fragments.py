@@ -59,7 +59,9 @@ def test_an_untagged_element_binds_by_which_keys_it_has():
     assert bound == Counter()
 
 
-def test_installed_jetstore_assets_are_not_corpus(tmp_path):
+def test_installed_jetstore_assets_are_not_corpus(tmp_path, monkeypatch):
+    # `x_ws` is no workspace an alias file maps, so the walk takes it only without one.
+    monkeypatch.delenv(aliases.ENV, raising=False)
     assets = corpus.jetstore_assets()
     assert assets, f"no .pc.json under {corpus.JETSTORE_ASSETS}"
     installed = sorted(assets)[0]
@@ -73,6 +75,88 @@ def test_installed_jetstore_assets_are_not_corpus(tmp_path):
     live, retired = corpus.config_files(tmp_path)
     assert [p.relative_to(live_dir).as_posix() for p in live] == ["own.pc.json", f"test/{installed}"]
     assert retired == []
+
+
+def _two_workspace_corpus(tmp_path):
+    """A mapped workspace, an unmapped one, and JetStore's own, each with one live config."""
+    for ws in ("acme_ws", "other_ws", *sorted(corpus.PLATFORM_WORKSPACES)):
+        live_dir = tmp_path / "workspaces" / ws / "pipes_config"
+        live_dir.mkdir(parents=True)
+        (live_dir / f"{ws}_own.pc.json").write_text("{}")
+    alias_file = tmp_path / "aliases.json"
+    alias_file.write_text(json.dumps({"acme_ws": "org1_ws", "acme": "org1"}))
+    return alias_file
+
+
+def _workspaces_of(paths, root):
+    return sorted({p.relative_to(root / "workspaces").parts[0] for p in paths})
+
+
+def test_the_corpus_is_the_workspaces_the_alias_file_maps(tmp_path, monkeypatch, capsys):
+    alias_file = _two_workspace_corpus(tmp_path)
+    monkeypatch.setenv(aliases.ENV, str(alias_file))
+    monkeypatch.setattr(corpus, "_reported", set())
+    live, retired = corpus.config_files(tmp_path)
+    platform = sorted(corpus.PLATFORM_WORKSPACES)
+    assert _workspaces_of(live, tmp_path) == sorted(["acme_ws", *platform])
+    assert retired == []
+    selection = corpus.workspaces(tmp_path)
+    assert selection.skipped == ("other_ws",)
+    # The line names what was counted and what was skipped, and is printed once
+    # however many times the walk runs.
+    corpus.config_files(tmp_path)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert "acme_ws" in err[0] and "skipped, not in the alias file: other_ws" in err[0]
+
+
+def test_without_the_alias_file_every_workspace_is_counted_and_named(
+    tmp_path, monkeypatch, capsys
+):
+    _two_workspace_corpus(tmp_path)
+    monkeypatch.delenv(aliases.ENV, raising=False)
+    monkeypatch.setattr(corpus, "_reported", set())
+    live, _ = corpus.config_files(tmp_path)
+    everything = sorted(["acme_ws", "other_ws", *corpus.PLATFORM_WORKSPACES])
+    assert _workspaces_of(live, tmp_path) == everything
+    corpus.config_files(tmp_path)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert all(ws in err[0] for ws in everything) and "skipped" not in err[0]
+
+
+def test_the_measurement_and_the_library_skip_an_unmapped_workspace(tmp_path, monkeypatch):
+    """`measure` and `extract` read the corpus through `config_files`, so an unmapped
+    workspace adds nothing to either. Its config is one no mapped workspace has: a
+    count or a part from it would show."""
+    from cpipes_contract.fragments import extract
+    from cpipes_contract.matrix_schema import Matrix
+
+    alias_file = _two_workspace_corpus(tmp_path)
+    doc = {
+        "cluster_config": {},
+        "reducing_pipes_config": [],
+        "conditional_pipes_config": [{"pipes_config": [{
+            "type": "fan_out", "input": "input_row",
+            "apply": [{"type": "sort", "output_channel": {"name": "out"},
+                       "sort_config": {"domain_keys": ["k"]}}],
+        }]}],
+    }
+    (tmp_path / "workspaces" / "other_ws" / "pipes_config" / "other_ws_own.pc.json").write_text(
+        json.dumps(doc)
+    )
+    monkeypatch.setenv(aliases.ENV, str(alias_file))
+    matrix = Matrix.load(HERE / "matrix")
+    assert corpus.measure(matrix, tmp_path).files == 1 + len(corpus.PLATFORM_WORKSPACES)
+    parts = extract(SCHEMA, tmp_path).parts.values()
+    assert not [p for p in parts if p.defs_name == "TransformationSpecSort"]
+    assert all("other_ws" not in c.file for p in parts for c in p.citations)
+
+    # The same corpus without the alias file takes the unmapped workspace's config.
+    monkeypatch.delenv(aliases.ENV)
+    assert corpus.measure(matrix, tmp_path).files == 2 + len(corpus.PLATFORM_WORKSPACES)
+    parts = extract(SCHEMA, tmp_path).parts.values()
+    assert [p for p in parts if p.defs_name == "TransformationSpecSort"]
 
 
 def test_corpus_apply_records_exemplars_under_neutral_names(tmp_path, monkeypatch):
