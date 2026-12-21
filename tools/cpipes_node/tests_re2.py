@@ -1,0 +1,185 @@
+"""`re2.py`: Go's RE2 answers, Go's refusals, and the refusals that are this node's.
+
+Every expected answer below is Go's, measured with `regexp.Compile` and
+`MatchString` (Go 1.27) on 2026-12-20, and none was written by reading the Go
+documentation. They are chosen where Python's `re` answers differently, so a
+module that handed the pattern to `re` would fail most of them.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from cpipes_node import re2
+
+KELVIN = "\u212a"
+LONG_S = "\u017f"
+
+#: (pattern, text, Go's MatchString).
+GO_ANSWERS = [
+    # The whole element, anchored; RE2's `$` is the end of the text, not a final newline.
+    ("^[0-9]{3}$", "123", True),
+    ("^[0-9]{3}$", "1234", False),
+    ("^[0-9]{3}$", "123\n", False),
+    ("end$", "end\n", False),
+    ("end$", "the end", True),
+    ("^0?[0-9]{3}$", "0123", True),
+    ("^0?[0-9]{3}$", "12", False),
+    # Perl classes are ASCII.
+    ("\\d", "5", True),
+    ("\\d", "\u0665", False),
+    ("\\w+", "\u00e9", False),
+    ("^\\s$", "\t", True),
+    ("^\\s$", "\v", False),
+    ("^\\s$", "\u00a0", False),
+    ("[[:space:]]", "\v", True),
+    # Word boundaries are ASCII.
+    ("\\bA1\\b", "A1", True),
+    ("\\bA1\\b", "xA1", False),
+    ("\\bA1\\b", "A1-B", True),
+    ("\\bA1\\b", "\u00e9A1", True),
+    ("\\BA", "xA", True),
+    ("\\BA", "-A", False),
+    # Multi-line and dot.
+    ("(?m)^b$", "a\nb\nc", True),
+    ("(?m)^b$", "ab", False),
+    ("(?m)^$", "a", False),
+    ("(?m)^$", "a\n", True),
+    ("(?m)^$", "\n", True),
+    ("a.c", "a\nc", False),
+    ("(?s)a.c", "a\nc", True),
+    # Repetition, and a `{` that is no repetition is literal.
+    ("x{,3}", "x{,3}", True),
+    ("x{,3}", "xxx", False),
+    ("a{2}", "a", False),
+    ("a{2,}b", "aab", True),
+    ("^a{1,2}$", "aaa", False),
+    ("a{1000}", "a", False),
+    # Escapes: `\12` is octal, not a backreference.
+    ("\\12", "\n", True),
+    ("\\12", "12", False),
+    ("\\0", "\x00", True),
+    ("\\x41\\x{42}", "AB", True),
+    ("\\Q.*\\E", ".*", True),
+    ("\\Q.*\\E", "ab", False),
+    # POSIX classes are classes.
+    ("[[:alpha:]]", ":", False),
+    ("[[:alpha:]]", "a", True),
+    ("[[:^digit:]]", "5", False),
+    ("[^\\d\\s]", " ", False),
+    ("[a-]", "-", True),
+    ("[]a]", "]", True),
+    # Case folding, KELVIN SIGN and LONG S included, negation after folding.
+    ("(?i)abc", "aBc", True),
+    ("(?i)k", KELVIN, True),
+    ("(?i)s", LONG_S, True),
+    ("(?i)[a-z]+$", KELVIN, True),
+    ("(?i)[^k]", KELVIN, False),
+    ("(?i)[^k]", "x", True),
+    ("(?i)\\W", KELVIN, False),
+    ("(?i)[[:upper:]]", LONG_S, True),
+    ("(?i)[[:upper:]]", "1", False),
+    # Flags last to the end of the group, across `|`, and clear with `-`.
+    ("a(?i)b|c", "C", True),
+    ("a(?i)b|c", "AB", False),
+    ("(?i:a)b", "AB", False),
+    ("(?i)a(?-i)b", "AB", False),
+    ("(?U)a+?", "aaa", True),
+    ("(?P<code>[A-Z])(?<n>[0-9])", "A1", True),
+    # The RE2 form of a lookahead, from element-operators.md.
+    ("^([A-Y][0-9A-Z]*|Z([0-9A-Y][0-9A-Z]*)?)$", "ZZ1", False),
+    ("^([A-Y][0-9A-Z]*|Z([0-9A-Y][0-9A-Z]*)?)$", "ZA", True),
+    # Edges Go accepts and `re` refuses or reads otherwise.
+    ("^*a", "a", True),
+    ("(?)a", "a", True),
+    ("", "", True),
+    ("a|", "b", True),
+    ("()", "x", True),
+    ("^(a*)*$", "", True),
+    ("[\\x{10000}-\\x{10FFFF}]", "\U0001f600", True),
+    ("\u00e9", "e", False),
+]
+
+#: Patterns Go's `regexp.Compile` refuses, so the operator fails and a default answers.
+GO_REFUSES = [
+    "(?!ZZ)",
+    "(?=a)",
+    "(?<=a)b",
+    "(?<!a)b",
+    "(a)\\1",
+    "a**",
+    "a*+",
+    "a++",
+    "a{1001}",
+    "a{2,1}",
+    "(a{1000}){1000}",
+    "(a{40}){30}",
+    "\\Z",
+    "(?P=n)",
+    "(?>a)",
+    "*a",
+    "(a",
+    "a)",
+    "[a",
+    "[z-a]",
+    "\\C",
+    "\\q",
+    "(?#c)",
+    "\\8",
+    "(?P<>a)",
+    "(?i-)a",
+    "[[:foo:]]",
+    "a|*",
+    "(*)",
+    "\\",
+    "\\x{110000}",
+    "(?P<a-b>x)",
+    "\\\u00e9",
+    "[a-\\d]",
+]
+
+#: Patterns Go accepts and this node does not answer, each needing a Unicode table.
+NOT_ANSWERED = [
+    "\\pL",
+    "\\p{Greek}",
+    "[\\PL]",
+    "(?i)\u00e9",
+    "(?i)[\u00e0-\u00ff]",
+    "(?i)\\x{212a}",
+]
+
+
+@pytest.mark.parametrize(("pattern", "text", "expected"), GO_ANSWERS)
+def test_a_pattern_answers_as_go_does(pattern, text, expected):
+    assert re2.compile_re2(pattern).search(text) is expected
+
+
+@pytest.mark.parametrize("pattern", GO_REFUSES)
+def test_a_pattern_go_refuses_is_refused_as_invalid(pattern):
+    with pytest.raises(re2.PatternInvalid):
+        re2.compile_re2(pattern)
+
+
+@pytest.mark.parametrize("pattern", NOT_ANSWERED)
+def test_a_pattern_needing_a_unicode_table_is_not_answered(pattern):
+    with pytest.raises(re2.PatternUnsupported):
+        re2.compile_re2(pattern)
+
+
+def test_a_pattern_too_large_to_be_sure_of_is_not_answered():
+    # Go compiles it (101,000 instructions against its 3,355,443); this module
+    # refuses well below Go's limit rather than estimate near it.
+    with pytest.raises(re2.PatternUnsupported, match="maxSize"):
+        re2.compile_re2("a{1000}" * 101)
+    assert re2.compile_re2("a{1000}" * 2).search("a" * 2000) is True
+
+
+def test_matching_is_linear_where_backtracking_is_exponential():
+    # Python's `re` takes exponential time here; a Pike VM does not.
+    program = re2.compile_re2("^(a*)*b$")
+    assert program.search("a" * 5000) is False
+    assert program.search("a" * 5000 + "b") is True
+
+
+def test_a_compiled_pattern_is_cached_by_its_text():
+    assert re2.compile_re2("^[A-Z]$") is re2.compile_re2("^[A-Z]$")

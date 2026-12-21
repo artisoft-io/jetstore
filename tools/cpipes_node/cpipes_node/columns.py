@@ -186,6 +186,10 @@ def build_record_expression(
                     v.upper() if isinstance(v, str) else v for v in built_rhs.values
                 )
             )
+        try:
+            expressions.check_constant_pattern(op, built_rhs)
+        except expressions.ExpressionUnsupported as exc:
+            raise ColumnUnsupported(str(exc)) from exc
         return expressions._Node(built_lhs, op, built_rhs, default)
 
     leaf = (getattr(spec, "type", None) or "").upper()

@@ -312,6 +312,17 @@ def test_selecting_by_position_is_refused_because_a_guard_has_no_record():
 # --- derived from the Go source ---------------------------------------------
 
 
+#: One `case` clause of a Go switch over quoted tokens: `case "A", "B":`.
+_CASE_CLAUSE = re.compile(r'^\s*case ("(?:[^"]+)"(?:\s*,\s*"[^"]+")*):', re.MULTILINE)
+
+
+def _go_operator_switch() -> str:
+    """The body of `BuildEvalOperator`'s switch, read from the Go source."""
+    source = go_source("jets/compute_pipes/eval_operators.go")
+    body = source.split("func BuildEvalOperator", 1)[1]
+    return body.split("\n}\n", 1)[0]
+
+
 def _go_operator_tokens() -> set[str]:
     """Every operator `BuildEvalOperator` knows, read off its switch.
 
@@ -320,25 +331,36 @@ def _go_operator_tokens() -> set[str]:
     the direction that makes the refusal's message wrong — naming a task for a
     token nobody owes, or refusing as a typo something the engine has.
     """
-    source = go_source("jets/compute_pipes/eval_operators.go")
-    body = source.split("func BuildEvalOperator", 1)[1]
-    body = body.split("\n}\n", 1)[0]
     tokens: set[str] = set()
-    for match in re.finditer(
-        r'^\s*case ("(?:[^"]+)"(?:\s*,\s*"[^"]+")*):', body, re.MULTILINE
-    ):
+    for match in _CASE_CLAUSE.finditer(_go_operator_switch()):
         for quoted in re.findall(r'"([^"]+)"', match.group(1)):
             tokens.add(quoted.upper())
     return tokens
 
 
+def test_the_operator_switch_is_read_whole():
+    """Every `case` of the switch is one the parse reads, whatever their number.
+
+    **This replaces a count.** The test asserted 28 tokens, so that it could not
+    pass over an empty parse, and the count went stale at 30 when the element
+    operators were added (2026-12-20): an exact number of operators is a fact
+    about the Go engine that every operator added elsewhere changes. What the
+    count stood for is that the parse misses nothing, and that is a relation:
+    each `case` line of the switch is a clause the parse understood, and each
+    yields at least one token.
+    """
+    body = _go_operator_switch()
+    clauses = re.findall(r"^\s*case\b", body, re.MULTILINE)
+    parsed = _CASE_CLAUSE.findall(body)
+    assert clauses, "no case clause found: the switch has changed shape"
+    assert len(parsed) == len(clauses), (
+        "a case clause of BuildEvalOperator is not one the parse reads"
+    )
+    assert len(_go_operator_tokens()) >= len(parsed)
+
+
 def test_the_supported_operators_are_a_subset_of_the_engines():
     go_tokens = _go_operator_tokens()
-    # **Predicted at 27 and measured at 28**, which is this assertion earning its
-    # keep on its first run: the hand count off the `switch` missed one. The
-    # count is asserted so that the test cannot pass over an empty parse, which
-    # is what a changed `switch` shape would produce.
-    assert len(go_tokens) == 28, sorted(go_tokens)
     mine = {t.upper() for t in expressions.SUPPORTED_OPERATORS}
     assert mine <= go_tokens, sorted(mine - go_tokens)
     # Every operator the engine has and this node does not must be *named* in
@@ -346,14 +368,23 @@ def test_the_supported_operators_are_a_subset_of_the_engines():
     # the Go source on both sides.
     unowned = go_tokens - mine - set(expressions.OWED_ELSEWHERE)
     assert unowned == set(), sorted(unowned)
+    # And the other direction: nothing is owed that this node already has, or
+    # that the engine has neither as an operator nor as a leaf type, so no
+    # refusal names a task for a token nobody owes.
+    owed = set(expressions.OWED_ELSEWHERE)
+    assert owed & mine == set(), sorted(owed & mine)
+    known = go_tokens | _go_leaf_types()
+    assert owed <= known, sorted(owed - known)
+
+
+def _go_leaf_types() -> set[str]:
+    source = go_source("jets/compute_pipes/eval_expression.go")
+    body = source.split("case spec.Type !=", 1)[1].split("default:", 1)[0]
+    return {m.upper() for m in re.findall(r'^\s*case "([A-Z_]+)":', body, re.MULTILINE)}
 
 
 def test_the_supported_leaf_types_are_a_subset_of_the_engines():
-    source = go_source("jets/compute_pipes/eval_expression.go")
-    body = source.split("case spec.Type !=", 1)[1].split("default:", 1)[0]
-    go_leaves = {
-        m.upper() for m in re.findall(r'^\s*case "([A-Z_]+)":', body, re.MULTILINE)
-    }
+    go_leaves = _go_leaf_types()
     assert len(go_leaves) == 5, sorted(go_leaves)
     assert expressions.SUPPORTED_LEAF_TYPES <= go_leaves
     unowned = (

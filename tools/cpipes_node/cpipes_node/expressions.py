@@ -18,10 +18,13 @@ single record moves.
 
 **What is in the subset is what makes a boolean**: the comparisons, the three
 boolean operators, `IS` / `IS NOT`, and `IN` / `IN_NO_CASE` over a static list.
-What is out is arithmetic, the string and date operators, `function` and
-`expr_proxy` — every one of them a thing a `when` can contain and none of them a
-thing a `when` needs, so each is owed by the task that owns the column
-vocabulary rather than guessed at here.
+**And three that count**, compared to make one: `LENGTH`, and the element
+operators `COUNT_ELEMENTS` and `COUNT_MATCHING_REGEX`
+(`eval_operators_elements.go`), whose regular expression is Go's RE2, read by
+`re2.py` rather than by Python's `re`. What is out is arithmetic, the other
+string and date operators, `function` and `expr_proxy` — every one of them a
+thing a `when` can contain and none of them a thing a `when` needs, so each is
+owed by the task that owns the column vocabulary rather than guessed at here.
 
 **Two places Go's answer depends on map iteration order, and both are mirrored
 deterministically.** `ReplaceEnvVars` and `parseValue` both loop
@@ -40,7 +43,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from . import re2
 from .errors import NodeError
+from .writers import encode_rdf_type_to_txt
 
 #: The maximum number of substitution passes `ReplaceEnvVars` makes. Copied
 #: rather than chosen: a value carrying `$A` whose value carries `$B` resolves
@@ -378,6 +383,114 @@ def _in(no_case: bool):  # type: ignore[no-untyped-def]
     return op
 
 
+# --- the counting operators -------------------------------------------------
+
+#: `strings.TrimSpace`'s set, `unicode.IsSpace`, measured over every rune (Go
+#: 1.27). Narrower than `str.isspace`, which also takes the four separators
+#: U+001C to U+001F, so `str.strip()` would read a cell of them as blank.
+_GO_SPACE = (
+    "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def _countable_elements(value: Any) -> list[Any]:
+    """`countableElements`: the elements of a value that are present.
+
+    A list or tuple is counted element by element and any other value is one
+    element, so a column is counted the same whether it has one value or many.
+    An element is present when it is not None and is not a text that is empty
+    once trimmed, which is how a cast reads a blank cell. None has no element.
+    """
+    if value is None:
+        return []
+    values = value if isinstance(value, (list, tuple)) else (value,)
+    return [
+        e
+        for e in values
+        if e is not None and not (isinstance(e, str) and not e.strip(_GO_SPACE))
+    ]
+
+
+def _op_count_elements(lhs: Any, _rhs: Any) -> int:
+    """`opCountElements`, unary: the number of elements of `lhs` present."""
+    return len(_countable_elements(lhs))
+
+
+def compile_pattern(pattern: str) -> re2.Program:
+    """`GetCompiledRegex` through `re2.py`, with its errors made this module's.
+
+    A pattern Go refuses is an `ExpressionError`, so the expression's default
+    answers, as it does in Go. A pattern Go accepts and `re2.py` does not answer
+    is an `ExpressionUnsupported`, which no default answers (`_Node.eval`):
+    Go would have counted, and a default would be a different count.
+    """
+    try:
+        return re2.compile_re2(pattern)
+    except re2.PatternUnsupported as exc:
+        raise ExpressionUnsupported(str(exc)) from exc
+    except re2.PatternInvalid as exc:
+        raise ExpressionError(f"while compiling regex '{pattern}': {exc}") from exc
+
+
+def _op_count_matching_regex(lhs: Any, rhs: Any) -> int | None:
+    """`opCountMatchingRegex`: the elements of `lhs` present and matching `rhs`.
+
+    The pattern is read on every call, so it may come from a column. None for
+    no pattern, since nothing was checked; an error for a pattern that is not a
+    text. An element is matched as its text: a text as it is, any other value
+    as a csv cell writes it (`encode_rdf_type_to_txt`). The match is a search.
+    """
+    if rhs is None:
+        return None
+    if not isinstance(rhs, str):
+        raise ExpressionError(
+            "error: count_matching_regex rhs argument must be a regular "
+            f"expression as a string, got {type(rhs).__name__}"
+        )
+    compiled = compile_pattern(rhs)
+    count = 0
+    for element in _countable_elements(lhs):
+        text = element if isinstance(element, str) else encode_rdf_type_to_txt(element)
+        if compiled.search(text):
+            count += 1
+    return count
+
+
+def _op_length(lhs: Any, _rhs: Any) -> int:
+    """`opLength`, unary: a text's length, a list's element count, 0 for None.
+
+    A text's length is Go's `len`, which counts UTF-8 bytes, so `'é'` is 2. A
+    list's is every element, None and blank ones included: `COUNT_ELEMENTS` is
+    the count of those present. Anything else is refused, as in Go.
+    """
+    if lhs is None:
+        return 0
+    if isinstance(lhs, str):
+        return len(lhs.encode("utf-8", "surrogatepass"))
+    if isinstance(lhs, (list, tuple)):
+        return len(lhs)
+    raise ExpressionError("opLength expecting string argument, rejected")
+
+
+def check_constant_pattern(op: str, rhs: Any) -> None:
+    """Refuse, while the graph is built, a constant pattern `re2.py` cannot answer.
+
+    Only the refusal moves to build time. A constant pattern Go refuses is left
+    to fail per record, where Go fails it, so its default still answers.
+    """
+    if op != "COUNT_MATCHING_REGEX" or not isinstance(rhs, _Value):
+        return
+    if not isinstance(rhs.value, str):
+        return
+    try:
+        compile_pattern(rhs.value)
+    except ExpressionUnsupported:
+        raise
+    except ExpressionError:
+        return
+
+
 #: The operator table, which is the declaration. Keyed upper-case, as
 #: `BuildEvalOperator` keys its switch.
 SUPPORTED_OPERATORS: dict[str, Any] = {
@@ -394,6 +507,9 @@ SUPPORTED_OPERATORS: dict[str, Any] = {
     "IS NOT": _is(1),
     "IN": _in(False),
     "IN_NO_CASE": _in(True),
+    "LENGTH": _op_length,
+    "COUNT_ELEMENTS": _op_count_elements,
+    "COUNT_MATCHING_REGEX": _op_count_matching_regex,
 }
 
 #: The leaf node types the subset covers, upper-cased as the Go switch does.
@@ -412,7 +528,6 @@ OWED_ELSEWHERE: dict[str, str] = {
     "ABS": "the expression and column evaluator work",
     "CONTAINS": "the expression and column evaluator work",
     "CONTAINS_NO_CASE": "the expression and column evaluator work",
-    "LENGTH": "the expression and column evaluator work",
     "NEW_UUID": "the expression and column evaluator work",
     "DISTANCE_MONTHS": "the expression and column evaluator work",
     "APPLY_FORMAT": "the expression and column evaluator work",
@@ -495,6 +610,10 @@ class _Node:
             left = self.lhs.eval(env)
             right = self.rhs.eval(env) if self.rhs is not None else None
             return op(left, right)
+        except ExpressionUnsupported:
+            # Not the expression's failure but this node's: Go would have
+            # answered, so no default may stand in for that answer.
+            raise
         except ExpressionError:
             if self.default is not None:
                 return self.default.eval(env)
@@ -549,6 +668,7 @@ def build(spec: Any, env: Mapping[str, Any] | None) -> Expression | None:
                     v.upper() if isinstance(v, str) else v for v in built_rhs.values
                 )
             )
+        check_constant_pattern(op, built_rhs)
         return _Node(built_lhs, op, built_rhs, default)
 
     leaf = (getattr(spec, "type", None) or "").upper()
