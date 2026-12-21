@@ -54,28 +54,42 @@ because `opGT` and `opGE` swap their sides. The node answers 1, as the corrected
 ## The error of a comparison
 
 **A comparison that fails says so in Go's words, operator by operator** (since 2026-12-20; until
-then the node wrote its own, such as `cannot compare bool with str`). Each of Go's six operators has
-its own text, and they are copied as they are, irregular wording included:
+then the node wrote its own, such as `cannot compare bool with str`). Go's `opEqual`, `opLT` and
+`opLE` read their sides in one place (`readCmpSides`, `eval_operators_compare.go`), and each error
+names the two sides in the order given and carries the parse error:
 
 | Comparison | The error |
 |---|---|
 | `'abc' == 2` | `opEqual string and int, string not an int: error parsing abc as int value: …` |
 | `'abc' != 1.5` | `opNotEqual Eval using opEqual: opEqual string and double, string not a double: strconv.ParseFloat: parsing "abc": invalid syntax` |
-| `'abc' < 2` | `opLT string and int, string not a int` (Go gives no parse error here) |
-| `2 <= 'abc'` | `opLE int and string, string not a int: error parsing abc as int value: …` |
+| `'abc' < 2` | `opLT string and int, string not an int: error parsing abc as int value: …` |
+| `2 <= 'abc'` | `opLE int and string, string not an int: error parsing abc as int value: …` |
 | `'abc' > 1.5` | `opGT Eval using opLT: opLT double and string, string not a double: …` (the sides swapped, as `opGT` calls `opLT`) |
-| `true == 'x'` | `opEqual incompatible types: bool and string, rejected` |
+| `true == 'x'`, `true < 'x'` | `opEqual incompatible types: bool and string, rejected`, `opLT incompatible types: bool and string, rejected` |
+| a time `< 2` | `opLT datetime and int, rejected` |
+
+**Until 2026-12-20, later the same day, Go's texts were irregular and the node copied them**: `opLT`
+and `opLE` said `a int`, `opLT` gave no parse error for a text on the left of an int, and `opLT` and
+`opLE` said only `incompatible types, rejected` for a pair they refused. Both changed together.
 
 The node has one integer type and names it `int`, as Go names an env var's or a count's. **A literal
 is an `int64` in Go**, so Go's text for `'abc' == 2` written with a literal `2` says
 `string and int64, string not an int64`.
 
-All six were compared with Go on 2026-12-20 over every ordered pair of seven values (four texts, an
-int, a double, a bool), 294 cases: the same answer or the same error text in every case.
+All six were compared with Go on 2026-12-20 over every ordered pair of thirteen values (five texts, two
+ints, four doubles including two that are only nearly equal, a bool and a time), 1,014 cases: the
+same answer or the same error text in every case but the 66 with a time against a text or a time,
+which the node refuses (below).
 
-**A time compared with a text or a time is refused as not evaluated by this node**: Go reads the text
-with `rdf.ParseDate` and answers, and the node has no `ParseDate`. A time compared with anything else
-is Go's rejection, in Go's words.
+**Two doubles are compared as Go compares them** (since 2026-12-20): `==` with `NearlyEqual`, and
+`<`, `<=`, `>` and `>=` with Go's `<` and `<=`. Until then the node answered the orderings with
+`NearlyEqual` too, so `1.0 < 1.000000000001` was 0 where Go answers 1. An int against a double is
+compared as two doubles, as Go converts the int.
+
+**A time compared with a text or a time, either way round, is refused as not evaluated by this
+node**: Go reads the text with `rdf.ParseDate` and answers (`==` and `!=` with the text on the left
+too, since 2026-12-20), and the node has no `ParseDate`. A time compared with anything else is Go's
+rejection, in Go's words.
 
 ## Arithmetic
 
