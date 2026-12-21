@@ -106,7 +106,9 @@ def test_length_is_a_texts_bytes_or_a_lists_elements(lhs, want):
 
 @pytest.mark.parametrize("lhs", [12, 1.5, dt.date(2024, 1, 1), frozenset({"a"})])
 def test_length_of_anything_else_is_refused(lhs):
-    with pytest.raises(ExpressionError, match="opLength expecting string argument"):
+    with pytest.raises(
+        ExpressionError, match="opLength expecting string or array argument"
+    ):
         LENGTH(lhs, None)
 
 

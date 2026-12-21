@@ -89,5 +89,13 @@ type, a number or a date, is still refused.
 ## Before 2026-12-20
 
 Neither counting operator existed before 2026-12-20, and an unknown operator name is refused when the
-expression is built, so no existing expression changes meaning. The Python compute node
-(`tools/cpipes_node`) declares the operators it evaluates, and does not evaluate these two.
+expression is built, so no existing expression changes meaning.
+
+## In the Python compute node
+
+The Python compute node (`tools/cpipes_node`) evaluates `COUNT_ELEMENTS`, `COUNT_MATCHING_REGEX`
+and `LENGTH` with the semantics above, since 2026-12-20. It reads the regular expression as RE2 and
+not as Python's `re`, and refuses by name the few patterns RE2 accepts and it cannot answer exactly:
+see [Regular expressions in the Python node](/docs/developer/tools/cpipes-node/regular-expressions/).
+Its expressions have no arithmetic, so it counts the elements that fail a check by comparing the two
+counts rather than subtracting them.

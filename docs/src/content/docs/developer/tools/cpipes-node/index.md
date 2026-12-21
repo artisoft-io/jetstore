@@ -84,3 +84,5 @@ it. It becomes a deployment's runtime when the CDK deployment can select a Pytho
   `when` subset, `conditional_config` and `merge_files`.
 - [Outputs and side effects](/docs/developer/tools/cpipes-node/outputs-and-side-effects/): where a
   file lands, under which partition and name, and what the node writes to the database.
+- [Regular expressions in the Python node](/docs/developer/tools/cpipes-node/regular-expressions/):
+  how `COUNT_MATCHING_REGEX` reads its pattern as RE2, and what it refuses.

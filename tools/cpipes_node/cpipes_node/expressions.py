@@ -462,7 +462,8 @@ def _op_length(lhs: Any, _rhs: Any) -> int:
 
     A text's length is Go's `len`, which counts UTF-8 bytes, so `'é'` is 2. A
     list's is every element, None and blank ones included: `COUNT_ELEMENTS` is
-    the count of those present. Anything else is refused, as in Go.
+    the count of those present. Anything else is refused, as in Go
+    (jetstore#2898).
     """
     if lhs is None:
         return 0
@@ -470,7 +471,10 @@ def _op_length(lhs: Any, _rhs: Any) -> int:
         return len(lhs.encode("utf-8", "surrogatepass"))
     if isinstance(lhs, (list, tuple)):
         return len(lhs)
-    raise ExpressionError("opLength expecting string argument, rejected")
+    raise ExpressionError(
+        "opLength expecting string or array argument, got "
+        f"{type(lhs).__name__}, rejected"
+    )
 
 
 def check_constant_pattern(op: str, rhs: Any) -> None:
