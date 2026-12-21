@@ -22,8 +22,8 @@ const OpenPoolTimeout = 20 * time.Second
 // query connects, so its nil error says only that the connection string
 // parses. pgxpool.Connect, which logged in, was its v4 name, and code written
 // against v4 read pgxpool.New's error as a login (2026-06-10, the v5 upgrade):
-// the secret rotation Lambda's setSecret, until 2026-12-17, and the apiserver's
-// and the Lambdas' pool swaps after a rotation (JM-816). Where nothing is taken
+// the secret rotation Lambda's setSecret, and the apiserver's and the Lambdas'
+// pool swaps after a rotation, all until 2026-12-17. Where nothing is taken
 // from the error but a pool to query, pgxpool.New is enough, and the first
 // query's error is handled where it occurs.
 func OpenPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {

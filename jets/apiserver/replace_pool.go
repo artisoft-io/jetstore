@@ -17,7 +17,7 @@ import (
 // one they were started with and closed by this call (datatable.PoolReplaced),
 // then reopens the restricted logins beside it, and closes the old pool last.
 //
-// Until 2026-12-17 (JM-816) it opened the new pool with pgxpool.New alone,
+// Until 2026-12-17 it opened the new pool with pgxpool.New alone,
 // which connects to nothing, so a database secret whose current value did not
 // log in was swapped in: the reopening of the restricted logins then failed on
 // it, after the old pool, whose open connections still worked, was closed.
