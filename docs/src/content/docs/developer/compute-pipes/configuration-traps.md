@@ -69,7 +69,7 @@ configuration, and a configuration that means it can ignore it.
 
 ## 3. An output channel's name and its `channel_spec_name`
 
-Two rules, and they point in opposite directions.
+One rule, and the case that used to point the other way.
 
 - **A channel that is not `sql` must have a `name` that differs from its `channel_spec_name`.** The
   step's start refuses one that does not, or one with no name: `output_channel.name '…' must not be
@@ -78,16 +78,18 @@ Two rules, and they point in opposite directions.
   `Totals.partial` for spec `Totals`. The save does not check it (0 such channels in the
   corpus).
 - **A `sql` channel has no name of its own: it is named by its `output_table_key`**, and takes its
-  spec from that output table's `channel_spec_name` (`validateOutputChConfig`). At JetStore 4.1.30
-  the table's writer reads the channel named by the table's `channel_spec_name` (`StartComputePipes`,
-  `compute_pipes.go`), and every channel spec is also a channel of the step, so **a table whose `key`
-  differs from its `channel_spec_name` hangs its step**: the transformation sends its rows on the
-  channel named by the key, which nothing reads, and nothing refuses the configuration. **Give an
-  output table a `key` equal to its `channel_spec_name`**, as every output table in the corpus that a
-  step writes does.
+  spec from that output table's `channel_spec_name` (`validateOutputChConfig`). Since JetStore 4.1.31
+  the table's writer drains the channel named by the table's `key` (`outputTableChannel`,
+  `output_table_channel.go`), so the key and the spec name may differ, and two tables may share one
+  channel spec. **At JetStore 4.1.30 and before, a table whose `key` differs from its
+  `channel_spec_name` hangs its step**: the writer read the channel named by the spec, which nothing
+  writes, while the transformation sent its rows on the channel named by the key, which nothing read.
+  On those versions give an output table a `key` equal to its `channel_spec_name`, as every output
+  table in the corpus that a step writes does.
 
-**Save-time warning: cheap**, for both: each reads only the document. A channel name made of env vars
-would be compared before substitution, as the start's other document checks are.
+**Save-time warning: cheap**, for the first rule: it reads only the document. A channel name made of
+env vars would be compared before substitution, as the start's other document checks are. The `sql`
+case needs no warning since 4.1.31.
 
 ## 4. A rule step writes a date without leading zeros
 

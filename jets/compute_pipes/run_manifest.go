@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -110,6 +112,14 @@ type CpipesManifestEntry struct {
 	// Note is the manifest's own reservation about an entry, in prose, for a
 	// consumer who cannot check. Empty is the ordinary case.
 	Note string `json:"note,omitempty"`
+	// WhenFalse is true when the run wrote nothing for this deliverable
+	// because every operator that was to write it was passed over by its when,
+	// on every worker, rather than because they ran and sent no row. Such an
+	// entry is still Written, with a RecordsCount of 0: its table writer ran
+	// and copied nothing. It is omitted when false, so a manifest of a run that
+	// skipped nothing is what it was before the field existed (added December
+	// 2026, under the same schema version).
+	WhenFalse bool `json:"when_false,omitempty"`
 }
 
 // Values of CpipesManifestInput.Role.
@@ -202,6 +212,8 @@ type ObservedChannel struct {
 	RecordsUnknown bool
 	PartsCount     int64
 	ErrMsg         string
+	// WhenFalse is true when every row of the group recorded when_false.
+	WhenFalse bool
 }
 
 // observedChannelsSQL is the observed half in one statement.
@@ -215,6 +227,9 @@ type ObservedChannel struct {
 // a group mixing measured and unmeasurable sinks would silently report the
 // measured part as the total; count(*) - count(output_records_count) is how the
 // manifest learns to say "not measured" instead.
+//
+// when_false is true for the group only when it is true on every row: one
+// worker whose operator ran makes the edge's count a measurement.
 const observedChannelsSQL = `
 	SELECT output_type,
 	       output_channel,
@@ -224,16 +239,35 @@ const observedChannelsSQL = `
 	       coalesce(sum(output_records_count), 0)::bigint AS records_count,
 	       (count(*) - count(output_records_count))::bigint AS unmeasured_rows,
 	       coalesce(sum(parts_count), 0)::bigint AS parts_count,
-	       string_agg(nullif(error_message, ''), ',') AS error_message
+	       string_agg(nullif(error_message, ''), ',') AS error_message,
+	       %s AS when_false
 	FROM jetsapi.pipeline_execution_channel_details
 	WHERE session_id = $1
 	GROUP BY output_type, output_channel
 	ORDER BY output_type, output_channel`
 
+// The when_false column of observedChannelsSQL: read from the table, or, for a
+// database whose update_db has not added the column, false.
+const (
+	observedWhenFalse       = "bool_and(when_false)"
+	observedWhenFalseAbsent = "false"
+)
+
 // ReadObservedChannels reads what the run wrote, for every edge of every worker
 // of every step, in one query.
+//
+// A database whose update_db has not added when_false refuses the query with
+// undefined_column, and the query is made again without it: every entry then
+// reads when_false false, which is what the manifest said before the column
+// existed, rather than the run having no manifest at all.
 func ReadObservedChannels(ctx context.Context, dbpool *pgxpool.Pool, sessionId string) ([]ObservedChannel, error) {
-	rows, err := dbpool.Query(ctx, observedChannelsSQL, sessionId)
+	rows, err := dbpool.Query(ctx, fmt.Sprintf(observedChannelsSQL, observedWhenFalse), sessionId)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42703" {
+		log.Printf("%s WARNING: pipeline_execution_channel_details has no column when_false (update_db has not run): "+
+			"the run manifest is written without it", sessionId)
+		rows, err = dbpool.Query(ctx, fmt.Sprintf(observedChannelsSQL, observedWhenFalseAbsent), sessionId)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("while reading pipeline_execution_channel_details for session %q: %v",
 			sessionId, err)
@@ -245,7 +279,7 @@ func ReadObservedChannels(ctx context.Context, dbpool *pgxpool.Pool, sessionId s
 		var sinks, unmeasured int64
 		var errMsg *string
 		if err := rows.Scan(&o.OutputType, &o.OutputChannel, &o.OutputLocation, &o.LocationCount,
-			&sinks, &o.RecordsCount, &unmeasured, &o.PartsCount, &errMsg); err != nil {
+			&sinks, &o.RecordsCount, &unmeasured, &o.PartsCount, &errMsg, &o.WhenFalse); err != nil {
 			return nil, fmt.Errorf("while scanning pipeline_execution_channel_details for session %q: %v",
 				sessionId, err)
 		}
@@ -370,6 +404,7 @@ func manifestEntry(channel, declaredIn, declaredName, outputType string,
 	e.SinksCount = o.SinksCount
 	e.ErrorMessage = o.ErrMsg
 	e.Note = note
+	e.WhenFalse = o.WhenFalse
 	if !o.RecordsUnknown {
 		count := o.RecordsCount
 		e.RecordsCount = &count

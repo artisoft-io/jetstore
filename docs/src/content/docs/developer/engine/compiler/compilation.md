@@ -73,6 +73,13 @@ A sequence naming a file that is not a compiled main rule file fails the compile
 The workspace compile then builds `lookup.db` from the lookup tables and archives what the
 pipelines and reports fetch (`workspace.tgz`, `reports.tgz`).
 
+A lookup whose `$key` names several columns is keyed on their values joined with no separator, which
+is also how the rule engine computes the key it looks up, so the two cannot change apart. Two rows
+whose key columns differ but join to the same text, `["1","23"]` and `["12","3"]`, would be one key.
+Since December 2026 the compile refuses such a file, naming the lookup table, the two keys and their
+rows (`compositeKeyCollision`, `jets/workspace/lookup_tables.go`); until then the two were served as
+one key. A key repeated on several rows, as a lookup returning several rows has, is not a collision.
+
 ## Compiling a workspace on a workstation
 
 `compile_workspace` (`jets/cmds/compile_workspace`) runs the workspace compile from the command line,

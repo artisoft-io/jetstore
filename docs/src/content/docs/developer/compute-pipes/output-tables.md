@@ -12,6 +12,13 @@ in `public`), the channel whose rows it receives (`channel_spec_name`), and opti
 Every field is in the generated
 [pipeline configuration reference](/docs/developer/reference/generated/pipeline-configuration/).
 
+A step writes a table through an `output_channel` of type `sql` naming the table's `key` in
+`output_table_key`. The rows travel on a channel named by that key, and the table's writer reads that
+channel (`outputTableChannel`, `output_table_channel.go`); `channel_spec_name` gives the rows' columns,
+not the channel's name, so the key and the spec name may differ, and two tables may share one channel
+spec. Until December 2026 the writer read the channel named by `channel_spec_name`, so a table whose key
+differed from it passed validation and then hung the run: the step blocked on a send nothing read.
+
 The sharding step prepares each table before any node runs (`PrepareOutoutTable`,
 `write_table.go`): it creates a table that does not exist, and adds missing columns to one that does
 when `check_schema_changed` is set. The rows are then copied in by each node.

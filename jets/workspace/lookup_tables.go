@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -174,6 +175,13 @@ func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, s
 			// keep track of the rowid for each unique jets:key
 			// rowid starts at 1
 			rowIdByJetsKey := make(map[string]int)
+			// A composite key's columns are joined with no separator, and the
+			// engine computes the key it looks up the same way, so the format
+			// cannot change under the lookup.db files already deployed. Two key
+			// tuples joining to one jets:key would be served as one key, the
+			// rows of both under it: refused here instead, naming both
+			// (compositeKeyCollision).
+			firstKeyByJetsKey := make(map[string]compositeKeyRow)
 			// For each record, map the columns to the output record
 			isFirst := true
 			for irec, record := range records[1:] {
@@ -195,7 +203,11 @@ func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, s
 					for _, kp := range keyPos {
 						keyParts = append(keyParts, record[kp])
 					}
-					outputRec[1] = quote(strings.Join(keyParts, ""))
+					jetsKey := strings.Join(keyParts, "")
+					if err := compositeKeyCollision(firstKeyByJetsKey, jetsKey, keyParts, irec+2); err != nil {
+						return fmt.Errorf("lookup table %s, csv file %s: %v", lookupTbl.Name, filePath, err)
+					}
+					outputRec[1] = quote(jetsKey)
 				}
 				// Get the rowid for this jets:key
 				if rid, exists := rowIdByJetsKey[outputRec[1]]; exists {
@@ -287,6 +299,42 @@ func buildLookupDb(tables []*rete.LookupTableNode, wsDir, dbPath, fingerprint, s
 		}
 	}
 	return lookupDb.Close()
+}
+
+// compositeKeyRow is the first row seen for a composite jets:key: its key
+// columns and its line in the csv file.
+type compositeKeyRow struct {
+	parts []string
+	line  int
+}
+
+// compositeKeyCollision records the key columns parts of the row at line, whose
+// jets:key is jetsKey, and returns an error when an earlier row has the same
+// jetsKey from different key columns: ["1","23"] and ["12","3"] both join to
+// "123". Rows repeating a key, which a lookup returning several rows has, are
+// not a collision.
+func compositeKeyCollision(first map[string]compositeKeyRow, jetsKey string, parts []string, line int) error {
+	prev, seen := first[jetsKey]
+	if !seen {
+		first[jetsKey] = compositeKeyRow{parts: parts, line: line}
+		return nil
+	}
+	if slices.Equal(prev.parts, parts) {
+		return nil
+	}
+	return fmt.Errorf("the composite key %s of row %d and the key %s of row %d both make the lookup key %q, "+
+		"since the key columns are joined with no separator: the two would be one key; "+
+		"change a value so that the joined keys differ",
+		quoteParts(prev.parts), prev.line, quoteParts(parts), line, jetsKey)
+}
+
+// quoteParts writes key columns as a list of quoted strings, ["1","23"].
+func quoteParts(parts []string) string {
+	q := make([]string, len(parts))
+	for i, p := range parts {
+		q[i] = strconv.Quote(p)
+	}
+	return "[" + strings.Join(q, ",") + "]"
 }
 
 func quote(s string) string {

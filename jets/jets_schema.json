@@ -2003,6 +2003,13 @@
         "dataType": "text"
       },
       {
+        "columnName": "when_false",
+        "description": "True when the edge's sink received nothing because every operator that was to write its channel was passed over by its when, rather than because they ran and sent no row. Written by a table writer alone, with output_records_count 0, by a statement of its own after the row's insert. The run manifest's when_false is read from it",
+        "dataType": "boolean",
+        "default": "false",
+        "isNotNull": true
+      },
+      {
         "columnName": "last_update",
         "dataType": "datetime",
         "default": "now()",

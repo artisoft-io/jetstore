@@ -19,20 +19,26 @@ type WriteTableSource struct {
 	count           int
 	tableIdentifier pgx.Identifier
 	columns         []string
-	// inputChannel is the channel_spec_name feeding the output table and
+	// inputChannel is the name of the channel feeding the output table and
 	// outputChannel is the output table's key. Both are carried so the result
 	// can name the DAG edge; the table identifier names neither, since two
 	// output_tables entries may write the same table (patient_profile.pc.json)
 	// and a table name is env-var substituted while a key is not.
-	// channelSpec is the output table's channel_spec_name, which is also the
-	// name of the channel feeding it — for an output table those are the same
-	// string, unlike an output_channel where the validator requires them to
-	// differ.
+	// channelSpec is the output table's channel_spec_name. The channel feeding
+	// the table is the one named by its key (outputTableChannel), so inputChannel
+	// and outputChannel are the same string, and equal to channelSpec in every
+	// output table of the rule corpus, unlike an output_channel where the
+	// validator requires its name and spec to differ.
 	inputChannel  string
 	outputChannel string
 	channelSpec   string
-	errCh         chan error
-	done          chan struct{}
+	// whenFalse, when set, says whether every operator that was to write the
+	// writer's channel was passed over by its when (writtenOnlyByWhenFalse). It
+	// is read once the channel has closed, when the operators have all been
+	// built or passed over.
+	whenFalse func() bool
+	errCh     chan error
+	done      chan struct{}
 }
 
 func NewWriteTableSource(source <-chan []any, tableIdentifier pgx.Identifier, columns []string,
@@ -150,6 +156,7 @@ func (wt *WriteTableSource) WriteTable(dbpool *pgxpool.Pool, done chan struct{},
 	// log.Println("** DONE writing to database, writing to copy2DbResultCh (ComputePipesResult)")
 	r := wt.result()
 	r.CopyRowCount = recCount
+	r.WhenFalse = recCount == 0 && wt.whenFalse != nil && wt.whenFalse()
 	copy2DbResultCh <- r
 }
 

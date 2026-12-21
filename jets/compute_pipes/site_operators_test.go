@@ -1273,9 +1273,12 @@ func TestTheRegistryConstructionReadsTheSiteDeclaration(t *testing.T) {
 	// pipe executors' close passes. Predicted at three and asserted, so that a
 	// fourth place arriving is a failure here rather than a silence -- joining the
 	// set is what a new plural-channel reader does, and this number is the only
-	// thing that says somebody looked.
-	if len(plural) != 3 {
-		t.Errorf("the derived subject is %d file(s) %v, and it was three when this "+
+	// thing that says somebody looked. Four since December 2026: when_false_channels.go
+	// (transformationOutputChannels) names every channel an operator writes, so a
+	// table can say its operator was passed over by its when, and it reads a site
+	// step's declared channels as the executors do.
+	if len(plural) != 4 {
+		t.Errorf("the derived subject is %d file(s) %v, and it was four when this "+
 			"assertion was written; a file joining or leaving the set has to be "+
 			"reckoned with rather than absorbed", len(plural), sortedKeys(plural))
 	}
