@@ -161,14 +161,16 @@ const dateOnly = "2006-01-02"
 
 // dateLayouts is what a date can look like on the way in.
 //
-// **The unpadded date is what the entity writer emits.** On the C++ engine, the
-// only rule engine, `extractAsEntity` reads a literal through `GetRdfNodeValue`
-// (`jets/compute_pipes/jetrules_interface.go`), which passes a string through,
-// and the native node's value is `bridge.Resource.AsInterface("")`
-// (`jets/bridge/bridge.go`): a date comes back as `fmt.Sprintf("%d-%d-%d")`
-// text, `2025-8-14`, and a datetime as the engine's ISO text,
-// `2024-03-15T10:20:30.123456`. So the `2006-1-2` layout is the one a date in
-// an entity map is read by, and `prose/pipeline_test.go` pins that text. A
+// **The padded date is what the entity writer emits, since 2026-12-20.** On the
+// C++ engine, the only rule engine, `extractAsEntity` reads a literal through
+// `GetRdfNodeValue` (`jets/compute_pipes/jetrules_interface.go`), which passes a
+// string through, and the native node's value is `bridge.Resource.AsInterface("")`
+// (`jets/bridge/bridge.go`): a date comes back as `fmt.Sprintf("%04d-%02d-%02d")`
+// text, `2025-08-14`, and a datetime as the engine's ISO text,
+// `2024-03-15T10:20:30.123456`. So `dateOnly` is the layout a date in an entity
+// map is read by, and `prose/pipeline_test.go` pins that text. Until 2026-12-20
+// the date was `fmt.Sprintf("%d-%d-%d")`, `2025-8-14`, read by `2006-1-2`, which
+// is kept so a map written before then still reads. A
 // datetime is read by the padded `2006-01-02T15:04:05`, because `time.Parse`
 // accepts a fractional second the layout does not name.
 //
