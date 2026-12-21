@@ -101,29 +101,121 @@ func (op *opApplyFormat) Eval(lhs any, rhs any) (any, error) {
 // Operator APPLY_REGEX -- binary operator: the leftmost match of the regular
 // expression rhs in the text lhs, or nil when there is none. The pattern is read
 // on every call, so it may come from a column and differ from row to row. The
-// last pattern compiled is kept in last, so a constant pattern is compiled once
-// and compared, not looked up, on later rows; a pattern that differs is taken
-// from GetCompiledRegex, which caches every pattern it compiles. last is atomic
-// because an evaluator may be shared by goroutines.
+// last pattern compiled is kept (lastRegex), so a constant pattern is compiled
+// once and compared, not looked up, on later rows; a pattern that differs is
+// taken from GetCompiledRegex.
 type opApplyRegex struct {
-	last atomic.Pointer[regexp.Regexp]
+	last lastRegex
 }
 
-var regexCache *sync.Map = new(sync.Map)
+// lastRegex keeps the last pattern an operator compiled, so an operator whose
+// pattern is a constant compiles it once and keeps it whatever GetCompiledRegex
+// drops. It is atomic because an evaluator may be shared by goroutines.
+type lastRegex struct {
+	atomic.Pointer[regexp.Regexp]
+}
 
-func GetCompiledRegex(pattern string) (*regexp.Regexp, error) {
-	value, ok := regexCache.Load(pattern)
-	if ok {
-		return value.(*regexp.Regexp), nil
+// compiled returns pattern compiled, from the last pattern kept or from
+// GetCompiledRegex.
+func (l *lastRegex) compiled(pattern string) (*regexp.Regexp, error) {
+	re := l.Load()
+	if re != nil && re.String() == pattern {
+		return re, nil
 	}
-	log.Println("Compiling:", pattern)
-	re, err := regexp.Compile(pattern)
+	re, err := GetCompiledRegex(pattern)
 	if err != nil {
-		log.Printf("while compiling regex '%s': %v", pattern, err)
-		return nil, fmt.Errorf("while compiling regex '%s': %v", pattern, err)
+		return nil, err
 	}
-	regexCache.Store(pattern, re)
+	l.Store(re)
 	return re, nil
+}
+
+// regexCacheGeneration bounds the patterns GetCompiledRegex keeps: at most two
+// generations of this many, the current one and the one before it. A pattern
+// found in the generation before is moved to the current one, so a pattern in
+// use stays, and when the current generation is full the one before it is
+// dropped: a pattern not used for a whole generation is compiled again when it
+// is next read. Without a bound a pattern read from a column, which may differ
+// on every row, would keep every value of the column for the life of the
+// process. The corpus held 3 distinct patterns per workspace on 2026-12-20, so
+// a constant pattern is never dropped in practice; one from a column is, and is
+// then compiled again, which costs time and changes no result.
+const regexCacheGeneration = 512
+
+// regexEntry is a pattern compiled, or the error compiling it gave, so that an
+// invalid pattern read on every row is compiled and logged once, not per row.
+type regexEntry struct {
+	re  *regexp.Regexp
+	err error
+}
+
+type regexCacheT struct {
+	mu       sync.Mutex
+	current  map[string]regexEntry
+	previous map[string]regexEntry
+}
+
+var regexCache = &regexCacheT{current: make(map[string]regexEntry)}
+
+func (c *regexCacheT) load(pattern string) (regexEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.current[pattern]; ok {
+		return e, true
+	}
+	if e, ok := c.previous[pattern]; ok {
+		c.store(pattern, e)
+		return e, true
+	}
+	return regexEntry{}, false
+}
+
+// store: c.mu is held.
+func (c *regexCacheT) store(pattern string, e regexEntry) {
+	if len(c.current) >= regexCacheGeneration {
+		c.previous = c.current
+		c.current = make(map[string]regexEntry, regexCacheGeneration)
+	}
+	c.current[pattern] = e
+}
+
+// storeIfAbsent stores e unless another goroutine stored pattern first, and
+// returns the entry kept and whether it is e.
+func (c *regexCacheT) storeIfAbsent(pattern string, e regexEntry) (regexEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kept, ok := c.current[pattern]; ok {
+		return kept, false
+	}
+	c.store(pattern, e)
+	return e, true
+}
+
+// size is the number of patterns the cache holds, for the tests.
+func (c *regexCacheT) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.current) + len(c.previous)
+}
+
+// GetCompiledRegex returns pattern compiled, from a cache bounded by
+// regexCacheGeneration. A pattern that does not compile is an error, and the
+// error is kept as a compiled pattern is, so it is logged once, when it enters
+// the cache. A pattern that compiles is not logged: it may come from a column.
+func GetCompiledRegex(pattern string) (*regexp.Regexp, error) {
+	e, ok := regexCache.load(pattern)
+	if !ok {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			err = fmt.Errorf("while compiling regex '%s': %v", pattern, err)
+		}
+		var stored bool
+		e, stored = regexCache.storeIfAbsent(pattern, regexEntry{re: re, err: err})
+		if stored && err != nil {
+			log.Println(err)
+		}
+	}
+	return e.re, e.err
 }
 
 func (op *opApplyRegex) Eval(lhs any, rhs any) (any, error) {
@@ -134,14 +226,9 @@ func (op *opApplyRegex) Eval(lhs any, rhs any) (any, error) {
 	case string:
 		switch rhsv := rhs.(type) {
 		case string:
-			re := op.last.Load()
-			if re == nil || re.String() != rhsv {
-				var err error
-				re, err = GetCompiledRegex(rhsv)
-				if err != nil {
-					return nil, err
-				}
-				op.last.Store(re)
+			re, err := op.last.compiled(rhsv)
+			if err != nil {
+				return nil, err
 			}
 			// log.Println("apply regex on:", lhsv)
 			vv := re.FindString(lhsv)

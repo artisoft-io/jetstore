@@ -57,13 +57,16 @@ func (op *opCountElements) Eval(lhs any, _ any) (any, error) {
 // expression is Go's RE2 syntax, as for APPLY_REGEX (GetCompiledRegex), so it
 // has no lookahead. An element is matched as its text: a text as it is, any
 // other value as it is written to a csv file (encodeRdfTypeToTxt). The pattern
-// is read on every call, so it may come from a column; compiled patterns are
-// cached by GetCompiledRegex.
+// is read on every call, so it may come from a column; the last pattern
+// compiled is kept as APPLY_REGEX keeps it (lastRegex), and others are cached by
+// GetCompiledRegex.
 //
 // A nil pattern gives nil, not 0: with no pattern nothing was checked. A pattern
 // that is not a text, or does not compile, is an error, so the expression
 // node's default applies.
-type opCountMatchingRegex struct{}
+type opCountMatchingRegex struct {
+	last lastRegex
+}
 
 func (op *opCountMatchingRegex) Eval(lhs any, rhs any) (any, error) {
 	if rhs == nil {
@@ -73,7 +76,7 @@ func (op *opCountMatchingRegex) Eval(lhs any, rhs any) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("error: count_matching_regex rhs argument must be a regular expression as a string, got %T", rhs)
 	}
-	re, err := GetCompiledRegex(pattern)
+	re, err := op.last.compiled(pattern)
 	if err != nil {
 		return nil, err
 	}

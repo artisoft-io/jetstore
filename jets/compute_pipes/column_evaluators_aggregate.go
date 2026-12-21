@@ -86,9 +86,7 @@ func (ctx *countColumnEval) Update(currentValue *[]any, input *[]any) error {
 	if currentValue == nil || input == nil {
 		return fmt.Errorf("error countColumnEval.update cannot have nil currentValue or input")
 	}
-	if (*currentValue)[ctx.outputPos] == nil {
-		(*currentValue)[ctx.outputPos] = int64(0)
-	}
+	ctx.rowRead(currentValue)
 	// if count(column_name), make sure the column is not nil
 	if ctx.inputPos >= 0 && (*input)[ctx.inputPos] == nil {
 		return nil
@@ -98,6 +96,14 @@ func (ctx *countColumnEval) Update(currentValue *[]any, input *[]any) error {
 	}
 	(*currentValue)[ctx.outputPos] = (*currentValue)[ctx.outputPos].(int64) + 1
 	return nil
+}
+
+// rowRead: a row was read, so the count is 0 if it was not yet a number. A case
+// calls it for a count in a branch the row did not take (rowReader).
+func (ctx *countColumnEval) rowRead(currentValue *[]any) {
+	if (*currentValue)[ctx.outputPos] == nil {
+		(*currentValue)[ctx.outputPos] = int64(0)
+	}
 }
 func (ctx *countColumnEval) Done(currentValue *[]any) error {
 	return nil
@@ -186,12 +192,13 @@ func (ctx *distinctCountColumnEval) Done(currentValue *[]any) error {
 	if currentValue == nil {
 		return nil
 	}
-	m := (*currentValue)[ctx.outputPos]
-	if m == nil {
+	// A count already written is left as it is: a distinct_count in each branch
+	// of a case may write the same column, and the case calls Done on both.
+	switch m := (*currentValue)[ctx.outputPos].(type) {
+	case nil:
 		(*currentValue)[ctx.outputPos] = int64(0)
-	} else {
-		distinctValues := m.(map[string]bool)
-		(*currentValue)[ctx.outputPos] = int64(len(distinctValues))
+	case map[string]bool:
+		(*currentValue)[ctx.outputPos] = int64(len(m))
 	}
 	return nil
 }
