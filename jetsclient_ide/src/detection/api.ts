@@ -16,7 +16,7 @@
  *     field a newer command adds is shown nowhere rather than breaking the row.
  */
 
-import type { ApiClient } from "../api/client";
+import type { ApiClient, RequestOptions } from "../api/client";
 
 /** The three commands, in the order the detection task runs them. */
 export const ANOMALY_DETECT = "anomaly_detect";
@@ -158,11 +158,14 @@ export class DetectionApi {
    * to three command rows, so a server page of rows would split one. 500 is the
    * server's ceiling, about five months of daily runs.
    */
-  list(limit = DETECTION_ROW_LIMIT): Promise<DetectionList> {
-    return this.api.agentic<DetectionList>({
-      action: "list_detection_runs",
-      limit,
-    });
+  list(limit = DETECTION_ROW_LIMIT, options: RequestOptions = {}): Promise<DetectionList> {
+    return this.api.agentic<DetectionList>(
+      {
+        action: "list_detection_runs",
+        limit,
+      },
+      options,
+    );
   }
 
   run(since = ""): Promise<RunResult> {

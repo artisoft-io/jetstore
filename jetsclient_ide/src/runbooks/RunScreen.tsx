@@ -90,13 +90,14 @@ export function RunScreen({ api, pollMs = POLL_MS }: { api: ApiClient; pollMs?: 
     [setError],
   );
 
-  const load = useCallback(async () => {
+  // `background` for the poll's re-reads, which must not extend the session.
+  const load = useCallback(async (background = false) => {
     if (!canRun || !Number.isFinite(runKey) || rawKey === "") {
       setLoaded(true);
       return;
     }
     try {
-      setRun(await runbooks.getRun(runKey));
+      setRun(await runbooks.getRun(runKey, { background }));
     } catch (err) {
       report(err);
     } finally {
@@ -137,7 +138,7 @@ export function RunScreen({ api, pollMs = POLL_MS }: { api: ApiClient; pollMs?: 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!polling) return;
-    timer.current = setTimeout(() => void load(), pollMs);
+    timer.current = setTimeout(() => void load(true), pollMs);
     return () => {
       if (timer.current !== null) clearTimeout(timer.current);
     };

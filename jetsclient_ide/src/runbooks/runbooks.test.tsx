@@ -42,7 +42,8 @@ afterEach(() => {
 });
 
 type Reply = { status?: number; body: unknown };
-type Sent = { path: string; body: Record<string, unknown> };
+/** A request the stub answered; `background` when it carried `X-Jets-Background`. */
+type Sent = { path: string; body: Record<string, unknown>; background: boolean };
 
 /**
  * An ApiClient with a live session whose calls are answered from a per-action
@@ -68,7 +69,11 @@ async function clientWith(
       );
     }
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-    sent.push({ path: new URL(String(url), "http://x").pathname, body });
+    sent.push({
+      path: new URL(String(url), "http://x").pathname,
+      body,
+      background: new Headers(init?.headers).has("X-Jets-Background"),
+    });
     const entry = script[String(body["action"])];
     const reply = typeof entry === "function" ? entry(body) : entry;
     if (!reply) return new Response(JSON.stringify({ error: "no script" }), { status: 500 });
@@ -937,5 +942,21 @@ describe("the run screen", () => {
     renderAt(api, "/runbooks/run/12");
     await screen.findByText(/do not hold the runbook_execute capability/);
     expect(sent.length).toBe(0);
+  });
+});
+
+describe("the Run screen's poll", () => {
+  it("re-reads a working run as a background request, and the first read is not", async () => {
+    const { api, actions } = await clientWith({
+      ...sessionsScript(),
+      get_runbook: { body: { runbook: healthDoc, findings: [], sql_files: {} } },
+      get_run: { body: { run: runWith("running", []) } },
+    });
+    renderAt(api, "/runbooks/run/12", 20);
+    await waitFor(() => expect(actions("get_run").length).toBeGreaterThanOrEqual(3));
+    const reads = actions("get_run").map((s) => s.background);
+    // A poll must not keep an idle session alive (api/client.ts).
+    expect(reads[0]).toBe(false);
+    expect(reads.slice(1).every((b) => b)).toBe(true);
   });
 });
