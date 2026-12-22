@@ -14,12 +14,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// windowLag keeps a forwarded stream's window end this far behind the
+// windowLag keeps a forwarded stream's watermark this far behind the
 // database's clock. A hub_<kind> row's received_at is the ingestion's
-// transaction time, so a transaction that began before a window's end and
+// transaction time, so a transaction that began before a cycle's read and
 // commits after it would otherwise land behind the watermark and never be
 // forwarded. That transaction is the ingestion's store of one batch
-// (jets/hub/ingest, Ingestor.store), so it is short.
+// (jets/hub/ingest, Ingestor.store), so it is short. The read itself runs to
+// the clock, and the ledger keeps the overlap from being sent twice
+// (forwardStream).
 const windowLag = 2 * time.Minute
 
 // runLookBack is how far behind the last cycle's start a cycle reads runs
@@ -183,7 +185,7 @@ func (p *Publisher) Cycle(ctx context.Context) (Result, error) {
 	if p.Forward != nil {
 		for _, k := range p.Forward.Kinds() {
 			name := forwardPrefix + string(k)
-			streams = append(streams, p.forwardStream(ctx, now, k, windowStart(name), windowEnd))
+			streams = append(streams, p.forwardStream(ctx, now, k, windowStart(name), windowEnd, dbNow))
 		}
 	}
 

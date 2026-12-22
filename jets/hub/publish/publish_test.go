@@ -579,8 +579,65 @@ func TestForwardingKeepsTheOriginAppendsThePathAndNarrows(t *testing.T) {
 	if len(got[contract.KindAlarmState]) != 1 || len(got[contract.KindAck]) != 0 {
 		t.Errorf("forwarding every kind sent %d alarm_state and %d ack, want 1 and 0", len(got[contract.KindAlarmState]), len(got[contract.KindAck]))
 	}
-	if st := p.forwardStream(context.Background(), time.Now(), contract.KindAck, time.Now().Add(-time.Hour), time.Now()); len(st.envelopes) != 0 {
+	if st := p.forwardStream(context.Background(), time.Now(), contract.KindAck, time.Now().Add(-time.Hour), time.Now(), time.Now()); len(st.envelopes) != 0 {
 		t.Error("a control kind's stream carries envelopes")
+	}
+}
+
+// A spoke's fleet state is one row of hub_fleet_state, which every ingestion
+// rewrites. On a hub whose ingestion ran within windowLag before its publisher,
+// a read up to the window's end never found the row: each ingestion moved it
+// past the window being read, and the next window started after it, so the
+// spoke's heartbeat never reached the parent. The row is forwarded by the first
+// cycle that reads it, not again while it is unchanged, again each time it is
+// stored again, and a row stored late, behind the last read but after the
+// watermark, is forwarded by the next cycle.
+func TestARowStoredAgainWithinTheLagIsForwardedEachTime(t *testing.T) {
+	pool := newDB(t, "hub_publish_forward_rewritten")
+	p, _, _ := newPublisher(t, pool)
+	p.Alarms = nil
+	all, _ := contract.ParseForwardKinds("")
+	p.Forward = &all
+	ctx := context.Background()
+	store := func(origin, ago string) {
+		purgetest.Exec(t, pool, `INSERT INTO jetsapi.hub_fleet_state (origin, path, sender, batch, received_at, jetstore_version,
+			  workspace_name, workspace_version, workspace_commit, publisher_contract_version, observed_at)
+			VALUES ($1, '{}', $1, 'spokes/leaf/telemetry/x.json', now() - $2::interval, '2026.12.20', 'ws', 'v42',
+			  'abcdef1234567', 1, now() - $2::interval)
+			ON CONFLICT ON CONSTRAINT hub_fleet_state_identity_unique DO UPDATE SET
+			  received_at = EXCLUDED.received_at, observed_at = EXCLUDED.observed_at`, origin, ago)
+	}
+	forwarded := func(want int, when string) {
+		t.Helper()
+		res, err := p.Cycle(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Sent[forwardPrefix+"fleet_state"]; got != want {
+			t.Errorf("%s: forwarded %d fleet states, want %d (sent %v)", when, got, want, res.Sent)
+		}
+	}
+
+	// Stored 30 seconds before the cycle, inside windowLag.
+	store("leaf-1", "30 seconds")
+	forwarded(1, "stored inside the lag")
+	forwarded(0, "unchanged, read again inside the lag")
+	// Stored again, as the next ingestion does, still inside the lag.
+	store("leaf-1", "20 seconds")
+	forwarded(1, "stored again inside the lag")
+	store("leaf-1", "10 seconds")
+	forwarded(1, "stored a third time")
+	// A store whose transaction began before the last read and committed after
+	// it: behind the read, after the watermark.
+	store("leaf-2", "90 seconds")
+	forwarded(1, "a store that committed after the read it began before")
+
+	// The ledger keeps only what the next read can reach.
+	var stale int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM jetsapi.spoke_publish_ledger l
+		JOIN jetsapi.spoke_publish_state s ON s.stream = l.stream
+		WHERE l.stream = 'forward.fleet_state' AND l.item_at < s.watermark`).Scan(&stale); err != nil || stale != 0 {
+		t.Errorf("%d ledger entries behind the watermark (%v)", stale, err)
 	}
 }
 
