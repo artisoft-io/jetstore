@@ -75,6 +75,9 @@ SELECT stream, watermark, last_batch, last_sent_at, last_error_class, last_error
   `pipeline_run` it is when the last cycle that read the runs started, and the next reads from a day
   before it. **It moves only after every batch of a cycle was written**, so a cycle that fails sends
   the same window again next time; the hub keeps one row per record, so nothing is counted twice.
+  A `forward.*` watermark stays two minutes behind the database's clock, and each cycle reads past
+  it to the clock: what a hub received just before its cycle is forwarded by that cycle, a spoke's
+  fleet state included, which the hub stores again at every batch.
 - `last_error_class` is null when the last cycle sent the stream. Otherwise it is a class, never an
   error's text:
 
@@ -88,7 +91,8 @@ SELECT stream, watermark, last_batch, last_sent_at, last_error_class, last_error
 
 `jetsapi.spoke_publish_ledger` holds the runs, alarms and detections sent, so a run is sent again
 only when a field it sends changes, an alarm when it changes or a day has passed, and a detection
-once. A run's entry holds a digest of what was sent, never its values, and is dropped a day after
+once. On a hub that is also a spoke it holds the received rows forwarded since the watermark, so a
+row read by two cycles is forwarded once, and a row the hub stored again is forwarded again. A run's entry holds a digest of what was sent, never its values, and is dropped a day after
 the run last changed. To send every alarm again at the next cycle, or every run of the last day:
 
 ```sql

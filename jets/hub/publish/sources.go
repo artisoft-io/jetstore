@@ -281,57 +281,81 @@ func failed(st *stream, err error) *stream {
 	return st
 }
 
-// forwardStream is the records of kind k this hub received in (from, to],
-// read back from its hub_<kind> table and forwarded to its parent: each row is
+// forwardStream is the records of kind k this hub received after from, up to
+// readTo (the database's clock), read back from its hub_<kind> table and
+// forwarded to its parent, less the rows it already forwarded as they are: each
+// row is
 // rebuilt as the envelope it came in (its origin, path and sender, with the
 // record's fields), decoded with the contract's decoder, which refuses anything
 // the contract would, then Forward appends this stack to its path and Narrow
 // keeps the kinds this hop forwards. Rows are forwarded as they were received:
 // a count suppressed at the source stays suppressed, and nothing is totalled.
-func (p *Publisher) forwardStream(ctx context.Context, now time.Time, k contract.Kind, from, to time.Time) *stream {
+//
+// **The read runs to the clock, and the watermark moves only to to** (the
+// window's end, windowLag behind it), so the last windowLag is read again by
+// the next cycle: a store that began before this read and commits after it is
+// then forwarded, as windowLag provides. **A row is a record's latest state**:
+// one row per origin and identity, whose every store sets received_at to its
+// own time, so a record received each cycle (a spoke's fleet state, its
+// heartbeat) is a row that keeps moving forward. Read only to to, such a row
+// was forwarded never when the stores ran within windowLag before the cycle:
+// each store moved it past the window being read, and the next window started
+// after it. The ledger (stream forward.<kind>, item the row's key, fingerprint
+// its received_at) keeps a row read twice, unchanged, from being sent twice;
+// a row stored again has a new received_at, and goes. Entries from before the
+// new watermark, which no cycle reads again, are pruned.
+func (p *Publisher) forwardStream(ctx context.Context, now time.Time, k contract.Kind, from, to, readTo time.Time) *stream {
 	st := &stream{name: forwardPrefix + string(k)}
-	if !k.IsTelemetry() {
+	if !k.IsTelemetry() || !p.Forward.Has(k) {
 		// Control kinds go one hop: never forwarded (contract.Forward refuses them too).
 		return st
 	}
 	if !to.After(from) {
 		return st
 	}
+	if readTo.Before(to) {
+		readTo = to
+	}
+	sent, err := readLedger(ctx, p.DB, st.name)
+	if err != nil {
+		return failed(st, err)
+	}
 	table := pgx.Identifier{contract.Schema, contract.TableName(k)}.Sanitize()
-	rows, err := p.DB.Query(ctx, `SELECT t.received_at, to_jsonb(t) FROM `+table+` t
-		WHERE t.received_at > $1 AND t.received_at <= $2 ORDER BY t.received_at, t.key`, from, to)
+	rows, err := p.DB.Query(ctx, `SELECT t.key, t.received_at, to_jsonb(t) FROM `+table+` t
+		WHERE t.received_at > $1 AND t.received_at <= $2 ORDER BY t.received_at, t.key`, from, readTo)
 	if err != nil {
 		return failed(st, err)
 	}
 	defer rows.Close()
-	var received []contract.Envelope
 	for rows.Next() {
+		var key int64
 		var at time.Time
 		var row map[string]any
-		if err := rows.Scan(&at, &row); err != nil {
+		if err := rows.Scan(&key, &at, &row); err != nil {
 			return failed(st, err)
 		}
+		item, fingerprint := strconv.FormatInt(key, 10), at.UTC().Format(time.RFC3339Nano)
+		if li, ok := sent[item]; ok && li.fingerprint == fingerprint {
+			continue
+		}
 		e, err := envelopeOfRow(k, row, at)
+		if err == nil {
+			var fwd contract.Envelope
+			if fwd, err = contract.Forward(*e, p.StackID, now); err == nil {
+				st.envelopes = append(st.envelopes, fwd)
+			}
+		}
 		if err != nil {
 			st.dropped++
 			log.Printf("hub publisher: a received %s record was not forwarded (%s)", k, ErrorClass(err))
-			continue
 		}
-		received = append(received, *e)
+		// A row refused is refused again unchanged: it is not read twice either.
+		st.ledger = append(st.ledger, ledgerEntry{stream: st.name, item: item, fingerprint: fingerprint, itemAt: at})
 	}
 	if err := rows.Err(); err != nil {
 		return failed(st, err)
 	}
-	for _, e := range contract.Narrow(contract.Batch{Envelopes: received}, *p.Forward).Envelopes {
-		fwd, err := contract.Forward(e, p.StackID, now)
-		if err != nil {
-			st.dropped++
-			log.Printf("hub publisher: a received %s record was not forwarded (%s)", k, ErrorClass(err))
-			continue
-		}
-		st.envelopes = append(st.envelopes, fwd)
-	}
-	st.windowEnd = &to
+	st.windowEnd, st.pruneBefore = &to, &to
 	return st
 }
 
