@@ -22,7 +22,7 @@
  * without its statement and its bound values on screen beside it.
  */
 
-import type { ApiClient } from "../api/client";
+import type { ApiClient, RequestOptions } from "../api/client";
 
 /** The capability the server requires for every action on `/runbook`. */
 export const RUNBOOK_EXECUTE = "runbook_execute";
@@ -234,8 +234,8 @@ export interface RunResult {
 export class RunbooksApi {
   constructor(private readonly api: ApiClient) {}
 
-  private call<T>(payload: Record<string, unknown>): Promise<T> {
-    return this.api.endpoint<T>(RUNBOOK_ENDPOINT, payload);
+  private call<T>(payload: Record<string, unknown>, options: RequestOptions = {}): Promise<T> {
+    return this.api.endpoint<T>(RUNBOOK_ENDPOINT, payload, options);
   }
 
   async listRunbooks(workspaceName: string): Promise<RunbookEntry[]> {
@@ -280,8 +280,9 @@ export class RunbooksApi {
     return body.runs ?? [];
   }
 
-  async getRun(runKey: number): Promise<Run> {
-    return this.runOf(await this.call({ action: "get_run", run_key: runKey }));
+  /** `options.background` for the Run screen's re-reads while the run works. */
+  async getRun(runKey: number, options: RequestOptions = {}): Promise<Run> {
+    return this.runOf(await this.call({ action: "get_run", run_key: runKey }, options));
   }
 
   /**

@@ -132,6 +132,27 @@ func jsonh(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// BackgroundRequestHeader marks a request the UI sends on a timer rather than
+// for something the user did: the top bar's pipeline hold status, and the
+// Detection and Run screens' re-reads while something runs. authh checks its
+// token as it checks any other and mints no new one, so a background request
+// never extends the session. Without it, a poll every 30 seconds on every
+// screen kept an idle tab signed in for ever. A session lasts
+// API_TOKEN_EXPIRATION_MIN from the last request the user made, and the UI
+// refreshes the token while the user is at work, a long mapping included
+// (jetsclient_ide/src/api/client.ts, refreshIfAged).
+const BackgroundRequestHeader = "X-Jets-Background"
+
+// authedAllowedHeaders are the request headers an authenticated route accepts
+// from another origin: its preflight must list the background marker too.
+const authedAllowedHeaders = "Content-Type, Authorization, " + BackgroundRequestHeader
+
+// isBackgroundRequest is true when the request carries the background marker
+// with any value.
+func isBackgroundRequest(r *http.Request) bool {
+	return r.Header.Get(BackgroundRequestHeader) != ""
+}
+
 // Middleware Function for validating jwt token
 func authh(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +161,14 @@ func authh(next http.HandlerFunc) http.HandlerFunc {
 			// DEV
 			// log.Println("*** authh for",r.URL.Path,", Unauthorized")
 			ERROR(w, http.StatusUnauthorized, errors.New("Unauthorized"))
+			return
+		}
+		// A background request is answered with no token: addToken finds none,
+		// and the client keeps the one it has, which expires on time. A Token
+		// header the client sent itself is dropped, so it cannot be echoed back.
+		if isBackgroundRequest(r) {
+			r.Header.Del("Token")
+			next(w, r)
 			return
 		}
 		// DEV
@@ -845,21 +874,21 @@ func listenAndServe() error {
 	// DataTable route
 	dataTableOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/dataTable", dataTableOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/dataTable", jsonh(corsh(authh(server.DoDataTableAction)))).Methods("POST")
 
 	// RegisterFileKey route
 	registerFileKeyOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/registerFileKey", registerFileKeyOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/registerFileKey", jsonh(corsh(authh(server.DoRegisterFileKeyAction)))).Methods("POST")
 
 	// PurgeData route
 	purgeDataOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/purgeData", purgeDataOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/purgeData", jsonh(corsh(authh(server.DoPurgeDataAction)))).Methods("POST")
 
@@ -868,7 +897,7 @@ func listenAndServe() error {
 	// inside DoInferServerAction.
 	inferServerOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/inferServer", inferServerOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/inferServer", jsonh(corsh(authh(server.DoInferServerAction)))).Methods("POST")
 
@@ -877,7 +906,7 @@ func listenAndServe() error {
 	// checked inside DoPipelineHoldAction, for set only.
 	pipelineHoldOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/pipelineHold", pipelineHoldOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/pipelineHold", jsonh(corsh(authh(server.DoPipelineHoldAction)))).Methods("POST")
 
@@ -887,7 +916,7 @@ func listenAndServe() error {
 	// checked inside DoAgenticAction, following the InferServer route above.
 	agenticOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/agentic", agenticOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/agentic", jsonh(corsh(authh(server.DoAgenticAction)))).Methods("POST")
 
@@ -897,7 +926,7 @@ func listenAndServe() error {
 	// step checks its own capability when it runs.
 	runbookOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/runbook", runbookOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/runbook", jsonh(corsh(authh(server.DoRunbookAction)))).Methods("POST")
 
@@ -906,7 +935,7 @@ func listenAndServe() error {
 	// inside DoHubRequestAction, which answers 404 on a stack that is not a hub.
 	hubRequestOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/hubRequest", hubRequestOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/hubRequest", jsonh(corsh(authh(server.DoHubRequestAction)))).Methods("POST")
 
@@ -914,7 +943,7 @@ func listenAndServe() error {
 	// Answers 204 with no body; jsonh is kept for authh's 401 body.
 	docsSessionOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/docsSession", docsSessionOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/docsSession", jsonh(corsh(authh(docsSession)))).Methods("POST")
 

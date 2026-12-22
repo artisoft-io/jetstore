@@ -7,7 +7,7 @@
  * it renders the answer.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -17,7 +17,10 @@ import { NotificationsProvider, useNotifications } from "../shell/notifications"
 import { DetectionScreen } from "./DetectionScreen";
 import { groupByTask, inFlight, type DetectionRunRow } from "./api";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 type Reply = { status?: number; body: unknown };
 
@@ -26,6 +29,8 @@ async function clientWith(
   capabilities: string[] = ["agent_supervision"],
 ) {
   const sent: Record<string, unknown>[] = [];
+  // Whether each request in `sent` was a background one (`X-Jets-Background`).
+  const background: boolean[] = [];
   const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
     if (String(url).endsWith("/login")) {
       return new Response(
@@ -41,6 +46,7 @@ async function clientWith(
     }
     const req = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
     sent.push(req);
+    background.push(new Headers(init?.headers).has("X-Jets-Background"));
     const entry = script[String(req["action"])];
     const reply = typeof entry === "function" ? entry(req) : entry;
     if (!reply)
@@ -53,7 +59,7 @@ async function clientWith(
   }) as unknown as typeof fetch;
   const api = new ApiClient("", fetchImpl);
   await api.login("supervisor@example.com", "pw");
-  return { api, sent };
+  return { api, sent, background };
 }
 
 function NotificationProbe() {
@@ -486,5 +492,40 @@ describe("DetectionScreen paging", () => {
     await screen.findByText("1–25 of 25");
     expect(bodyRows(container)).toBe(25);
     expect(sent.length).toBe(asked);
+  });
+});
+
+describe("the re-read while a task is in flight", () => {
+  it("is a background request, and the first read is not", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const inFlightRow = row({
+      key: 7,
+      taskRef: "arn:t7",
+      trigger: "manual",
+      status: "requested",
+      startedAt: "",
+      finishedAt: "",
+      requestedAt: "2026-10-13T09:00:00Z",
+    });
+    const { api, sent, background } = await clientWith({
+      list_detection_runs: deployedList([inFlightRow]),
+    });
+    renderScreen(api);
+    await waitFor(() => expect(sent.length).toBe(1));
+    expect(background).toEqual([false]);
+    // The poll starts once the first answer has rendered the task in flight: a
+    // task in flight offers no second run.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Run detection now" }).hasAttribute("disabled"),
+      ).toBe(true),
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    await waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(2));
+    // A poll must not keep an idle session alive (api/client.ts).
+    expect(background[0]).toBe(false);
+    expect(background.slice(1).every((b) => b)).toBe(true);
   });
 });

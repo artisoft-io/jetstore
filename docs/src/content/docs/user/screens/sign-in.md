@@ -25,6 +25,10 @@ Signing in needs no capability. Once signed in you land on [Home](/docs/user/scr
 **The session is held by the browser tab.** Reloading the page, or typing an address into the
 address bar, signs you out and shows this form again. Move between screens with the top bar and the
 screens' own links.
+**A session ends after about an hour of inactivity**, the installation's default (an administrator
+may set another). A key press or a click anywhere in JetStore keeps it going, so a long mapping or a
+form you are filling in is not lost; a screen that only refreshes itself, such as the top bar's
+pipeline starts dot, does not. When it ends, the next request shows this form.
 **Sign out**, at the right of the top bar, ends the session and returns to this form.
 
 ## Register

@@ -65,6 +65,7 @@ import { openHelp } from "./helpTopics";
 import { NavEntryProvider, type NavEntrySlot } from "./navEntry";
 import { NotificationsProvider, useBannerSlot, useNotifications } from "./notifications";
 import { PipelineHoldIndicator } from "./pipelineHold";
+import { useActivityRefresh } from "./useActivityRefresh";
 import { PromptsProvider } from "./prompts";
 import {
   CLIENT_LIST_QUERY,
@@ -517,6 +518,9 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
   const claimedNavEntry = navClaims.at(-1)?.to ?? null;
 
   useEffect(() => api.subscribe(setUser), [api]);
+  // Refresh the token while the user is at work, so a long mapping outlives the
+  // expiry; a tab nobody touches is signed out at it (`useActivityRefresh.ts`).
+  useActivityRefresh(api);
 
   /*
     The build information. Above the

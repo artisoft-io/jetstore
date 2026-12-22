@@ -26,6 +26,7 @@ import { lastPageIndex } from "../datatable/model";
 import { useNotifications } from "../shell/notifications";
 import "./detection.css";
 import {
+  DETECTION_ROW_LIMIT,
   DetectionApi,
   WINDOWS,
   groupByTask,
@@ -58,13 +59,14 @@ export function DetectionScreen({ api }: { api: ApiClient }) {
   const [starting, setStarting] = useState(false);
   const [since, setSince] = useState(WINDOWS[0]?.value ?? "26h");
 
-  const load = useCallback(async () => {
+  // `background` for the timer's re-reads, which must not extend the session.
+  const load = useCallback(async (background = false) => {
     // The capability gates the request and not only the render, as on the
     // Incidents screen: the server logs every refusal by name.
     if (!canSupervise) return;
     setBusy(true);
     try {
-      setList(await detection.list());
+      setList(await detection.list(DETECTION_ROW_LIMIT, { background }));
     } catch (err) {
       if (!(err instanceof SessionExpiredError)) {
         setError(err instanceof Error ? err.message : String(err));
@@ -92,7 +94,7 @@ export function DetectionScreen({ api }: { api: ApiClient }) {
   // without pressing Refresh. Stops on its own when nothing is in flight.
   useEffect(() => {
     if (!anyInFlight) return;
-    const id = window.setInterval(() => void load(), POLL_MS);
+    const id = window.setInterval(() => void load(true), POLL_MS);
     return () => window.clearInterval(id);
   }, [anyInFlight, load]);
 

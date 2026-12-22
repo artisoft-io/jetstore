@@ -131,7 +131,9 @@ export function PipelineHoldIndicator({ api }: { api: ApiClient }): ReactNode {
   const read = useCallback(async () => {
     const mine = ++latest.current;
     try {
-      const answer = await api.pipelineHoldStatus();
+      // A background request: a poll on every screen must not keep an idle
+      // session alive (`api/client.ts`).
+      const answer = await api.pipelineHoldStatus({ background: true });
       if (!live.current || mine !== latest.current) return;
       setStatus(answer);
       setFailure(null);
