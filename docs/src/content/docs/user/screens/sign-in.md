@@ -13,7 +13,7 @@ at. The **registration form**, at `/register`, is the only way an account is cre
 
 | Control | What it does |
 |---|---|
-| **Email or login** | The account's email address. The installation's administrator account may instead be a login that is not an address, such as `admin`. |
+| **Email or login** | The account's email address. The installation's administrator account may instead be a login that is not an address, such as `admin`. Upper and lower case are the same here. |
 | **Password** | The account's password. |
 | **Sign in** | Signs in. An unknown login, a wrong password and an account not yet activated all get the same message under the fields, so the message does not say whether the account exists. |
 | **No account? Create one** | Opens the registration form. |
@@ -38,7 +38,7 @@ pipeline starts dot, does not. When it ends, the next request shows this form.
 | Field | Rule |
 |---|---|
 | **Name** | At least two characters, at most 80. |
-| **Email** | The account's address, which is also its key. Up to 80 characters, written in lower case as you type. |
+| **Email** | The account's address, which is also its key. Up to 80 characters, written in lower case as you type. An address that has an account already, in any letter case, is refused. |
 | **Password** | At least 14 characters. |
 | **Confirm password** | The same password again. |
 
