@@ -1611,7 +1611,7 @@ func execQuery(dbpool querier, dataTableAction *DataTableAction, query *string) 
 	// fmt.Print("\n*** UI Query:\n", *query, "\n\n")
 	resultRows := make([][]any, 0, dataTableAction.Limit)
 	var columnDefs []DataTableColumnDef
-	rows, err := dbpool.Query(context.Background(), *query)
+	rows, err := dbpool.Query(context.Background(), *query, stringResultFormats())
 	if err != nil {
 		log.Printf("While executing dataTable query: %v", err)
 		return nil, nil, err
