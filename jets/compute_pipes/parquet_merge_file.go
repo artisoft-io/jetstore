@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"runtime/debug"
 
 	"github.com/apache/arrow/go/v17/arrow/memory"
 	"github.com/apache/arrow/go/v17/parquet"
@@ -14,11 +15,36 @@ import (
 	"github.com/apache/arrow/go/v17/parquet/pqarrow"
 )
 
+// parquetMergeReader merges the parquet files of fileNamesCh, in a goroutine, and
+// returns the merged file to read as it is written. A merge that fails ends the
+// read with the merge's error, so the upload reading it fails and names it.
+func parquetMergeReader(nrowsInRec int64, columns []string, fileNamesCh <-chan FileName) *io.PipeReader {
+	pin, pout := io.Pipe()
+	go func() {
+		// Closing twice is allowed, and the first error is the one kept
+		MergeParquetPartitions(nrowsInRec, columns, pout, fileNamesCh, func(err error) { pout.CloseWithError(err) })
+		pout.Close()
+	}()
+	return pin
+}
+
 func MergeParquetPartitions(nrowsInRec int64, columns []string, fout io.Writer, FileNamesCh <-chan FileName, gotError func(error)) {
 	var cpErr, err error
 	var totalRowCount, count int64
 	var writer *pqarrow.FileWriter
+	var currentKey string
+	// The parquet reader panics on a corrupt page. This runs in a goroutine of its
+	// own, which no recover of the caller's covers: until 2026-12-23 it ended the
+	// node's process.
+	defer func() {
+		if r := recover(); r != nil {
+			cpErr = fmt.Errorf("while processing file %s: recovered error: %v", currentKey, r)
+			log.Printf("Got error in MergeParquetPartitions: %v\n%s", cpErr, debug.Stack())
+			gotError(cpErr)
+		}
+	}()
 	for filePath := range FileNamesCh {
+		currentKey = filePath.InFileKeyInfo.key
 		// Process file
 		writer, count, err = mergeFile(writer, nrowsInRec, columns, fout, &filePath)
 		if err != nil {
@@ -117,6 +143,9 @@ func mergeFile(writer *pqarrow.FileWriter, nrowsInRec int64, columns []string, f
 		if err != nil {
 			return nil, 0, fmt.Errorf("while writing parquet record: %v", err)
 		}
+	}
+	if err = checkParquetReadWhole(filePath.InFileKeyInfo.key, totalRowCount, pqFileReader.NumRows(), recordReader.Err()); err != nil {
+		return nil, 0, err
 	}
 
 	return writer, totalRowCount, nil
