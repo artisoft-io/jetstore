@@ -61,9 +61,10 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	// provided password
 	password := jetsUser.Password
-	// get user details including pwd for verification from db
+	// get user details including pwd for verification from db; from here on
+	// jetsUser.Email is the login as stored, whatever case was typed
 	email := jetsUser.Email
-	jetsUser, err = user.GetUserByEmail(server.dbpool, email)
+	jetsUser, err = user.GetUserByLogin(server.dbpool, email)
 	if err != nil {
 		switch {
 		case strings.Contains(err.Error(), "password authentication failed"):
@@ -75,7 +76,7 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// try again
-			jetsUser, err = user.GetUserByEmail(server.dbpool, email)
+			jetsUser, err = user.GetUserByLogin(server.dbpool, email)
 		}
 	}
 	if err != nil {
