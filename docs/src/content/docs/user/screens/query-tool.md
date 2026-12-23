@@ -31,7 +31,8 @@ A few things to know when writing a statement:
   tables are in the `jetsapi` schema: `jetsapi.pipeline_execution_status`.
 - **Filter by session.** Every row a pipeline or a load wrote carries `session_id`; the sessions are
   on Home's tabs.
-- **The result shows one value per cell**, as text. A date is shown in UTC.
+- **The result shows one value per cell**, as text. A date is shown in UTC. An array is shown as
+  PostgreSQL writes it: `{a,b}`.
 - **An error is shown in the banner** at the top, as the database reported it.
 - **What a statement may change.** It runs as the database login `jets_ide`, which reads and changes
   every table except JetStore's security tables (`jetsapi.users`, `roles`, `role_capability`,
