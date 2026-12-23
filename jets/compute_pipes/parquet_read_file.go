@@ -187,7 +187,9 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 	// at each file, as the csv, fixed-width and xlsx readers' does. Until
 	// 2026-11-29 it was the node's, carried from one file to the next.
 	var samplingCount int64
+	var rowsRead int64
 	for !done && recordReader.Next() {
+		rowsRead += recordReader.Record().NumRows()
 		// read and put the rows into computePipesInputCh
 		currentRow, inputRowCount, done, err = cpCtx.processRecord(computePipesInputCh,
 			recordReader.Record(), fieldsRead,
@@ -197,10 +199,30 @@ func (cpCtx *ComputePipesContext) ReadParquetFileV2(filePath *FileName,
 			return inputRowCount, err
 		}
 	}
-	if recordReader.Err() == io.EOF {
+	if done {
+		// The shard or the sample is complete, before the end of the file
 		return inputRowCount, nil
 	}
-	return inputRowCount, recordReader.Err()
+	return inputRowCount, checkParquetReadWhole(filePath.InFileKeyInfo.key, rowsRead, pqFileReader.NumRows(), recordReader.Err())
+}
+
+// checkParquetReadWhole is the error of a parquet file, key, read to its end:
+// readErr, the record reader's, or that it gave rowsRead rows where the file's
+// footer counts footerRows.
+//
+// The count is needed because the reader does not report every damaged file. A
+// page header it cannot read ends the column's row group there, and the reader
+// goes on with the next one and ends in io.EOF, as it ends a file read whole:
+// until 2026-12-23 the rows were lost and the run completed.
+func checkParquetReadWhole(key string, rowsRead, footerRows int64, readErr error) error {
+	if readErr != nil && readErr != io.EOF {
+		return fmt.Errorf("while reading the parquet file '%s': %v", key, readErr)
+	}
+	if rowsRead != footerRows {
+		return fmt.Errorf("error: the parquet file '%s' is damaged: %d rows could be read and its footer counts %d",
+			key, rowsRead, footerRows)
+	}
+	return nil
 }
 
 // parquetInputColumns returns the main input's columns when they are taken from

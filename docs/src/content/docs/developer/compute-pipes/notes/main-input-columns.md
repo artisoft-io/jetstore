@@ -190,6 +190,15 @@ wholly, or held the same columns in another order, each read their own columns**
 the ones recorded for the later steps. Declaring the main input's columns still gives every node the
 same columns, and then the first file's are not read.
 
+**A parquet file damaged inside fails the read.** The rows read to the end of a file are compared with
+its footer's count, and a difference fails the run, naming the file and the two counts
+(`checkParquetReadWhole`, `jets/compute_pipes/parquet_read_file.go`). The parquet library does not report
+every damaged file: a page header it cannot read ends that row group, and the read goes on with the next
+one and ends as a whole file's does. Until 2026-12-23 those rows were lost without an error. A read that
+stops before the end of the file, a sample that is complete or a shard other than the last, does not
+compare. `merge_files` compares each part the same way, and reports a page that does not decode, which
+the library panics on, as the merge's error.
+
 **`discard_file_headers` has no effect.** No reader reads it: it is merged between the input channel
 and the schema provider and nothing after. Whenever the main input's columns are declared, the declared
 names stand and the file's header is skipped, with or without it. It is kept so that the documents and
