@@ -29,9 +29,12 @@ var errSignInRefused = errors.New("Invalid user or password, or the user has not
 
 // unknownUserHash is checked against the password a sign-in for an unknown
 // login sends, so that answer costs the same bcrypt work as a wrong password
-// and its timing does not tell the two apart.
+// and its timing does not tell the two apart. What it hashes does not matter,
+// the comparison's result being discarded, but bcrypt refuses more than 72
+// bytes: until 2026-12-23 this was a longer string, so there was no hash, the
+// comparison returned at once, and the timing told.
 var unknownUserHash = sync.OnceValue(func() []byte {
-	hash, err := user.Hash("jetstore unknown login " + time.Now().String())
+	hash, err := user.Hash("jetstore unknown login")
 	if err != nil {
 		log.Println("ERROR while hashing the unknown-login password:", err)
 	}
