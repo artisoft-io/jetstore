@@ -105,5 +105,5 @@ started by `hub_control`. When it has finished, **Release** it as you would any 
 button, **Send the steps' rows to the hub** is offered for such a run only, and is off: leave it off
 to send the counts and checks alone, or tick it to send the rows the steps returned as well.
 
-The result is sent at the spoke's next poll. If the hub's bucket cannot be reached, it is kept and
-sent at the following one. A run no hub requested is never sent, whatever is released.
+The result is sent as soon as you release it. If the hub's bucket cannot be reached, it is kept and
+sent at the spoke's next poll. A run no hub requested is never sent, whatever is released.
