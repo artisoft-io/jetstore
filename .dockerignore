@@ -31,6 +31,12 @@ jetsclient_ide/dist-validator/
 **/.mypy_cache/
 **/*.egg-info/
 
+# What `cdk synth` and `cdk deploy` leave behind. Dockerfile.cpipes_builder copies
+# cdk/jetstore_one whole, and the folder keeps the assets of every past
+# deployment: 26 GB on one build machine, sent to docker and copied into the
+# image at each build. No image reads it.
+**/cdk.out/
+
 # The documentation site, likewise: the image runs its own `npm ci` and build.
 docs/node_modules/
 docs/dist/
