@@ -111,7 +111,8 @@ in [How a file starts a pipeline](/docs/install/planning/ingest-data-flow/).
   cannot mean "no register-key Lambda" because this is the main ingest path that every deployment
   runs.
 - **IAM / SG**: **own generated role** with explicit `RdsSecret.GrantRead`,
-  `SourceBucket.GrantReadWrite`, external-KMS grant, and `states:StartExecution` on `*`.
+  `SourceBucket.GrantReadWrite`, external-KMS grant, and `states:StartExecution` on the stack's
+  state machines, by their ARN strings (`StateMachineArns`; on `*` until 2026-12-20).
   `VpcEndpointsSg` + `RdsAccessSg`, private subnets. 256 MB / 30 s.
 - **Security**: no internet security group; S3 notification is the only invoke path.
 - **Integrations**: S3 events, Aurora, Step Functions.
@@ -180,14 +181,21 @@ Flattens segmented EDI files into one CSV file per record type before the normal
 Terminal state reporting for every state machine.
 
 - **Deployment**: always built. 256 MB / 15 min.
-- **IAM / SG**: `LambdaExecutionRole` plus `states:StartExecution` on `*`;
+- **IAM / SG**: `StatusUpdateLambdaRole`, its own since 2026-12-20 (it shared `LambdaExecutionRole`
+  before): RDS secret read, read/write on the JetStore bucket, the `JETS_S3_KMS_KEY_ARN` key when
+  set, `states:StartExecution` on the stack's state machines, the pipeline hold's read and
+  `states:DescribeExecution` on the executions of the state machines;
   `VpcEndpointsSg` + `RdsAccessSg` + `InternetAccessSg`; private subnets.
-- **Security**: the `*` on `StartExecution` is a documented circular-dependency workaround.
+- **Security**: the state machines are named by their ARN strings, built before the state machines
+  exist, not by the state machines' attributes, which would be a circular dependency (the state
+  machines invoke this Lambda). Until 2026-12-20 the grant was `StartExecution` on `*`, on the shared
+  role, which keeps a `StartExecution` of its own, on the same ARN strings since that day.
 - **Integrations**: Aurora, S3, Step Functions, notification endpoints.
 - **Run manifest**: this Lambda is also where the run manifest is produced, for a compute pipes
   run that completed and for no other terminal status. It is written to
-  `<stage>/process_name=<p>/session_id=<s>/run_manifest.json` and to
-  `jetsapi.cpipes_execution_status.run_manifest_json`. **The document is a published contract and
+  `<JETS_s3_RUN_MANIFEST_PREFIX>/process_name=<p>/session_id=<s>/run_manifest.json`, a prefix of
+  its own beside the stage (by default the input prefix with `/input` replaced by
+  `/run_manifests`), and to `jetsapi.cpipes_execution_status.run_manifest_json`. **The document is a published contract and
   is specified in [Run manifest](/docs/developer/compute-pipes/run-manifest/)** — including what an absent manifest means, which is the
   part a consumer gets wrong.
 
@@ -330,14 +338,17 @@ Rotates all four secrets.
   `VpcEndpointsSg` + `RdsAccessSg`; private subnets. 128 MB / 3 min.
 - **Security**: `RotateImmediatelyOnUpdate: false` on every schedule, so a stack update does not
   rotate credentials underneath running tasks.
-- **Integrations**: Secrets Manager, Aurora.
+- **Integrations**: Secrets Manager, Aurora. A failed step is also written to
+  `jetsapi.reported_event` (source `rotate_secret`); see
+  [Rotate secrets](/docs/install/how-to/rotate-secrets/#when-a-rotation-fails).
 
 ## Private REST API and API Gateway Lambda (optional)
 
 - **Deployment**: three variables, all required together — `JETS_API_GATEWAY_LAMBDA_ENTRY` (handler
   path), a resolved API Gateway VPC endpoint (`JETS_API_GATEWAY_VPC_ENDPOINT_ID` when the VPC is
   imported), and `JETS_API_GATEWAY_EXEC_ROLE_NAME`. Missing any one logs an error and **returns
-  without building the API**. Optional: `JETS_API_GATEWAY_EXTERNAL_ROLES_ARN`,
+  without building the API**. A role name IAM would refuse stops the synth; a valid one names
+  `JetsApiExecutionRole` verbatim, and must be unique in the account. Optional: `JETS_API_GATEWAY_EXTERNAL_ROLES_ARN`,
   `JETS_API_GATEWAY_RESOURCE_POLICY_JSON`, `JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA`,
   `JETS_API_GATEWAY_CODECOMMIT_REPO_ARN`, `JETS_API_GATEWAY_LAMBDA_ASSUME_ROLE_ARN`.
 - **IAM / SG**: Lambda uses `LambdaExecutionRole` with `VpcEndpointsSg` + `RdsAccessSg` +
@@ -359,10 +370,14 @@ Rotates all four secrets.
 
 - **IAM / SG**: CDK-generated roles per machine, plus an explicit `ecs:RunTask` statement scoped to
   the task definition ARN — added because a state machine must be allowed to run *all revisions* of
-  a task definition.
+  a task definition. The compute pipes machines' roles hold no data grant since 2026-12-20, no
+  bucket, no secret and no KMS key: a state machine reads no object and no secret (see
+  [The state machines' roles](/docs/install/planning/network-and-security/#the-state-machines-roles)).
 - **Security**: ECS tasks run in isolated subnets with `AssignPublicIp: false`; every failure path is
   caught by `MkCatchProps` and routed to the status-update Lambda, so failures are recorded rather
-  than silent. Execution logging goes to a dedicated log group with 3-month retention.
+  than silent. An execution that times out or is stopped is not a failure of any task, and reaches
+  the status-update Lambda by the execution end rule instead (*Operations*, below). Execution
+  logging goes to a dedicated log group with 3-month retention.
 - **Integrations**: ECS, Lambda, Aurora (through the tasks).
 
 ## Load balancer and WAF
@@ -387,7 +402,8 @@ Rotates all four secrets.
   `DisallowPublicAccess()`, and `RemovalPolicy_DESTROY` with `AutoDeleteObjects`. An **imported**
   bucket is never destroyed. `EXTERNAL_BUCKETS` and `EXTERNAL_S3_KMS_KEY_ARN` extend read/write and
   KMS grants to third-party buckets; a name in `EXTERNAL_BUCKETS` that is not a bucket stops the
-  synth (see [Required variables](/docs/install/reference/required-variables/)).
+  synth (see [Required variables](/docs/install/reference/required-variables/)). No lifecycle rule
+  is set unless `JETS_S3_LIFECYCLE_JSON` is; see [Bucket lifecycle rules](#bucket-lifecycle-rules-optional).
 - **Aurora Serverless v2 Postgres**: isolated subnets, `StorageEncrypted`, `DeletionProtection`,
   parameter `rds.force_ssl=1`, CloudWatch `postgresql` log export with 3-month retention, credentials
   in a rotated `DatabaseSecret`. Version from `JETS_DB_VERSION` (`major.minor`, default 15.10), or
@@ -398,11 +414,98 @@ Rotates all four secrets.
   schedule.
 - **VPC**: `RestrictDefaultSecurityGroup: true` and **flow logs on all traffic**.
 
+## Bucket lifecycle rules (optional)
+
+Expires objects of the JetStore bucket by key prefix, from `JETS_S3_LIFECYCLE_JSON`. Without a rule,
+what a pipeline leaves under the stage prefix is kept for ever.
+
+- **The value** is a JSON object from an object-key prefix to an expiration in whole days:
+  `{"jetstore/stage/process_name=": 15, "jetstore/output/": 90}`. Keys are taken **verbatim** and S3
+  matches them as plain prefixes, so a folder's prefix should end in `/`: `jetstore/in` also matches
+  `jetstore/input/`. A value that is not an object of positive whole numbers, a key that is empty,
+  starts with `/`, has leading or trailing whitespace or is given twice, or more than 1000 entries (S3's
+  limit for a bucket) stops the synth with a message naming the variable (`S3LifecycleRulesFromEnv`,
+  `cdk/jetstore_one/stack/s3_lifecycle.go`; the parser is `ParseRules` in `jets/s3lifecycle`).
+- **Unset, empty or `{}`, the deployment sets nothing**: the bucket's lifecycle configuration is left
+  as it is, and the template is the one the stack synthesised before the variable existed. A site
+  that manages its bucket's rules itself leaves it unset.
+- **Each rule** has the ID `jetstore<JETS_STACK_SUFFIX>-<n>`, numbered in the sorted order of the
+  prefixes, is enabled, is filtered by the prefix, expires current objects after the days given,
+  expires noncurrent versions 1 day after they become noncurrent, and removes the parts of a multipart
+  upload not completed after 7 days. **The bucket is versioned when the stack creates it**, so an
+  expiration there makes the object a noncurrent version under a delete marker, and the
+  noncurrent-version expiration removes it a day later; on an unversioned bucket that part of the
+  rule has nothing to act on.
+- **A created bucket** (`JETS_BUCKET_NAME` unset) carries the rules in its own `LifecycleRules`, set by
+  CloudFormation with the bucket.
+- **An imported bucket** (`JETS_BUCKET_NAME` set), which CloudFormation cannot configure, gets a custom
+  resource, `JetStoreBucketLifecycle` (`Custom::S3BucketLifecycle`), backed by the Go Lambda
+  `S3LifecycleLambda` (`cdk/jetstore_one/lambdas/s3_lifecycle`), bundled like the stack's other Go
+  Lambdas, with its own role and a log group kept three months. The Lambda runs outside the VPC: it
+  calls S3's API and answers CloudFormation, and needs nothing in the VPC. A bucket policy that
+  refuses requests not made through a VPC endpoint refuses it too, and the deployment fails and rolls
+  back.
+- **It changes only its own rules.** S3 replaces a bucket's whole lifecycle configuration on every
+  write, so the Lambda reads the configuration, removes the rules whose ID is this stack's prefix
+  (`jetstore<JETS_STACK_SUFFIX>-`) followed by digits, adds the rules of the value, and writes it back.
+  **Every other rule is written back exactly as it was read**: the site's own rules, and the rules of
+  another stack on the same bucket, whose suffix gives them another prefix. On a Delete it removes its
+  own rules and, when no rule is left, deletes the configuration. A merge that would leave more than
+  1000 rules on the bucket is refused, and the deployment fails and rolls back.
+- **IAM**: `s3:GetLifecycleConfiguration` and `s3:PutLifecycleConfiguration` on the bucket's ARN only
+  (deleting the configuration is authorised by the second), and the basic execution role's log
+  permissions. `cdk/bootstrap_aws` is unchanged: the deploy role only assumes the CDK roles, and the
+  CDK execution role creates the Lambda and its role. **A site whose CDK bootstrap narrowed the
+  execution policy must let it create a Lambda function and an IAM role.**
+
+**When the Lambda runs.** Only during `cdk deploy`, and only when CloudFormation sees the custom
+resource change:
+
+- **Create**, on the first deployment that sets the variable;
+- **Update**, when its value changes (the rules are compared in a canonical form, so other spacing or
+  key order is not a change), or when the bucket or the stack suffix does;
+- **Delete**, when the variable is unset, `JETS_BUCKET_NAME` is unset, or the stack is destroyed.
+
+A redeployment with the value unchanged does not run it. So **a rule of this stack's edited by hand
+stays edited until the value changes**, and one deleted by hand stays deleted; there is deliberately
+no setting that rewrites the rules on every deployment. The read and the write have no conditional
+form: **do not edit the bucket's lifecycle rules by hand while a deployment is running**, or the edit
+may be lost. A call that fails fails the deployment, and the rollback runs the Lambda again with the
+previous value, which restores the previous rules.
+
+**Two cautions about what to expire.**
+
+- **Expiring the input prefix** makes the files under it impossible to resubmit once they are gone: a
+  registration in the database still names the file, and the file is no longer there.
+- **Expiring a domain entity's prefix sooner than a pipeline's lookback** makes that pipeline read
+  fewer periods than it is configured for, with no error: the older files are simply not found.
+
+**Run manifests are not under the stage prefix.** They are written under `JETS_s3_RUN_MANIFEST_PREFIX`
+(default: the input prefix with `/input` replaced by `/run_manifests`), so a rule on
+`<stage>/process_name=` does not reach them.
+
 ## Operations
 
-- **Alarms** (`jetstore_alarms.go`): pipeline failures (`autoLoaderFailed`, `autoServerFailed`), ELB
+- **Alarms** (`jetstore_alarms.go`): pipeline failures (`autoLoaderFailed`, `autoServerFailed`), state
+  machine executions timed out or stopped, ELB
   target response time / 5XX / unhealthy hosts, and RDS disk queue depth, CPU (above
   `JETS_CPU_UTILIZATION_ALARM_THRESHOLD` percent, default 60), serverless capacity and freeable memory. Each fires an SNS action only when `JETS_SNS_ALARM_TOPIC_ARN` is set.
+- **Failed-run alarms** (`AddJetStoreAlarms`, `jetstore_alarms.go`): `autoLoaderFailed` and
+  `autoServerFailed`, each plus the stack suffix, fire when the status update records a run as
+  `failed`: `autoLoaderFailed` for a loader run (the `Jets_Loader` pipeline, which loads a file into
+  its staging table), `autoServerFailed` for every other pipeline run, whoever started it. Either
+  alarm goes to `ALARM` within the five-minute period the run fails in, on one failed run, and
+  returns to `OK` at the first period with none. The run's failure details are on the run, in the
+  UI. The status update Lambda writes the metric, a count of 1 in namespace `JetStore/Pipeline`
+  with no dimension, as a line of [embedded metric format](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format_Specification.html)
+  in its log, from which CloudWatch Logs extracts it; the Lambda needs no
+  `cloudwatch:PutMetricData`. The names reach the Lambda in `JETS_LOADER_FAILED_METRIC` and
+  `JETS_SERVER_FAILED_METRIC`. A metric not written is logged and the run's status is recorded all
+  the same. **Before 2026-12-19 neither alarm could fire**: their metrics were written by the loader
+  and the rules server, both removed in release 3.1.0, and even then with dimensions the alarms do
+  not name. A run that fails before the status update runs, or whose status update fails, raises
+  `StatusUpdateLambdaErrors` instead (below), and a run whose state machine execution timed out or
+  was stopped raises the state machine alarms (below).
 - **Lambda error alarms** (`AddLambdaErrorAlarms`, `jetstore_alarms.go`): one alarm on the `Errors`
   metric of each Lambda that runs unattended and whose failure nothing else records, named
   `<field>Errors` plus the stack suffix (`PurgeDataLambdaErrors`, for one). It fires on any error:
@@ -434,6 +537,88 @@ Rotates all four secrets.
   **Set `JETS_SNS_ALARM_TOPIC_ARN`.** Without it these alarms, like the others, exist and change
   state in the CloudWatch console but notify nobody, and a failure that left no row in the database
   is then seen only by someone reading the Lambda's log.
+- **State machine alarms** (`AddStateMachineAlarms`, `jetstore_alarms.go`, since 2026-12-20): two
+  alarms on each state machine the stack builds, one on its `ExecutionsTimedOut` metric and one on
+  its `ExecutionsAborted` metric (namespace `AWS/States`, dimension `StateMachineArn`), named
+  `<field>ExecutionsTimedOut` and `<field>ExecutionsAborted` plus the stack suffix
+  (`CpipesSMExecutionsTimedOut`, for one). Each fires on one such execution in a five-minute
+  period, and a period with none does not count.
+
+  | State machine | Field | Built | Timeout |
+  |---|---|---|---|
+  | `cpipesSM` | `CpipesSM` | always | `JETS_CPIPES_SM_TIMEOUT_MIN`, 60 minutes by default |
+  | `cpipesNativeSM` | `CpipesNativeSM` | with `DEPLOY_CPIPES_NATIVE` | the same |
+  | `reportsSM` | `ReportsSM` | unless `JETS_SKIP_REPORTS_SM` | 1 hour |
+
+  They are for the one way a run ends that the status update does not see. Each task of a state
+  machine routes its own failure to the status update, but an execution that runs past the state
+  machine's timeout, or that is stopped (`StopExecution`, from the console or the API), ends where
+  it is, so no task runs the status update. Since 2026-12-20 the execution end rule (below) runs it
+  instead, and the run is recorded `failed`; before then it stayed `submitted` until it was marked
+  `timed_out`, with no failed-run metric. The execution's history, in the Step Functions console,
+  says where it stopped. Like the other alarms, they notify only when `JETS_SNS_ALARM_TOPIC_ARN` is
+  set, and a spoke publishes their states to its hub.
+- **Execution end rule** (`AddExecutionEndRule`, `execution_end_rule.go`, since 2026-12-20): an
+  EventBridge rule on the default bus, `stateMachineExecutionEnded` plus the stack suffix, on the
+  *Step Functions Execution Status Change* events of the state machines the stack builds whose
+  status is `TIMED_OUT` or `ABORTED`. Its target is `StatusUpdateLambda`, which reads the run from
+  the execution's input and records it `failed`, with failure details saying whether the execution
+  timed out or was aborted and naming it, and `failure_source` `execution_status`. The failed-run
+  metric is written, so `autoLoaderFailed` fires for a loader run and `autoServerFailed` for any
+  other. A run no longer `submitted` is left as it is. The rule is always built; it needs no
+  setting. It comes with one IAM statement on `StatusUpdateLambdaRole`, the role of
+  `StatusUpdateLambda` alone (on `LambdaExecutionRole`, which the stack's other Lambdas share, until
+  2026-12-20): `states:DescribeExecution` on the executions of those state machines, to read an
+  input too large for its event. The first look for pending pipelines (hourly in the apiserver, and at each
+  status update) still marks `timed_out` a run left `submitted` ten minutes past its state
+  machine's timeout (`StartPendingTasks`): `JETS_CPIPES_SM_TIMEOUT_MIN` for `cpipesSM` and
+  `cpipesNativeSM`, the hour for `reportsSM`. With the rule, that is only a run whose event could
+  not be recorded. [Timed-out and aborted runs](/docs/developer/architecture/timed-out-and-aborted-runs/)
+  describes the path.
+- **Secret rotation failures** (`AddSecretRotationFailedRule`, `jetstore_alarms.go`, since
+  2026-12-17): an EventBridge rule on the default bus, `secretRotationFailed` plus the stack suffix,
+  that sends each `RotationFailed` event Secrets Manager logs for one of the stack's four secrets to
+  the alarm topic. It is built only
+  when `JETS_SNS_ALARM_TOPIC_ARN` is set. It is for a rotation that fails before
+  `SecretRotationLambda` runs (Secrets Manager unable to invoke it, for a permission, throttling or a
+  deleted function), which leaves no row in the database and no `Errors` datapoint. A step that fails
+  inside the Lambda also fails the rotation, so it notifies twice, by this rule and by
+  `SecretRotationLambdaErrors`. What AWS's documentation settles, and what it does not:
+
+  - `RotationFailed` is an entry Secrets Manager writes to CloudTrail *when rotation fails*, with
+    detail-type `AWS Service Event via CloudTrail`
+    ([CloudTrail entries for Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/cloudtrail_log_entries.html));
+    the events Secrets Manager sends to EventBridge itself are `Secret Label Updated` only
+    ([Secret event notifications](https://docs.aws.amazon.com/secretsmanager/latest/userguide/secret-event-notifications.html)).
+    The rule matches `source` `aws.secretsmanager`, that detail-type, `eventSource`
+    `secretsmanager.amazonaws.com`, `eventName` `RotationFailed`, and the secret (below).
+  - **It needs a CloudTrail trail that is logging in the account.** An event with a CloudTrail
+    detail-type reaches EventBridge only then
+    ([AWS service events delivered via AWS CloudTrail](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail.html)),
+    and on a best-effort basis
+    ([AWS Secrets Manager events](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-secretsmanager.html)).
+    The stack creates no trail; `aws cloudtrail describe-trails` and `get-trail-status` say whether
+    the account has one.
+  - **It matches the stack's four secrets only (since 2026-12-19)**, on
+    `detail.additionalEventData.SecretId`, each secret by its full ARN. The documentation names no
+    field of the entry that holds the secret, and a pattern on a field the event does not carry
+    matches nothing without a word, so until then the rule sent a rotation failure of any secret in
+    the account and region. A `RotationFailed` entry read from a deployed stack's CloudTrail event
+    history on 2026-12-17 names the secret's ARN in that field. The stack creates all four secrets,
+    so it holds their full ARNs and matches them exactly. The message is the whole event.
+  - The documentation does not list what causes a `RotationFailed`; that a Lambda Secrets Manager
+    could not invoke raises one is a reading of *when rotation fails*. The CloudTrail console's
+    *Event history* keeps 90 days of events, so a stack whose rotations failed shows the entries:
+    filter on event name `RotationFailed`.
+
+  **The topic is imported, so the stack does not change its policy.** The rule's target publishes
+  with an IAM role of its own, which the stack creates and grants `sns:Publish` on the topic
+  (EventBridge accepts a role or a resource-based policy for an SNS target,
+  [Using resource-based policies for Amazon EventBridge](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-use-resource-based.html)).
+  For a topic in the stack's account, without encryption, nothing else is needed. The topic's owner
+  must allow more in two cases: **a topic encrypted with a customer managed KMS key** needs that
+  key's policy to let the role use the key (`kms:GenerateDataKey*` and `kms:Decrypt`), and **a topic
+  in another account** needs a statement in its policy allowing the role `sns:Publish`.
 - **Bastion host**: built only when `BASTION_HOST_KEYPAIR_NAME` is set. Public subnet, SSH from
   `Peer_AnyIpv4()`, allowed to reach Aurora on 5432. Tagged PHI/PII `false`.
 - **Tagging**: `JETS_TAG_NAME_PHI` / `_PII` / `_DESCRIPTION` enable per-resource tags;
@@ -489,3 +674,29 @@ to `jetsapi.remediation`), and ends with its attestation that nothing acted.
   Override a container's `command` to change the window, for example `["-since","720h"]`. Such a
   run records itself with trigger `command`.
 - **Integrations**: Aurora, EventBridge, CloudWatch Logs (`AgenticDetectContainerLogGroup`).
+
+## Hub bucket and the spoke grants (optional)
+
+The transport between a hub stack and its spokes (`stack/build_hub.go`); see
+[Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/).
+
+- **Deployment**: `JETS_HUB_ENABLED=true` with `JETS_HUB_SPOKES_JSON` makes the stack a hub;
+  `JETS_HUB_STACK_ID` with `JETS_HUB_BUCKET` makes it a spoke; both may be set. Unset or empty builds
+  nothing and passes nothing to the UI container; a wrong value stops the synth.
+- **On a hub**: one bucket (`HubBucket`), public access blocked, TLS enforced, SSE-S3, object
+  ownership *bucket owner enforced*, no lifecycle rule, retained on stack destroy. Its policy gives
+  the spokes' accounts `s3:PutObject` under their own account's `spokes/<account>/*/telemetry/`,
+  `acks/` and `results/`, and `s3:GetObject` and `s3:ListBucket` on their own account's `requests/`,
+  in five statements whatever the number of spokes (`${aws:PrincipalAccount}`), and refuses any
+  write under `spokes/` that is not conditional. Three alarms in the namespace `JetStore/Hub`
+  (`hubSilentSpokes`, `hubFailedRuns`, `hubFiringAlarms`, with the stack suffix), on metrics with the
+  stack suffix, on the alarm topic.
+- **IAM**: on a hub or a spoke, the apiserver runs as its own `apiserverTaskRole` (named `JetsApiserverRole<suffix>-<region>`, the `ApiserverTaskRoleArn` output), to which every
+  policy of `EcsTaskRole` is attached as well; the other ECS tasks keep `EcsTaskRole`. The
+  apiserver's role gets, in `apiserverHubPolicy`, `s3:GetObject`, `s3:PutObject` and `s3:ListBucket` on the hub's bucket on a
+  hub; on a spoke, `s3:PutObject` on its own three folders of the parent's bucket, `s3:GetObject` and
+  `s3:ListBucket` on its own `requests/`, and `cloudwatch:DescribeAlarms` on the account's alarms in
+  its region. No delete on either side. `EcsTaskRole` gets none of these.
+- **UI container**: each `JETS_HUB_*` setting that is set; on a hub `JETS_HUB_SELF_BUCKET`, and
+  `JETS_HUB_METRIC_SUFFIX` when the stack has a suffix; on a spoke `JETS_HUB_SELF_ACCOUNT` and
+  `JETS_HUB_ALARM_NAMES`.

@@ -4,6 +4,7 @@ package stack
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -30,6 +31,17 @@ func (jsComp *JetStoreStackComponents) BuildApiLambdas(scope constructs.Construc
 	if jsComp.ApiGatewayVpcEndpoint == nil {
 		log.Println("error: JETS_API_GATEWAY_VPC_ENDPOINT_ID must be set or created when JETS_API_GATEWAY_LAMBDA_ENTRY is set")
 		return
+	}
+
+	// The role's name is checked before anything is built, so that a stack with the entry and
+	// no name builds no resource of the API, the Lambda and its log group included.
+	roleName := os.Getenv("JETS_API_GATEWAY_EXEC_ROLE_NAME")
+	if len(roleName) == 0 {
+		log.Println("error: env JETS_API_GATEWAY_EXEC_ROLE_NAME is not set, cannot deploy api gateway")
+		return
+	}
+	if err := apiGatewayExecRoleName(roleName); err != nil {
+		log.Fatal("error: ", err)
 	}
 
 	//Check if deploy test lambda
@@ -133,12 +145,6 @@ func (jsComp *JetStoreStackComponents) BuildApiLambdas(scope constructs.Construc
 				jsii.String(assumeRoleArn),
 			},
 		}))
-	}
-
-	roleName := os.Getenv("JETS_API_GATEWAY_EXEC_ROLE_NAME")
-	if len(roleName) == 0 {
-		log.Println("error: env JETS_API_GATEWAY_EXEC_ROLE_NAME is not set, cannot deploy api gateway")
-		return
 	}
 
 	// Create system account IAM role to invoke API
@@ -413,4 +419,19 @@ func (jsComp *JetStoreStackComponents) BuildApiLambdas(scope constructs.Construc
 		Description: jsii.String("API Lambda Execution Role ARN"),
 	})
 
+}
+
+// apiGatewayExecRoleName refuses a JETS_API_GATEWAY_EXEC_ROLE_NAME that IAM would refuse
+// (checkRoleName, build_hub.go), so the synth stops with the variable's name rather than
+// the deployment failing on the role. A name IAM takes is used verbatim, as it always
+// was: a trust or a policy outside the stack may name the role, so the stack does not
+// derive the name (from JETS_STACK_SUFFIX, say) and a deployed stack's role keeps its
+// name. A role's name is the account's, in every region, so two stacks of one account,
+// in one region or in two, must be given two names: the same name fails the second
+// deployment with EntityAlreadyExists naming the role.
+func apiGatewayExecRoleName(name string) error {
+	if err := checkRoleName(name); err != nil {
+		return fmt.Errorf("JETS_API_GATEWAY_EXEC_ROLE_NAME: %w", err)
+	}
+	return nil
 }

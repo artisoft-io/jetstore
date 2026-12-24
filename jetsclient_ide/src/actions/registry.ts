@@ -80,6 +80,8 @@ import {
 } from "./homeFilters";
 import { noSessionDeletionRequested, previewSessionDeletion } from "./sessionDeletion";
 import { previewPurge } from "./purgePreview";
+import { resubmitSessionsAsPending } from "./sessionResubmit";
+import { resubmitPipeline } from "./pipelineResubmit";
 import { previewClientPurge, previewOrgPurge, previewSourceConfigPurge } from "./clientPurge";
 import { cpipesTemplateApply } from "../cpipes/templateApply";
 // The inference server screen's two, and the first escape bodies that live outside
@@ -363,6 +365,13 @@ export const productionRegistry: EscapeRegistry = {
     previewOrgPurge,
     // **Nineteen, the same day**: the source configuration screen's *Purge*.
     previewSourceConfigPurge,
+    // **Twenty as of 2026-12-20**: *Resubmit as Pending*, whose notification
+    // is the server's answer, a body a `post` step drops. See `sessionResubmit.ts`.
+    resubmitSessionsAsPending,
+    // **Twenty-one, the same day**: Pipeline Status's *Resubmit*, whose answer
+    // names the runs copied with another pipeline configuration, a body a
+    // `post` step drops. See `pipelineResubmit.ts`.
+    resubmitPipeline,
   },
   initializers: { seedFromHomeFilters },
   // **Two, and the second is the first outside a flow.** The repeating form was

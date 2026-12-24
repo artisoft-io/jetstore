@@ -182,11 +182,8 @@ func (ctx *MergeTransformationPipe) MainMergeDone() {
 		return
 	}
 	log.Println("MergeTransformationPipe.MainMergeDone: all done")
-	select {
-	case <-*ctx.mainMergeDoneCh:
+	if !closeDone(*ctx.mainMergeDoneCh) {
 		log.Println("MergeTransformationPipe.MainMergeDone: main merge done channel already closed")
-	default:
-		close(*ctx.mainMergeDoneCh)
 	}
 }
 

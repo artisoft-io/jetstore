@@ -24,7 +24,7 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		MemoryLimitMiB: jsii.Number(1024 * 4),
 		Cpu:            jsii.Number(1024),
 		ExecutionRole:  jsComp.EcsTaskExecutionRole,
-		TaskRole:       jsComp.EcsTaskRole,
+		TaskRole:       jsComp.ApiserverRole(), // its own on a hub or a spoke (build_hub.go)
 		RuntimePlatform: &awsecs.RuntimePlatform{
 			OperatingSystemFamily: awsecs.OperatingSystemFamily_LINUX(),
 			CpuArchitecture:       awsecs.CpuArchitecture_X86_64(),
@@ -37,6 +37,11 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		},
 		EphemeralStorageGiB: jsii.Number(40),
 	})
+	// On a hub or a spoke the role's grants are partly EcsTaskRole's policy, which the
+	// service's dependency on its own task role does not reach.
+	if jsComp.ApiserverTaskRole != nil {
+		jsComp.UiTaskDefinition.Node().AddDependency(jsComp.EcsTaskRole)
+	}
 
 	// Define the log group
 	uiContainerLogGroup := awslogs.NewLogGroup(stack, jsii.String("UiContainerLogGroup"), &awslogs.LogGroupProps{
@@ -60,6 +65,7 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 		"JETS_s3_INPUT_PREFIX":          jsii.String(os.Getenv("JETS_s3_INPUT_PREFIX")),
 		"JETS_s3_OUTPUT_PREFIX":         jsii.String(os.Getenv("JETS_s3_OUTPUT_PREFIX")),
 		"JETS_s3_STAGE_PREFIX":          jsii.String(GetS3StagePrefix()),
+		"JETS_s3_RUN_MANIFEST_PREFIX":   jsii.String(GetS3RunManifestPrefix()),
 		"JETS_s3_SCHEMA_TRIGGERS":       jsii.String(GetS3SchemaTriggersPrefix()),
 		"JETS_S3_KMS_KEY_ARN":           jsii.String(os.Getenv("JETS_S3_KMS_KEY_ARN")),
 		"JETS_SENTINEL_FILE_NAME":       jsii.String(os.Getenv("JETS_SENTINEL_FILE_NAME")),
@@ -137,6 +143,13 @@ func (jsComp *JetStoreStackComponents) BuildUiService(scope constructs.Construct
 	// start it (build_agentic_detect.go). Absent otherwise, which the apiserver reads as
 	// "not part of this deployment".
 	for k, v := range jsComp.AgenticDetectUiEnvironment {
+		uiEnvironment[k] = v
+	}
+
+	// The hub and spoke settings, each only when the deployment sets it, and the hub's
+	// own bucket on a hub (build_hub.go). Absent otherwise: the apiserver's hub loops
+	// start only when their settings are set.
+	for k, v := range jsComp.HubUiEnvironment {
 		uiEnvironment[k] = v
 	}
 

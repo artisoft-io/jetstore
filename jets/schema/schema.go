@@ -30,6 +30,20 @@ type TableDefinition struct {
 	// notValid names the CHECK constraints UpdateTable adds NOT VALID
 	// (MarkCheckNotValid).
 	notValid map[string]bool
+	// skipIndex names the indexes UpdateTable does not create (SkipIndex).
+	skipIndex map[string]bool
+}
+
+// SkipIndex makes UpdateTable leave the index name uncreated. A migration
+// skips a new unique index that rows already clash on (MigrateSystemTables,
+// jets/migratedb): creating it would fail the statement that brings the
+// table to its definition. The next migration counts again
+// (NewUniqueIndexClashes) and creates it once no rows clash.
+func (tableDefinition *TableDefinition) SkipIndex(name string) {
+	if tableDefinition.skipIndex == nil {
+		tableDefinition.skipIndex = make(map[string]bool)
+	}
+	tableDefinition.skipIndex[name] = true
 }
 
 // MarkCheckNotValid makes UpdateTable add the CHECK constraint name NOT VALID:
@@ -557,6 +571,11 @@ func (tableDefinition *TableDefinition) UpdateTable(dbpool *pgxpool.Pool, existi
 	for i := range tableDefinition.Indexes {
 		idx := &tableDefinition.Indexes[i]
 		if !idx.Deleted {
+			if tableDefinition.skipIndex[idx.IndexName] {
+				log.Printf("Not creating index %s of %s.%s: rows clash on it", idx.IndexName,
+					tableDefinition.SchemaName, tableDefinition.TableName)
+				continue
+			}
 			buf.WriteString(createIndexIfNotExists(idx.IndexDef))
 			buf.WriteString(" ;\n")
 		} else {

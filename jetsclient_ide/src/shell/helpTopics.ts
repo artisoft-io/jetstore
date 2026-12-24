@@ -56,6 +56,8 @@ export const HELP_TOPICS: ReadonlyArray<HelpTopic> = [
   { route: "incidents/:incidentId", page: "user/screens/incidents/" },
   { route: "incidents/session/:session_id", page: "user/screens/incidents/" },
   { route: "detection", page: "user/screens/detection/" },
+  { route: "fleet", page: "user/screens/fleet/" },
+  { route: "hubRequests", page: "user/how-to/hub-requests/" },
   { route: "runbooks", page: "user/screens/runbooks/" },
   { route: "workspaces/:workspace_name/runbooks", page: "user/screens/runbooks/" },
   { route: "runbooks/run/:run_key", page: "user/screens/runbooks/" },

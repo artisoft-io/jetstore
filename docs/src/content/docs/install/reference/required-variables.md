@@ -28,6 +28,7 @@ These are checked together and reported as a list before CDK is reached; any one
 | `JETS_DB_VERSION` | only if set — an engine version `major.minor`, such as `15.17` (`ParseDbVersion`, `cdk/jetstore_one/stack/db_version.go`) |
 | `JETS_DB_MAINTENANCE_WINDOW` | only if set — `ddd:hh24:mi-ddd:hh24:mi` in UTC, such as `sun:07:00-sun:07:30` (`ValidateMaintenanceWindow`, the same file) |
 | `EXTERNAL_BUCKETS` | only if set — a comma-separated list of bucket names, each refused if it is empty (two commas together, or one at either end), if it is `jetstore_bucket`, or if it is not a bucket name S3 accepts: 3 to 255 letters, digits, dots, hyphens or underscores, with no spaces, no `s3://` and no path (`ExternalBucketNames`, `cdk/jetstore_one/stack/stack_model.go`) |
+| `JETS_S3_LIFECYCLE_JSON` | only if set — a JSON object from an object-key prefix to a positive whole number of days; refused if it is not one, if a key is empty, starts with `/`, has leading or trailing whitespace or is given twice, or if it has more than 1000 entries (`S3LifecycleRulesFromEnv`, `cdk/jetstore_one/stack/s3_lifecycle.go`). Unset, empty or `{}` sets no rule; see [Bucket lifecycle rules](/docs/install/reference/stack-components/#bucket-lifecycle-rules-optional) |
 
 **`jetstore_bucket` is refused in `EXTERNAL_BUCKETS` because it is not a bucket.** In a pipeline
 configuration it means the deployment's own bucket and is resolved when the pipeline runs; the
@@ -52,6 +53,13 @@ construct rather than a variable:
   image: that would deploy a container with no `ollama` binary and fail only in the container log.
 - **`JETS_INFER_MODEL`** — `log.Fatal` from `InferModel()`, but **only when `INFER_BACKEND=vllm`**.
   vLLM serves the single model it was started with, so there is nothing to default to.
+- **`JETS_API_GATEWAY_EXEC_ROLE_NAME`**, when the private REST API is built (see below) — `log.Fatal`
+  from `BuildApiLambdas` when it is not a name IAM takes for a role: 1 to 64 letters, digits and
+  `+ = , . @ _ -` (`apiGatewayExecRoleName`, `cdk/jetstore_one/stack/build_api_lambdas.go`). A name it
+  takes is used verbatim. **It must be unique in the account, across regions too**, because a role's
+  name is the account's: two stacks given the same value fail the second deployment with
+  `EntityAlreadyExists` naming the role. The stack does not add `JETS_STACK_SUFFIX` to it, since a
+  trust outside the stack may name the role, so choose a different name per stack.
 - **`JETS_VPC_ID`, `JETS_VPC_ENDPOINTS_SG_ID`** — `log.Fatal` from the lookup helpers when the
   imported-VPC path is taken. See [Deploy a second stack in a shared VPC](/docs/install/how-to/deploy-a-second-stack/).
 
@@ -86,12 +94,19 @@ so switching is a task-definition revision. Two things do not carry over:
 `JETS_API_GATEWAY_EXEC_ROLE_NAME` (`BuildApiLambdas`, `cdk/jetstore_one/stack/build_api_lambdas.go`). The deploy succeeds and
 the API simply is not there. If you expected an API, check for `JetsApiUrl` in the outputs rather
 than trusting the exit status.
+Nothing of the API is built in that case. **Until 2026-12-20 a missing
+`JETS_API_GATEWAY_EXEC_ROLE_NAME` was the exception**: with the entry set, the API's Lambda
+(`ApiGatewayLambda`) and its log group were built, and the API's optional grants added to the shared
+Lambda role, before the API was skipped. A stack deployed in that configuration loses that Lambda,
+its log group and those grants on its next deployment, which is intended: nothing called it.
 
 Other conditional components behave the same way by design, and their absence is normal:
 `RETENTION_DAYS` (purge data), `JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY` (SQS ingest),
 `JETS_CPIPES_RUN_REPORTS_LAMBDA_ENTRY`, `DEPLOY_CPIPES_NATIVE`, `BASTION_HOST_KEYPAIR_NAME`,
 `JETS_AGENTIC_DETECT_HOUR_UTC` (the daily agentic detection task), `JETS_EDI_LAYOUTS_DIR` (the
-segmented EDI pre-processor Lambda). The two opt-outs,
+segmented EDI pre-processor Lambda), `JETS_HUB_ENABLED` and `JETS_HUB_BUCKET` (the
+[hub and its spokes](/docs/install/how-to/hub-and-spokes/), whose settings stop the synth when they
+are wrong). The two opt-outs,
 `JETS_SKIP_REPORTS_SM` and `JETS_VPC_ENDPOINTS_EXCLUDE`, remove components on purpose; see
 [Leaving out what an installation does not use](/docs/install/planning/multiple-stacks/#leaving-out-what-an-installation-does-not-use).
 

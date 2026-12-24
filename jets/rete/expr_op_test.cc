@@ -1,7 +1,9 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <memory>
 #include <vector>
@@ -501,6 +503,61 @@ TEST_F(ExprOpTest, AgeVisistorTest2) {
   auto res = boost::apply_visitor(op, rdf::RdfAstType(lhs), rdf::RdfAstType(rhs));
   EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(19)));
 }
+
+// age_as_of compares the month and day (2026-12-20), so the age goes up on the birthday
+// itself whether or not either year is a leap year, and someone born on 29 February is a
+// year older on 1 March in a year with no 29 February, as PostgreSQL's age() gives.
+// Until then it compared the day of the year, and the rows marked "was" were a day off.
+TEST_F(ExprOpTest, AgeAsOfComparesTheMonthAndDay) {
+  AgeAsOfVisitor op(this->rete_session.get(), nullptr);
+  struct Row { int by, bm, bd, ay, am, ad, age; char const* why; };
+  Row rows[] = {
+    // the birthday, the day before and the day after, no leap year between the two
+    {1960,  6, 15, 2025,  6, 15, 65, "the birthday"},
+    {1960,  6, 15, 2025,  6, 14, 64, "the day before"},
+    {1960,  6, 15, 2025,  6, 16, 65, "the day after"},
+    {1961,  6, 15, 2026,  6, 15, 65, "the birthday, neither a leap year"},
+    {1961,  6, 15, 2026,  6, 14, 64, "the day before, neither a leap year"},
+    // 31 December and 1 January
+    {2000, 12, 31, 2025, 12, 31, 25, "31 December, born in a leap year (was 24)"},
+    {2000, 12, 31, 2025, 12, 30, 24, "30 December, born 31 December in a leap year"},
+    {2001, 12, 31, 2024, 12, 31, 23, "31 December, as of a leap year"},
+    {2001, 12, 31, 2024, 12, 30, 22, "the day before 31 December, as of a leap year (was 23)"},
+    {2000,  1,  1, 2025,  1,  1, 25, "1 January"},
+    {2000,  1,  1, 2024, 12, 31, 24, "31 December, born 1 January"},
+    // a birthday after February when one year is a leap year and the other is not
+    {2000,  3,  1, 2025,  3,  1, 25, "1 March, born in a leap year (was 24)"},
+    {2000,  3,  1, 2025,  2, 28, 24, "28 February, born 1 March in a leap year"},
+    {2001,  3,  1, 2024,  3,  1, 23, "1 March, as of a leap year"},
+    {2001,  3,  1, 2024,  2, 29, 22, "29 February, born 1 March (was 23)"},
+    {2001,  3,  2, 2024,  3,  1, 22, "the day before 2 March, as of a leap year (was 23)"},
+    {2001,  3,  2, 2024,  3,  2, 23, "2 March, as of a leap year"},
+    {2004,  7,  4, 2028,  7,  4, 24, "both leap years"},
+    {2004,  7,  4, 2028,  7,  3, 23, "the day before, both leap years"},
+    // born on 29 February
+    {2000,  2, 29, 2025,  2, 28, 24, "28 February, born 29 February, no 29 February this year"},
+    {2000,  2, 29, 2025,  3,  1, 25, "1 March, born 29 February, no 29 February this year"},
+    {2000,  2, 29, 2024,  2, 29, 24, "29 February, born 29 February"},
+    {2000,  2, 29, 2024,  2, 28, 23, "28 February, born 29 February, a leap year"},
+    {2000,  2, 29, 2024,  3,  1, 24, "1 March, born 29 February, a leap year"},
+    // February before the 29th is the same in every year
+    {2000,  2, 28, 2025,  2, 28, 25, "28 February, born in a leap year"},
+    {2001,  2, 28, 2024,  2, 28, 23, "28 February, as of a leap year"},
+    {2001,  2, 28, 2024,  2, 27, 22, "27 February, born 28 February"},
+    // the same day and before the birth date
+    {2025,  5,  5, 2025,  5,  5,  0, "the day of birth"},
+    {2025,  5,  5, 2025,  5,  4, -1, "the day before birth"},
+  };
+  for(auto const& r: rows) {
+    rdf::LDate lhs(rdf::date(r.by, r.bm, r.bd));
+    rdf::LDate rhs(rdf::date(r.ay, r.am, r.ad));
+    auto res = boost::apply_visitor(op, rdf::RdfAstType(lhs), rdf::RdfAstType(rhs));
+    EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(r.age)))
+      << r.by << "-" << r.bm << "-" << r.bd << " age_as_of "
+      << r.ay << "-" << r.am << "-" << r.ad << ": " << r.why;
+  }
+}
+
 TEST_F(ExprOpTest, AgeVisistorTest3) {
   AgeInMonthsAsOfVisitor op(this->rete_session.get(), nullptr);
   rdf::LDate lhs(rdf::date(2000, 7, 27));
@@ -513,7 +570,112 @@ TEST_F(ExprOpTest, AgeVisistorTest4) {
   rdf::LDate lhs(rdf::date(2000, 7, 27));
   rdf::LDate rhs(rdf::date(2020, 4, 27));
   auto res = boost::apply_visitor(op, rdf::RdfAstType(lhs), rdf::RdfAstType(rhs));
-  EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(19*12 + 4)));
+  // 19 years and 9 months; 232 (19*12 + 4) until 2026-12-20, which left out the 5
+  // months from July to December of the birth year
+  EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(19*12 + 9)));
+}
+
+// age_in_months_as_of counts the whole months from the birth date to the as-of date
+// (2026-12-20): a month counts on the day of the month the person was born on, and a day
+// the as-of month does not have is not reached in it, so born on the 31st the month counts
+// on the 1st of the month after a shorter month, as PostgreSQL's age() gives. Until then it
+// compared the day of the year and was up to 11 months too young or a month too old; the
+// rows marked "was" give what it gave.
+TEST_F(ExprOpTest, AgeInMonthsAsOfCountsWholeMonths) {
+  AgeInMonthsAsOfVisitor op(this->rete_session.get(), nullptr);
+  struct Row { int by, bm, bd, ay, am, ad, months; char const* why; };
+  Row rows[] = {
+    // the birthday, the day before and the day after
+    {1960,  6, 15, 2025,  6, 15, 65*12,      "the birthday (was 774)"},
+    {1960,  6, 15, 2025,  6, 14, 64*12 + 11, "the day before the birthday (was 774)"},
+    {1960,  6, 15, 2025,  6, 16, 65*12,      "the day after the birthday (was 774)"},
+    // each month boundary: the day of the month born on, and the day before it
+    {2000,  7, 27, 2020,  8, 26, 20*12,      "the day before a month (was 241)"},
+    {2000,  7, 27, 2020,  8, 27, 20*12 + 1,  "a month"},
+    {2000,  7, 27, 2020, 12, 27, 20*12 + 5,  "December"},
+    {2000,  7, 27, 2021,  1, 26, 20*12 + 5,  "the day before a month, across a new year (was 241)"},
+    {2000,  7, 27, 2021,  1, 27, 20*12 + 6,  "a month, across a new year (was 241)"},
+    {2000,  7, 27, 2021,  6, 27, 20*12 + 11, "the month before the birthday (was 246)"},
+    {2000,  7,  1, 2020,  7,  1, 20*12,      "born on the 1st, the birthday (was 235)"},
+    {2000,  7,  1, 2020,  6, 30, 19*12 + 11, "born on the 1st, the day before (was 234)"},
+    // a December birthday, before it and on it
+    {1990, 12, 20, 2025, 12, 19, 34*12 + 11, "December, before a December birthday (was 420)"},
+    {1990, 12, 20, 2025, 12, 20, 35*12,      "a December birthday"},
+    {1990, 12, 20, 2025, 11, 20, 34*12 + 11, "November, born in December"},
+    {1990, 12, 31, 2025, 12, 30, 34*12 + 11, "30 December, born 31 December (was 420)"},
+    {1990, 12, 31, 2025, 12, 31, 35*12,      "31 December, born 31 December"},
+    {1990,  1,  1, 2025, 12, 31, 35*12 + 11, "31 December, born 1 January"},
+    // born on the 31st: a shorter month's last day is not the 31st
+    {2025,  1, 31, 2025,  2, 28,  0,         "28 February, born 31 January (was 1)"},
+    {2025,  1, 31, 2025,  3,  1,  1,         "1 March, born 31 January (was 2)"},
+    {2025,  1, 31, 2025,  3, 31,  2,         "31 March, born 31 January"},
+    {2025,  1, 31, 2025,  4, 30,  2,         "30 April, born 31 January (was 3)"},
+    {2025,  1, 31, 2025,  5,  1,  3,         "1 May, born 31 January (was 4)"},
+    {2024,  1, 30, 2024,  2, 29,  0,         "29 February, born 30 January (was 1)"},
+    {2024,  1, 30, 2024,  3,  1,  1,         "1 March, born 30 January (was 2)"},
+    // leap years
+    {2000,  2, 29, 2025,  2, 28, 24*12 + 11, "28 February, born 29 February, no 29 February this year (was 290)"},
+    {2000,  2, 29, 2025,  3,  1, 25*12,      "1 March, born 29 February, no 29 February this year (was 291)"},
+    {2000,  2, 29, 2024,  2, 29, 24*12,      "29 February, born 29 February (was 278)"},
+    {2000,  2, 29, 2024,  2, 28, 23*12 + 11, "28 February, born 29 February, a leap year (was 278)"},
+    {2000,  3,  1, 2025,  3,  1, 25*12,      "1 March, born in a leap year (was 291)"},
+    {2001,  3,  1, 2024,  2, 29, 22*12 + 11, "29 February, born 1 March (was 266)"},
+    {2001,  3,  1, 2024,  3,  1, 23*12,      "1 March, as of a leap year"},
+    // the day of birth, and before the birth date: negative, -1 the day before, as age_as_of is
+    {2025,  5,  5, 2025,  5,  5,  0,         "the day of birth (was -7)"},
+    {2025,  5,  5, 2025,  5,  4, -1,         "the day before birth (was -7)"},
+    {2025,  5,  5, 2025,  4,  5, -1,         "a month before birth (was -8)"},
+    {2025,  5,  5, 2025,  4,  4, -2,         "a month and a day before birth (was -8)"},
+    {2025,  5,  5, 2024,  5,  5, -12,        "a year before birth"},
+  };
+  for(auto const& r: rows) {
+    rdf::LDate lhs(rdf::date(r.by, r.bm, r.bd));
+    rdf::LDate rhs(rdf::date(r.ay, r.am, r.ad));
+    auto res = boost::apply_visitor(op, rdf::RdfAstType(lhs), rdf::RdfAstType(rhs));
+    EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(r.months)))
+      << r.by << "-" << r.bm << "-" << r.bd << " age_in_months_as_of "
+      << r.ay << "-" << r.am << "-" << r.ad << ": " << r.why;
+    // a birth date given as text is the same
+    std::ostringstream text;
+    text << r.by << "-" << std::setw(2) << std::setfill('0') << r.bm << "-" << std::setw(2) << r.bd;
+    res = boost::apply_visitor(op, rdf::RdfAstType(rdf::LString(text.str())), rdf::RdfAstType(rhs));
+    EXPECT_EQ(res, rdf::RdfAstType(rdf::LInt32(r.months))) << "text " << text.str() << ": " << r.why;
+  }
+  // null, and text that is not a date, are null
+  rdf::LDate d(rdf::date(2000, 7, 27));
+  EXPECT_EQ(boost::apply_visitor(op, rdf::RdfAstType(rdf::Null()), rdf::RdfAstType(d)), rdf::RdfAstType(rdf::Null()));
+  EXPECT_EQ(boost::apply_visitor(op, rdf::RdfAstType(d), rdf::RdfAstType(rdf::Null())), rdf::RdfAstType(rdf::Null()));
+  EXPECT_EQ(boost::apply_visitor(op, rdf::RdfAstType(rdf::LString("not a date")), rdf::RdfAstType(d)), rdf::RdfAstType(rdf::Null()));
+}
+
+// The age in months divided by 12, rounded down, is age_as_of, for every birth date in a
+// leap year and in the year after it and every as-of date of a leap year and the year after
+// it, before the birth date included.
+TEST_F(ExprOpTest, AgeInMonthsAsOfIsAgeAsOfInYears) {
+  AgeInMonthsAsOfVisitor months_op(this->rete_session.get(), nullptr);
+  AgeAsOfVisitor years_op(this->rete_session.get(), nullptr);
+  auto floor12 = [](int m) { return m >= 0 ? m / 12 : -((-m + 11) / 12); };
+  int checked = 0, wrong = 0;
+  for(rdf::date b(2000, 1, 1); b <= rdf::date(2001, 12, 31); b += boost::gregorian::days(1)) {
+    for(rdf::date a(1999, 12, 1); a <= rdf::date(2001, 12, 31); a += boost::gregorian::days(7)) {
+      auto m = boost::apply_visitor(months_op, rdf::RdfAstType(rdf::LDate(b)), rdf::RdfAstType(rdf::LDate(a)));
+      auto y = boost::apply_visitor(years_op, rdf::RdfAstType(rdf::LDate(b)), rdf::RdfAstType(rdf::LDate(a)));
+      checked++;
+      if(rdf::RdfAstType(rdf::LInt32(floor12(boost::get<rdf::LInt32>(m).data))) != y) {
+        if(++wrong <= 5) ADD_FAILURE() << b << " to " << a << ": " << m << " months, age_as_of " << y;
+      }
+    }
+    for(rdf::date a(2024, 1, 1); a <= rdf::date(2025, 12, 31); a += boost::gregorian::days(1)) {
+      auto m = boost::apply_visitor(months_op, rdf::RdfAstType(rdf::LDate(b)), rdf::RdfAstType(rdf::LDate(a)));
+      auto y = boost::apply_visitor(years_op, rdf::RdfAstType(rdf::LDate(b)), rdf::RdfAstType(rdf::LDate(a)));
+      checked++;
+      if(rdf::RdfAstType(rdf::LInt32(floor12(boost::get<rdf::LInt32>(m).data))) != y) {
+        if(++wrong <= 5) ADD_FAILURE() << b << " to " << a << ": " << m << " months, age_as_of " << y;
+      }
+    }
+  }
+  EXPECT_EQ(wrong, 0) << "of " << checked;
+  EXPECT_GT(checked, 500000);
 }
 TEST_F(ExprOpTest, MonthPeriodOfTest1) {
   MonthPeriodVisitor op(this->rete_session.get(), nullptr);

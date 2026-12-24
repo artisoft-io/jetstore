@@ -40,6 +40,8 @@ type RunbookAction struct {
 	StepKey       *int64                     `json:"step_key"`
 	Comment       string                     `json:"comment"`
 	Values        map[string]json.RawMessage `json:"values"`
+	// SendRowsToHub is release's option, for a run a hub requested.
+	SendRowsToHub bool `json:"send_rows_to_hub"`
 }
 
 // runbookOps is what the endpoint needs of the executor, as an interface so
@@ -52,12 +54,13 @@ type runbookOps interface {
 	GetRun(ctx context.Context, key int64) (*map[string]any, error)
 	Accept(ctx context.Context, actor string, key, stepKey int64, comment string) (*map[string]any, error)
 	Deny(ctx context.Context, actor string, key, stepKey int64, comment string) (*map[string]any, error)
+	Preview(ctx context.Context, actor string, key, stepKey int64) (*map[string]any, error)
 	Continue(ctx context.Context, actor string, key int64, stepKey *int64) (*map[string]any, error)
 	Skip(ctx context.Context, actor string, key int64, stepKey *int64) (*map[string]any, error)
 	Retry(ctx context.Context, actor string, key int64, stepKey *int64) (*map[string]any, error)
 	Abort(ctx context.Context, actor string, key int64) (*map[string]any, error)
 	Record(ctx context.Context, actor string, key, stepKey int64, values map[string]json.RawMessage) (*map[string]any, error)
-	Release(ctx context.Context, actor string, key int64) (*map[string]any, error)
+	Release(ctx context.Context, actor string, key int64, opts datatable.ReleaseOptions) (*map[string]any, error)
 	Export(ctx context.Context, key int64) (*map[string]any, error)
 }
 
@@ -178,6 +181,8 @@ func runbookDispatch(ctx context.Context, ops runbookOps, a *RunbookAction, acto
 		check, call = needStep, func() (*map[string]any, error) { return ops.Accept(ctx, actor, a.RunKey, *a.StepKey, a.Comment) }
 	case "deny":
 		check, call = needStep, func() (*map[string]any, error) { return ops.Deny(ctx, actor, a.RunKey, *a.StepKey, a.Comment) }
+	case "preview":
+		check, call = needStep, func() (*map[string]any, error) { return ops.Preview(ctx, actor, a.RunKey, *a.StepKey) }
 	case "continue":
 		check, call = needRun, func() (*map[string]any, error) { return ops.Continue(ctx, actor, a.RunKey, a.StepKey) }
 	case "skip":
@@ -191,7 +196,9 @@ func runbookDispatch(ctx context.Context, ops runbookOps, a *RunbookAction, acto
 			return ops.Record(ctx, actor, a.RunKey, *a.StepKey, a.Values)
 		}
 	case "release":
-		check, call = needRun, func() (*map[string]any, error) { return ops.Release(ctx, actor, a.RunKey) }
+		check, call = needRun, func() (*map[string]any, error) {
+			return ops.Release(ctx, actor, a.RunKey, datatable.ReleaseOptions{SendRowsToHub: a.SendRowsToHub})
+		}
 	case "export":
 		check, call = needRun, func() (*map[string]any, error) { return ops.Export(ctx, a.RunKey) }
 	default:

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
+	"github.com/artisoft-io/jetstore/jets/dbutils"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -72,13 +73,33 @@ func (dbc *DbConnection) openDbConnection() error {
 	if err != nil {
 		return fmt.Errorf("while getting dsn from aws secret: %v", err)
 	}
-	if dbc.dbpool != nil {
-		dbc.dbpool.Close()
+	return dbc.replacePool(dsn)
+}
+
+// replacePool makes a pool on dsn the connection's. The first pool, at a cold
+// start, is opened with pgxpool.New, which connects to nothing: the handler's
+// first query connects, and its error is handled there. A pool that replaces
+// one, after a rotation, is opened and logged in with first, and only then is
+// the old pool closed: a failure to open or to log in keeps the old pool, whose
+// open connections may still work, and is returned.
+//
+// Until 2026-12-17 the old pool was closed first and its replacement
+// opened with pgxpool.New too: a database secret whose current value did not
+// log in replaced a working pool with one that could not log in, and the
+// re-opening reported success.
+func (dbc *DbConnection) replacePool(dsn string) error {
+	open := dbutils.OpenPool
+	if dbc.dbpool == nil {
+		open = pgxpool.New
 	}
-	dbc.dbpool, err = pgxpool.New(context.Background(), dsn)
+	pool, err := open(context.Background(), dsn)
 	if err != nil {
 		return fmt.Errorf("while opening db connection: %v", err)
 	}
+	if dbc.dbpool != nil {
+		dbc.dbpool.Close()
+	}
+	dbc.dbpool = pool
 	return nil
 }
 

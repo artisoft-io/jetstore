@@ -22,10 +22,12 @@
  * without its statement and its bound values on screen beside it.
  */
 
-import type { ApiClient } from "../api/client";
+import type { ApiClient, RequestOptions } from "../api/client";
 
 /** The capability the server requires for every action on `/runbook`. */
 export const RUNBOOK_EXECUTE = "runbook_execute";
+/** What a `ddl` step and its preview run under, as the person (`jets/datatable/runbook_executor.go`). */
+export const RUNBOOK_DDL = "workspace_ide";
 
 /** The endpoint's path. */
 export const RUNBOOK_ENDPOINT = "/runbook";
@@ -125,6 +127,12 @@ export interface StepRun {
   row_count?: number | null;
   truncated?: boolean;
   preview?: PreviewEntry[] | null;
+  /**
+   * A `ddl` awaiting confirmation whose preview has not run: a hub requested the
+   * run, and its user does not preview, so the person who opens the step runs it
+   * (`preview`). The server refuses Accept until it has.
+   */
+  preview_owed?: boolean;
   actor?: string | null;
   decision?: StepDecision | null;
   next_check_at?: string | null;
@@ -150,6 +158,8 @@ export interface Run {
   released_by?: string | null;
   released_at?: string | null;
   last_error?: string | null;
+  /** A hub requested the run (`jets/hub/control`): its release sends a result to the hub. */
+  hub_requested?: boolean;
   steps?: StepRun[];
 }
 
@@ -224,8 +234,8 @@ export interface RunResult {
 export class RunbooksApi {
   constructor(private readonly api: ApiClient) {}
 
-  private call<T>(payload: Record<string, unknown>): Promise<T> {
-    return this.api.endpoint<T>(RUNBOOK_ENDPOINT, payload);
+  private call<T>(payload: Record<string, unknown>, options: RequestOptions = {}): Promise<T> {
+    return this.api.endpoint<T>(RUNBOOK_ENDPOINT, payload, options);
   }
 
   async listRunbooks(workspaceName: string): Promise<RunbookEntry[]> {
@@ -270,8 +280,9 @@ export class RunbooksApi {
     return body.runs ?? [];
   }
 
-  async getRun(runKey: number): Promise<Run> {
-    return this.runOf(await this.call({ action: "get_run", run_key: runKey }));
+  /** `options.background` for the Run screen's re-reads while the run works. */
+  async getRun(runKey: number, options: RequestOptions = {}): Promise<Run> {
+    return this.runOf(await this.call({ action: "get_run", run_key: runKey }, options));
   }
 
   /**
@@ -292,6 +303,14 @@ export class RunbooksApi {
     return this.runOf(await this.call(payload));
   }
 
+  /**
+   * Run the owed preview of a `ddl` awaiting confirmation, as the session's
+   * person, rolled back. The step stays awaiting confirmation.
+   */
+  async preview(runKey: number, stepKey: number): Promise<Run> {
+    return this.runOf(await this.call({ action: "preview", run_key: runKey, step_key: stepKey }));
+  }
+
   /** `continue`, `skip`, `retry` or `abort`, on the run or on one step of it. */
   async control(
     action: "continue" | "skip" | "retry" | "abort",
@@ -310,9 +329,15 @@ export class RunbooksApi {
     );
   }
 
-  /** Release a finished run: the result may now leave the database. */
-  async release(runKey: number): Promise<RunResult> {
-    return this.resultOf(await this.call({ action: "release", run_key: runKey }));
+  /**
+   * Release a finished run: the result may now leave the database. For a run a
+   * hub requested, `sendRowsToHub` sends the steps' rows with the result the
+   * hub receives; it is never sent otherwise.
+   */
+  async release(runKey: number, sendRowsToHub = false): Promise<RunResult> {
+    const payload: Record<string, unknown> = { action: "release", run_key: runKey };
+    if (sendRowsToHub) payload["send_rows_to_hub"] = true;
+    return this.resultOf(await this.call(payload));
   }
 
   /** The result of a run already released. */

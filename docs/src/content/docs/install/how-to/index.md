@@ -25,3 +25,4 @@ Each guide is one task. The first five are in the order a new installation needs
 | [Run against a local checkout](/docs/install/how-to/run-against-a-local-checkout/) | Settings a workstation needs so the UI cannot write into the developer's own repository |
 | [Upgrade the database](/docs/install/how-to/upgrade-the-database/) | How the stack follows Aurora's minor upgrades, upgrading the engine on purpose, the maintenance window, and moving to a new Aurora serverless platform version |
 | [Run the feed checks](/docs/install/how-to/run-the-feed-checks/) | Run `feed_detect` over recent deliveries or over a history, and run a retrospective through the Query Tool on a database you cannot reach |
+| [Deploy a hub and its spokes](/docs/install/how-to/hub-and-spokes/) | Make one stack the hub of others: the settings, what each side builds, and the order to deploy in |

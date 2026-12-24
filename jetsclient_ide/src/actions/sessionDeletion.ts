@@ -74,8 +74,8 @@ export interface PreviewRow {
   active: boolean;
 }
 
-/** The selected sessions' ids, in selection order. */
-function selectedSessions(formState: FormState, group: number): string[] {
+/** The selected sessions' ids, in selection order. *Resubmit as Pending* reads them too. */
+export function selectedSessions(formState: FormState, group: number): string[] {
   const value = formState.getValue(group, SESSION_REGISTRY_TABLE);
   if (Array.isArray(value)) return value.filter((v): v is string => typeof v === "string" && v !== "");
   return typeof value === "string" && value !== "" ? [value] : [];

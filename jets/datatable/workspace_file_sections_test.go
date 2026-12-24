@@ -1,11 +1,13 @@
 package datatable
 
 import (
+	"path"
 	"strings"
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/edi/segmented"
+	"github.com/artisoft-io/jetstore/jets/hub/control/allowed"
 	"github.com/artisoft-io/jetstore/jets/workspace"
 )
 
@@ -26,6 +28,11 @@ import (
 var fileTypesNotShownInTheIde = map[string]string{
 	segmented.LayoutSuffix: "a segmented EDI layout is a file of the deployment and never of a workspace; " +
 		"its row refuses the save (2026-12-04)",
+	// path.Base(allowed.FileName) was here from 2026-12-20, "what a hub may
+	// request of this stack is its operator's decision, made in the workspace
+	// repository", until later the same day, when the `hub` section was added
+	// so that a save shows the list's warnings; it is shown on a spoke only
+	// (wsfile.IsSpoke).
 }
 
 // shownBy names a section whose Filters list a file of this type, or "".
@@ -85,6 +92,7 @@ func TestTheSqlAndStatisticsTypesAreShownWhereTheyLive(t *testing.T) {
 		"workspace_docs.json":       "docs",
 		".mdx":                      "docs",
 		"config.json":               "reports",
+		path.Base(allowed.FileName): "hub",
 	} {
 		if got := shownBy(suffix); got != want {
 			t.Errorf("%q: shown by %q, want %q", suffix, got, want)

@@ -80,7 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         "--corpus",
         type=Path,
         required=True,
-        help="root holding workspaces/; only workspaces/*/pipes_config/** is counted",
+        help="root holding workspaces/; only workspaces/*/pipes_config/** is counted, "
+        "and with CPIPES_CONTRACT_ALIASES set only the workspaces it maps",
     )
     corpus_cmd.add_argument(
         "--apply",
@@ -376,8 +377,8 @@ def main(argv: list[str] | None = None) -> int:
 
     validate_cmd = sub.add_parser(
         "validate",
-        help="validate the live corpus against the emitted schema with the Go "
-        "validator (santhosh-tekuri/jsonschema/v6) - the corpus gate",
+        help="validate the live corpus, the files `corpus` counts, against the emitted "
+        "schema with the Go validator (santhosh-tekuri/jsonschema/v6) - the corpus gate",
     )
     validate_cmd.add_argument(
         "--code", type=Path, required=True, help="the JetStore repo root"
@@ -657,12 +658,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate":
         import subprocess
 
+        # The gate validates the files `corpus` counts, computed once, here
+        # (`config_files`), and handed over on standard input: it does not walk the
+        # workspaces by a rule of its own.
+        listing = corpus_mod.gate_listing(args.code / args.corpus, args.code)
         proc = subprocess.run(
             [
                 "go", "run", "./tools/cpipes_contract/validate",
-                "-schema", str(args.schema), "-corpus", str(args.corpus),
+                "-schema", str(args.schema), "-files", "-",
             ],
             cwd=args.code,
+            input=listing,
+            text=True,
         )
         return proc.returncode
 

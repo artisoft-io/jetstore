@@ -56,7 +56,15 @@ func (ctx *S3DeviceWorker) DoWork(mgr *S3DeviceManager, resultCh chan ComputePip
 		}
 		count += 1
 	}
-	resultCh <- ComputePipesResult{PartsCount: count}
+	// The collector reads every result until the pool is done, so this send
+	// does not block for ever; once the step has failed it is not needed.
+	// Until 2026-12-20 it did not look at done, and blocked for ever when the
+	// collector had stopped at another worker's error.
+	select {
+	case resultCh <- ComputePipesResult{PartsCount: count}:
+	case <-ctx.done:
+		log.Println("S3DeviceWorker interrupted")
+	}
 }
 
 // processTask puts one local file to s3, then removes it.
@@ -106,13 +114,12 @@ func (ctx *S3DeviceWorker) processTask(task *S3Object, _ *S3DeviceManager, resul
 	return nil
 gotError:
 	log.Println(cpErr)
+	// Not a select on done: the collector reads every result until the pool is
+	// done, and done may be closed already, by another worker or another step,
+	// so a select would drop the error from the collector's result half the
+	// time.
 	resultCh <- ComputePipesResult{Err: cpErr}
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.done:
-	default:
-		close(ctx.done)
-	}
+	closeDone(ctx.done)
 	return cpErr
 }

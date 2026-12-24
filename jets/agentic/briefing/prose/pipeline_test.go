@@ -285,13 +285,14 @@ func TestPipelineEntityShape(t *testing.T) {
 			t.Errorf("remove_model_prefixes did not yield %s: %s", want, text)
 		}
 	}
-	// A date is text on the map, year-month-day without zero padding: the C++
-	// session reads a date through bridge.Resource.AsInterface, which formats it
-	// "%d-%d-%d", and briefing.AsDate reads it by its "2006-1-2" layout. On the Go
+	// A date is text on the map, year-month-day zero-padded: the C++ session
+	// reads a date through bridge.Resource.AsInterface, which formats it
+	// "%04d-%02d-%02d", and briefing.AsDate reads it by its "2006-01-02" layout.
+	// Until 2026-12-20 it was "%d-%d-%d", 2025-8-14, read by "2006-1-2". On the Go
 	// engine's session, before its retirement, it was a time.Time and json rendered it
 	// RFC 3339 ("2025-08-14T00:00:00Z"), which is what this assertion said then.
-	if !strings.Contains(text, `"Service_Date":"2025-8-14"`) {
-		t.Errorf("a service date is not the text 2025-8-14 on the entity map: %s", text)
+	if !strings.Contains(text, `"Service_Date":"2025-08-14"`) {
+		t.Errorf("a service date is not the text 2025-08-14 on the entity map: %s", text)
 	}
 	// A multi-valued property with one value is a bare scalar and with three is
 	// a list - which is why the renderer resolves through briefing.Selector.
@@ -301,7 +302,7 @@ func TestPipelineEntityShape(t *testing.T) {
 	if !strings.Contains(text, `"Fill_Date":[`) {
 		t.Errorf("the three fill dates are not a list: %s", text)
 	}
-	for _, d := range []string{`"2025-6-15"`, `"2025-7-20"`, `"2025-8-24"`} {
+	for _, d := range []string{`"2025-06-15"`, `"2025-07-20"`, `"2025-08-24"`} {
 		if strings.Count(text, d) != 1 {
 			t.Errorf("fill date %s is not on the entity map once: %s", d, text)
 		}

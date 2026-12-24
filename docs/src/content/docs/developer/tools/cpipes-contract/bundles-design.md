@@ -118,6 +118,17 @@ operators at zero that are not. `avrg`, `max` and `min` were attested only insid
 `distinct_count` were undercounted by 14, 4 and 6 through the map-reduce phases. **`multi_select` was
 the only column operator with no live instance anywhere.**
 
+**Measured again on 2026-12-20, the corpus puts no aggregate in a `case`.** Over the 116 configs
+of `workspaces/*/pipes_config/**`, a `case` is hosted by `map_record` (46) and `partition_writer`
+(17) and never by `aggregate`, and its branches hold `value`, `eval` and `select` only: `case.then`
+value 213, eval 10, select 2, and `case.else_expr` value 29, eval 18, select 17. `max` and `min` are
+now attested directly in an `aggregate`'s `columns`, 13 and 3 instances, and `avrg` nowhere. The two
+map-reduce phases are as they were: `apply_map` distinct_count 6, sum 4, count 2, and `apply_reduce`
+count 12 and nothing else, all under `aggregate`. The measurement of 2026-08-19 above is kept as what
+it was. Since 2026-12-20 the start refuses a `case` whose branches write one column with a `count`
+or a `distinct_count` and with another kind of column (`validateCaseColumnKinds`); no config of the
+corpus is refused.
+
 What sub-typing is worth, measured on the Aggregation bundle against a 24,576-token budget:
 
 | | ~tokens |

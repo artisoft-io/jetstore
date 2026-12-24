@@ -12,7 +12,7 @@ Nothing here is a known outage; several are things that would only be discovered
 | 1 | Scope `states:StartExecution` to the state machine ARNs | P1 | one line each |
 | 2 | Restrict the infer instance security group to the load balancer | P1 | small |
 | 3 | ~~Fail on an unrecognised `JETS_DB_VERSION`~~ done 2026-12-11 | P1 | small |
-| 4 | Make `JETS_API_GATEWAY_EXEC_ROLE_NAME` unique per stack | P1 | small |
+| 4 | ~~Make `JETS_API_GATEWAY_EXEC_ROLE_NAME` unique per stack~~ done 2026-12-20: validated at synth, uniqueness documented, not derived | P1 | small |
 | 5 | Restrict bastion SSH ingress | P1 | small |
 | 6 | Validate the REST API's variables when the API is intended | P2 | small |
 | 7 | Preflight the cpipes and infer image variables with the rest | P2 | small |
@@ -79,6 +79,23 @@ preflight failure list.
 
 ### 4. Make `JETS_API_GATEWAY_EXEC_ROLE_NAME` unique per stack
 
+**Done 2026-12-20, and not as either option below proposed.** A name IAM refuses (empty, longer than
+64 characters, or a character outside letters, digits and `+ = , . @ _ -`) stops the synth with the
+variable named (`apiGatewayExecRoleName`, `stack/build_api_lambdas.go`), by the check
+`apiserverRoleName` uses (`checkRoleName`, `stack/build_hub.go`), so it fails before CloudFormation
+rather than in the deployment. A name IAM takes is used verbatim, as before. That a name must be unique
+in the account, across regions as well as across stacks, is documented where the variable is (the
+*Expected Env Variables* block in `jetstore_one.go`, and the Installation Guide's *Required variables*
+and *Several stacks in one account*).
+
+**The name is not derived from the suffix, and the synth does not check that it contains it.**
+Applying `MkId` would rename the role of every deployed stack that sets a suffix, and a trust or a
+policy outside the stack may name the role, so a rename breaks the callers it exists for. Checking
+that the name contains `JETS_STACK_SUFFIX` would refuse, or warn on, names that are already unique:
+two stacks in one account can be given names where one holds no suffix and another holds it in a
+different case. And a real collision already fails the deployment with `EntityAlreadyExists` naming
+the role, which says what to change. The finding as it was written:
+
 `RoleName: jsii.String(roleName)` (`build_api_lambdas.go:151`) takes the value verbatim. **IAM role
 names are account-global**, and unlike every other named resource in the stack this one does not pass
 through `props.MkId`. Deploying DEV, UAT and PROD into one account with the same value fails the
@@ -109,7 +126,15 @@ runs. It is a good pattern; the problem is that three classes of failure do not 
 
 `BuildApiLambdas` returns early — deploying successfully, with only a log line — when any of
 `JETS_API_GATEWAY_LAMBDA_ENTRY`, a resolved API Gateway VPC endpoint, or
-`JETS_API_GATEWAY_EXEC_ROLE_NAME` is missing (`build_api_lambdas.go:25`, `:31`, `:140`).
+`JETS_API_GATEWAY_EXEC_ROLE_NAME` is missing (the three early returns at the top of `BuildApiLambdas`).
+
+**Narrowed 2026-12-20**: the role's name is now read before anything is built. Until then, with the
+entry set and the name missing, the API's Lambda and its log group were built, and its optional grants
+(`JETS_API_GATEWAY_CODECOMMIT_REPO_ARN`, `JETS_API_GATEWAY_LAMBDA_ASSUME_ROLE_ARN`) added to the
+shared `LambdaExecutionRole`, before the return: a Lambda no API called.
+`TestTheRealStacksApiGatewayRoleNameUnset` (`jetstore_one_api_role_test.go`) holds that the
+template is now the one a stack that sets nothing gets. The failure is still a log line, so the
+recommendation below stands.
 
 **The intent signal already exists.** `JETS_API_GATEWAY_LAMBDA_ENTRY` being set means the operator
 wants the API; nothing else does. So the rule is straightforward:

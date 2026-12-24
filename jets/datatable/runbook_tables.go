@@ -31,6 +31,11 @@ import (
 // also requires its own capability when it runs (runbookStepCapability).
 const RunbookExecuteCapability = "runbook_execute"
 
+// RunbookHubControlUser is the identity a run a hub requested starts as, on a
+// spoke (jets/hub/control, created when its poll starts). A run it started is the
+// only kind of run whose result is ever sent to a hub.
+const RunbookHubControlUser = "hub_control"
+
 // RunbookError is a refusal with the HTTP status it answers, and the findings
 // of a runbook that does not validate when that is the reason.
 type RunbookError struct {
@@ -108,6 +113,9 @@ type rbStep struct {
 	RowCount    *int64
 	Truncated   bool
 	Preview     []byte
+	// PreviewOwed: a ddl awaiting confirmation whose preview has not run,
+	// because the run's actor was RunbookHubControlUser (prepareConfirmation).
+	PreviewOwed bool
 	Actor       *string
 	Decision    *runbook.Decision
 	History     []byte
@@ -123,7 +131,7 @@ const rbRunColumns = `key, workspace_name, runbook, status, parameters, revision
 
 const rbStepColumns = `key, run_key, sequence, step_id, iteration, type, status, revision, def_hash,
 	sql_hash, sql, statements, bound, outputs, output_types, columns, rows, row_count, truncated, preview,
-	actor, decision, history, next_check_at, attempts, started_at, finished_at, error`
+	preview_owed, actor, decision, history, next_check_at, attempts, started_at, finished_at, error`
 
 type rbQuerier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -180,7 +188,7 @@ func scanStep(rows pgx.Rows) (*rbStep, error) {
 	var outTypes, columns, decision []byte
 	err := rows.Scan(&s.Key, &s.RunKey, &s.Sequence, &s.StepID, &s.Iteration, &s.Type, &s.Status, &s.Revision,
 		&s.DefHash, &s.SQLHash, &s.SQL, &s.Statements, &s.Bound, &s.Outputs, &outTypes, &columns, &s.Rows,
-		&s.RowCount, &s.Truncated, &s.Preview, &s.Actor, &decision, &s.History, &s.NextCheckAt, &s.Attempts,
+		&s.RowCount, &s.Truncated, &s.Preview, &s.PreviewOwed, &s.Actor, &decision, &s.History, &s.NextCheckAt, &s.Attempts,
 		&s.StartedAt, &s.FinishedAt, &s.Error)
 	if err != nil {
 		return nil, err
@@ -305,6 +313,9 @@ func runView(r *rbRun, steps []*rbStep) map[string]any {
 		"released_by":    r.ReleasedBy,
 		"released_at":    timeOrNil(r.ReleasedAt),
 		"last_error":     r.LastError,
+		// A hub requested the run: its release may send its result, and its
+		// rows if the releaser chooses, to the hub.
+		"hub_requested": r.StartedBy == RunbookHubControlUser,
 	}
 	if steps != nil {
 		out := make([]map[string]any, 0, len(steps))
@@ -343,6 +354,7 @@ func stepView(s *rbStep) map[string]any {
 		"row_count":     s.RowCount,
 		"truncated":     s.Truncated,
 		"preview":       rawOrNull(s.Preview),
+		"preview_owed":  s.PreviewOwed,
 		"actor":         s.Actor,
 		"decision":      decision,
 		"history":       rawOrNull(s.History),

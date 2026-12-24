@@ -55,7 +55,7 @@ func (cpCtx *ComputePipesContext) StartMergeFiles(dbpool *pgxpool.Pool) (result 
 			cpErr = errors.New(buf.String())
 			log.Println(cpErr)
 			cpCtx.ErrCh <- cpErr
-			close(cpCtx.Done)
+			closeDone(cpCtx.Done)
 		}
 	}()
 
@@ -268,7 +268,7 @@ func (cpCtx *ComputePipesContext) StartMergeFiles(dbpool *pgxpool.Pool) (result 
 		delimiter = inputChannel.Delimiter
 	}
 	var fileReader io.Reader
-	var err, mergeErr error
+	var err error
 	var nrowsInRec int64
 	// Check if contains multiple files to copy and make sure they are all above the min part size
 	containsSmallPart := false
@@ -292,19 +292,10 @@ func (cpCtx *ComputePipesContext) StartMergeFiles(dbpool *pgxpool.Pool) (result 
 		// merge parquet files into a single file
 		// Pipe the writer to a reader so content goes directly to s3
 		// log.Printf("*** MERGE %d files to single parquet file\n", nbrFiles)
-		pin, pout := io.Pipe()
-		gotError := func(err error) {
-			mergeErr = err
-			pin.Close()
+		if outputSp != nil {
+			nrowsInRec = outputSp.NbrRowsInRecord()
 		}
-		fileReader = pin
-		go func() {
-			if outputSp != nil {
-				nrowsInRec = outputSp.NbrRowsInRecord()
-			}
-			MergeParquetPartitions(nrowsInRec, outputFileConfig.Headers, pout, cpCtx.FileNamesCh[0], gotError)
-			pout.Close()
-		}()
+		fileReader = parquetMergeReader(nrowsInRec, outputFileConfig.Headers, cpCtx.FileNamesCh[0])
 	case (len(compression) != 0 && compression != "none") || containsSmallPart || writeHeaders:
 		// Gotta be snappy on text file or got a small part or need to write headers.
 		// Not usual, do copy the old way
@@ -351,10 +342,6 @@ func (cpCtx *ComputePipesContext) StartMergeFiles(dbpool *pgxpool.Pool) (result 
 	// put content of file to s3 using a local reader
 	if err := awsi.UploadToS3FromReader(externalBucket, outputS3FileKey, fileReader); err != nil {
 		cpErr = fmt.Errorf("while copying to s3: %v", err)
-		return
-	}
-	if mergeErr != nil {
-		cpErr = fmt.Errorf("%s while merging parquet files: %v", cpCtx.SessionId, mergeErr)
 		return
 	}
 	log.Printf("%s node %d merging files to '%s' completed", cpCtx.SessionId, cpCtx.NodeId, outputS3FileKey)

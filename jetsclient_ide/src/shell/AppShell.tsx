@@ -65,6 +65,7 @@ import { openHelp } from "./helpTopics";
 import { NavEntryProvider, type NavEntrySlot } from "./navEntry";
 import { NotificationsProvider, useBannerSlot, useNotifications } from "./notifications";
 import { PipelineHoldIndicator } from "./pipelineHold";
+import { useActivityRefresh } from "./useActivityRefresh";
 import { PromptsProvider } from "./prompts";
 import {
   CLIENT_LIST_QUERY,
@@ -85,6 +86,14 @@ export interface NavItem {
   label: string;
   /** When set, the item is hidden unless the user holds the capability. */
   capability?: string;
+  /**
+   * When true, the item is **absent** unless this stack is a hub (`User.hub`),
+   * and is then gated on `capability` like every other entry. Absent rather
+   * than disabled, unlike a missing capability: a stack that is not a hub has no
+   * such screen to offer, and its top bar is the one it had before the hub
+   * existed. The fleet screen's entry (`fleet/`).
+   */
+  hubOnly?: boolean;
 }
 
 /**
@@ -509,6 +518,9 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
   const claimedNavEntry = navClaims.at(-1)?.to ?? null;
 
   useEffect(() => api.subscribe(setUser), [api]);
+  // Refresh the token while the user is at work, so a long mapping outlives the
+  // expiry; a tab nobody touches is signed out at it (`useActivityRefresh.ts`).
+  useActivityRefresh(api);
 
   /*
     The build information. Above the
@@ -591,7 +603,7 @@ function ShellChrome({ api, nav, flowMenu }: AppShellProps) {
           {nav.map((entry) =>
             isClientFilter(entry) ? (
               <ClientPicker key="client-filter" api={api} />
-            ) : (
+            ) : entry.hubOnly && !user.hub ? null : (
               <ShellNavItem key={entry.to} item={entry} claimed={claimedNavEntry} onReselect={reselect} />
             ),
           )}

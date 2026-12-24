@@ -45,14 +45,21 @@ def go_source(relative: str) -> str:
     return path.read_text()
 
 
-def pipes_config_corpus() -> tuple[Path, ...]:
+def pipes_config_corpus(root: Path | None = None) -> tuple[Path, ...]:
     """Every `.pc.json` directly under a workspace's `pipes_config/`, sorted.
 
     This includes the JetStore-owned configs installed into a workspace (see
     `installed_assets`), which must validate like any other; the authored ones are
-    this minus those.
+    this minus those. `root` is the directory holding `workspaces/`, the
+    superproject unless a test hands it a fixture of its own.
     """
-    return tuple(sorted((SUPERPROJECT / "workspaces").glob("*/pipes_config/*.pc.json")))
+    base = SUPERPROJECT if root is None else root
+    return tuple(sorted((base / "workspaces").glob("*/pipes_config/*.pc.json")))
+
+
+def authored_configs(corpus: tuple[Path, ...]) -> list[Path]:
+    """The corpus less what JetStore installed into it (`installed_assets`)."""
+    return [p for p in corpus if p.name not in installed_assets(p.parent)]
 
 
 def installed_assets(pipes_config: Path) -> frozenset[str]:

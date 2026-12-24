@@ -295,6 +295,60 @@ Is a utility table defining Client identifiers for relating configuration inform
 processing results by client. Clients are uniquely defined using a `client` text identifier
 of at most 25 characters.
 
+**Since 2026-12-19 two clients may not differ only in letter case**, by a unique index
+`client_registry_lower_client_uidx` on `lower(client)`, declared in `jets/jets_schema.json`. A
+client's configuration script is found by its lower-cased name
+(`process_config/<client>_workspace_init_db.sql`), so `Client_A` and `client_a` would load, and a purge of
+either would name, the same script. *Add Client* refuses such a name with a 400 naming the existing
+client before the database does (`clientNameCaseClash`, `jets/datatable/client_name_case.go`); the
+same name in the same case still updates the client's details. A client configuration script that
+inserts one is refused by the index.
+
+**The migration that creates the index counts the names that clash on it first**
+(`checkNewUniqueIndexes`, `jets/migratedb/migrate.go`). With none, it creates the index. With some,
+it does not create it and goes on, so the apiserver starts; its log carries a warning naming the
+clashing names and the query that finds them, recorded as a row of
+[`reported_event`](#table-reported_event) (`unique_index_not_created`, the names in
+`details.clashes`):
+
+```text
+WARNING: 1 value(s) of (lower(client)) of jetsapi.client_registry are held by more than one row, so
+unique index client_registry_lower_client_uidx is not created: [Client_A, client_a]. Find them with SELECT *
+FROM "jetsapi"."client_registry" WHERE (lower(client)) IN (SELECT lower(client) FROM
+"jetsapi"."client_registry" WHERE (lower(client)) IS NOT NULL GROUP BY lower(client) HAVING count(*)
+> 1), then rename or delete all but one row of each; a later migration creates the index once none is
+left
+```
+
+Each later migration counts again, warns again while the names clash, and creates the index once
+they do not. Until then *Add Client* still refuses a new clash, and the clients already there keep
+working as before. To find them beforehand:
+
+```sql
+SELECT lower(client), string_agg(client, ', ') FROM jetsapi.client_registry
+GROUP BY lower(client) HAVING count(*) > 1;
+```
+
+**The platform clients `Any` and `JetsA`** are deleted and inserted again by `jets/jets_init_db.sql` at
+every base init (a new release, a workspace compile, a reset). Once the index exists, a client of the
+installation named `any` or `jetsa` in another case, made after the platform client was deleted, keeps
+the platform client out: the script's insert skips it rather than fail, since a failed statement rolls
+the whole script back and stops a new release's start. **Since 2026-12-20 update_db warns of it** after
+the script (`reportPlatformClientsHeldInAnotherCase`, `jets/update_db/platform_clients.go`), in its log
+and as a row of [`reported_event`](#table-reported_event) (`platform_client_not_inserted`), at every base
+init until the other client is renamed or deleted; the init that follows inserts the platform client.
+
+**Where the names that clash include a platform client's, the migration's warning says to keep the
+platform client**, since 2026-12-20 (`platformClientsToKeep`, `jets/migratedb/migrate.go`): the
+platform's own configurations name it, and a base init inserts it again when it is deleted. For
+`Any` and `any` the warning ends:
+
+```text
+... then rename or delete all but one row of each, keeping the platform client, which
+jets_init_db.sql writes at every base init and the platform's own configurations name: keep Any and
+rename or delete any; a later migration creates the index once none is left
+```
+
 Its `schema_provider_json`, like `client_org_registry`'s and `workspace_registry`'s, is a **global
 configuration**: a schema provider merged below each configuration of a run when the run starts
 (`applyGlobalConfig`, `jets/compute_pipes/global_config.go`). It is saved through the update
@@ -368,7 +422,10 @@ starts the loader, the `Jets_Loader` compute pipes run (`startLoader`,
 `jets/datatable/pipeline_execution.go`). When the run ends, `StatusUpdate.CoordinateWork`
 (`jets/datatable/status_update.go`) records its `status`, `completed` or `failed` as for the run in
 `pipeline_execution_status` (below), with `load_count` and `bad_row_count` from the run's
-`cpipes_execution_status_details` and the failure's message in `error_message`. A file with bad rows
+`cpipes_execution_status_details` and the failure's message in `error_message`. A run none of whose
+workers finished (its sharding start failed, or its execution timed out with every worker in
+progress) has no counts: it is recorded `failed` with its message, and `load_count` and
+`bad_row_count` stay empty; until 2026-12-20 its row stayed `submitted`. A file with bad rows
 loads as `completed`, and `bad_row_count` counts them. A load registers its file in `input_registry`
 whether it completed or failed.
 
@@ -559,8 +616,8 @@ database whatever keys that database has assigned:
   `rule_configv2` as a lookup of `process_config` by `process_name`.
 - Before each table whose rows hold such lookups, a `DO` block checks that every row they name exists.
   **A script naming a process input or a process the database does not have stops there**, with an
-  error naming each one missing, and loads nothing. A script naming another client's input loads after
-  that client's script; `update_db` loads them in the order of their file names.
+  error naming each one missing, and loads nothing. A script whose pipeline names another client's
+  input is refused (below; until 2026-12-19 it loaded once that client's script had).
 - **The export refuses a client one of whose rows names a key no row has** (a pipeline naming a
   process input that was deleted, say), naming the row and the key: such a reference has no alternate
   key to be written by. Correct or delete the row, then export again.
@@ -569,12 +626,51 @@ A script written before that date carries the keys of the database it was export
 loads as it always has. It loads correctly only into a database whose serial keys do not collide with
 those numbers: on a new installation `jets_init_db.sql` takes keys 1 and 2 for JetStore's own process
 inputs, and an input of the script with one of those keys is skipped by `ON CONFLICT DO NOTHING`
-without an error. The next export of the client writes the new form.
+without an error. The same happens when two installations' clients hold the same key and both
+scripts are loaded on one stack. The next export of the client writes the new form.
+
+**No pipeline configuration may read a process input of another client** (since 2026-12-19): a
+`pipeline_config` row whose `main_process_input_key`, `merged_process_input_keys` or
+`injected_process_input_keys` names a `process_input` row of another client. The query that finds
+them is written once, in `jets/crossclient`, and is used three times:
+
+- **The save refuses one.** The pipeline configuration flow's insert and update, and the process
+  input edit that may change an input's client (`update2/process_input`), answer 400 naming the
+  pipeline, the role (main, merged or injected) and the input (`refuseCrossClientInputs`,
+  `jets/datatable/pipeline_config_inputs.go`).
+- **The load refuses one.** `update_db` appends a `DO` block to every script it loads
+  (`crossclient.LoadCheck`), in the script's own transaction, so a script that leaves a pipeline reading
+  another client's input loads nothing, and the error names each one. That is what a script written
+  before 2026-11-29 does when a key it carries is another client's here: its input is skipped as a
+  conflict and its pipeline names the other client's. A pipeline that already read another client's
+  input before the load, and that the script leaves as it is, does not stop it; one the script writes
+  again does. Loading every client stops at the first script refused, as at any other error. A script
+  that committed its own transaction (none does) would be committed before the check runs.
+- **The apiserver's start reports the ones the database holds**, a warning each in
+  [`reported_event`](#table-reported_event) (`pipeline_reads_other_client_input`), and starts.
+
+JetStore's own clients, `Any` and `JetsA`, are clients like any other here: a client's pipeline naming
+one of their inputs is the key collision above, not a use of JetStore's loader. To find the rows by
+hand:
+
+```sql
+SELECT pc.key, pc.client, pc.process_name, r.role, pi.key AS input_key, pi.client AS input_client, pi.table_name
+FROM jetsapi.pipeline_config pc
+CROSS JOIN LATERAL (SELECT 'main' AS role, pc.main_process_input_key AS k
+  UNION ALL SELECT 'merged', unnest(pc.merged_process_input_keys)
+  UNION ALL SELECT 'injected', unnest(pc.injected_process_input_keys)) r
+JOIN jetsapi.process_input pi ON pi.key = r.k
+WHERE pi.client <> pc.client
+```
+
+Repair such a row by correcting the pipeline in the *Pipeline Configuration* flow, or by loading an
+export of its client written by the release that names inputs by alternate key.
 
 **Since release 4.1.27 the export can write every client at once.** The dialog's *All clients* sends
 the client `*` (`wsfile.AllClients`), and `SaveAllClientConfigs` exports each row of `client_registry`
-except JetStore's own clients, `Any` and `JetsA` (`wsfile.PlatformClients`). `jets_init_db.sql`
-writes those two, with their process inputs, and a test keeps the two lists in step. A client whose
+except JetStore's own clients, `Any` and `JetsA` (`platformclient.Names`, in `jets/platformclient`,
+the one list `update_db` and the migration read too). `jets_init_db.sql` writes those two, with their
+process inputs, and a test keeps the script and the list in step. A client whose
 export is refused does not stop the others. The answer is then a 422 naming each client not
 exported, with its reason, and the rest are written. A refused export of one client is a 422 too:
 until 4.1.27 it was a 200 carrying the error, which the IDE read as success.
@@ -598,9 +694,14 @@ pipelines that match none are deleted, and the script's that match none inserted
 values changed in the script is therefore a new row with a new key, and the old one is deleted. A
 script written before that date still deletes the client's pipelines and inserts them again.
 
-**A run whose pipeline no longer exists is refused.** A run recorded before a load of the old kind, or
-a run of a pipeline deleted since, names a key no `pipeline_config` row has. *Resubmit* and *Resubmit
-as Pending* refuse it (`CheckResubmittable`, `jets/datatable/utils.go`), as does the run's start
+**A run whose pipeline no longer exists is resubmitted with the one that replaced it, or refused.** A
+run recorded before a load of the old kind, or a run of a pipeline deleted since, names a key no
+`pipeline_config` row has. *Resubmit as Pending* (since 2026-12-19) and *Resubmit* (since 2026-12-20)
+copy it with the client's pipeline of the run's process whose main process input has the org,
+`object_type` and `source_type` of the run's main input (`resolveReplacedPipelines`,
+`jets/datatable/session_resubmit.go`), and answer with both keys; when none or several match, they
+refuse it naming the run. Before those dates both refused it (`CheckResubmittable`,
+`jets/datatable/utils.go`, which still does). The run's start refuses it too
 (`pipelineMissing`, `jets/compute_pipes/actions_start_common.go`), naming the run and its session:
 start the pipeline again instead. The rules step reads the pipeline's rule configuration by the same
 key (`readPipelineRuleConfig`, `jets/compute_pipes/pipe_transformation_jetrules.go`) and fails when
@@ -638,9 +739,9 @@ The `status` is one of seven values, written as follows:
 | `status` | Written by | When |
 |---|---|---|
 | `pending` | `InsertPipelineExecutionStatus` (`jets/datatable/pipeline_execution.go`) | the run is inserted while the installation's throttling limit is reached; `StartPendingTasks` starts it later |
-| `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started |
-| `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than the cpipes timeout |
-| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, a shard in `pipeline_execution_details` is `failed` or `interrupted` (stopped by the kill switch), its start failed, or a dev-mode command failed |
+| `submitted` | `InsertPipelineExecutionStatus`, `StartPendingTasks` | the run's state machine was started; `StartPendingTasks` writes it only to a run still `pending`, so a run its status update recorded while the state machine started keeps that status (since 2026-12-20) |
+| `timed_out` | `StartPendingTasks` | a run stayed `submitted` longer than its state machine's timeout, plus ten minutes (the cpipes timeout, or the reports state machine's hour); `last_update` is set to the time-out, as every other status change sets it. Since 2026-12-20 a run whose execution timed out or was stopped is recorded `failed` by the execution end rule, so this is a run whose end was not recorded |
+| `failed` | `StatusUpdate.CoordinateWork` (`jets/datatable/status_update.go`), `StartPendingTasks`, the dev-mode run | the state machine reported a failure, its execution timed out or was stopped (the execution end rule, `failure_source` `execution_status`), a shard in `pipeline_execution_details` is `failed` or `interrupted` (stopped by the kill switch), its start failed (written only to a run still `pending`, since 2026-12-20), or a dev-mode command failed |
 | `recovered` | `CoordinateWork`, in releases from before July 2024 in practice | a shard was `failed`, and the map that ran it was retried and succeeded; no run is recorded so now (see below) |
 | `errors` | `CoordinateWork`, in releases before 3.1.0 in practice | a shard was `errors`, which only the rules server and the loader wrote, both removed in release 3.1.0; no run is recorded so now (see below) |
 | `completed` | `CoordinateWork` | otherwise |
@@ -739,6 +840,24 @@ without the index; before that column, two rows of steps reading the same stage 
 
 Depend on `pipeline_config`, `pipeline_execution_status`
 
+## Table `pipeline_execution_channel_details`
+
+One row per edge of a worker's compute graph: the channel it read (`input_channel`) and the output it
+wrote, so a run's data flow can be read back (`AggregateChannelResults`,
+`jets/compute_pipes/compute_pipes_results.go`). `output_type` says how to read the output's columns:
+
+| `output_type` | `output_channel` | `output_channel_spec` |
+|---|---|---|
+| `db_table` | the output table's `key` | the output table's `channel_spec_name`, which the run's start requires. It may be the same string as the key, and usually is. |
+| `jets_partition` | the `output_channel`'s `name` | the `output_channel`'s `channel_spec_name`. The run's start refuses a name equal to it (`validateOutputChConfig`, `jets/compute_pipes/actions_start_common.go`), so the two always differ. |
+| `output_file` | the output file's `key` | empty: a merged file names no channel spec. |
+
+So the two columns are the edge and the shape of what crosses it, and neither stands for the other;
+before 2026-12-20 the schema's description said they always differ, which holds for `jets_partition`
+only.
+
+Depend on `pipeline_execution_details`
+
 ## Table `session_registry`
 
 This table is to register session id that are used by jetstore to ensure a session id is not used more than once.
@@ -755,7 +874,7 @@ row is for the agent layer, and for anyone who queries the database rather than 
   database shows it, because the run's status was recorded before the step failed: a status update
   whose output registration `input_registry` refused leaves its run `completed`. A **warning** is
   one the component went on past, because failing the pipeline for it would be worse.
-- **`source`** is the component (`status_update`, `migratedb`, `apiserver`), **`event_code`** what happened, as a
+- **`source`** is the component (`status_update`, `migratedb`, `update_db`, `apiserver`, `rotate_secret`), **`event_code`** what happened, as a
   stable code. A new kind of event adds a code to `jets/reportedevent`; the codes in use:
 
 | `event_code` | Severity | Source | What it means |
@@ -766,18 +885,28 @@ row is for the agent layer, and for anyone who queries the database rather than 
 | `run_input_summary_not_written` | warning | `status_update` | The run's main input count and span, shown on Pipeline Status, were not written. |
 | `pending_tasks_not_started` | warning | `status_update`, `apiserver` | The pipelines waiting as `pending` were not started by this status update, the apiserver's hourly start, or its start when the pipeline hold was released (`details.trigger`); the next one tries again. |
 | `check_constraint_not_valid` | warning | `migratedb` | A system table's CHECK constraint is `NOT VALID` because rows violate it (above); reported by every migration until none does. |
+| `unique_index_not_created` | warning | `migratedb` | A system table's unique index was not created because rows hold the same value of it, such as two clients differing only in letter case (see [`client_registry`](#table-client_registry)); `details.clashes` names the rows' values. Reported by every migration until none does, and that migration creates it. |
+| `platform_client_not_inserted` | warning | `update_db` | A platform client of `jets_init_db.sql` (`Any`, `JetsA`) was not inserted by the base init, because a client holds its name in another letter case and the unique index on `lower(client)` refuses a second (see [`client_registry`](#table-client_registry)); `details` names the platform client (`client`), the clients holding its name (`held_by`) and the index. Reported by every base init until none does (since 2026-12-20). |
 | `secret_rotation_failed` | error | `apiserver` | The secrets rotated and an apiserver task did not reload them: the API secret, the database connection, the restricted logins or the encryption key. It tries again every hour, and reports each failure, until it reloads them. |
 | `session_deletions_failed` | error | `apiserver` | A run of the user deletions stopped before it finished; the sessions it did not reach stay queued in `session_deletion`. |
 | `workspace_status_not_written` | error | `apiserver` | A workspace compile or client configuration load finished after its request was answered, and its status was not written to `workspace_registry`, which still reads in progress. |
-| `startup_step_failed` | warning | `apiserver` | A step of the apiserver's start it went on past (`details.step`): stashing the workspace files, registering the active workspace, syncing the overrides from the database, or sweeping the work a stopped apiserver left running. |
+| `secret_rotation_step_failed` | error | `rotate_secret` | A step of a secret's rotation failed in the secret rotation Lambda, so the secret did not rotate; Secrets Manager tries again. Since 2026-12-17 the failure is also a failed job, `rotate_secret` (`datatable.RecordJobFailure`), and the row carries that job's `session_id`. `details` names the secret's role (`database`, `api`, `admin_password`, `encryption_key`) and name, the step (`createSecret`, `setSecret`, `testSecret`, `finishSecret`), the version, the error, and `revert`: for a failed test of the database secret whether its password was restored (`restored`), had never been changed (`nothing_to_revert`) or could not be restored (`failed`, with `revert_error`), otherwise `not_attempted`. No secret value is written. See [Rotate secrets](/docs/install/how-to/rotate-secrets/#when-a-rotation-fails). |
+| `startup_step_failed` | warning | `apiserver` | A step of the apiserver's start it went on past (`details.step`): stashing the workspace files, registering the active workspace, syncing the overrides from the database, sweeping the work a stopped apiserver left running, or checking the pipeline configurations for another client's input (`cross_client_pipelines`). |
+| `pipeline_reads_other_client_input` | warning | `apiserver` | At the apiserver's start, one per input: a pipeline configuration reads a process input of another client ([above](#the-client-configuration-scripts)). `client` is the pipeline's; `details` names the pipeline (`pipeline_config_key`, `process_name`), the role (`input_role`: main, merged or injected) and the input (`process_input_key`, `input_client`, `input_org`, `input_object_type`, `input_table_name`, `input_source_type`). Reported at every start until the row is corrected (since 2026-12-19). |
 
 - **`client`**, **`session_id`** and **`pipeline_execution_status_key`** name the run, where there is
-  one; a migration's and the apiserver's events have none. **`message`** is the sentence the log carries, and
+  one; a migration's and the apiserver's events have none, and the secret rotation's carry the session
+  of the failed job it also records, with no client. **`message`** is the sentence the log carries, and
   **`details`** the particulars as a JSON object (the table, the constraint, the count).
 
 Shadow triage reads a run's errors, not its warnings, at the locus **run_error_reported** (see
 [Incidents](/docs/user/screens/incidents/#an-error-reported-for-a-run-that-completed)), so a
-run that reports one raises an incident. A run's events are deleted with its session. A write that does not land (a database not yet
+run that reports one raises an incident. **An event with no session raises none**: triage reads a
+session's events, so a migration's and the apiserver's events are read by a query, not by the agent
+layer. A component whose failure the agent layer must see records it as a failed job as well
+(`datatable.RecordJobFailure`), as the secret rotation Lambda does since 2026-12-17: the job raises an
+incident at *Job failed*, and its event, under the job's session, raises no second one, because a
+job's session is read at that locus only. A session's events are deleted with it. A write that does not land (a database not yet
 migrated) is logged, and never fails the step that reports it. To see what was reported lately:
 
 ```sql

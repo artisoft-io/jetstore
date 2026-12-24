@@ -143,6 +143,7 @@ var CpipesContract = map[string]map[string]ContractField{
 		"multi_step_sharding_thresholds": {},
 		"s3_worker_pool_size":            {},
 		"shard_offset":                   {},
+		"size_with_stage_inputs":         {},
 	},
 	"ClusteringSpec/*": {
 		"cluster_data_subclassification": {},

@@ -13,6 +13,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
 	"github.com/artisoft-io/jetstore/jets/edi/segmented"
+	"github.com/artisoft-io/jetstore/jets/hub/control/allowed"
 	"github.com/artisoft-io/jetstore/jets/optstats"
 	"github.com/artisoft-io/jetstore/jets/run_reports/directives"
 	"github.com/artisoft-io/jetstore/jets/runbook"
@@ -83,7 +84,10 @@ import (
 // `.sql` files were saved through the `.sql` row above, lexically, and have
 // their own row since 2026-11-14 (below), which also refuses a statement no
 // step may run; their `:name` bindings are checked against the runbook at run
-// start, because a SQL file does not know which runbook reads it.
+// start, because a SQL file does not know which runbook reads it. Since
+// 2026-12-20 the row reads the hub's allowed list too (allowed.RunbookInWorkspace,
+// on the seventeenth row below): a runbook the list names warns of each step
+// that would run unattended if the hub control role were widened.
 //
 // `workspace_docs.json` is the ninth (2026-11-13): the workspace guide's
 // settings, listed with the guide's pages by the IDE's `docs` section. This
@@ -139,6 +143,24 @@ import (
 // files only, which would leave the row unreachable); it refuses the save,
 // and reports what segmented.ValidateLayout finds as well. A layout's author
 // checks it with the edi_layout command, which runs the same checks.
+//
+// **The seventeenth row, `hub/allowed_requests.json` (2026-12-20), is scoped
+// to that one file**, as `reports/config.json` is: the runbooks a hub may
+// request of this stack (jets/hub/control/allowed), checked with the decoder
+// the spoke's poll reads it with, so a list the poll would refuse, and refuse
+// every request while it stands, does not save. It reads the runbooks it names
+// (allowed.InWorkspace, 2026-12-20): a name with no runbook is refused, and a
+// step that would run unattended if the hub control role were widened is a
+// warning.
+//
+// **This said no section lists it**, what a hub may ask of a stack being its
+// operator's decision, made in the workspace repository. Its warnings then
+// reached only a direct request, so since later the same day the IDE lists it
+// on a stack that is a spoke (the `hub` section, wsfile.WorkspaceSections),
+// where a save shows them as any validator's are shown; on any other stack
+// nothing changes. And the warning runs the other way too: the runbook row's
+// inWorkspace check (allowed.RunbookInWorkspace) gives the same warnings when
+// a runbook the list names is saved with a step that would run unattended.
 var workspaceFileValidators = []struct {
 	suffix string
 	// applies, when set, narrows the row to the files it returns true for,
@@ -157,7 +179,7 @@ var workspaceFileValidators = []struct {
 	{briefing.DocumentSuffix, nil, briefing.ValidateProvenanceDocument, nil},
 	{".sql", nil, sqlscript.ValidateScript, nil},
 	{path.Base(optstats.FileName), nil, validateOptimizerStatistics, nil},
-	{runbook.FileSuffix, nil, runbook.ValidateFile, nil},
+	{runbook.FileSuffix, nil, runbook.ValidateFile, allowed.RunbookInWorkspace},
 	{workspaceDocsSettingsFile, nil, validateWorkspaceDocsSettings, nil},
 	{".md", isDocsPage, validateDocsPage, nil},
 	{".mdx", isDocsPage, validateDocsPage, nil},
@@ -166,6 +188,13 @@ var workspaceFileValidators = []struct {
 	{".sql", isRunbookSQL, validateRunbookSQL, nil},
 	{".sql", isReportsSQL, sqlscript.ValidateScript, reportsSQLFindings},
 	{segmented.LayoutSuffix, nil, segmented.ValidateInWorkspace, nil},
+	{path.Base(allowed.FileName), isHubAllowedRequests, allowed.Validate, allowed.InWorkspace},
+}
+
+// isHubAllowedRequests is the hub's allowed list, hub/allowed_requests.json,
+// and no other file of that name.
+func isHubAllowedRequests(fileName string) bool {
+	return path.Clean(strings.ReplaceAll(fileName, "\\", "/")) == allowed.FileName
 }
 
 // inWorkspaceCheck is a row's check of a file against the rest of the

@@ -250,6 +250,7 @@ var nodeClusterSpecOmissions = map[string]map[string]string{
 		"DefaultShardSizeBy":          "same",
 		"DefaultShardMaxSizeBy":       "same",
 		"ClusterShardingTiers":        "the start selects the tier; the node gets its result",
+		"SizeWithStageInputs":         "the sharding start sizes the partitions with it; the node gets the result in ShardingInfo",
 	},
 	"actions_start_reducing_cp.go": {
 		"Comment":                     "free text for the reader; nothing reads it at run time",
@@ -261,6 +262,7 @@ var nodeClusterSpecOmissions = map[string]map[string]string{
 		"DefaultShardMaxSizeBy":       "same",
 		"ClusterShardingTiers":        "the start selects the tier; the node gets its result",
 		"ShardOffset":                 "read by a sharding node's readers alone, to find a shard's first record",
+		"SizeWithStageInputs":         "the sharding start sizes the partitions with it; the node gets the result in ShardingInfo",
 	},
 }
 

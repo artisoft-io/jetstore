@@ -72,3 +72,17 @@ func WriteOptimizerStatsPartialForTest(processName, sessionId, jetsPartition str
 	ctx := &BuilderContext{processName: processName, sessionId: sessionId, jetsPartition: jetsPartition, nodeId: nodeId}
 	return ctx.writeOptimizerStatsPartial(st)
 }
+
+// SetDoneForTest gives the BuilderContext the step's done and error channels,
+// which the jetrules pool manager and its workers read.
+func (ctx *BuilderContext) SetDoneForTest(done chan struct{}, errCh chan error) {
+	ctx.done = done
+	ctx.errCh = errCh
+}
+
+// NewJetrulesPipeForTest is the jetrules step over a pool manager, as the fan-out
+// drives it: Apply for each bundle, then Finally. It holds no engine, so Finally
+// releases none; the test releases its own.
+func NewJetrulesPipeForTest(mgr *JrPoolManager, done chan struct{}) *JetrulesTransformationPipe {
+	return &JetrulesTransformationPipe{jrPoolManager: mgr, doneCh: done}
+}

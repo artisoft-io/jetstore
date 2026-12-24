@@ -581,9 +581,11 @@ export function FlowRunner({ api }: { api: ApiClient }) {
       post: async (request): Promise<PostResult> => {
         try {
           // The endpoint is the document's, from the two `EndpointSchema` allows;
-          // the body is the interpreter's, already built from the step.
-          await api.endpoint(request.endpoint, request.body);
-          return { statusCode: 200 };
+          // the body is the interpreter's, already built from the step. The
+          // answer is passed on for an escape whose message is the answer
+          // (Pipeline Status's *Resubmit*, 2026-12-20); a `post` step drops it.
+          const body = await api.endpoint<unknown>(request.endpoint, request.body);
+          return { statusCode: 200, body };
         } catch (error) {
           if (error instanceof ApiError) {
             return { statusCode: error.status, error: error.message };

@@ -40,7 +40,8 @@ its folder of SQL, is uploaded in the Workspace IDE, with no deployment:
 5. A **ddl** step, which changes the database, always waits for you, and shows exactly what it will
    run: the statement, the values bound into it, its file's hash, and a preview run and rolled back.
    Read it, optionally add a comment, and press **Accept** to run it, or **Deny** to leave the run
-   paused.
+   paused. In a run a hub requested, the preview has not run yet: press **Run the preview** first,
+   which runs it as you and rolls it back ([Ask a spoke to run a runbook](/docs/user/how-to/hub-requests/)).
 
    ![The confirmation of the create_probe step: the CREATE TABLE and INSERT statement, the bound parameter probe_rows 3, its preview, a comment box, and the Accept and Deny buttons.](../../../../assets/screenshots/user/how-to/run-a-runbook/confirm-ddl.png)
 

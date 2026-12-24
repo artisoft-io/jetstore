@@ -388,9 +388,19 @@ func (jsComp *JetStoreStackComponents) buildCpipesSMInternal(stack awscdk.Stack,
 	if descriptionTagName != nil {
 		awscdk.Tags_Of(cpipesSM).Add(descriptionTagName, jsii.String("State Machine to execute Compute Pipes in the JetStore Platform "+suffix), nil)
 	}
-	jsComp.SourceBucket.GrantReadWrite(cpipesSM.Role(), nil)
-	jsComp.GrantReadWriteFromExternalBuckets(stack, cpipesSM.Role())
-	jsComp.RdsSecret.GrantRead(cpipesSM.Role(), nil)
-	jsComp.GrantEncryptDecryptExternalKmsKey(cpipesSM.Role())
+	// No data grant: the state machine reads no S3 object and no secret itself. Its states
+	// invoke Lambdas and run an ECS task, each with its own role, and pass their payloads
+	// inline (InputPath, OutputPath); the maps iterate $.cpipesCommands from the state's input.
+	// So the stack's bucket and the external buckets (SourceBucket.GrantReadWrite,
+	// GrantReadWriteFromExternalBuckets) and the database secret (RdsSecret.GrantRead) it
+	// held until 2026-12-20 were never used, nor the KMS keys of JETS_S3_KMS_KEY_ARN and
+	// EXTERNAL_S3_KMS_KEY_ARN, removed the same day (GrantEncryptDecryptExternalKmsKey).
+	//
+	// Re-enabling the distributed maps commented out above would need some of them back: a
+	// DistributedMap with an S3JsonItemReader reads the commands file with this role, so it
+	// needs s3:GetObject on that object's prefix in the stack's bucket (CDK adds it from the
+	// reader's Bucket), and the key of JETS_S3_KMS_KEY_ARN when it is set; a map writing its
+	// results to S3 (ResultWriter) would need s3:PutObject there too. Neither needs an
+	// external bucket or the secret.
 	return
 }

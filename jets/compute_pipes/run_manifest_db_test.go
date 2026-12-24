@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -294,12 +295,14 @@ func TestWriteRunManifestWritesBothStores(t *testing.T) {
 	}
 	t.Cleanup(func() { RunManifestUploader = restore })
 
+	// The manifest is written under the run manifest prefix, not the stage's
+	t.Setenv(awsi.RunManifestPrefixVariable, "jetstore/run_manifests")
 	if err := WriteRunManifest(ctx, pool, "sess-W", "completed"); err != nil {
 		t.Fatalf("WriteRunManifest: %v", err)
 	}
 
-	if !strings.HasSuffix(uploadedKey, "/process_name=myprocess/session_id=sess-W/run_manifest.json") {
-		t.Errorf("the object key is %q", uploadedKey)
+	if want := "jetstore/run_manifests/process_name=myprocess/session_id=sess-W/run_manifest.json"; uploadedKey != want {
+		t.Errorf("the object key is %q, want %q", uploadedKey, want)
 	}
 	var fromS3 CpipesRunManifest
 	if err := json.Unmarshal(uploaded, &fromS3); err != nil {

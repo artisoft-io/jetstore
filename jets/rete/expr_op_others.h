@@ -179,6 +179,16 @@ struct MultiLookupRandVisitor: public boost::static_visitor<RDFTTYPE>, public No
 // A date that is not a date (not-a-date, or an infinity) is null too, either operand
 // (2026-11-27), as date arithmetic on one is (date_plus_days in expr_op_arithmetics.h):
 // boost threw std::out_of_range from year() of it, which failed the session.
+//
+// The age is the difference of the years, less one when the as-of date's month and day
+// come before the birth date's (2026-12-20), so it goes up by one on the birthday itself.
+// Someone born on 29 February is a year older on 1 March in a year that has no 29
+// February, not on 28 February: (3, 1) is the first month and day not before (2, 29).
+// That is what PostgreSQL's age() gives, and what this operator gave before.
+// Until 2026-12-20 it compared the day of the year, which counts 29 February in a leap
+// year, so when one of the two years was a leap year and the other not, a birthday after
+// February was a day off: born 2000-03-01 (a leap year) was 24 on 2025-03-01 rather than
+// 25, and born 2001-03-02 was 23 on 2024-03-01, a day early. Every other date is as it was.
 // --------------------------------------------------------------------------------------
 struct AgeAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
@@ -192,7 +202,9 @@ struct AgeAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallback
     auto birthday = lhs.data;
     auto asOf = rhs.data;
     int age = asOf.year() - birthday.year();
-    if(asOf.day_of_year() < birthday.day_of_year()) age -= 1;
+    int asOfMonth = asOf.month().as_number();
+    int birthMonth = birthday.month().as_number();
+    if(asOfMonth < birthMonth or (asOfMonth == birthMonth and asOf.day() < birthday.day())) age -= 1;
     return rdf::LInt32{ age };
   }
 
@@ -200,6 +212,24 @@ struct AgeAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallback
   BetaRow const* br;
 };
 
+// AgeInMonthsAsOfVisitor
+// Calculate the age in whole months, typical use:  (dob age_in_months_as_of serviceDate)
+// where dob is a date, or text that reads as one, and serviceDate a date.
+//
+// The age is the number of months from the birth month to the as-of month, less one when
+// the as-of date's day comes before the birth date's (2026-12-20), so the age goes up by
+// one each month on the day of the month the person was born on. A day the as-of
+// month does not have is not reached in it: born on the 31st, the month counts on the 1st
+// of the month after a shorter month, as someone born on 29 February is a year older on
+// 1 March (AgeAsOfVisitor). That is what PostgreSQL's age() gives, and the age in months
+// divided by 12, rounded down, is age_as_of. Before the birth date it is negative, -1 on
+// the day before, as age_as_of is.
+// Until 2026-12-20 it compared the day of the year: when the as-of date's was at most the
+// birth date's it gave (years - 1) * 12 plus the as-of month, leaving out the months from
+// the birth month to the end of that year, and otherwise it ignored the day. So it was up
+// to 11 months too young, or a month too old: born 2000-07-27, on 2020-04-27 it gave 232
+// for 237.
+// --------------------------------------------------------------------------------------
 struct AgeInMonthsAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public NoCallbackNeeded
 {
   AgeInMonthsAsOfVisitor(ReteSession * rs, BetaRow const* br): rs(rs), br(br) {}
@@ -209,37 +239,20 @@ struct AgeInMonthsAsOfVisitor: public boost::static_visitor<RDFTTYPE>, public No
   RDFTTYPE operator()(rdf::LString lhs, rdf::LDate rhs)const
   {
     // text that does not read as a date is null
-    auto birthday = rdf::parse_date(lhs.data);
-    if(birthday.is_special() or rhs.data.is_special()) return rdf::Null();
-    auto asOf = rhs.data;
-    int years = asOf.year() - birthday.year();
-    int months = 0;
-    // Add the number of months in the last year
-    if(asOf.day_of_year() <= birthday.day_of_year()) {
-      years -= 1;
-      months += asOf.month().as_number();
-    } else {
-      months += asOf.month().as_number() - birthday.month().as_number();
-    }
-    months += years * 12;
-    return rdf::LInt32{ months };
+    return age_in_months(rdf::parse_date(lhs.data), rhs.data);
   }
 
   RDFTTYPE operator()(rdf::LDate lhs, rdf::LDate rhs)const
   {
-    if(lhs.data.is_special() or rhs.data.is_special()) return rdf::Null();
-    auto birthday = lhs.data;
-    auto asOf = rhs.data;
-    int years = asOf.year() - birthday.year();
-    int months = 0;
-    // Add the number of months in the last year
-    if(asOf.day_of_year() <= birthday.day_of_year()) {
-      years -= 1;
-      months += asOf.month().as_number();
-    } else {
-      months += asOf.month().as_number() - birthday.month().as_number();
-    }
-    months += years * 12;
+    return age_in_months(lhs.data, rhs.data);
+  }
+
+  static RDFTTYPE age_in_months(rdf::date const& birthday, rdf::date const& asOf)
+  {
+    if(birthday.is_special() or asOf.is_special()) return rdf::Null();
+    int months = (asOf.year() - birthday.year()) * 12
+      + asOf.month().as_number() - birthday.month().as_number();
+    if(asOf.day() < birthday.day()) months -= 1;
     return rdf::LInt32{ months };
   }
 

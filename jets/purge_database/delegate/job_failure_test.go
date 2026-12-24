@@ -19,13 +19,10 @@ import (
 
 const jobFailureDB = "purge_job_failure_test"
 
-// jobFailureTestDB is purgetest.DB with the source_period key sequence moved
-// past the row purgetest writes with an explicit key, so the record can add
-// today's period.
+// jobFailureTestDB is purgetest.DB, on which the record can add today's
+// period.
 func jobFailureTestDB(t *testing.T) *pgxpool.Pool {
-	pool := purgetest.DB(t, jobFailureDB)
-	purgetest.Exec(t, pool, `SELECT setval(pg_get_serial_sequence('jetsapi.source_period', 'key'), 100)`)
-	return pool
+	return purgetest.DB(t, jobFailureDB)
 }
 
 // purgeFailure is a recorded failure of the purge job.

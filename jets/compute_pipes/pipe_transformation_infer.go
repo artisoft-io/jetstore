@@ -247,11 +247,7 @@ func (pm *inferPoolManager) interrupt(errCh chan error, doneCh chan struct{}, er
 			// ErrCh is buffered; dropping the message here still leaves the pipeline
 			// interrupted by the close below.
 		}
-		select {
-		case <-doneCh:
-		default:
-			close(doneCh)
-		}
+		closeDone(doneCh)
 	})
 }
 

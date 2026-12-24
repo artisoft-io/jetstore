@@ -225,8 +225,12 @@ def test_the_parquet_schema_is_the_column_list_all_string_and_nullable():
 
 
 def test_a_row_of_the_wrong_width_is_refused_naming_both_widths():
-    with pytest.raises(WriterError, match="does not match"):
+    # Go's text, word for word (`WriteParquetPartitionV2`, `parquet_write_file.go`).
+    with pytest.raises(WriterError) as caught:
         writers.write_parquet(["a", "b"], [["only one"]])
+    assert str(caught.value) == (
+        "error: len(row) 1 does not match len(builders) 2 in WriteParquetPartitionV2"
+    )
 
 
 def test_the_batch_size_defaults_to_the_go_writer_s():

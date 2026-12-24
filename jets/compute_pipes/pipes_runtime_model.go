@@ -26,6 +26,9 @@ type ChannelRegistry struct {
 	ClosedChannels       map[string]bool
 	ClosedChMutex        sync.Mutex
 	DistributionChannels map[string]*[]string
+	// whenProducers counts the operators passed over by their when, per
+	// channel (when_false_channels.go).
+	whenProducers whenProducers
 }
 
 func (r *ChannelRegistry) AddDistributionChannel(input string) string {
@@ -243,7 +246,7 @@ func (ctx *BuilderContext) BuildComputeGraph() error {
 func (ctx *BuilderContext) BuildPipeTransformationEvaluator(source *InputChannel, jetsPartitionKey any,
 	partitionResultCh chan ComputePipesResult, spec *TransformationSpec) (PipeTransformationEvaluator, error) {
 
-	// Construct the pipe transformation
+	spec = ownTransformationSpec(spec) // this build's own copy, its constructor writes to it
 	// log.Println("**& BuildPipeTransformationEvaluator for", spec.Type, "source:", source.name, "jetsPartitionKey:", jetsPartitionKey, "output:", spec.Output)
 
 	// Get the output channel
@@ -272,9 +275,11 @@ func (ctx *BuilderContext) BuildPipeTransformationEvaluator(source *InputChannel
 			return nil, err
 		}
 		if !ToBool(v) {
+			ctx.channelRegistry.recordProducer(transformationOutputChannels(spec), false)
 			return nil, nil
 		}
 	}
+	ctx.channelRegistry.recordProducer(transformationOutputChannels(spec), true)
 
 	// Build the transformation evaluator based on the type
 	switch spec.Type {

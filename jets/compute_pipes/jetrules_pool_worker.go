@@ -217,6 +217,15 @@ func (ctx *JrPoolWorker) DoWork(mgr *JrPoolManager, resultCh chan JetrulesWorker
 	var count int64
 	var err error
 	for task := range mgr.WorkersTaskCh {
+		// Once the step has failed, the bundles still handed to the pool are
+		// drained, not run: until 2026-12-19 they ran, as Apply goes on handing a
+		// bundle to an idle worker half the time once done is closed (a select
+		// between two ready cases).
+		select {
+		case <-ctx.done:
+			continue
+		default:
+		}
 		err = ctx.executeRules(&task, resultCh)
 		if err != nil {
 			return
@@ -267,12 +276,7 @@ func (ctx *JrPoolWorker) executeRules(inputRecords *[]any,
 			log.Println(cpErr)
 			resultCh <- JetrulesWorkerResult{Err: cpErr}
 			ctx.errCh <- cpErr
-			// Avoid closing a closed channel
-			select {
-			case <-ctx.done:
-			default:
-				close(ctx.done)
-			}
+			closeDone(ctx.done)
 		}
 	}()
 
@@ -376,12 +380,7 @@ gotError:
 	log.Println(cpErr)
 	resultCh <- JetrulesWorkerResult{Err: cpErr}
 	ctx.errCh <- cpErr
-	// Avoid closing a closed channel
-	select {
-	case <-ctx.done:
-	default:
-		close(ctx.done)
-	}
+	closeDone(ctx.done)
 	return cpErr
 }
 

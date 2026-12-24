@@ -12,7 +12,12 @@ import (
 	jsii "github.com/aws/jsii-runtime-go"
 )
 
-// functions to build the cpipes state machine
+// functions to build the reports state machine
+
+// reportsSMDescription is the reports state machine's description tag. Until 2026-12-20 it
+// was "State Machine to load data into JetStore Platform", the loader state machine's,
+// removed in release 3.1.0.
+const reportsSMDescription = "State Machine to run the reports of a pipeline in the JetStore Platform"
 
 func (jsComp *JetStoreStackComponents) BuildRunReportsSM(scope constructs.Construct, stack awscdk.Stack, props *JetstoreOneStackProps) {
 
@@ -66,7 +71,10 @@ func (jsComp *JetStoreStackComponents) BuildRunReportsSM(scope constructs.Constr
 	jsComp.ReportsSM = sfn.NewStateMachine(stack, props.MkId("reportsSM"), &sfn.StateMachineProps{
 		StateMachineName: props.MkId("reportsSM"),
 		DefinitionBody:   sfn.DefinitionBody_FromChainable(runReportsTask),
-		Timeout:          awscdk.Duration_Hours(jsii.Number(1)),
+		// One hour: the sweep in StartPendingTasks times a reports run out by the same
+		// hour (ReportsSMTimeoutMin, jets/datatable/pipeline_execution.go), and
+		// TestTheSweepTakesTheReportsSMTimeout holds the two equal.
+		Timeout: awscdk.Duration_Hours(jsii.Number(1)),
 		Logs: &sfn.LogOptions{
 			Destination: awslogs.NewLogGroup(stack, props.MkId("reportsLogs"), &awslogs.LogGroupProps{
 				Retention: awslogs.RetentionDays_THREE_MONTHS,
@@ -80,7 +88,7 @@ func (jsComp *JetStoreStackComponents) BuildRunReportsSM(scope constructs.Constr
 		awscdk.Tags_Of(jsComp.ReportsSM).Add(piiTagName, jsii.String("true"), nil)
 	}
 	if descriptionTagName != nil {
-		awscdk.Tags_Of(jsComp.ReportsSM).Add(descriptionTagName, jsii.String("State Machine to load data into JetStore Platform"), nil)
+		awscdk.Tags_Of(jsComp.ReportsSM).Add(descriptionTagName, jsii.String(reportsSMDescription), nil)
 	}
 
 	// Specify the the SM can run all revisions of the task, per aws health notification

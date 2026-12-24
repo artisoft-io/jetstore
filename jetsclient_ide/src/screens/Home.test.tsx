@@ -110,6 +110,12 @@ const errorRows: (string | null)[][] = [
 /** `process_config` rows, as the Session Registry filters' process list reads them. */
 const processRows: (string | null)[][] = [["Map_MedicalClaim"], ["Map_Eligibility"]];
 
+/** What `/dataTable` answers to `resubmit_pipeline`: no run copied with another configuration. */
+const resubmitPipelineResponse: { status: number; body: unknown } = {
+  status: 200,
+  body: { session_id: "9010", pipeline_config_keys: [1], remapped: [] },
+};
+
 /** What `/dataTable` answers to `resubmit_sessions_as_pending`. */
 const resubmitSessionsResponse: { status: number; body: unknown } = {
   status: 200,
@@ -280,7 +286,9 @@ function stubServer() {
           : new Response(JSON.stringify({ error: `NoSuchKey: ${path}` }), { status: 404 });
       }
       case "resubmit_pipeline":
-        return new Response("{}", { status: 200 });
+        return new Response(JSON.stringify(resubmitPipelineResponse.body), {
+          status: resubmitPipelineResponse.status,
+        });
       case "start_pending_tasks":
         return new Response(JSON.stringify(startPendingResponse.body), {
           status: startPendingResponse.status,
@@ -312,11 +320,15 @@ function stubServer() {
 }
 
 function Banners() {
-  const { error, status } = useNotifications();
+  const { error, status, statusTone } = useNotifications();
   return (
     <>
       {error != null && <div role="alert">{error}</div>}
-      {status != null && <div role="status">{status}</div>}
+      {status != null && (
+        <div role="status" data-tone={statusTone}>
+          {status}
+        </div>
+      )}
     </>
   );
 }
@@ -875,6 +887,60 @@ describe("the table's buttons", () => {
       const rows = post!["data"] as Record<string, unknown>[];
       expect(rows[0]!["session_id"]).toBe("sess-1");
     });
+  });
+
+  it("shows nothing after Resubmit when no run was copied with another pipeline configuration", async () => {
+    const { posts } = await mount();
+    await openTab("Pipelines Status", "00:01:12");
+    await selectRow("00:01:12");
+    fireEvent.click(button("Resubmit"));
+    await waitFor(() => expect(posts.some((p) => p.body["action"] === "resubmit_pipeline")).toBe(true));
+    // Past the point the answer would have been shown.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says, in the warn tone, which run Resubmit copied with the pipeline configuration that replaced its own", async () => {
+    const answer = resubmitPipelineResponse.body;
+    resubmitPipelineResponse.body = {
+      session_id: "9010",
+      pipeline_config_keys: [11],
+      remapped: [{ session_id: "sess-1", new_session_id: "9010", run: 41, pipeline_config_key: 1, replaced_by: 11 }],
+    };
+    try {
+      await mount();
+      await openTab("Pipelines Status", "00:01:12");
+      await selectRow("00:01:12");
+      fireEvent.click(button("Resubmit"));
+      const status = await screen.findByRole("status");
+      expect(status.textContent).toBe(
+        "Resubmitted as session 9010. " +
+          "1 run copied with the pipeline configuration that replaced its own: run 41: pipeline 1 → 11.",
+      );
+      expect(status.dataset["tone"]).toBe("warn");
+    } finally {
+      resubmitPipelineResponse.body = answer;
+    }
+  });
+
+  it("shows the server's refusal of Resubmit", async () => {
+    const saved = { ...resubmitPipelineResponse };
+    resubmitPipelineResponse.status = 400;
+    resubmitPipelineResponse.body = {
+      error: "error: run 41 of session_id sess-1 names pipeline configuration 1, which no longer exists",
+    };
+    try {
+      await mount();
+      await openTab("Pipelines Status", "00:01:12");
+      await selectRow("00:01:12");
+      fireEvent.click(button("Resubmit"));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("names pipeline configuration 1, which no longer exists");
+    } finally {
+      resubmitPipelineResponse.status = saved.status;
+      resubmitPipelineResponse.body = saved.body;
+    }
   });
 
   it("gates the row buttons on a selection, and the whole toolbar is not gated", async () => {
@@ -1628,6 +1694,33 @@ describe("Session Registry's Delete", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(box.checked).toBe(true);
     expect((button("Delete") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says what Resubmit as Pending did: the counts, and each run copied with another pipeline", async () => {
+    const answer = resubmitSessionsResponse.body;
+    resubmitSessionsResponse.body = {
+      resubmitted: 1,
+      sessions: ["9009"],
+      no_run: ["1001"],
+      already_pending: [],
+      remapped: [{ session_id: "2002", new_session_id: "9009", run: 41, pipeline_config_key: 1, replaced_by: 11 }],
+    };
+    try {
+      await openRegistry();
+      await selectRow("2002");
+      fireEvent.click(button("Resubmit as Pending"));
+      await answerConfirm("OK");
+      const status = await screen.findByRole("status");
+      expect(status.textContent).toBe(
+        "Resubmitted as pending: 1 session, whose runs wait on Pipelines Status until Check Pending starts them. " +
+          "1 session with no run, skipped (1001). " +
+          "1 run copied with the pipeline configuration that replaced its own: run 41: pipeline 1 → 11.",
+      );
+      // A copy that runs another configuration is a message the user must read.
+      expect(status.dataset["tone"]).toBe("warn");
+    } finally {
+      resubmitSessionsResponse.body = answer;
+    }
   });
 
   it("selects every session of the page with the heading's box, and acts on them all", async () => {

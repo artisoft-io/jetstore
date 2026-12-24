@@ -23,7 +23,7 @@ Every screen shows the same bar across the top.
 | **JetStore Workspace ▾** | Opens the menu of configuration flows: *Global Configuration*, *Clients & Vendors*, *Source Configuration*, *Source Mapping*, *Rules Configuration*, *Pipeline Configuration* and *User Administration*. *Global Configuration* opens a dialog over the current screen for the workspace's [global configuration](/docs/user/concepts/global-configuration/), and needs `client_config`. |
 | **Home** | The [Home](/docs/user/screens/home/) screen: runs, registered data, sessions and archived runs. |
 | **Filter Client** | Narrows every table that has a *Client* column to one client, on every screen, until you choose *Filter Client* again. It lists the clients of the installation. |
-| **Workspaces**, **Workspace IDE**, **Proposals**, **Incidents**, **Detection**, **Runbooks**, **Query Tool**, **Infer Server Admin** | The other screens. An entry you lack the capability for is shown disabled. |
+| **Workspaces**, **Workspace IDE**, **Proposals**, **Incidents**, **Detection**, **Runbooks**, **Fleet**, **Query Tool**, **Infer Server Admin** | The other screens. An entry you lack the capability for is shown disabled. *Fleet* is there only on a hub. |
 | your name | Your git profile. |
 | **Dark** or **Light** | Switches the colour theme. |
 | **Help** | Opens this guide at the page of the screen you are on. |
@@ -102,4 +102,5 @@ A user flow is a screen that takes you through a task in steps, one form or tabl
 | [Proposals](/docs/user/screens/proposals/) | the changes AI agents propose, and their decisions | the top bar |
 | [Incidents](/docs/user/screens/incidents/) | incidents raised over runs, and their hypotheses and verdicts | the top bar |
 | [Detection](/docs/user/screens/detection/) | whether the detection and triage tasks ran | the top bar |
+| [Fleet](/docs/user/screens/fleet/) | a hub's spokes, the versions they run, and their failed runs, alarms, detections and refused batches | the top bar, on a hub |
 | [Infer Server Admin](/docs/user/screens/infer-server-admin/) | the GPU inference server and its models | the top bar |

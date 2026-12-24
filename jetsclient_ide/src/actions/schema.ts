@@ -337,7 +337,9 @@ export const ServerActionSchema = z
      * 2026-11-12). Gated by `run_pipelines` in its arm of `DoDataTableAction`,
      * as `resubmit_pipeline` is; takes no `table`, and reads `session_id` (a
      * string or a list) off each row of `data`, as `delete_sessions` does.
-     * Answers `{resubmitted, sessions, no_run, already_pending}`.
+     * Answers `{resubmitted, sessions, no_run, already_pending, remapped}`;
+     * `remapped` lists each run copied with the pipeline configuration that
+     * replaced its own, which no longer exists.
      */
     "resubmit_sessions_as_pending",
   ])

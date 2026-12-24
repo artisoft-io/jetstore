@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	jetstorestack "github.com/artisoft-io/jetstore/cdk/jetstore_one/stack"
+	hubtransport "github.com/artisoft-io/jetstore/jets/hub/transport"
 	awscdk "github.com/aws/aws-cdk-go/awscdk/v2"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awscloudwatch"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awscloudwatchactions"
@@ -20,6 +21,7 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslogs"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsrds"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awss3"
+	"github.com/aws/aws-cdk-go/awscdk/v2/awssecretsmanager"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awssns"
 	awslambdago "github.com/aws/aws-cdk-go/awscdklambdagoalpha/v2"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -52,10 +54,17 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		sprops = props.StackProps
 	}
 	stack := awscdk.NewStack(scope, &id, &sprops)
+	// The alarm topic: JETS_SNS_ALARM_TOPIC_ARN, read here rather than by main so that a
+	// test synthesising the stack (synthRealStack) reaches it; props.SnsAlarmTopicArn, when a
+	// caller sets it, is taken as it is.
+	if props.SnsAlarmTopicArn == nil && os.Getenv("JETS_SNS_ALARM_TOPIC_ARN") != "" {
+		props.SnsAlarmTopicArn = jsii.String(os.Getenv("JETS_SNS_ALARM_TOPIC_ARN"))
+	}
 	var alarmAction awscloudwatch.IAlarmAction
-	if os.Getenv("JETS_SNS_ALARM_TOPIC_ARN") != "" {
-		alarmAction = awscloudwatchactions.NewSnsAction(awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"),
-			props.SnsAlarmTopicArn))
+	var alarmTopic awssns.ITopic
+	if props.SnsAlarmTopicArn != nil {
+		alarmTopic = awssns.Topic_FromTopicArn(stack, jsii.String("JetStoreSnsAlarmTopic"), props.SnsAlarmTopicArn)
+		alarmAction = awscloudwatchactions.NewSnsAction(alarmTopic)
 	}
 
 	// ---------------------------------------
@@ -106,6 +115,12 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	// 	encryption: s3.BucketEncryption.S3_MANAGED,
 	// 	blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL
 	// });
+	// The expiration rules of JETS_S3_LIFECYCLE_JSON, refused here when they do not parse.
+	// Unset, there are none and neither kind of bucket changes (stack/s3_lifecycle.go).
+	lifecycleRules, err := jetstorestack.S3LifecycleRulesFromEnv()
+	if err != nil {
+		log.Panicf("Terminated due to an invalid env variable: %v", err)
+	}
 	bucketName := os.Getenv("JETS_BUCKET_NAME")
 	if bucketName == "" {
 		sb := awss3.NewBucket(stack, props.MkId("JetStoreBucket"), &awss3.BucketProps{
@@ -115,6 +130,7 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 			Versioned:         jsii.Bool(true),
 			// AccessControl: awss3.BucketAccessControl_BUCKET_OWNER_FULL_CONTROL,
 			ServerAccessLogsPrefix: jsii.String("AccessLogs/"),
+			LifecycleRules:         jetstorestack.CreatedBucketLifecycleRules(props.LifecycleRulePrefix(), lifecycleRules),
 		})
 		if phiTagName != nil {
 			awscdk.Tags_Of(sb).Add(phiTagName, jsii.String("true"), nil)
@@ -129,6 +145,7 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		jsComp.SourceBucket = sb
 	} else {
 		jsComp.SourceBucket = awss3.Bucket_FromBucketName(stack, jsii.String("ExistingBucket"), jsii.String(bucketName))
+		jsComp.BuildImportedBucketLifecycle(stack, props, lifecycleRules)
 	}
 	awscdk.NewCfnOutput(stack, jsii.String("JetStoreBucketName"), &awscdk.CfnOutputProps{
 		Value: jsComp.SourceBucket.BucketName(),
@@ -347,6 +364,12 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	//	- AgenticDetectTaskDefinition, and its daily rule
 	jsComp.BuildAgenticDetect(scope, stack, props)
 
+	// Build the hub's bucket, its policy and its alarms, when JETS_HUB_ENABLED=true, and
+	// grant the apiserver its parent hub's bucket, when JETS_HUB_BUCKET is set
+	// ---------------------------------------------
+	//	- HubBucket, and HubUiEnvironment for BuildUiService
+	jsComp.BuildHub(scope, stack, props, alarmAction)
+
 	// Build JetStore general prupose Lambdas:
 	// ---------------------------------------------
 	//	- StatusUpdateLambda
@@ -460,26 +483,29 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 		}))
 	}
 
-	// Also to status update & register key lambda
-	jsComp.StatusUpdateLambda.AddToRolePolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Actions: jsii.Strings("states:StartExecution"),
-		// Needed to use ALL resources to avoid circular depedency
-		Resources: jsii.Strings("*"),
-		// Resources: &[]*string{
-		// 	jsComp.CpipesSM.StateMachineArn(),
-		// 	jsComp.CpipesNativeSM.StateMachineArn(),
-		// 	jsComp.ReportsSM.StateMachineArn(),
-		// },
+	// Also to the shared Lambda role & register key lambda. The status update Lambda's own
+	// role names the state machines it starts (newStatusUpdateLambdaRole); the shared role
+	// keeps the statement it carried while the status update Lambda shared it, for its
+	// Lambdas that start a pipeline (SqsRegisterKeyLambda, an installation-specific entry).
+	// It names the same ARNs, the ones those Lambdas' environment carries: a pipeline is
+	// started on the ARN of JETS_CPIPES_SM_ARN, JETS_CPIPES_NATIVE_SM_ARN or
+	// JETS_REPORTS_SM_ARN (startStateMachine, jets/datatable/pipeline_execution.go). They are
+	// the ARN strings rather than the state machines' attributes: the state machines invoke
+	// Lambdas of this role, so naming the attributes would be a circular dependency. Until
+	// 2026-12-20 the statement was on "*" for that reason.
+	startableArns := jsComp.StateMachineArns()
+	jsComp.LambdaExecutionRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		Actions:   jsii.Strings("states:StartExecution"),
+		Resources: &startableArns,
 	}))
+	// The register-key Lambda's own role names the same ARNs: a registration starts its
+	// pipelines through startStateMachine, from the three variables of its environment, and
+	// so does a site entry of JETS_REGISTER_KEY_LAMBDA_ENTRY, which wraps the stock handler
+	// (registerkey.Run). It was on "*" until 2026-12-20, for the circular dependency the ARN
+	// strings avoid.
 	jsComp.RegisterKeyV2Lambda.AddToRolePolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Actions: jsii.Strings("states:StartExecution"),
-		// Needed to use ALL resources to avoid circular depedency
-		Resources: jsii.Strings("*"),
-		// Resources: &[]*string{
-		// 	jsComp.CpipesSM.StateMachineArn(),
-		// 	jsComp.CpipesNativeSM.StateMachineArn(),
-		// 	jsComp.ReportsSM.StateMachineArn(),
-		// },
+		Actions:   jsii.Strings("states:StartExecution"),
+		Resources: &startableArns,
 	}))
 
 	// ---------------------------------------
@@ -505,6 +531,13 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 			Resources: &[]*string{holdParameterArn},
 		}))
 	}
+	// The shared Lambda role keeps the read it had while the status update Lambda shared it,
+	// for a Lambda of an installation-specific entry on it that starts a pipeline. It is the
+	// statement SqsRegisterKeyLambda's read adds, when there is one, which CDK merges into it
+	jsComp.LambdaExecutionRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		Actions:   jsii.Strings("ssm:GetParameter"),
+		Resources: &[]*string{holdParameterArn},
+	}))
 
 	// ---------------------------------------
 	// Add Secret Rotation Schedules
@@ -525,11 +558,26 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 	jsComp.BuildWAFV2(scope, stack, props)
 
 	// Add the ELB alerts
-	jetstorestack.AddElbAlarms(stack, "UiElb", jsComp.UiLoadBalancer, alarmAction, props)
+	jetstorestack.AddElbAlarms(stack, jetstorestack.UiElbAlarmPrefix, jsComp.UiLoadBalancer, alarmAction, props)
 	jetstorestack.AddJetStoreAlarms(stack, alarmAction, props)
 
 	// Add an Errors alarm on each Lambda that runs unattended, once every Lambda is built
 	jsComp.AddLambdaErrorAlarms(stack, alarmAction, props)
+
+	// Add an alarm on each state machine's timed-out and aborted executions, which end before
+	// the status update runs
+	jsComp.AddStateMachineAlarms(stack, alarmAction, props)
+
+	// Send those same ends of an execution to the status update, which records their runs
+	// failed (execution_end_rule.go)
+	jsComp.AddExecutionEndRule(stack, props)
+
+	// Send Secrets Manager's RotationFailed events for the four secrets the stack rotates
+	// (AddSecretRotationSchedules) to the alarm topic, when there is one: a rotation that fails
+	// before the rotation Lambda runs has no Errors datapoint
+	jetstorestack.AddSecretRotationFailedRule(stack, alarmTopic, []awssecretsmanager.ISecret{
+		jsComp.RdsSecret, jsComp.ApiSecret, jsComp.AdminPwdSecret, jsComp.EncryptionKeySecret,
+	}, props)
 
 	// Add the RDS alerts
 	jetstorestack.AddRdsAlarms(stack, jsComp.RdsCluster, alarmAction, props)
@@ -573,6 +621,16 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_PIVOT_YEAR_TIME_PARSING (optional, pivot year used in date_util.ParseDateTime function)
 // JETS_ADMIN_EMAIL (optional, email of build-in admin, default: admin)
 // JETS_BUCKET_NAME (optional, use existing bucket by name, create new bucket if empty)
+// JETS_S3_LIFECYCLE_JSON (optional, default none) expiration rules for the JetStore bucket, a JSON
+//   object from object-key prefix to whole days, e.g. {"jetstore/stage/process_name=": 15, "jetstore/output/": 90}.
+//   Keys are taken verbatim, so a folder's prefix ends in "/" ("jetstore/in" also matches "jetstore/input/").
+//   Each rule, with ID jetstore<JETS_STACK_SUFFIX>-<n> by sorted prefix, expires current versions after the
+//   days given, noncurrent versions after 1 day and incomplete multipart uploads after 7. A created bucket
+//   takes them in its LifecycleRules; an imported one (JETS_BUCKET_NAME) gets them from a custom resource
+//   (lambdas/s3_lifecycle), which keeps every rule it did not write, and runs during cdk deploy only, when
+//   the value changes. Unset, empty or {}: no rule and no resource. A value that is not an object of
+//   positive whole days, has a key that is empty, starts with "/" or is given twice, or has more than 1000
+//   entries stops the synth (S3LifecycleRulesFromEnv, stack/s3_lifecycle.go).
 // JETS_CERT_ARN (not required unless JETS_ELB_MODE==public)
 // JETS_CPIPES_TASK_CPU allocated cpu in vCPU units
 // JETS_CPIPES_TASK_MEM_LIMIT_MB memory limit, based on fargate table
@@ -643,6 +701,25 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 //	GET https://api.github.com/meta that lists GitHub's git CIDRs. Unauthenticated, that request is
 //	limited to 60 an hour per IP address, which a shared CI runner can exhaust; the synth then stops
 //	with GitHub's 403 message and when the limit resets. Its value is never logged.
+// JETS_HUB_ENABLED (optional, true makes the stack a hub of other stacks: the hub's bucket, its
+//	policy, its three alarms in the namespace JetStore/Hub; requires JETS_HUB_SPOKES_JSON). See
+//	stack/build_hub.go and jets/hub/transport, which reads and refuses every JETS_HUB_* setting.
+// JETS_HUB_SPOKES_JSON (required on a hub, [{"stack_id": "...", "account": "123456789012",
+//	"group": "..."}]: the spokes allowed to write, each account once)
+// JETS_HUB_SILENT_AFTER_MIN (optional on a hub, minutes without a batch before a spoke is silent,
+//	default 180)
+// JETS_HUB_FORWARD_KINDS (optional on a hub that is a spoke, the record kinds it forwards to its
+//	parent, comma-separated; unset forwards all)
+// JETS_HUB_INGEST_INTERVAL_MIN (optional on a hub, minutes between the ingestion's cycles, 1 to
+//	15, the hub's alarms' period; default 5)
+// JETS_HUB_STACK_ID, JETS_HUB_BUCKET (optional, together make the stack a spoke: its stack_id in its
+//	parent hub's fleet, and the parent's bucket, the HubBucketName output of the hub's stack)
+// JETS_HUB_BUCKET_REGION (optional on a spoke, the bucket's region when it is not AWS_REGION)
+// JETS_HUB_PUBLISH_INTERVAL_MIN, JETS_HUB_POLL_INTERVAL_MIN (optional on a spoke, turn on the
+//	publisher and the poll for requests, every so many minutes)
+// JETS_HUB_NO_ACO_DATA (optional on a spoke, true turns off small-count suppression; unset suppresses)
+//	Every JETS_HUB_* setting reaches the UI service's environment only when it is set; with none
+//	set the stack builds nothing for the hub. A wrong value stops the synth.
 // JETS_IMAGE_TAG (required)
 // CPIPES_IMAGE_TAG (required for cpipes server)
 // DEPLOY_CPIPES_NATIVE (optional, values: TRUE, 1, case-insensitive) builds cpipesNativeSM and its
@@ -719,6 +796,9 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_s3_OUTPUT_PREFIX (required)
 // JETS_s3_STAGE_PREFIX (optional) required for cpipes, default replace '/input' with '/stage' in JETS_s3_INPUT_PREFIX
 // JETS_s3_SCHEMA_TRIGGERS (optional) required for cpipes using schema managers, default replace '/input' with '/schema_triggers' in JETS_s3_INPUT_PREFIX
+// JETS_s3_RUN_MANIFEST_PREFIX (optional) where a completed run's manifest is written, default replace '/input' with
+//   '/run_manifests' in JETS_s3_INPUT_PREFIX; must not overlap the input, stage or schema triggers prefix, or the synth
+//   stops (CheckRunManifestPrefix, stack/stack_model.go)
 // JETS_S3_KMS_KEY_ARN (optional, default to account default KMS key) Server side encryption of s3 objects
 // JETS_SECRETS_ROTATION_DAYS (required, nbr of days to trigger secret rotation, default 30 days)
 // JETS_SENTINEL_FILE_NAME (optional, fixed file name for multipart sentinel file - file of size 0)
@@ -728,10 +808,16 @@ func NewJetstoreOneStack(scope constructs.Construct, id string, props *jetstores
 // JETS_s3_EDI_ERROR_PREFIX (optional) where a rejected one goes with its report, default replace '/input' with '/edi_error'
 // JETS_EDI_MAX_FILE_MB (optional, default 2048) the size above which the pre-processor refuses a file unread
 // JETS_SNS_ALARM_TOPIC_ARN (optional but recommended, sns topic every alarm sends to, the Lambda Errors
-//   alarms included; unset, the alarms exist and notify nobody)
+//   alarms included, and the target of the secretRotationFailed EventBridge rule, which only exists
+//   when it is set; unset, the alarms exist and notify nobody)
 // JETS_SQS_REGISTER_KEY_LAMBDA_ENTRY (optional, path to handler code for sqs register key lambda)
 // JETS_API_GATEWAY_LAMBDA_ENTRY (optional, path to handler code for api gateway lambda)
 // JETS_API_GATEWAY_EXEC_ROLE_NAME (optional, exec role of api gateway, required when api gateway is deployed)
+//	used verbatim as the role's name, so it must be a name IAM takes (1 to 64 letters, digits and
+//	+ = , . @ _ -), or the synth stops (apiGatewayExecRoleName, stack/build_api_lambdas.go). A role's
+//	name is the account's, in every region: two stacks of one account, in one region or in two, need
+//	two names, or the second deployment fails with EntityAlreadyExists. The stack does not derive it
+//	from JETS_STACK_SUFFIX, since a trust outside the stack may name the role.
 // JETS_API_GATEWAY_EXTERNAL_ROLES_ARN (optional, list of external roles that can assume the exec role of api gateway)
 // JETS_API_GATEWAY_DEPLOY_TEST_LAMBDA (optional, set to TRUE to deploy test lambda for api gateway)
 // JETS_API_GATEWAY_RESOURCE_POLICY_JSON (optional, api gateway resource policy in json format)
@@ -849,6 +935,7 @@ func main() {
 	log.Println("env ENVIRONMENT:", os.Getenv("ENVIRONMENT"))
 	log.Println("env JETS_ADMIN_EMAIL:", os.Getenv("JETS_ADMIN_EMAIL"))
 	log.Println("env JETS_BUCKET_NAME:", os.Getenv("JETS_BUCKET_NAME"))
+	log.Println("env JETS_S3_LIFECYCLE_JSON:", os.Getenv("JETS_S3_LIFECYCLE_JSON"))
 	log.Println("env JETS_CERT_ARN:", os.Getenv("JETS_CERT_ARN"))
 	log.Println("env JETS_CPIPES_TASK_CPU:", os.Getenv("JETS_CPIPES_TASK_CPU"))
 	log.Println("env JETS_CPIPES_TASK_MEM_LIMIT_MB:", os.Getenv("JETS_CPIPES_TASK_MEM_LIMIT_MB"))
@@ -898,6 +985,7 @@ func main() {
 	log.Println("env JETS_s3_OUTPUT_PREFIX:", os.Getenv("JETS_s3_OUTPUT_PREFIX"))
 	log.Println("env JETS_s3_STAGE_PREFIX:", os.Getenv("JETS_s3_STAGE_PREFIX"))
 	log.Println("env JETS_s3_SCHEMA_TRIGGERS:", os.Getenv("JETS_s3_SCHEMA_TRIGGERS"))
+	log.Println("env JETS_s3_RUN_MANIFEST_PREFIX:", os.Getenv("JETS_s3_RUN_MANIFEST_PREFIX"))
 	log.Println("env JETS_S3_KMS_KEY_ARN:", os.Getenv("JETS_S3_KMS_KEY_ARN"))
 	log.Println("env JETS_SENTINEL_FILE_NAME:", os.Getenv("JETS_SENTINEL_FILE_NAME"))
 	log.Println("env JETS_EDI_LAYOUTS_DIR:", os.Getenv("JETS_EDI_LAYOUTS_DIR"))
@@ -939,6 +1027,9 @@ func main() {
 	log.Println("env DOMAIN_TABLES_RETENTION_DAYS:", os.Getenv("DOMAIN_TABLES_RETENTION_DAYS"))
 	log.Println("env PURGE_DATA_SCHEDULED_HOUR_UTC:", os.Getenv("PURGE_DATA_SCHEDULED_HOUR_UTC"))
 	log.Println("env JETS_AGENTIC_DETECT_HOUR_UTC:", os.Getenv("JETS_AGENTIC_DETECT_HOUR_UTC"))
+	for _, name := range append(hubtransport.HubSettingNames(), hubtransport.SpokeSettingNames()...) {
+		log.Println("env "+name+":", os.Getenv(name))
+	}
 	log.Println("env TASK_MAX_CONCURRENCY:", os.Getenv("TASK_MAX_CONCURRENCY"))
 	log.Println("env JETS_DEFAULT_ERROR_REPORTING:", os.Getenv("JETS_DEFAULT_ERROR_REPORTING"))
 	log.Println("env JETS_DEFAULT_ERROR_MAX_COUNT:", os.Getenv("JETS_DEFAULT_ERROR_MAX_COUNT"))
@@ -999,6 +1090,13 @@ func main() {
 	if os.Getenv("JETS_s3_INPUT_PREFIX") == "" || os.Getenv("JETS_s3_OUTPUT_PREFIX") == "" {
 		hasErr = true
 		errMsg = append(errMsg, "Env variables 'JETS_s3_INPUT_PREFIX' and 'JETS_s3_OUTPUT_PREFIX' are required.")
+	} else if err := jetstorestack.CheckRunManifestPrefix(jetstorestack.GetS3RunManifestPrefix(), map[string]string{
+		"JETS_s3_INPUT_PREFIX":    os.Getenv("JETS_s3_INPUT_PREFIX"),
+		"JETS_s3_STAGE_PREFIX":    jetstorestack.GetS3StagePrefix(),
+		"JETS_s3_SCHEMA_TRIGGERS": jetstorestack.GetS3SchemaTriggersPrefix(),
+	}); err != nil {
+		hasErr = true
+		errMsg = append(errMsg, err.Error())
 	}
 	if os.Getenv("WORKSPACES_HOME") == "" || os.Getenv("WORKSPACE") == "" || os.Getenv("WORKSPACE_BRANCH") == "" {
 		hasErr = true
@@ -1016,6 +1114,10 @@ func main() {
 		log.Println("Warning: env var JETS_CUSTOM_BUTTONS_CONFIG_JSON is not valid JSON; it is passed to the UI service unchanged and the apiserver will serve no custom buttons")
 	}
 	if _, err := jetstorestack.ExternalBucketNames(os.Getenv("EXTERNAL_BUCKETS")); err != nil {
+		hasErr = true
+		errMsg = append(errMsg, err.Error())
+	}
+	if _, err := jetstorestack.S3LifecycleRulesFromEnv(); err != nil {
 		hasErr = true
 		errMsg = append(errMsg, err.Error())
 	}
@@ -1102,10 +1204,6 @@ func main() {
 			awscdk.Tags_Of(app).Add(jsii.String(k), jsii.String(v), nil)
 		}
 	}
-	var snsAlarmTopicArn *string
-	if os.Getenv("JETS_SNS_ALARM_TOPIC_ARN") != "" {
-		snsAlarmTopicArn = jsii.String(os.Getenv("JETS_SNS_ALARM_TOPIC_ARN"))
-	}
 	stackId := "JetstoreOneStack"
 	if os.Getenv("JETS_STACK_ID") != "" {
 		stackId = os.Getenv("JETS_STACK_ID")
@@ -1143,7 +1241,6 @@ func main() {
 		DbEngineVersion:              dbEngineVersion,
 		DbMaintenanceWindow:          strings.ToLower(os.Getenv("JETS_DB_MAINTENANCE_WINDOW")),
 		CpuUtilizationAlarmThreshold: &CpuUtilizationAlarmThreshold,
-		SnsAlarmTopicArn:             snsAlarmTopicArn,
 	})
 
 	app.Synth(nil)

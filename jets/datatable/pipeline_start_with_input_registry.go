@@ -3,6 +3,7 @@ package datatable
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -40,6 +41,19 @@ func pipelineStartedFor(dbpool *pgxpool.Pool, pcKey, irKey int) (bool, error) {
 // skipStarted, a pipeline that already has a run taking inputRegistryKey is not
 // started again: the registration is being resumed, and the invocation that left
 // it unfinished started that run.
+//
+// **Each pipeline is started on its own.** One that does not start (its process
+// refused, as a state machine JetStore does not have; a database error; a state
+// machine that did not start after its run was inserted) is logged, naming the
+// pipeline, and the others are still started. The error returned names every
+// pipeline that did not start, nil when all did. Until 2026-12-20 the runs were
+// inserted by one InsertRows call, which stopped at the first row that failed,
+// so a pipeline that did not start left every pipeline after it with no run,
+// and the error named the first alone. No pipeline a registration starts
+// depends on another it starts: each reads inputs already registered, a run's
+// outputs start the pipelines that read them when the run registers them
+// (RegisterDomainTables), and getPipelineConfig gave no order before it was
+// ordered by key, on the same day, for the log and the tests.
 func (ctx *DataTableContext) startPipelinesForInputRegistryV2(inputRegistryKey, sourcePeriodKey int,
 	inputSessionId, client, objectType, fileKey, token string, skipStarted bool) error {
 
@@ -66,6 +80,13 @@ func (ctx *DataTableContext) startPipelinesForInputRegistryV2(inputRegistryKey, 
 	}
 
 	payload := make([]map[string]any, 0)
+	// The pipelines that did not start, each with its reason.
+	var failures []error
+	notStarted := func(pcKey int, processName string, err error) {
+		err = fmt.Errorf("pipeline config %d (%s) did not start: %w", pcKey, processName, err)
+		log.Printf("WARNING %s for input_registry %d, file_key %q: %v", inputSessionId, inputRegistryKey, fileKey, err)
+		failures = append(failures, err)
+	}
 	// The pipelines that take this input and were not started, for the log line
 	// when none was: already started (a resumed registration), or waiting for
 	// another of their inputs to be registered for the source period.
@@ -77,7 +98,8 @@ pipelineConfigLoop:
 		if skipStarted {
 			started, err := pipelineStartedFor(ctx.Dbpool, pc.key, inputRegistryKey)
 			if err != nil {
-				return fmt.Errorf("while checking for a run of pipeline config %d: %v", pc.key, err)
+				notStarted(pc.key, pc.processName, fmt.Errorf("while checking for a run of it: %v", err))
+				continue pipelineConfigLoop
 			}
 			if started {
 				log.Printf("%s pipeline config %d (%s) already has a run for input registry %d; not started again",
@@ -92,7 +114,8 @@ pipelineConfigLoop:
 			// Reserve a session_id
 			sessionId, err := reserveSessionId(ctx.Dbpool, &baseSessionId)
 			if err != nil {
-				return err
+				notStarted(pc.key, pc.processName, err)
+				continue pipelineConfigLoop
 			}
 			data := map[string]any{
 				"pipeline_config_key":        strconv.Itoa(pc.key),
@@ -106,8 +129,6 @@ pipelineConfigLoop:
 				"source_period_key":          sourcePeriodKey,
 				"status":                     "submitted",
 				"user_email":                 "system",
-				"serverCompletedMetric":      "autoServerCompleted",
-				"serverFailedMetric":         "autoServerFailed",
 			}
 			if len(fileKey) > 0 {
 				data["main_input_file_key"] = fileKey
@@ -135,7 +156,8 @@ pipelineConfigLoop:
 			}
 			piirPairs, err := getLatestInputRegistryKeys(ctx.Dbpool, sourcePeriodKey, qpiKeys)
 			if err != nil {
-				return err
+				notStarted(pc.key, pc.processName, err)
+				continue pipelineConfigLoop
 			}
 			for _, piir := range piirPairs {
 				pi2ir[piir[0]] = piir[1]
@@ -159,12 +181,14 @@ pipelineConfigLoop:
 			// Reserve a session_id
 			sessionId, err := reserveSessionId(ctx.Dbpool, &baseSessionId)
 			if err != nil {
-				return err
+				notStarted(pc.key, pc.processName, err)
+				continue pipelineConfigLoop
 			}
 			// Get the FileKey for the main input
 			fileKey, err := getFileKeyForInputRegistry(ctx.Dbpool, mainIr)
 			if err != nil {
-				return err
+				notStarted(pc.key, pc.processName, err)
+				continue pipelineConfigLoop
 			}
 			data := map[string]any{
 				"pipeline_config_key":        strconv.Itoa(pc.key),
@@ -178,8 +202,6 @@ pipelineConfigLoop:
 				"source_period_key":          sourcePeriodKey,
 				"status":                     "submitted",
 				"user_email":                 "system",
-				"serverCompletedMetric":      "autoServerCompleted",
-				"serverFailedMetric":         "autoServerFailed",
 			}
 			if len(fileKey) > 0 {
 				data["main_input_file_key"] = fileKey
@@ -188,7 +210,7 @@ pipelineConfigLoop:
 			payload = append(payload, data)
 		}
 	}
-	if len(payload) == 0 {
+	if len(payload) == 0 && len(failures) == 0 {
 		// Not a warning: a pipeline with several inputs waits for the last of
 		// them, and a resumed registration does not start a pipeline twice.
 		log.Printf("%s no pipeline started for file_key %q (input_registry %d, domain key %q): "+
@@ -196,22 +218,25 @@ pipelineConfigLoop:
 			inputSessionId, fileKey, inputRegistryKey, objectType, sourcePeriodKey, waiting, alreadyStarted)
 		return nil
 	}
-	// Submit the processes
-	// Start the pipelines by inserting into pipeline_execution_status
-	dataTableAction := DataTableAction{
-		Action:      "insert_rows",
-		FromClauses: []FromClause{{Schema: "jetsapi", Table: "pipeline_execution_status"}},
-		Data:        payload,
+	// Start the pipelines by inserting into pipeline_execution_status, one
+	// InsertRows call each, so that one that does not start stops no other.
+	for _, data := range payload {
+		dataTableAction := DataTableAction{
+			Action:      "insert_rows",
+			FromClauses: []FromClause{{Schema: "jetsapi", Table: "pipeline_execution_status"}},
+			Data:        []map[string]any{data},
+		}
+		if _, _, err := ctx.InsertRows(&dataTableAction, token); err != nil {
+			pcKey, _ := strconv.Atoi(fmt.Sprint(data["pipeline_config_key"]))
+			notStarted(pcKey, fmt.Sprint(data["process_name"]), err)
+		}
 	}
-	// //***
-	// v, _ := json.Marshal(dataTableAction)
-	// fmt.Println("***@@** Calling InsertRow to start pipeline with dataTableAction", string(v))
-	_, _, err = ctx.InsertRows(&dataTableAction, token)
-	if err != nil {
-		err = fmt.Errorf("while calling InsertRow for starting pipeline in StartPipelineForInputRegistryV2: %v", err)
-		log.Println(err)
+	if len(failures) > 0 {
+		return fmt.Errorf("%d of %d pipeline(s) for input_registry %d did not start: %w",
+			len(failures), len(pipelinesConfig)-len(alreadyStarted)-len(waiting), inputRegistryKey,
+			errors.Join(failures...))
 	}
-	return err
+	return nil
 }
 
 // logNoProcessInput logs, as a warning, that the registered input
@@ -317,7 +342,7 @@ func getPipelineConfig(dbpool *pgxpool.Pool, processInputKeys []int) ([]pipeline
 	buf.WriteString(piKeysString)
 	buf.WriteString(") OR merged_process_input_keys && ARRAY[")
 	buf.WriteString(piKeysString)
-	buf.WriteString("]);")
+	buf.WriteString("]) ORDER BY key;")
 	// log.Printf("***getPipelineConfigKeys: %s\n", buf.String())
 
 	rows, err := dbpool.Query(context.TODO(), buf.String())

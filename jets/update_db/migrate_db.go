@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/artisoft-io/jetstore/jets/crossclient"
 	"github.com/artisoft-io/jetstore/jets/sqlscript"
 	"github.com/artisoft-io/jetstore/jets/utils"
 	workspace_assets "github.com/artisoft-io/jetstore/jets/workspace_assets"
@@ -73,7 +74,17 @@ func loadConfig(dbpool *pgxpool.Pool, baseDir, fileName string) error {
 	if err != nil {
 		return fmt.Errorf("error while opening jetsapi init db file: %v", err)
 	}
-	return execScript(context.Background(), dbpool, sqlFile, string(script))
+	// The script is followed, in its own transaction, by the check that no
+	// pipeline configuration it writes reads another client's process input
+	// (crossclient.LoadCheck): a script that writes one loads nothing, and the
+	// error names each pipeline and input. A script written with process_input
+	// keys whose key another client holds here is the usual cause.
+	ctx := context.Background()
+	check, err := crossclient.LoadCheck(ctx, dbpool)
+	if err != nil {
+		return fmt.Errorf("while preparing to load %s: %v", sqlFile, err)
+	}
+	return execScript(ctx, dbpool, sqlFile, string(script)+check)
 }
 
 // baseInitScript is the workspace's own base init script, in process_config/.
@@ -83,6 +94,10 @@ const baseInitScript = "base__workspace_init_db.sql"
 // apiserver's own user, and then, on wsPool, the IDE login (doJob says why),
 // the workspace's base__workspace_init_db.sql and the registry scripts of
 // every asset package installed in the workspace (packageInitScripts).
+//
+// After jets_init_db.sql it warns of each platform client the script did not
+// insert because a client holds its name in another letter case
+// (reportPlatformClientsHeldInAnotherCase), and goes on.
 //
 // It returns the package scripts it ran, as paths relative to process_config/,
 // so that the client scripts run in the same invocation skip them
@@ -104,6 +119,9 @@ func InitializeBaseJetsapiDb(dbpool, wsPool *pgxpool.Pool, jetsDbInitPath *strin
 		if err != nil {
 			return nil, err
 		}
+		// A platform client the script skipped, because a client holds its
+		// name in another letter case, is warned of; the init goes on.
+		reportPlatformClientsHeldInAnotherCase(context.Background(), dbpool)
 	}
 	if err := loadConfig(wsPool, *jetsDbInitPath, baseInitScript); err != nil {
 		return nil, err

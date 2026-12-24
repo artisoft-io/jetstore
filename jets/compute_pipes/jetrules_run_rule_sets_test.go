@@ -482,12 +482,13 @@ func TestAssertTextRow(t *testing.T) {
 			}
 			rm := s.GetResourceManager()
 			n := s.GetObject(rm.NewResource("k1"), rm.NewResource("jets:currentSourcePeriodDate"))
-			// The native adaptor gives a date's value as the engine's text, unpadded
-			// (RdfNodeNative.Value); the Go adaptor gave a time.Time.
+			// The native adaptor gives a date's value as the engine's text, padded
+			// (RdfNodeNative.Value, bridge.Resource.AsInterface; unpadded, 2024-1-1,
+			// until 2026-12-20); the Go adaptor gave a time.Time.
 			if n == nil || n.Type() != "date" {
 				t.Errorf("a date property at midnight = %v, want a date literal", n)
-			} else if got := compute_pipes.GetRdfNodeValue(n); got != "2024-1-1" {
-				t.Errorf("date value = %#v, want the C++ engine's text 2024-1-1", got)
+			} else if got := compute_pipes.GetRdfNodeValue(n); got != "2024-01-01" {
+				t.Errorf("date value = %#v, want the C++ engine's text 2024-01-01", got)
 			}
 		})
 		// assertInputRow reads position 2 only as a Go int; anything else counts as

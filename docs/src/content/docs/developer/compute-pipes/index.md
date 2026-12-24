@@ -24,6 +24,12 @@ named on these pages without a directory is in that package.
   optimizer orders by, and how the counts reach the workspace.
 - [A record's position in its source file](/docs/developer/compute-pipes/source-position/): the `jets:source_position`
   input column, the byte offset of each record of the main input in its file, for lineage.
+- [Pipeline configuration traps](/docs/developer/compute-pipes/configuration-traps/): what a configuration
+  author meets that reads one way and runs another, from how an unquoted constant is read to a bare
+  string in a rule configuration, each with what to write instead.
+- [Counting array elements in an expression](/docs/developer/compute-pipes/element-operators/): the
+  `COUNT_ELEMENTS` and `COUNT_MATCHING_REGEX` operators, which count per row the elements of a
+  multi-valued column, and those matching a regular expression.
 - [How-to guides](/docs/developer/compute-pipes/how-to/): adding an inference backend, running a pipeline locally, and collecting
   optimizer statistics.
 - [Engineering notes](/docs/developer/compute-pipes/notes/): how the engine behaves across process boundaries, and the facts that

@@ -3,13 +3,16 @@ package user
 import (
 	"context"
 	"errors"
+	"fmt"
 	"html"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/badoux/checkmail"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -40,6 +43,8 @@ type User struct {
 //  - user_admin: Administer users (update/users, delete/users), never the admin's own row
 //  - delete_session: Delete a session completely
 //  - pipeline_hold: Put pipeline starts on hold and release them (jets/pipelinehold)
+//  - hub_view: See a hub's fleet of spokes (jets/hub/contract)
+//  - hub_request: Propose a runbook run to a spoke from a hub (jets/hub/contract)
 // NOTE: role_capability table is initialized in jets_init_db.sql, which lists them all
 
 func NewUser(email string) *User {
@@ -146,14 +151,51 @@ func (u *User) InsertUser(dbpool *pgxpool.Pool) error {
 		log.Println("while hashing user's password before save in db:", err)
 		return errors.New("unknown error while saving user")
 	}
-	// insert in db
-	stmt := `INSERT INTO jetsapi.users (name, user_email, password) VALUES ($1, $2, $3)`
-	_, err = dbpool.Exec(context.Background(), stmt, u.Name, u.Email, u.Password)
+	// insert in db, unless an account has this login in another letter case: a
+	// sign-in ignores case (GetUserByLogin), so the two would be one login. The
+	// answer is an exact duplicate's, which the primary key refuses.
+	stmt := `INSERT INTO jetsapi.users (name, user_email, password)
+		SELECT $1, $2, $3
+		WHERE NOT EXISTS (SELECT 1 FROM jetsapi.users WHERE lower(user_email) = lower($2))`
+	tag, err := dbpool.Exec(context.Background(), stmt, u.Name, u.Email, u.Password)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = fmt.Errorf("the login %q exists already, letter case aside", u.Email)
+	}
 	if err != nil {
 		log.Println("while inserting in db:", err)
 		return errors.New("unknown error while saving user")
 	}
 	return nil
+}
+
+// GetUserByLogin returns the user a sign-in names. Letter case does not matter,
+// so the user returned carries the login as it is stored, and it is that spelling
+// the token and every later lookup use (GetUserByEmail, IsAdmin: both exact).
+//
+// The login typed exactly wins. It has to: two accounts differing only in case
+// could be registered until 2026-12-23, and each must still reach its own. A
+// login that matches several such accounts and none exactly names no one.
+func GetUserByLogin(dbpool *pgxpool.Pool, login string) (*User, error) {
+	rows, err := dbpool.Query(context.Background(),
+		`SELECT user_email FROM jetsapi.users WHERE lower(user_email) = lower($1)`, login)
+	if err != nil {
+		log.Println("while looking up a login in db:", err)
+		return nil, errors.New("invalid user or password")
+	}
+	stored, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		log.Println("while looking up a login in db:", err)
+		return nil, errors.New("invalid user or password")
+	}
+	switch {
+	case slices.Contains(stored, login):
+		return GetUserByEmail(dbpool, login)
+	case len(stored) == 1:
+		return GetUserByEmail(dbpool, stored[0])
+	case len(stored) > 1:
+		log.Printf("the login %q matches %d accounts that differ only in letter case, and none exactly", login, len(stored))
+	}
+	return nil, errors.New("invalid user or password")
 }
 
 func GetUserByEmail(dbpool *pgxpool.Pool, email string) (*User, error) {

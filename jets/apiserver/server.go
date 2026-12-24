@@ -18,6 +18,9 @@ import (
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/datatable/git"
 	"github.com/artisoft-io/jetstore/jets/datatable/wsfile"
+	"github.com/artisoft-io/jetstore/jets/hub/control"
+	hubingest "github.com/artisoft-io/jetstore/jets/hub/ingest"
+	"github.com/artisoft-io/jetstore/jets/hub/publish"
 	"github.com/artisoft-io/jetstore/jets/migratedb"
 	"github.com/artisoft-io/jetstore/jets/reportedevent"
 	"github.com/artisoft-io/jetstore/jets/schema"
@@ -129,6 +132,27 @@ func jsonh(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// BackgroundRequestHeader marks a request the UI sends on a timer rather than
+// for something the user did: the top bar's pipeline hold status, and the
+// Detection and Run screens' re-reads while something runs. authh checks its
+// token as it checks any other and mints no new one, so a background request
+// never extends the session. Without it, a poll every 30 seconds on every
+// screen kept an idle tab signed in for ever. A session lasts
+// API_TOKEN_EXPIRATION_MIN from the last request the user made, and the UI
+// refreshes the token while the user is at work, a long mapping included
+// (jetsclient_ide/src/api/client.ts, refreshIfAged).
+const BackgroundRequestHeader = "X-Jets-Background"
+
+// authedAllowedHeaders are the request headers an authenticated route accepts
+// from another origin: its preflight must list the background marker too.
+const authedAllowedHeaders = "Content-Type, Authorization, " + BackgroundRequestHeader
+
+// isBackgroundRequest is true when the request carries the background marker
+// with any value.
+func isBackgroundRequest(r *http.Request) bool {
+	return r.Header.Get(BackgroundRequestHeader) != ""
+}
+
 // Middleware Function for validating jwt token
 func authh(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -137,6 +161,14 @@ func authh(next http.HandlerFunc) http.HandlerFunc {
 			// DEV
 			// log.Println("*** authh for",r.URL.Path,", Unauthorized")
 			ERROR(w, http.StatusUnauthorized, errors.New("Unauthorized"))
+			return
+		}
+		// A background request is answered with no token: addToken finds none,
+		// and the client keeps the one it has, which expires on time. A Token
+		// header the client sent itself is dropped, so it cannot be echoed back.
+		if isBackgroundRequest(r) {
+			r.Header.Del("Token")
+			next(w, r)
 			return
 		}
 		// DEV
@@ -743,6 +775,22 @@ func listenAndServe() error {
 	datatable.SetRunbookExecutor(runbookExec)
 	runbookExec.Start(context.Background())
 
+	// jets/hub/ingest: on a hub (JETS_HUB_ENABLED=true), the loop that reads the
+	// spokes' batches into the jetsapi.hub_* tables and writes the hub's alarm
+	// metrics. With the setting unset it starts nothing.
+	hubingest.Start(context.Background(), server.dbpool)
+
+	// jets/hub/publish: the hub publisher, which sends this stack's telemetry to
+	// its parent hub. It starts only when the stack is a spoke with a publish
+	// interval (JETS_HUB_STACK_ID, JETS_HUB_BUCKET, JETS_HUB_PUBLISH_INTERVAL_MIN),
+	// and never stops the apiserver.
+	publish.Start(context.Background(), server.dbpool)
+
+	// jets/hub/control: a spoke's poll for its hub's requests, and a hub's
+	// intake of its spokes' acks and results, each started only when its
+	// settings are set (JETS_HUB_POLL_INTERVAL_MIN, JETS_HUB_ENABLED).
+	control.Start(context.Background(), runbookExec)
+
 	// Check workspace version, compile workspace if needed
 	err = server.checkWorkspaceVersion()
 	if err != nil {
@@ -754,6 +802,12 @@ func listenAndServe() error {
 	if err != nil {
 		return fmt.Errorf("while calling checkDomainTablesVersion: %v", err)
 	}
+
+	// The pipeline configurations reading another client's process input, a
+	// warning each in jetsapi.reported_event. After the client scripts a new
+	// release may have run; never fatal, since an installation may hold such
+	// rows from before the save and the load refused them.
+	server.reportCrossClientPipelines()
 
 	// Check that the users table and admin user exists
 	err = server.initUsers()
@@ -820,21 +874,21 @@ func listenAndServe() error {
 	// DataTable route
 	dataTableOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/dataTable", dataTableOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/dataTable", jsonh(corsh(authh(server.DoDataTableAction)))).Methods("POST")
 
 	// RegisterFileKey route
 	registerFileKeyOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/registerFileKey", registerFileKeyOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/registerFileKey", jsonh(corsh(authh(server.DoRegisterFileKeyAction)))).Methods("POST")
 
 	// PurgeData route
 	purgeDataOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/purgeData", purgeDataOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/purgeData", jsonh(corsh(authh(server.DoPurgeDataAction)))).Methods("POST")
 
@@ -843,7 +897,7 @@ func listenAndServe() error {
 	// inside DoInferServerAction.
 	inferServerOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/inferServer", inferServerOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/inferServer", jsonh(corsh(authh(server.DoInferServerAction)))).Methods("POST")
 
@@ -852,7 +906,7 @@ func listenAndServe() error {
 	// checked inside DoPipelineHoldAction, for set only.
 	pipelineHoldOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/pipelineHold", pipelineHoldOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/pipelineHold", jsonh(corsh(authh(server.DoPipelineHoldAction)))).Methods("POST")
 
@@ -862,7 +916,7 @@ func listenAndServe() error {
 	// checked inside DoAgenticAction, following the InferServer route above.
 	agenticOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/agentic", agenticOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/agentic", jsonh(corsh(authh(server.DoAgenticAction)))).Methods("POST")
 
@@ -872,15 +926,24 @@ func listenAndServe() error {
 	// step checks its own capability when it runs.
 	runbookOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/runbook", runbookOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/runbook", jsonh(corsh(authh(server.DoRunbookAction)))).Methods("POST")
+
+	// jets/hub/control: a hub's requests to its spokes (api_hub_request.go).
+	// authh validates the token only; the hub_request capability is checked
+	// inside DoHubRequestAction, which answers 404 on a stack that is not a hub.
+	hubRequestOptions := OptionConfig{Origin: "",
+		AllowedMethods: "POST, OPTIONS",
+		AllowedHeaders: authedAllowedHeaders}
+	server.Router.HandleFunc("/hubRequest", hubRequestOptions.options).Methods("OPTIONS")
+	server.Router.HandleFunc("/hubRequest", jsonh(corsh(authh(server.DoHubRequestAction)))).Methods("POST")
 
 	// Documentation session: sets the cookie that /docs/ requires (static_docs.go).
 	// Answers 204 with no body; jsonh is kept for authh's 401 body.
 	docsSessionOptions := OptionConfig{Origin: "",
 		AllowedMethods: "POST, OPTIONS",
-		AllowedHeaders: "Content-Type, Authorization"}
+		AllowedHeaders: authedAllowedHeaders}
 	server.Router.HandleFunc("/docsSession", docsSessionOptions.options).Methods("OPTIONS")
 	server.Router.HandleFunc("/docsSession", jsonh(corsh(authh(docsSession)))).Methods("POST")
 
@@ -1036,10 +1099,11 @@ func (server *Server) GetLastSecretRotation() (tm *time.Time, err error) {
 					log.Println(err)
 					return nil, err
 				}
-				// Reset the db connection: the new pool before the old is closed,
+				// Reset the db connection with the database secret's current
+				// value (reopenPool): the new pool before the old is closed,
 				// the runbook executor and the restricted logins with it
 				// (replacePool).
-				if err = server.replacePool(*dsn); err != nil {
+				if err = server.reopenPool(); err != nil {
 					err = fmt.Errorf("while re-opening db connection in GetLastSecretRotation: %v", err)
 					log.Println(err)
 					return nil, err

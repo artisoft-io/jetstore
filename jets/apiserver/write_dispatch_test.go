@@ -152,15 +152,37 @@ const dataTableActionCount = 37
 //
 // The method markers are written as calls, so that ".DeleteSessions(" does not
 // match datatable.CapabilityDeleteSession.
+//
+// "server.dbpool" and ".ReserveSessionId(" were markers here until 2026-12-20,
+// when resubmit_pipeline's copy, the last inline arm to reach either, moved into
+// datatable.ResubmitPipeline; that call is the marker now. They are
+// apiserverWatchedEffectMarkers since.
 var apiserverEffectMarkers = []string{
-	"server.dbpool",
 	"awsi.",
-	".ReserveSessionId(",
+	".ResubmitPipeline(",
 	".StartPendingTasks(",
 	".PreviewSessionDeletion(",
 	".DeleteSessions(",
 	".runUserDeletions(",
 	".previewPurge(",
+}
+
+// apiserverWatchedEffectMarkers are the effects no inline arm has today, watched
+// for the arm that reaches one again: the database pool, as the server's or a
+// DataTableContext's, and a session id reserved here. armOrder reads them as it
+// reads apiserverEffectMarkers, so an arm that reaches the pool ahead of its gate
+// fails TestInlineArmsGateBeforeTheyAct. They are exempt from
+// TestEveryEffectMarkerMatchesTheDispatch, which would refuse a marker that
+// matches nothing, and TestArmOrderSeesAnEffectAheadOfTheGate is what shows each
+// is written as sourceOf prints it.
+//
+// When 2026-12-20 removed "server.dbpool" from apiserverEffectMarkers, because
+// it matched nothing and that test refuses such a marker, an inline arm reaching
+// the pool ahead of its gate went unseen; this list is what restores the check.
+var apiserverWatchedEffectMarkers = []string{
+	"server.dbpool",
+	"ctx.Dbpool",
+	".ReserveSessionId(",
 }
 
 // sourceOf prints node as Go source. The files are parsed without comments, so
@@ -192,14 +214,20 @@ func armOrder(t *testing.T, fset *token.FileSet, body []ast.Stmt) (gateAt, effec
 	return gateAt, effectAt, gateStmt
 }
 
-// effectMarkerIn returns the first effect marker src contains, or "".
+// effectMarkerIn returns the first effect marker src contains, watched ones
+// included, or "".
 func effectMarkerIn(src string) string {
-	for _, marker := range apiserverEffectMarkers {
+	for _, marker := range allEffectMarkers() {
 		if strings.Contains(src, marker) {
 			return marker
 		}
 	}
 	return ""
+}
+
+// allEffectMarkers is apiserverEffectMarkers then apiserverWatchedEffectMarkers.
+func allEffectMarkers() []string {
+	return append(append([]string{}, apiserverEffectMarkers...), apiserverWatchedEffectMarkers...)
 }
 
 // dispatchClauses returns the case clauses of the switch inside
@@ -375,16 +403,19 @@ func TestEveryEffectMarkerMatchesTheDispatch(t *testing.T) {
 // TestInlineArmsGateBeforeTheyAct can fail.
 func TestArmOrderSeesAnEffectAheadOfTheGate(t *testing.T) {
 	effects := map[string]string{
-		"server.dbpool":            `tx, err := server.dbpool.Begin(context.TODO())`,
 		"awsi.":                    `obj, err := awsi.DownloadBufFromS3(path)`,
-		".ReserveSessionId(":       `sid, err := datatable.ReserveSessionId(server.pool)`,
+		".ResubmitPipeline(":       `results, code, err = ctx.ResubmitPipeline(sid, user, ws)`,
 		".StartPendingTasks(":      `err = ctx.StartPendingTasks()`,
 		".PreviewSessionDeletion(": `results, code, err = ctx.PreviewSessionDeletion(&a)`,
 		".DeleteSessions(":         `results, code, err = ctx.DeleteSessions(&a, user)`,
 		".runUserDeletions(":       `server.runUserDeletions()`,
 		".previewPurge(":           `results, code, err = server.previewPurge(r.Context(), user)`,
+		// The watched markers, which no arm has today.
+		"server.dbpool":      `rows, err := server.dbpool.Query(r.Context(), stmt)`,
+		"ctx.Dbpool":         `_, err = ctx.Dbpool.Exec(r.Context(), stmt)`,
+		".ReserveSessionId(": `sid, err := datatable.ReserveSessionId(ctx.Dbpool)`,
 	}
-	for _, marker := range apiserverEffectMarkers {
+	for _, marker := range allEffectMarkers() {
 		effect, ok := effects[marker]
 		if !ok {
 			t.Errorf("no mis-ordered example for the effect marker %q; add one", marker)

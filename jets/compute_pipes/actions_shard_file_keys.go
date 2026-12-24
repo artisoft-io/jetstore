@@ -75,7 +75,7 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		// Get all the file keys having baseFileKey as prefix
 		baseFileKey = utils.ReplaceEnvVars(baseFileKey, envSettings)
 		log.Printf("Downloading file keys from s3 folder: %s", baseFileKey)
-		s3Objects, err = awsi.ListS3Objects(schemaProviderConfig.Bucket, &baseFileKey)
+		s3Objects, err = listS3Objects(schemaProviderConfig.Bucket, &baseFileKey)
 		if err != nil {
 			cpErr = fmt.Errorf("failed to download list of files from s3: %v", err)
 			return
@@ -139,6 +139,16 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		return
 	}
 	totalSizeMb = int(result.clusterShardingInfo.TotalFileSize / 1024 / 1024)
+	// With size_with_stage_inputs, the stage inputs of the later steps count in the
+	// tier and the partitions, not in TotalFileSize (stage_inputs_size.go).
+	var stageInputsSize int64
+	if !isMergeFileOnly {
+		stageInputsSize = stageInputsSizeOf(cpConfig, &inputChannelConfig, envSettings,
+			func(ic *InputChannelConfig, env map[string]any) ([]*awsi.S3Object, error) {
+				return listStageChannel(exeCtx, dbpool, "", ic, env)
+			})
+	}
+	sizingSizeMb := int((result.clusterShardingInfo.TotalFileSize + stageInputsSize) / 1024 / 1024)
 
 	if isMergeFileOnly {
 		// If it's merge file only, we want to put all files in one shard
@@ -153,7 +163,7 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		log.Printf("Merge file only, put all files in one shard with size %d MB", totalSizeMb)
 	} else {
 		// Determine the tier of sharding, by the format the nodes read
-		result.clusterSpec = selectClusterShardingTier(totalSizeMb, format, clusterConfig)
+		result.clusterSpec = selectClusterShardingTier(sizingSizeMb, format, clusterConfig)
 	}
 
 	if result.clusterSpec.ShardSizeBy > 0 {
@@ -214,12 +224,17 @@ func ShardFileKeys(exeCtx context.Context, dbpool *pgxpool.Pool, baseFileKey str
 		multiStepThreshold = result.clusterSpec.MultiStepShardingThresholds
 	}
 
-	// Determine the NbrPartitions
-	result.clusterShardingInfo.NbrPartitions = result.nbrShardingNodes
-	if multiStepThreshold > 0 && result.nbrShardingNodes >= multiStepThreshold {
+	// Determine the NbrPartitions, from the main input's shards and the stage inputs' size
+	sizingNodes := sizingNodesOf(result.nbrShardingNodes, stageInputsSize, shardSize)
+	if sizingNodes != result.nbrShardingNodes {
+		log.Printf("size_with_stage_inputs: %d shards of main input (%d bytes) and %d bytes of stage inputs: partitions counted from %d nodes",
+			result.nbrShardingNodes, result.clusterShardingInfo.TotalFileSize, stageInputsSize, sizingNodes)
+	}
+	result.clusterShardingInfo.NbrPartitions = sizingNodes
+	if multiStepThreshold > 0 && sizingNodes >= multiStepThreshold {
 		// Got multi step sharding enable
 		result.clusterShardingInfo.MultiStepSharding = 1
-		result.clusterShardingInfo.NbrPartitions = int(math.Sqrt(float64(result.nbrShardingNodes))) + 1
+		result.clusterShardingInfo.NbrPartitions = int(math.Sqrt(float64(sizingNodes))) + 1
 	}
 
 	// Caping the nbr of partitions

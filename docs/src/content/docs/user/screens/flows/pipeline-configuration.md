@@ -99,6 +99,11 @@ The summary shows the **Client**, the **Process Name**, the frequency and the mo
 **Description**, which can still be changed, the **Data Sources** (the main, merged and historical
 ones), and the rule configuration. **Save** saves the pipeline entry and returns to the list.
 
+**A pipeline entry may read only its own client's data sources** (since 2026-12-19). A save whose main,
+merged or historical data source belongs to another client is refused, and the message names the data
+source and its client. Editing a data source so that it moves to another client is refused the same
+way while a pipeline entry of its client reads it.
+
 ## See also
 
 - [Run a pipeline](/docs/user/how-to/run-a-pipeline/)

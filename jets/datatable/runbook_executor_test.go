@@ -739,7 +739,7 @@ func TestRunbookReleaseThenExport(t *testing.T) {
 	f.write("edit", rbkEditRunbook, map[string]string{"one": `SELECT 1 AS n`, "two": `SELECT 2 AS n`})
 	key := f.start(rbkKE, "edit", nil)
 	f.drive(key)
-	_, err := f.exec.Release(f.ctx, rbkKE, key)
+	_, err := f.exec.Release(f.ctx, rbkKE, key, ReleaseOptions{})
 	wantStatus(t, err, http.StatusConflict, "only a finished run")
 	_, err = f.exec.Export(f.ctx, key)
 	wantStatus(t, err, http.StatusConflict, "release it")
@@ -748,7 +748,7 @@ func TestRunbookReleaseThenExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.drive(key)
-	res, err := f.exec.Release(f.ctx, rbkKE, key)
+	res, err := f.exec.Release(f.ctx, rbkKE, key, ReleaseOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1004,7 +1004,7 @@ func TestRunbookExampleEndToEnd(t *testing.T) {
 		seen["probe_filled"] != runbook.StepCompleted || seen["probe_dropped"] != runbook.StepCompleted {
 		t.Fatalf("steps = %v", seen)
 	}
-	if _, err = f.exec.Release(f.ctx, rbkKE, key); err != nil {
+	if _, err = f.exec.Release(f.ctx, rbkKE, key, ReleaseOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1132,7 +1132,7 @@ func TestRunbookTablesMigrate(t *testing.T) {
 		}
 	}
 	if n := f.count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'jetsapi'
-		AND table_name IN ('runbook_run', 'runbook_step_run')`); n != 16+28 {
+		AND table_name IN ('runbook_run', 'runbook_step_run')`); n != 16+29 {
 		t.Fatalf("the tables have %d columns", n)
 	}
 }

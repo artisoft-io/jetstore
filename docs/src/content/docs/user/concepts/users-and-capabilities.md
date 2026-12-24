@@ -30,7 +30,7 @@ role allows is entirely the list below. JetStore ships these roles:
 | `ops_user` | someone who loads files and runs pipelines | `jetstore_read`, `run_pipelines`, `user_profile` |
 | `client_advocate` | someone who also maintains clients' configuration | those of `ops_user`, and `client_config` |
 | `knowledge_engineer` | the Knowledge Engineer, who also works on the workspace | those of `client_advocate`, and `workspace_ide`, `infer_server_admin`, `agent_supervision`, `agent_phi_access` and `runbook_execute` |
-| `designated_admin` | a Knowledge Engineer who may also delete sessions, manage users and hold pipeline starts | those of `knowledge_engineer`, and `delete_session`, `user_admin` and `pipeline_hold` |
+| `designated_admin` | a Knowledge Engineer who may also delete sessions, manage users, hold pipeline starts and, on a hub, see and ask its spokes | those of `knowledge_engineer`, and `delete_session`, `user_admin`, `pipeline_hold`, `hub_view` and `hub_request` |
 
 There is no hierarchy between roles: `designated_admin` lists every capability of
 `knowledge_engineer` rather than inheriting them. A fifth role, `system_role`, belongs to the account
@@ -54,6 +54,8 @@ An account can hold several roles, and has every capability any of them grants.
 | `delete_session` | deleting sessions completely | *Delete* and *Preview Purge* on Home's *Session Registry* tab; a *Purge* of a client, a vendor or a source configuration that deletes sessions |
 | `user_admin` | managing accounts | the *User Administration* screen |
 | `pipeline_hold` | putting pipeline starts on hold and releasing them | the *Pipeline Hold* dialog, from the dot left of *Home* in the top bar; without it the dialog shows the hold and changes nothing |
+| `hub_view` | on a stack deployed as a hub, seeing its spokes: their versions, runs, alarms and detections | the hub's fleet screen. A stack that is not a hub has no fleet, and the capability opens nothing there |
+| `hub_request` | on a stack deployed as a hub, proposing a runbook run to a spoke and reading its answer and released result | the hub's request screen. The spoke still decides: its own runbook capabilities and its own release apply |
 
 ## How the screens show it
 

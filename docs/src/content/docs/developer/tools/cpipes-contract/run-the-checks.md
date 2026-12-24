@@ -21,6 +21,21 @@ The `dev` extra brings `pytest`, which the test suite needs; `pip install -e .` 
 commands without it. With `uv`, `uv venv .venv && uv pip install --python .venv/bin/python -e '.[dev]'`
 does the same.
 
+The install puts the command `cpipes-contract` in `.venv/bin/`: `pyproject.toml`'s
+`[project.scripts]` names it as `cpipes_contract.main:main`. The commands on this page run it as
+`.venv/bin/cpipes-contract`, which needs no activated environment. Two other forms run the same
+function with the same arguments and exit status:
+
+```bash
+source .venv/bin/activate && cpipes-contract check   # the command on the activated PATH
+.venv/bin/python -m cpipes_contract check            # the package's __main__.py
+```
+
+`python -m cpipes_contract` works with any interpreter that can import the package, so it is the
+form to use from an environment installed elsewhere. Until 2026-12-20 the package had no
+`__main__.py`, and that form, which the code's own comments and some pages here write, stopped
+with *No module named cpipes_contract.__main__*.
+
 ## Name the corpus's workspaces
 
 The matrix, the fragment and repair libraries and the templates name the corpus's
@@ -210,6 +225,30 @@ mentioned the name, and the citation was carried onto it.
 `corpus` without `--apply` is the drift check and exits non-zero, so a corpus that moves under the
 matrix is caught rather than assumed.
 
+## Run the corpus gate
+
+```bash
+.venv/bin/cpipes-contract validate --code ../..   # every live config against the schema
+```
+
+`--corpus` is relative to `--code` here, unlike the commands above, and its default, `..`, is the
+directory holding the JetStore checkout and `workspaces/`.
+
+`validate` puts every file `corpus` counts through the emitted `cpipes_schema.json` with the Go
+validator (`santhosh-tekuri/jsonschema/v6`, `tools/cpipes_contract/validate`), then runs the
+negative suite (`negative_suite.json`), and exits non-zero when a live configuration fails or a
+negative case validates. **The two commands count the same files**: `validate` computes the list
+with `config_files` (`cpipes_contract/corpus.py`) and hands it to the Go gate on standard input
+(`-files -`), so the gate does not walk the workspaces by a rule of its own. Until 2026-12-20 it
+did, and over the same four workspaces it validated 48 files where `corpus` counted 43: the five
+between them were the installed copies of JetStore's own configurations, which `config_files`
+leaves out.
+
+Run directly, `go run ./tools/cpipes_contract/validate` without `-files` still walks
+`workspaces/*/pipes_config/**` below `-corpus` itself (only the workspaces `-workspaces` names, when
+it is set), and so still counts the installed copies; `-files <path>` takes the list from a file
+instead.
+
 ## Regenerate the fragment library
 
 ```bash
@@ -222,6 +261,39 @@ authoring prompts and template expansion read. It exits non-zero when a union ca
 when a type's count disagrees with `types.csv`, when the curation drops a part of a type with four
 or fewer corpus instances, or when a historical source named in `recovered_sources.csv` cannot be
 read.
+
+**The corpus is the workspaces the alias file maps, with JetStore's own.** `corpus`, `fragments`,
+`bundles` and `validate` all read `workspaces/*/pipes_config/**` below `--corpus` (`validate`
+through the list `corpus` computes, above), and with
+`CPIPES_CONTRACT_ALIASES` set they read only the workspace directories the alias file has an entry
+for, together with `jets_ws`, whose name is public and needs none (`PLATFORM_WORKSPACES` in
+`cpipes_contract/corpus.py`). A checkout may hold other workspaces beside the corpus, ones whose
+content must not be published with the tooling among them: each one the alias file does not map is
+skipped, so it adds nothing to the matrix's counts and none of its configurations reaches the
+fragment library. Every command that walks the corpus prints one line on stderr naming the
+workspaces it counted and the ones it skipped:
+
+```text
+corpus: counted the workspaces the alias file maps: acme_ws, jets_ws; skipped, not in the alias file: other_ws
+```
+
+**Without the alias file every workspace present is counted**, as before 2026-12-20, and the line
+names them all, so a reader sees what went in. A library regenerated that way cites the workspaces
+by their names on disk, which the test suite refuses to accept as committed. Until 2026-12-20 the
+walk always counted every workspace below the root, and the way to measure a subset was to stage a
+copy of it; that still works, and is still how to measure a set the alias file does not describe
+(copies, not links).
+
+The historical source in `recovered_sources.csv` is read with `git show`, so the workspace it names
+needs the repository's history: in a staged copy, a `git clone --no-checkout` of it, with its
+`.git` moved into the staged directory, is enough.
+
+**The library is regenerated, never edited.** `library.curated.jsonl` is the output of a rule
+(`curate` in `cpipes_contract/fragments.py`), not a reviewed selection: deprecated parts are
+excluded, a type with four or fewer corpus instances keeps every part, and every other type keeps
+at most two parts of each shape. Only the parts recovered from history are chosen by hand, in
+`matrix/recovered_sources.csv`. So when the corpus changes, rerun `fragments` rather than removing
+stale parts from either file.
 
 **The library carries configuration and no free text.** Every property the schema describes as
 free text for the reader (`comment`, which JetStore ignores) is removed from a configuration before

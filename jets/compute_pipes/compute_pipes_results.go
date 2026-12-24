@@ -57,13 +57,16 @@ type ComputePipesResult struct {
 	OutputChannel string
 	// OutputChannelSpec is that output's channel_spec_name: OutputChannelConfig.SpecName
 	// (pipes_model.go, JSON channel_spec_name) or TableSpec.ChannelSpecName.
-	// It is required — validateOutputChannel (actions_start_common.go, the
+	// It is required — validateOutputChConfig (actions_start_common.go, the
 	// "sql" arm) errors when it cannot be derived, and the graph build errors
 	// at "channel spec %s not found in Channel Registry" (compute_pipes.go)
-	// when it is absent — and it is guaranteed *different* from OutputChannel,
-	// since the same validator refuses output_channel.name equal to
-	// channel_spec_name. So the two columns are the edge and the shape of what
-	// crosses it, and neither substitutes for the other.
+	// when it is absent. For SinkJetsPartition it is guaranteed *different*
+	// from OutputChannel, since the same validator refuses output_channel.name
+	// equal to channel_spec_name. For SinkDbTable it is not: OutputChannel is
+	// the table key, and the key equals channel_spec_name in every output table
+	// of the rule corpus. So the two columns are the edge and the shape of what
+	// crosses it, and neither substitutes for the other, though for a table they
+	// usually hold the same string.
 	OutputChannelSpec string
 	// OutputLocation is where the data was physically written, as a URI with
 	// env vars already substituted: "s3://<bucket>/<prefix>" for a file sink,
@@ -83,6 +86,11 @@ type ComputePipesResult struct {
 	// reading it. The zero value means the count is known, so every writer that
 	// counts rows is untouched.
 	RowCountUnknown bool
+	// WhenFalse says that the sink received nothing because every operator
+	// that was to write its channel was passed over by its when, rather than
+	// because the operators ran and sent no row. Set by the table writer alone
+	// (WriteTableSource.WriteTable), and only with CopyRowCount 0.
+	WhenFalse bool
 	// PartsCount is nbr of file part in jets_partition
 	CopyRowCount int64
 	PartsCount   int64
@@ -198,6 +206,10 @@ type ChannelExecutionDetail struct {
 	RowCountUnknown   bool
 	PartsCount        int64
 	ErrMsg            string
+	// WhenFalse is true when every sink folded into the row reported
+	// ComputePipesResult.WhenFalse: nothing was written because the operators
+	// writing the channel were all passed over by their when.
+	WhenFalse bool
 }
 
 // AggregateChannelResults folds a worker's writer results into one row per DAG
@@ -226,10 +238,14 @@ func AggregateChannelResults(results []ComputePipesResult) []ChannelExecutionDet
 				// the first result and is the same string on all of them, the
 				// same way OutputChannelSpec is.
 				OutputLocation: r.OutputLocation,
+				// Every sink must say so for the edge to: one that ran makes
+				// the edge's count a measurement.
+				WhenFalse: true,
 			}
 			byEdge[k] = d
 			order = append(order, k)
 		}
+		d.WhenFalse = d.WhenFalse && r.WhenFalse
 		d.SinksCount += 1
 		d.RowCount += r.CopyRowCount
 		// One sink that cannot count makes the edge total not a measurement:
@@ -303,6 +319,32 @@ func InsertChannelExecutionDetails(dbpool *pgxpool.Pool, pipelineExecutionDetail
 			log.Println(err)
 			return err
 		}
+		if d.WhenFalse {
+			markChannelDetailWhenFalse(dbpool, pipelineExecutionDetailsKey, d)
+		}
 	}
 	return nil
+}
+
+// setChannelDetailWhenFalseStmt marks one edge of a worker as passed over by
+// its when. A statement of its own rather than a column of the insert, as the
+// worker row's step index is (setStepIndexStmt): a database whose update_db has
+// not added when_false refuses it, and the edge's own row must not be lost for
+// it. The edge is unique per worker: AggregateChannelResults keys it on these
+// three columns.
+const setChannelDetailWhenFalseStmt = `UPDATE jetsapi.pipeline_execution_channel_details
+	SET when_false = true
+	WHERE pipeline_execution_details_key = $1 AND output_type = $2
+	  AND input_channel = $3 AND output_channel = $4`
+
+// markChannelDetailWhenFalse writes when_false on the edge's row, logging and
+// carrying on when it cannot: the record is informational, like the row it
+// annotates.
+func markChannelDetailWhenFalse(dbpool *pgxpool.Pool, pipelineExecutionDetailsKey int, d *ChannelExecutionDetail) {
+	_, err := dbpool.Exec(context.Background(), setChannelDetailWhenFalseStmt,
+		pipelineExecutionDetailsKey, d.OutputType, d.InputChannel, d.OutputChannel)
+	if err != nil {
+		log.Printf("WARNING: could not record that channel '%s' was passed over by its when "+
+			"(pipeline_execution_channel_details.when_false; has update_db run?): %v", d.OutputChannel, err)
+	}
 }

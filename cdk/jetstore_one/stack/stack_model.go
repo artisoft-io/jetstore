@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -94,6 +95,9 @@ type JetStoreStackComponents struct {
 	SourceBucket    awss3.IBucket
 	ExternalBuckets []awss3.IBucket
 	ExternalKmsKeys []awskms.IKey
+	// S3KmsKey is the key of JETS_S3_KMS_KEY_ARN, the one awsi encrypts the objects it
+	// writes with, and the first of ExternalKmsKeys; nil when JETS_S3_KMS_KEY_ARN is unset.
+	S3KmsKey awskms.IKey
 
 	Vpc                     awsec2.IVpc
 	PublicSubnetSelection   *awsec2.SubnetSelection
@@ -123,6 +127,18 @@ type JetStoreStackComponents struct {
 	AgenticDetectTaskDefinition awsecs.FargateTaskDefinition
 	// AgenticDetectUiEnvironment is what the apiserver needs to start that task; nil without it
 	AgenticDetectUiEnvironment map[string]*string
+
+	// HubBucket is nil unless JETS_HUB_ENABLED=true (build_hub.go)
+	HubBucket awss3.Bucket
+	// HubUiEnvironment is the hub and spoke settings the apiserver reads; nil when no
+	// JETS_HUB_* setting is set (build_hub.go)
+	HubUiEnvironment map[string]*string
+	// ApiserverTaskRole is the apiserver's own task role on a hub or a spoke, holding
+	// EcsTaskRole's policy and the hub's grants; nil when no JETS_HUB_* setting is set,
+	// and the apiserver runs as EcsTaskRole (build_hub.go, ApiserverRole)
+	ApiserverTaskRole awsiam.Role
+	// apiserverHubPolicy holds the hub's grants, attached to ApiserverTaskRole alone
+	apiserverHubPolicy awsiam.ManagedPolicy
 
 	UiTaskDefinition awsecs.FargateTaskDefinition
 	UiTaskContainer  awsecs.ContainerDefinition
@@ -160,12 +176,16 @@ type JetStoreStackComponents struct {
 	DeployCpipesPython bool
 
 	// Lambdas Execution Role
-	// applicable to: StatusUpdateLambda, RunReportsLambda, CpipesRunReportsLambda, CpipesNodeLambda,
+	// applicable to: RunReportsLambda, CpipesRunReportsLambda, CpipesNodeLambda,
 	// CpipesNativeNodeLambda, CpipesStartShardingLambda, CpipesStartReducingLambda, SqsRegisterKeyLambda,
 	// ApiGatewayLambda.
 	// Not applicable to SecretRotationLambda, PurgeDataLambda and RegisterKeyV2Lambda: they set no Role
 	// and get a CDK-generated one each, with permissions granted individually.
+	// Not applicable to StatusUpdateLambda either, since 2026-12-20: it runs as
+	// StatusUpdateLambdaRole (status_update_role.go).
 	LambdaExecutionRole awsiam.Role
+	// StatusUpdateLambdaRole is StatusUpdateLambda's role, its own (newStatusUpdateLambdaRole).
+	StatusUpdateLambdaRole awsiam.Role
 
 	StatusUpdateLambda     awslambdago.GoFunction
 	SecretRotationLambda   awslambdago.GoFunction
@@ -256,6 +276,45 @@ func GetS3StagePrefix() string {
 		return stage
 	}
 	return strings.Replace(os.Getenv("JETS_s3_INPUT_PREFIX"), "/input", "/stage", 1)
+}
+
+// GetS3RunManifestPrefix is where a completed run's manifest is written
+// (compute_pipes.WriteRunManifest): JETS_s3_RUN_MANIFEST_PREFIX without a trailing "/", or
+// the input prefix with /input replaced by /run_manifests, as GetS3StagePrefix derives the
+// stage prefix. It is a sibling of the stage and not a folder of it, so a lifecycle rule
+// expiring the stage's working data does not expire the manifest, a published document.
+// The runtime resolves an unset variable the same way (awsi.RunManifestPrefix), so a
+// component the stack does not give it writes to the same place.
+func GetS3RunManifestPrefix() string {
+	if p := strings.TrimSuffix(os.Getenv("JETS_s3_RUN_MANIFEST_PREFIX"), "/"); p != "" {
+		return p
+	}
+	return strings.Replace(os.Getenv("JETS_s3_INPUT_PREFIX"), "/input", "/run_manifests", 1)
+}
+
+// CheckRunManifestPrefix refuses a run manifest prefix that overlaps, as a string, one of
+// the prefixes named: is one of them, starts with one, or is the start of one. S3 lifecycle
+// filters and event notification filters are string prefixes, so a manifest prefix
+// starting with the stage prefix would take the stage's expiration with it, and one
+// starting with the input prefix would notify the register-key Lambda of every manifest.
+// An input prefix with no /input in it derives every prefix to itself, which this refuses
+// too. The cdk app calls it with the input, stage and schema triggers prefixes.
+func CheckRunManifestPrefix(manifest string, named map[string]string) error {
+	if manifest == "" {
+		return fmt.Errorf("the run manifest prefix (JETS_s3_RUN_MANIFEST_PREFIX) is empty")
+	}
+	var msgs []string
+	for name, p := range named {
+		if p != "" && (strings.HasPrefix(manifest, p) || strings.HasPrefix(p, manifest)) {
+			msgs = append(msgs, fmt.Sprintf("%s %q", name, p))
+		}
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	sort.Strings(msgs)
+	return fmt.Errorf("the run manifest prefix (JETS_s3_RUN_MANIFEST_PREFIX) %q overlaps %s: set it, "+
+		"or the input prefix, so that it is apart from each", manifest, strings.Join(msgs, " and "))
 }
 
 func GetS3SchemaTriggersPrefix() string {
@@ -525,8 +584,8 @@ func (jsComp *JetStoreStackComponents) ResolveExternalKmsKey(stack awscdk.Stack)
 	kmsArn := os.Getenv("JETS_S3_KMS_KEY_ARN")
 	if len(kmsArn) > 0 {
 		// Provide the ability to use the kms key
-		jsComp.ExternalKmsKeys = append(jsComp.ExternalKmsKeys,
-			awskms.Key_FromKeyArn(stack, jsii.String("existingKmsKey"), jsii.String(kmsArn)))
+		jsComp.S3KmsKey = awskms.Key_FromKeyArn(stack, jsii.String("existingKmsKey"), jsii.String(kmsArn))
+		jsComp.ExternalKmsKeys = append(jsComp.ExternalKmsKeys, jsComp.S3KmsKey)
 		log.Printf("Resolved main external KMS key '%s'\n", kmsArn)
 	}
 	keysArn := os.Getenv("EXTERNAL_S3_KMS_KEY_ARN")

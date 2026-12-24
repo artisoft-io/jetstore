@@ -46,6 +46,12 @@ const (
 	// watcher, the user deletions it runs after replying, the steps of its
 	// start, and the workspace actions it finishes after replying.
 	SourceApiServer = "apiserver"
+	// The secret rotation Lambda (cdk/jetstore_one/lambdas/rotate_secret),
+	// for the four secrets it rotates and every step of a rotation.
+	SourceRotateSecret = "rotate_secret"
+	// The update_db binary, for what it finds while loading JetStore's own
+	// init script, jets_init_db.sql.
+	SourceUpdateDb = "update_db"
 )
 
 // The event codes in use.
@@ -71,10 +77,30 @@ const (
 	// VALID: rows written since it was added are checked, those rows are
 	// not. Reported by every migration until no row violates it. A warning.
 	CheckConstraintNotValid = "check_constraint_not_valid"
+	// A unique index of a system table that the migration did not create,
+	// because rows hold the same value of it; details name the rows' values.
+	// Reported by every migration until none does, and the migration that
+	// finds none creates it. A warning.
+	UniqueIndexNotCreated = "unique_index_not_created"
+	// A platform client of jets_init_db.sql (Any, JetsA) that the script did
+	// not insert, because a client of the installation holds its name in
+	// another letter case and the unique index on lower(client) refuses a
+	// second; details name both. Reported by every base init until the other
+	// client is renamed or deleted, and that init inserts the platform
+	// client. A warning.
+	PlatformClientNotInserted = "platform_client_not_inserted"
 	// The secrets rotated and an apiserver task did not reload them (the API
 	// secret, the database connection, the restricted logins or the
 	// encryption key). An error.
 	SecretRotationFailed = "secret_rotation_failed"
+	// A step of a secret's rotation failed in the rotation Lambda
+	// (createSecret, setSecret, testSecret or finishSecret), so the secret was
+	// not rotated; details name the secret's role and name, the step, the
+	// version and, for the database secret's test, whether the password was
+	// reverted. Secrets Manager tries the rotation again. An error. Not
+	// secret_rotation_failed, which is the apiserver not reloading secrets that
+	// did rotate.
+	SecretRotationStepFailed = "secret_rotation_step_failed"
 	// A run of the user deletions queued in session_deletion stopped before
 	// it finished; the sessions it did not reach stay queued. An error.
 	SessionDeletionsFailed = "session_deletions_failed"
@@ -86,6 +112,11 @@ const (
 	// the workspace overrides from the database; details.step says which.
 	// A warning.
 	StartupStepFailed = "startup_step_failed"
+	// A pipeline configuration that reads a process input of another client
+	// (jets/crossclient), one event per input, reported at each apiserver
+	// start until the row is corrected. Client is the pipeline's. A warning:
+	// the apiserver starts, and the save and the load refuse new ones.
+	PipelineReadsOtherClientInput = "pipeline_reads_other_client_input"
 )
 
 // Event is one row of jetsapi.reported_event. Client, SessionId and PeKey are

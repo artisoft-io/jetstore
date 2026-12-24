@@ -42,7 +42,8 @@ afterEach(() => {
 });
 
 type Reply = { status?: number; body: unknown };
-type Sent = { path: string; body: Record<string, unknown> };
+/** A request the stub answered; `background` when it carried `X-Jets-Background`. */
+type Sent = { path: string; body: Record<string, unknown>; background: boolean };
 
 /**
  * An ApiClient with a live session whose calls are answered from a per-action
@@ -68,7 +69,11 @@ async function clientWith(
       );
     }
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-    sent.push({ path: new URL(String(url), "http://x").pathname, body });
+    sent.push({
+      path: new URL(String(url), "http://x").pathname,
+      body,
+      background: new Headers(init?.headers).has("X-Jets-Background"),
+    });
     const entry = script[String(body["action"])];
     const reply = typeof entry === "function" ? entry(body) : entry;
     if (!reply) return new Response(JSON.stringify({ error: "no script" }), { status: 500 });
@@ -495,6 +500,38 @@ describe("the run screen", () => {
     expect(screen.getAllByRole("button", { name: "Accept" }).length).toBe(1);
   });
 
+  it("runs a preview a hub-requested run owes, as the person, before Accept", async () => {
+    const owed = { ...ddlAwaiting, preview: null, preview_owed: true };
+    const { api, actions } = await clientWith(
+      {
+        ...sessionsScript(),
+        get_run: { body: { run: runWith("paused", [queryDone, owed], { started_by: "hub_control" }) } },
+        preview: { body: { run: runWith("paused", [queryDone, ddlAwaiting], { started_by: "hub_control" }) } },
+      },
+      ["runbook_execute", "workspace_ide"],
+    );
+    renderAt(api, "/runbooks/run/12");
+    const panel = await screen.findByRole("region", { name: "Confirm make_scratch" });
+    // The statement is shown; the preview is owed, and Accept waits for it.
+    expect(within(panel).getByLabelText("Statement").textContent).toBe(ddlAwaiting.sql);
+    expect(within(panel).getByText(/The preview has not run/)).toBeTruthy();
+    expect((within(panel).getByRole("button", { name: "Accept" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(panel).getByRole("button", { name: "Deny" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(panel).getByRole("button", { name: "Run the preview" }));
+    await within(panel).findByText("DELETE 0");
+    expect(actions("preview")[0]!.body).toEqual({ action: "preview", run_key: 12, step_key: 103 });
+    expect((within(panel).getByRole("button", { name: "Accept" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(panel).queryByRole("button", { name: "Run the preview" })).toBeNull();
+  });
+
+  it("offers the owed preview only to a person who may preview it", async () => {
+    const owed = { ...ddlAwaiting, preview: null, preview_owed: true };
+    const { api } = await clientWith({ ...sessionsScript(), get_run: { body: { run: runWith("paused", [owed]) } } });
+    renderAt(api, "/runbooks/run/12");
+    const panel = await screen.findByRole("region", { name: "Confirm make_scratch" });
+    expect((within(panel).getByRole("button", { name: "Run the preview" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("accepts with the comment, and sends no actor", async () => {
     const { api, actions } = await clientWith({
       ...sessionsScript(),
@@ -801,6 +838,32 @@ describe("the run screen", () => {
     expect(screen.getByText(/2026-11-06T18:05:00Z by engineer@example.com/)).toBeTruthy();
   });
 
+  it("offers to send the rows to the hub only for a run a hub requested", async () => {
+    const result = { body: { result: { format: 1, runbook: "r", workspace: "jets_ws", run_key: 12, status: "completed" } } };
+    // A person's run: no checkbox, and the release sends no option.
+    const mine = runWith("completed", [queryDone], { finished_at: "2026-11-06T18:01:00Z" });
+    const first = await clientWith({ ...sessionsScript(), get_run: { body: { run: mine } }, release: result });
+    const view = renderAt(first.api, "/runbooks/run/12");
+    fireEvent.click(await screen.findByRole("button", { name: "Release" }));
+    await answerConfirm("OK");
+    await waitFor(() => expect(first.actions("release").length).toBe(1));
+    expect(screen.queryByLabelText(/rows to the hub/)).toBeNull();
+    expect(first.actions("release")[0]!.body).toEqual({ action: "release", run_key: 12 });
+    view.unmount();
+
+    // A hub's run: the checkbox, off by default, and sent when ticked.
+    const hubs = { ...mine, hub_requested: true, started_by: "hub_control" };
+    const second = await clientWith({ ...sessionsScript(), get_run: { body: { run: hubs } }, release: result });
+    renderAt(second.api, "/runbooks/run/12");
+    const box = (await screen.findByLabelText(/rows to the hub/)) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    await answerConfirm("OK");
+    await waitFor(() => expect(second.actions("release").length).toBe(1));
+    expect(second.actions("release")[0]!.body).toEqual({ action: "release", run_key: 12, send_rows_to_hub: true });
+  });
+
   it("downloads a released run's result through export", async () => {
     const done = runWith("completed", [queryDone], { released_at: "2026-11-06T18:05:00Z", released_by: "engineer@example.com" });
     const result = { format: 1, runbook: "example_health_check", workspace: "jets_ws", run_key: 12, status: "completed" };
@@ -879,5 +942,21 @@ describe("the run screen", () => {
     renderAt(api, "/runbooks/run/12");
     await screen.findByText(/do not hold the runbook_execute capability/);
     expect(sent.length).toBe(0);
+  });
+});
+
+describe("the Run screen's poll", () => {
+  it("re-reads a working run as a background request, and the first read is not", async () => {
+    const { api, actions } = await clientWith({
+      ...sessionsScript(),
+      get_runbook: { body: { runbook: healthDoc, findings: [], sql_files: {} } },
+      get_run: { body: { run: runWith("running", []) } },
+    });
+    renderAt(api, "/runbooks/run/12", 20);
+    await waitFor(() => expect(actions("get_run").length).toBeGreaterThanOrEqual(3));
+    const reads = actions("get_run").map((s) => s.background);
+    // A poll must not keep an idle session alive (api/client.ts).
+    expect(reads[0]).toBe(false);
+    expect(reads.slice(1).every((b) => b)).toBe(true);
   });
 });

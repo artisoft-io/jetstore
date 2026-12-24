@@ -200,14 +200,14 @@ def test_an_operator_outside_the_subset_names_the_task_that_owes_it():
         columns.build_record_expression(
             expr(
                 lhs=expr(type="select", expr="a"),
-                op="+",
-                rhs=expr(type="value", expr="1"),
+                op="CONTAINS",
+                rhs=expr(type="value", expr="'1'"),
             ),
             SOURCE,
             None,
         )
-    assert "'+'" in str(exc.value)
-    assert expressions.OWED_ELSEWHERE["+"] in str(exc.value)
+    assert "'CONTAINS'" in str(exc.value)
+    assert expressions.OWED_ELSEWHERE["CONTAINS"] in str(exc.value)
 
 
 @pytest.mark.parametrize("leaf", ["expr_proxy", "function"])
@@ -385,6 +385,140 @@ def test_case_with_no_legs_is_refused():
         build(expr(type="case", name="x"))
 
 
+def kind_is(kind: str) -> Spec:
+    return expr(
+        lhs=expr(type="select", expr="a"),
+        op="==",
+        rhs=expr(type="value", expr=f"'{kind}'"),
+    )
+
+
+def case_on_a(then: list, else_expr: list | None = None) -> Spec:
+    """One branch, for the rows whose `a` is `'a'`; Go's `caseSpec`."""
+    return expr(
+        type="case",
+        name="x",
+        case_expr=[Spec(when=kind_is("a"), then=then)],
+        else_expr=else_expr,
+    )
+
+
+COUNT_X = expr(type="count", name="x", expr="*")
+COUNT_Y = expr(type="count", name="y", expr="*")
+VALUE_Y = expr(type="value", name="y", expr="'a'")
+ROWS = [["a"], ["a"], ["a"], ["b"], ["b"]]
+ONLY_B = [["b"], ["b"]]
+
+
+@pytest.mark.parametrize(
+    ("spec", "rows", "want"),
+    [
+        pytest.param(case_on_a([COUNT_X]), ROWS, 3, id="count in the branch taken"),
+        pytest.param(case_on_a([VALUE_Y], [COUNT_X]), ROWS, 2, id="count in else"),
+        pytest.param(
+            case_on_a([COUNT_X]), ONLY_B, 0, id="count in a branch no row took"
+        ),
+        pytest.param(
+            case_on_a([COUNT_Y], [COUNT_X]), [["a"]], 0, id="count in else no row took"
+        ),
+        pytest.param(
+            case_on_a([COUNT_X], [COUNT_Y]),
+            [],
+            None,
+            id="count in a case that read no row",
+        ),
+        pytest.param(
+            case_on_a(
+                [
+                    expr(
+                        type="case",
+                        name="x",
+                        case_expr=[Spec(when=kind_is("c"), then=[COUNT_X])],
+                    )
+                ]
+            ),
+            ROWS,
+            0,
+            id="count in a nested case no row took",
+        ),
+        pytest.param(
+            case_on_a(
+                [
+                    expr(
+                        type="case",
+                        name="x",
+                        case_expr=[Spec(when=kind_is("b"), then=[COUNT_X])],
+                    )
+                ]
+            ),
+            ONLY_B,
+            0,
+            id="count in a nested case whose outer branch no row took",
+        ),
+        pytest.param(
+            case_on_a([expr(type="value", name="x", expr="'v'")]),
+            ROWS,
+            "v",
+            id="a value in a branch is unchanged",
+        ),
+    ],
+)
+def test_a_case_tells_every_branch_a_row_was_read(spec: Spec, rows: list, want: object):
+    """Go's `TestCaseAggregateIsDone`, its rows over the types this node builds.
+
+    The case reads each row, tells every branch it did (`rowRead`), and calls
+    `done` on every branch at the end (`doneBranches`): a count in a branch no
+    row took is 0 once a row is read, and null when none was.
+    """
+    evaluator = build(spec)
+    row: list = [None, None]
+    for record in rows:
+        evaluator.update(row, record)
+    evaluator.done(row)
+    assert row[0] == want
+
+
+class _Closing:
+    """An evaluator that records its `done` and may fail in it."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.closed = 0
+        self.fail = fail
+
+    def update(self, current_value: list, record: list) -> None:
+        return None
+
+    def done(self, current_value: list) -> None:
+        self.closed += 1
+        if self.fail:
+            raise ColumnFailed("boom")
+
+
+def test_a_case_closes_every_branch_taken_or_not():
+    then, other = _Closing(), _Closing()
+    evaluator = columns.CaseColumn(
+        legs=((kind_is_built("a"), (then,)),), else_legs=(other,)
+    )
+    evaluator.update([None, None], ["a"])
+    evaluator.done([None, None])
+    assert (then.closed, other.closed) == (1, 1)
+
+
+def test_a_case_names_the_branch_whose_done_failed():
+    evaluator = columns.CaseColumn(
+        legs=((kind_is_built("a"), (_Closing(fail=True),)),), else_legs=()
+    )
+    with pytest.raises(ColumnFailed, match="done on case_expr then clause #0: boom"):
+        evaluator.done([None, None])
+    evaluator = columns.CaseColumn(legs=(), else_legs=(_Closing(fail=True),))
+    with pytest.raises(ColumnFailed, match="done on case_expr else clause: boom"):
+        evaluator.done([None, None])
+
+
+def kind_is_built(kind: str) -> object:
+    return columns.build_record_expression(kind_is(kind), SOURCE, None)
+
+
 def test_case_reports_which_leg_failed():
     evaluator = build(
         case(
@@ -470,10 +604,22 @@ def test_a_where_clause_that_is_not_an_int_raises_where_go_panics():
 
 
 def test_a_where_clause_evaluating_to_null_drops_the_value():
+    # The row is read and not counted, so the count is 0 rather than null
+    # (`countColumnEval.rowRead`, Go since 2026-12-20).
     spec = expr(type="count", name="x", expr="*", where=expr(type="value", expr="NULL"))
     row: list = [None, None]
     build(spec).update(row, ["p"])
-    assert row[0] is None
+    assert row[0] == 0
+
+
+def test_a_count_that_read_no_row_is_null_and_one_that_counted_none_is_zero():
+    evaluator = build(expr(type="count", name="x", expr="b"))
+    untouched: list = [None, None]
+    evaluator.done(untouched)
+    assert untouched[0] is None
+    row: list = [None, None]
+    evaluator.update(row, ["p", None])
+    assert row[0] == 0
 
 
 @pytest.mark.parametrize(
@@ -494,34 +640,205 @@ def test_sum_adds_the_pairs_go_s_add_states(values: list, total: object):
     assert row[0] == total
 
 
-def test_sum_over_a_text_column_fails_on_the_second_record_as_it_does_in_go():
+_INT64_MAX = (1 << 63) - 1
+_INT64_MIN = -(1 << 63)
+
+
+@pytest.mark.parametrize(
+    ("values", "total"),
+    [
+        ([_INT64_MAX, 1], _INT64_MIN),
+        ([_INT64_MIN, -1], _INT64_MAX),
+        ([_INT64_MAX, _INT64_MAX], -2),
+        ([_INT64_MAX, "1"], _INT64_MIN),
+        ([_INT64_MAX - 1, 1], _INT64_MAX),
+        ([_INT64_MAX, 1.0], float(_INT64_MAX) + 1.0),
+    ],
+)
+def test_an_int_sum_wraps_at_64_bits_as_go_s_add_does(values: list, total: object):
+    """Go's `int` is 64 bits and wraps on overflow; a double does not wrap."""
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [None, None]
+    for value in values:
+        evaluator.update(row, [value])
+    assert row[0] == total
+    assert type(row[0]) is type(total)
+
+
+def _ignored(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "cpipes_node.columns"]
+
+
+def test_sum_over_a_text_column_holds_its_first_value_and_ignores_the_rest_as_go_does(
+    caplog: pytest.LogCaptureFixture,
+):
     """**This is a fact about the Go engine rather than about this one.**
 
     `add`'s switch has cases for `int`, `int64` and `float64` on the *left* and
     none for `string`. A null running total takes the first value verbatim — and
     uncast, when the spec states no `as_rdf_type` — so summing a column of
-    numeric *text* leaves a string on the left and the second record errors.
+    numeric *text* leaves a string on the left and `add` fails on every later
+    record. **Since 2026-12-20 Go ignores and logs each such value**
+    (`aggregateRejects`) where it failed the step, so the sum is the first text.
 
     Every cell read out of a CSV is text, so this reaches the authored QC pipelines directly: a QC
     pipeline summing a money column off a stage file must state
     `as_rdf_type: double`, and `as_rdf_type` is refused by this node's subset. It
     is asserted here rather than left to be met inside a pipeline, because the
-    failure is on the *second* record and a one-row test would pass.
+    difference is on the *second* record and a one-row test would pass.
     """
     evaluator = build(expr(type="sum", name="x", expr="a"))
     row: list = [None, None]
-    evaluator.update(row, ["1"])
-    assert row[0] == "1"
-    with pytest.raises(ColumnFailed, match="unsupported types: \\(str, str\\)"):
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, ["1"])
         evaluator.update(row, ["2"])
+    assert row[0] == "1"
+    assert _ignored(caplog) == [
+        (
+            "sum aggregate on column 'x': value ignored: 2 (string): "
+            "add called with unsupported types: (string, string)"
+        )
+    ]
 
 
-def test_sum_refuses_a_pair_nothing_states_can_be_added():
+@pytest.mark.parametrize(
+    ("first", "text", "message"),
+    [
+        (1, "1.0", 'strconv.Atoi: parsing "1.0": invalid syntax'),
+        (1, " 2", 'strconv.Atoi: parsing " 2": invalid syntax'),
+        (1, "1_0", 'strconv.Atoi: parsing "1_0": invalid syntax'),
+        (1.5, " 2", 'strconv.ParseFloat: parsing " 2": invalid syntax'),
+        (1.5, "-nan", 'strconv.ParseFloat: parsing "-nan": invalid syntax'),
+    ],
+)
+def test_sum_reads_a_text_as_go_s_add_does(
+    first: object, text: str, message: str, caplog: pytest.LogCaptureFixture
+):
+    """`add` reads a text with `strconv.Atoi` beside an int, not `String2Int`,
+    and with `strconv.ParseFloat` beside a double: a text it cannot read is
+    ignored and logged with Go's error, word for word, and the sum is kept."""
     evaluator = build(expr(type="sum", name="x", expr="a"))
     row: list = [None, None]
-    evaluator.update(row, [1])
-    with pytest.raises(ColumnFailed, match="unsupported types"):
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [first])
+        evaluator.update(row, [text])
+        evaluator.update(row, [first])
+    assert row[0] == first + first
+    assert _ignored(caplog) == [
+        f"sum aggregate on column 'x': value ignored: {text} (string): {message}"
+    ]
+
+
+def test_sum_ignores_a_pair_nothing_states_can_be_added(caplog: pytest.LogCaptureFixture):
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [None, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [1])
         evaluator.update(row, [{"not": "a number"}])
+    assert row[0] == 1
+    assert _ignored(caplog)[0].endswith("add called with unsupported types: (int, dict)")
+
+
+def test_a_bool_is_not_a_number_to_add(caplog: pytest.LogCaptureFixture):
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [1, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [True])
+    assert row[0] == 1
+    assert _ignored(caplog) == [
+        (
+            "sum aggregate on column 'x': value ignored: True (bool): "
+            "add called with unsupported types: (int, bool)"
+        )
+    ]
+
+
+def test_an_aggregate_reports_ten_values_and_then_says_it_stops(
+    caplog: pytest.LogCaptureFixture,
+):
+    """`maxAggregateRejectsLogged`: ten lines, then one, then none."""
+    evaluator = build(expr(type="sum", name="x", expr="a"))
+    row: list = [None, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [1])
+        for _ in range(25):
+            evaluator.update(row, ["z"])
+        evaluator.update(row, [2])
+    assert row[0] == 3
+    lines = _ignored(caplog)
+    assert len(lines) == columns.MAX_AGGREGATE_REJECTS_LOGGED + 1 == 11
+    assert lines[-1] == (
+        "sum aggregate on column 'x': more than 10 values ignored, stop reporting them"
+    )
+
+
+def _where_on_a_number(kind: str, column: str = "a") -> Spec:
+    return expr(
+        type=kind,
+        name="x",
+        expr=column,
+        where=expr(
+            lhs=expr(type="select", expr="b"),
+            op="<",
+            rhs=expr(type="value", expr="1.5"),
+        ),
+    )
+
+
+@pytest.mark.parametrize("kind", ["count", "sum"])
+def test_a_where_that_cannot_be_evaluated_skips_the_row_as_go_s_does(
+    kind: str, caplog: pytest.LogCaptureFixture
+):
+    """`whereMatches`: a row whose `where` fails does not match it, and is
+    logged; the rows around it are counted as before (Go since 2026-12-20)."""
+    evaluator = build(_where_on_a_number(kind))
+    row: list = [None, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        evaluator.update(row, [5, "1"])
+        evaluator.update(row, [7, "x"])
+        evaluator.update(row, [9, "1.2"])
+    assert row[0] == (2 if kind == "count" else 14)
+    assert _ignored(caplog) == [
+        (
+            f"{kind} aggregate on column 'x': row skipped, its where cannot be "
+            "evaluated: opLT string and double, string not a double: "
+            'strconv.ParseFloat: parsing "x": invalid syntax'
+        )
+    ]
+
+
+def test_a_where_skips_ten_rows_aloud_and_then_says_it_stops(
+    caplog: pytest.LogCaptureFixture,
+):
+    evaluator = build(_where_on_a_number("count", "*"))
+    row: list = [None, None]
+    with caplog.at_level("INFO", logger="cpipes_node.columns"):
+        for _ in range(12):
+            evaluator.update(row, [1, "x"])
+    assert row[0] == 0
+    lines = _ignored(caplog)
+    assert len(lines) == 11
+    assert lines[-1] == (
+        "count aggregate on column 'x': more than 10 rows skipped for their where, "
+        "stop reporting them"
+    )
+
+
+def test_a_where_this_node_cannot_answer_still_stops_the_run():
+    """A refusal is not a skipped row: Go would have answered, so the row may
+    not be skipped in its place."""
+    spec = expr(
+        type="count",
+        name="x",
+        expr="*",
+        where=expr(
+            lhs=expr(type="select", expr="a"),
+            op="COUNT_MATCHING_REGEX",
+            rhs=expr(type="select", expr="b"),
+        ),
+    )
+    with pytest.raises(expressions.ExpressionUnsupported):
+        build(spec).update([None, None], ["x", "\\p{L}"])
 
 
 def test_sum_needs_a_column_name():
@@ -530,9 +847,3 @@ def test_sum_needs_a_column_name():
     with pytest.raises(ColumnError, match="must have Expr"):
         build(expr(type="sum", name="x"))
 
-
-def test_a_bool_is_not_a_number_to_add():
-    evaluator = build(expr(type="sum", name="x", expr="a"))
-    row: list = [1, None]
-    with pytest.raises(ColumnFailed, match="unsupported types"):
-        evaluator.update(row, [True])

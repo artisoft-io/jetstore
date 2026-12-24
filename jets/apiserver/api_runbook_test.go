@@ -54,6 +54,9 @@ func (f *fakeRunbookOps) Accept(_ context.Context, actor string, key, step int64
 func (f *fakeRunbookOps) Deny(_ context.Context, actor string, key, step int64, c string) (*map[string]any, error) {
 	return f.note("deny", actor, key, step, c)
 }
+func (f *fakeRunbookOps) Preview(_ context.Context, actor string, key, step int64) (*map[string]any, error) {
+	return f.note("preview", actor, key, step)
+}
 func (f *fakeRunbookOps) Continue(_ context.Context, actor string, key int64, step *int64) (*map[string]any, error) {
 	return f.note("continue", actor, key, step)
 }
@@ -69,8 +72,8 @@ func (f *fakeRunbookOps) Abort(_ context.Context, actor string, key int64) (*map
 func (f *fakeRunbookOps) Record(_ context.Context, actor string, key, step int64, v map[string]json.RawMessage) (*map[string]any, error) {
 	return f.note("record", actor, key, step, v)
 }
-func (f *fakeRunbookOps) Release(_ context.Context, actor string, key int64) (*map[string]any, error) {
-	return f.note("release", actor, key)
+func (f *fakeRunbookOps) Release(_ context.Context, actor string, key int64, opts datatable.ReleaseOptions) (*map[string]any, error) {
+	return f.note("release", actor, key, opts)
 }
 func (f *fakeRunbookOps) Export(_ context.Context, key int64) (*map[string]any, error) {
 	return f.note("export", key)
@@ -95,13 +98,15 @@ func TestRunbookDispatchReachesEveryAction(t *testing.T) {
 		{`{"action":"get_run","run_key":7}`, `get_run [7]`},
 		{`{"action":"accept","run_key":7,"step_key":9,"comment":"ok"}`, `accept ["ke@x",7,9,"ok"]`},
 		{`{"action":"deny","run_key":7,"step_key":9}`, `deny ["ke@x",7,9,""]`},
+		{`{"action":"preview","run_key":7,"step_key":9}`, `preview ["ke@x",7,9]`},
 		{`{"action":"continue","run_key":7,"step_key":9}`, `continue ["ke@x",7,9]`},
 		{`{"action":"skip","run_key":7}`, `skip ["ke@x",7,null]`},
 		{`{"action":"retry","run_key":7,"step_key":9}`, `retry ["ke@x",7,9]`},
 		{`{"action":"abort","run_key":7}`, `abort ["ke@x",7]`},
 		{`{"action":"record","run_key":7,"step_key":9,"values":{"at":"2026-11-06T17:00:00Z"}}`,
 			`record ["ke@x",7,9,{"at":"2026-11-06T17:00:00Z"}]`},
-		{`{"action":"release","run_key":7}`, `release ["ke@x",7]`},
+		{`{"action":"release","run_key":7}`, `release ["ke@x",7,{"send_rows_to_hub":false}]`},
+		{`{"action":"release","run_key":7,"send_rows_to_hub":true}`, `release ["ke@x",7,{"send_rows_to_hub":true}]`},
 		{`{"action":"export","run_key":7}`, `export [7]`},
 	}
 	for _, c := range cases {
@@ -137,6 +142,7 @@ func TestRunbookDispatchRefusesMalformedRequests(t *testing.T) {
 		`{"action":"get_run"}`,
 		`{"action":"accept","run_key":7}`,
 		`{"action":"deny","step_key":9}`,
+		`{"action":"preview","run_key":7}`,
 		`{"action":"record","run_key":7}`,
 		`{"action":"release"}`,
 	} {

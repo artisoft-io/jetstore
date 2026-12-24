@@ -87,7 +87,8 @@ func ViewStatement(t testing.TB, name string) string {
 // database from name and dropped when the test ends (jets/dbtest): the jetsapi
 // tables of jets_schema.json, the views pipeline_execution_history and
 // input_registry_live, an empty public schema for domain tables, and one
-// source_period row, key 1.
+// source_period row, key 1, with the key's sequence past it, so a period added
+// without a key (datatable.InsertSourcePeriod) takes key 2.
 func DB(t *testing.T, name string) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("JETS_TEST_DSN")
@@ -126,7 +127,8 @@ func DB(t *testing.T, name string) *pgxpool.Pool {
 		t.Fatalf("creating input_registry_live: %v", err)
 	}
 	if _, err = pool.Exec(ctx, `INSERT INTO jetsapi.source_period
-		(key, year, month, day, month_period, week_period, day_period) VALUES (1, 2026, 1, 1, 313, 1357, 9497)`); err != nil {
+		(key, year, month, day, month_period, week_period, day_period) VALUES (1, 2026, 1, 1, 313, 1357, 9497);
+		SELECT setval(pg_get_serial_sequence('jetsapi.source_period', 'key'), 1)`); err != nil {
 		t.Fatal(err)
 	}
 	return pool

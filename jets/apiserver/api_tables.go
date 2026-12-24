@@ -1,16 +1,17 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/awsi"
+	"github.com/artisoft-io/jetstore/jets/compute_pipes"
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/user"
 	"go.uber.org/zap"
@@ -78,7 +79,7 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
-		obj, err := awsi.DownloadBufFromS3(fmt.Sprintf("%s/%s", stagePrefix, filePath))
+		obj, err := downloadStageFile(filePath, stagePrefix, awsi.JetStoreRunManifestPrefix(), awsi.DownloadBufFromS3)
 		if err != nil {
 			code := stageFetchStatus(err)
 			err = fmt.Errorf("error: failed to fetch file from stage: %v", err)
@@ -93,7 +94,8 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 		// **A second route to a gated table, and it was the ungated one** (a
 		// capability sweep, 2026-08-25). insert_rows on jetsapi.pipeline_execution_status
 		// resolves sqlInsertStmts and is refused without run_pipelines; this arm
-		// hand-writes the same INSERT, resolves no statement, and inherited no
+		// hand-writes the same INSERT (in datatable.ResubmitPipeline since
+		// 2026-12-20), resolves no statement, and inherited no
 		// capability -- then calls StartPendingTasks, so it does not merely record a
 		// run, it starts one. It stamps the token's user onto the row, which is the
 		// same pairing found on other routes: careful about attribution, silent about
@@ -104,8 +106,6 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			ERROR(w, code, err)
 			return
 		}
-		results = &map[string]any{}
-		code = 200
 		sid, ok := dataTableAction.Data[0]["session_id"].(string)
 		if !ok {
 			err = fmt.Errorf("error: session_id must be string in resubmit_pipeline")
@@ -119,45 +119,14 @@ func (server *Server) DoDataTableAction(w http.ResponseWriter, r *http.Request) 
 			ERROR(w, 400, err)
 			return
 		}
-		// Refuse a run whose input was purged, rather than start one that fails at
-		// its first step
-		if err = datatable.CheckResubmittable(context.TODO(), server.dbpool, sid); err != nil {
-			log.Printf("Error: %v", err)
-			ERROR(w, 400, err)
-			return
-		}
-		newSessionId, err := datatable.ReserveSessionId(server.dbpool)
+		// The copy, refused when the run cannot be resubmitted, and its answer:
+		// the new session and the pipeline configurations of its runs, a run
+		// whose configuration was replaced by a reload copied with the one that
+		// replaced it (datatable.ResubmitPipeline, since 2026-12-20).
+		results, code, err = ctx.ResubmitPipeline(sid, user, os.Getenv("WORKSPACE"))
 		if err != nil {
-			log.Printf("Error: %v", err)
-			ERROR(w, 400, err)
-			return
-		}
-		// datatable.ResubmitPipelineStmt says what is copied and what is not.
-		stmt := datatable.ResubmitPipelineStmt
-		// The copy reads the same input sessions as the runs it copies, so it is
-		// guarded as InsertPipelineExecutionStatus guards a start: in one
-		// transaction, each input session locked and refused with 409 when it is
-		// queued for deletion or deleted.
-		tx, err := server.dbpool.Begin(context.TODO())
-		if err != nil {
-			log.Printf("Error: %v", err)
-			ERROR(w, http.StatusInternalServerError, err)
-			return
-		}
-		defer tx.Rollback(context.Background())
-		if code, err = datatable.GuardResubmission(context.TODO(), tx, sid); err != nil {
 			log.Printf("Error: %v", err)
 			ERROR(w, code, err)
-			return
-		}
-		_, err = tx.Exec(context.TODO(), stmt, newSessionId, user, sid, os.Getenv("WORKSPACE"))
-		if err == nil {
-			err = tx.Commit(context.TODO())
-		}
-		if err != nil {
-			err = fmt.Errorf("error: failed resubmit to database: %v", err)
-			log.Printf("Error: %v", err)
-			ERROR(w, 400, err)
 			return
 		}
 		// Start the pending task and check for timeouts
@@ -433,6 +402,42 @@ func addToken(r *http.Request, results *map[string]any) {
 	if ok {
 		(*results)["token"] = token[0]
 	}
+}
+
+// stageFetchKeys are the object keys fetch_file_from_stage reads filePath from,
+// in the order it tries them: the stage's, but for a run manifest.
+//
+// A run manifest (a path whose file name is compute_pipes.RunManifestFileName)
+// is written under the run manifest prefix, not the stage
+// (compute_pipes.WriteRunManifest), so it is read there first, and then from the
+// stage, where a manifest written before the two were apart still is. The
+// request names the path under the stage either way
+// (process_name=<p>/session_id=<s>/run_manifest.json), which is the layout of
+// both, so the Pipeline Status screen's Get Run Manifest reads a manifest of
+// either age with the document it has.
+func stageFetchKeys(filePath, stage, manifests string) []string {
+	stageKey := fmt.Sprintf("%s/%s", stage, filePath)
+	if path.Base(filePath) != compute_pipes.RunManifestFileName || manifests == stage {
+		return []string{stageKey}
+	}
+	return []string{fmt.Sprintf("%s/%s", manifests, filePath), stageKey}
+}
+
+// downloadStageFile reads filePath from the first of its stageFetchKeys that
+// has it. When none does it answers the first key's error, so a manifest that
+// exists in neither place is reported missing as it was before.
+func downloadStageFile(filePath, stage, manifests string, download func(string) ([]byte, error)) ([]byte, error) {
+	var first error
+	for _, key := range stageFetchKeys(filePath, stage, manifests) {
+		obj, err := download(key)
+		if err == nil {
+			return obj, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return nil, first
 }
 
 // stageFetchStatus is the status fetch_file_from_stage answers a failed download

@@ -39,7 +39,7 @@ func (cpCtx *ComputePipesContext) StartComputePipes(dbpool *pgxpool.Pool,
 			cpErr := errors.New(buf.String())
 			log.Println(cpErr)
 			cpCtx.ErrCh <- cpErr
-			close(cpCtx.Done)
+			closeDone(cpCtx.Done)
 			close(cpCtx.ChResults.Copy2DbResultCh)
 			close(cpCtx.ChResults.WritePartitionsResultCh)
 			close(cpCtx.ChResults.JetrulesWorkerResultCh)
@@ -73,7 +73,7 @@ func (cpCtx *ComputePipesContext) StartComputePipes(dbpool *pgxpool.Pool,
 		if err != nil {
 			log.Println("error in lookupManager.PrepareLookupTables:", err)
 			cpCtx.ErrCh <- err
-			close(cpCtx.Done)
+			closeDone(cpCtx.Done)
 		}
 	}()
 
@@ -355,24 +355,17 @@ func (cpCtx *ComputePipesContext) StartComputePipes(dbpool *pgxpool.Pool,
 				tableName)
 			goto gotError
 		}
-		outChannel = channelRegistry.ComputeChannels[cpCtx.CpConfig.OutputTables[i].ChannelSpecName]
-		if outChannel == nil {
-			cpErr = fmt.Errorf("error: invalid Compute Pipes configuration: channel_spec_name '%s' not found for Output table %s",
-				cpCtx.CpConfig.OutputTables[i].ChannelSpecName,
-				tableName)
+		outChannel, err = channelRegistry.outputTableChannel(cpCtx.CpConfig.OutputTables[i])
+		if err != nil {
+			cpErr = fmt.Errorf("error: invalid Compute Pipes configuration: %v for Output table %s", err, tableName)
 			goto gotError
 		}
-		channelRegistry.OutputTableChannels = append(channelRegistry.OutputTableChannels, cpCtx.CpConfig.OutputTables[i].ChannelSpecName)
+		channelRegistry.OutputTableChannels = append(channelRegistry.OutputTableChannels, outChannel.Name)
 		if cpCtx.CpConfig.ClusterConfig.IsDebugMode {
 			log.Println("*** Channel for Output Table", tableIdentifier, "is:", outChannel.Name)
 		}
-		// The DAG edge this writer is: from the channel named by
-		// channel_spec_name to the output table, named by its key rather than
-		// by tableIdentifier — the table name is env-var substituted and is not
-		// unique across the output_tables entries of a config.
-		wt = NewWriteTableSource(outChannel.Channel, tableIdentifier, outChannel.Config.Columns,
-			cpCtx.CpConfig.OutputTables[i].ChannelSpecName, cpCtx.CpConfig.OutputTables[i].Key,
-			cpCtx.CpConfig.OutputTables[i].ChannelSpecName, cpCtx.Done, cpCtx.ErrCh)
+		wt = channelRegistry.newOutputTableWriter(outChannel, tableIdentifier,
+			cpCtx.CpConfig.OutputTables[i], cpCtx.Done, cpCtx.ErrCh)
 		table = make(chan ComputePipesResult, 1)
 		cpCtx.ChResults.Copy2DbResultCh <- table
 		go wt.WriteTable(dbpool, cpCtx.Done, table)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artisoft-io/jetstore/jets/platformclient"
 	"github.com/artisoft-io/jetstore/jets/schema"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,17 +39,15 @@ func SaveClientConfig(dbpool *pgxpool.Pool, workspaceName, clientName, userEmail
 // AllClients is the client the export dialog sends to export every client.
 const AllClients = "*"
 
-// PlatformClients are the clients jets_init_db.sql writes itself, with their
-// process inputs. No workspace carries their configuration, so an export of
-// all clients leaves them out: a workspace script for one of them would write
-// JetStore's own rows a second time.
-var PlatformClients = []string{"Any", "JetsA"}
-
 // ExportableClients is every registered client but JetStore's own, by name:
-// the clients an export of all clients writes.
+// the clients an export of all clients writes. The platform clients
+// (platformclient.Names) are the clients jets_init_db.sql writes itself, with
+// their process inputs. No workspace carries their configuration, so an export
+// of all clients leaves them out: a workspace script for one of them would
+// write JetStore's own rows a second time.
 func ExportableClients(dbpool *pgxpool.Pool) ([]string, error) {
 	rows, err := dbpool.Query(context.Background(),
-		`SELECT client FROM jetsapi.client_registry WHERE client <> ALL($1) ORDER BY client`, PlatformClients)
+		`SELECT client FROM jetsapi.client_registry WHERE client <> ALL($1) ORDER BY client`, platformclient.Names())
 	if err != nil {
 		return nil, fmt.Errorf("while listing the clients to export: %v", err)
 	}

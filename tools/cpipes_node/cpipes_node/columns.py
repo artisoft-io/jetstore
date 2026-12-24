@@ -72,12 +72,15 @@ duplication is one dataclass and is recorded as debt.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 from . import expressions
 from .errors import NodeError
+
+log = logging.getLogger(__name__)
 
 
 class ColumnError(NodeError):
@@ -100,7 +103,28 @@ class ColumnFailed(ColumnError):
     Raised per record rather than per step, which is what makes
     `map_record`'s `on_error` policy able to see it: `pass_through`, `drop` and
     `fail` are three answers to this exception and to nothing else.
+
+    **An operator's error while a record is evaluated is one of these** (an
+    invalid pattern, `LENGTH` of a number, a text that is not a number): Go's
+    evaluators return it as the column's error, and `map_record` applies its
+    policy to every such error (`MapRecordTransformationPipe.Apply`). Until
+    2026-12-20 it reached `map_record` as an `ExpressionError`, which is not a
+    `ColumnError`, and ended the run whatever the policy said.
     """
+
+
+def _record_failure(
+    exc: expressions.ExpressionError, context: str = ""
+) -> ColumnFailed:
+    """An operator's error on one record, as the column's error.
+
+    `ExpressionUnsupported` is not one: it is this node failing where Go would
+    have answered, so no policy may stand in for Go's answer, and it is raised
+    on unchanged (`expressions.compile_pattern` says the same of a default).
+    """
+    if isinstance(exc, expressions.ExpressionUnsupported):
+        raise exc
+    return ColumnFailed(f"{context}{exc}")
 
 
 # --- the record expression --------------------------------------------------
@@ -186,6 +210,10 @@ def build_record_expression(
                     v.upper() if isinstance(v, str) else v for v in built_rhs.values
                 )
             )
+        try:
+            expressions.check_constant_pattern(op, built_rhs)
+        except expressions.ExpressionUnsupported as exc:
+            raise ColumnUnsupported(str(exc)) from exc
         return expressions._Node(built_lhs, op, built_rhs, default)
 
     leaf = (getattr(spec, "type", None) or "").upper()
@@ -329,37 +357,134 @@ class EvalColumn(_Base):
     output_pos: int
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
-        current_value[self.output_pos] = self.expr.eval(record)
+        try:
+            value = self.expr.eval(record)
+        except expressions.ExpressionError as exc:
+            # Go's `evalExprColumnEval.Update` returns the error as it is.
+            raise _record_failure(exc) from exc
+        current_value[self.output_pos] = value
 
 
 @dataclass
 class CaseColumn(_Base):
     """`caseExprEvaluator`: the first leg whose `when` holds, else the else-legs.
 
-    `done` is a no-op even though a leg may hold an aggregate, which is the Go
-    evaluator's own behaviour: `caseExprEvaluator.Done` returns nil without
-    reaching its clauses. Transcribed rather than repaired — a `case` around a
-    `sum` closes nothing in either engine, and diverging here would make the
-    conformance instrument disagree about a document nobody has authored.
+    **A case tells every branch that a row was read, and closes every branch**
+    (`rowRead` and `doneBranches`, Go since 2026-12-20). Until then Go's `Done`
+    returned nil without reaching its clauses, and this class copied it. A
+    `count` in a branch the row did not take is therefore 0 once a row is read,
+    as a count whose `where` rejects every row is, and stays null when no row
+    was read; and an aggregate in a branch writes its value at `done`, taken or
+    not. Two branches may write one column, so each `done` leaves a value it has
+    already written as it is.
     """
 
     legs: tuple[tuple[Any, tuple[ColumnEvaluator, ...]], ...]
     else_legs: tuple[ColumnEvaluator, ...]
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
+        self.row_read(current_value)
         for i, (when, then) in enumerate(self.legs):
+            context = f"while evaluating case_expr when clause #{i}: "
             try:
                 answer = when.eval(record)
             except ColumnError as exc:
-                raise ColumnFailed(
-                    f"while evaluating case_expr when clause #{i}: {exc}"
-                ) from exc
+                raise ColumnFailed(f"{context}{exc}") from exc
+            except expressions.ExpressionError as exc:
+                raise _record_failure(exc, context) from exc
             if expressions.to_bool(answer):
                 for evaluator in then:
                     evaluator.update(current_value, record)
                 return
         for evaluator in self.else_legs:
             evaluator.update(current_value, record)
+
+    def row_read(self, current_value: list[Any]) -> None:
+        """`caseExprEvaluator.rowRead`: tell every branch's row readers, nested
+        cases included, that a row was read."""
+        for _when, then in self.legs:
+            for evaluator in then:
+                _row_read(evaluator, current_value)
+        for evaluator in self.else_legs:
+            _row_read(evaluator, current_value)
+
+    def done(self, current_value: list[Any]) -> None:
+        """`caseExprEvaluator.doneBranches`: `done` on every branch, in order."""
+        for i, (_when, then) in enumerate(self.legs):
+            for evaluator in then:
+                try:
+                    evaluator.done(current_value)
+                except ColumnError as exc:
+                    raise ColumnFailed(
+                        f"while calling done on case_expr then clause #{i}: {exc}"
+                    ) from exc
+        for evaluator in self.else_legs:
+            try:
+                evaluator.done(current_value)
+            except ColumnError as exc:
+                raise ColumnFailed(
+                    f"while calling done on case_expr else clause: {exc}"
+                ) from exc
+
+
+def _row_read(evaluator: Any, current_value: list[Any]) -> None:
+    """Go's `rowReader` assertion: only an evaluator that has `row_read` hears it."""
+    row_read = getattr(evaluator, "row_read", None)
+    if row_read is not None:
+        row_read(current_value)
+
+
+#: `maxAggregateRejectsLogged`: how many ignored values, or skipped rows, an
+#: aggregate column logs before it says it stops reporting them.
+MAX_AGGREGATE_REJECTS_LOGGED = 10
+
+
+@dataclass
+class AggregateRejects:
+    """`aggregateRejects`: the values an aggregate ignores and the rows it skips.
+
+    **An aggregate does not fail the pipeline on invalid input** (Go since
+    2026-12-20): a value it cannot add is ignored and the value held is kept, as
+    a map column nullifies a value that fails its cast, and a row whose `where`
+    cannot be evaluated does not match it. Each is logged, the first ten in
+    Go's words and then one line saying the reports stop. Until then both
+    raised `ColumnFailed` here, as they failed the step in Go.
+    """
+
+    op: str
+    column: str
+    count: int = 0
+
+    def reject(self, value: Any, err: Exception) -> None:
+        """`aggregateRejects.reject`: one value ignored."""
+        self.count += 1
+        if self.count <= MAX_AGGREGATE_REJECTS_LOGGED:
+            log.info(
+                "%s aggregate on column '%s': value ignored: %s (%s): %s",
+                self.op, self.column, value, expressions._go_type(value), err,
+            )
+        elif self.count == MAX_AGGREGATE_REJECTS_LOGGED + 1:
+            log.info(
+                "%s aggregate on column '%s': more than %d values ignored, stop "
+                "reporting them",
+                self.op, self.column, MAX_AGGREGATE_REJECTS_LOGGED,
+            )
+
+    def skip_row(self, err: Exception) -> None:
+        """`aggregateRejects.skipRow`: one row skipped for its `where`."""
+        self.count += 1
+        if self.count <= MAX_AGGREGATE_REJECTS_LOGGED:
+            log.info(
+                "%s aggregate on column '%s': row skipped, its where cannot be "
+                "evaluated: %s",
+                self.op, self.column, err,
+            )
+        elif self.count == MAX_AGGREGATE_REJECTS_LOGGED + 1:
+            log.info(
+                "%s aggregate on column '%s': more than %d rows skipped for their "
+                "where, stop reporting them",
+                self.op, self.column, MAX_AGGREGATE_REJECTS_LOGGED,
+            )
 
 
 @dataclass
@@ -370,57 +495,103 @@ class CountColumn(_Base):
     non-null values, which is the Go builder's own distinction. The running
     total lives **in the output cell** rather than on this object, because the
     Go evaluator says in terms that the operator must be stateless — and that is
-    what lets one evaluator serve a `group_by`'s several bundles.
+    what lets one evaluator serve a `group_by`'s several bundles. What lives on
+    the object is the count of rows skipped for the `where`, which Go keeps on
+    the evaluator too.
     """
 
     input_pos: int
     output_pos: int
     where: Any = None
+    name: str = ""
+    where_skipped: AggregateRejects = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.where_skipped = AggregateRejects("count", self.name)
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
+        self.row_read(current_value)
         if self.input_pos >= 0 and record[self.input_pos] is None:
             return
-        if not _where_holds(self.where, record, "count"):
+        if not _where_holds(self.where, record, "count", self.where_skipped):
             return
-        current = current_value[self.output_pos]
-        current_value[self.output_pos] = (0 if current is None else current) + 1
+        current_value[self.output_pos] += 1
+
+    def row_read(self, current_value: list[Any]) -> None:
+        """`countColumnEval.rowRead`: a row was read, so the count is 0 if it
+        was not yet a number.
+
+        A count is 0 from the first row it reads, counted or not, as SQL's count
+        is (Go since 2026-12-20; it was null until then). A count that read no
+        row is still null, which is how a step drops the row an aggregate writes
+        for a node that read nothing. A case calls this for a count in a branch
+        the row did not take.
+        """
+        if current_value[self.output_pos] is None:
+            current_value[self.output_pos] = 0
 
 
 @dataclass
 class SumColumn(_Base):
-    """`sumColumnEval`, over `add`'s type pairs."""
+    """`sumColumnEval`, over `add`'s type pairs.
+
+    A value `add` cannot add is ignored and logged, and the sum of the others is
+    kept (`aggregateRejects`).
+    """
 
     input_pos: int
     output_pos: int
     where: Any = None
+    name: str = ""
+    where_skipped: AggregateRejects = field(init=False)
+    rejects: AggregateRejects = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.where_skipped = AggregateRejects("sum", self.name)
+        self.rejects = AggregateRejects("sum", self.name)
 
     def update(self, current_value: list[Any], record: list[Any]) -> None:
         value = record[self.input_pos]
         if value is None:
             return
-        if not _where_holds(self.where, record, "sum"):
+        if not _where_holds(self.where, record, "sum", self.where_skipped):
             return
-        current_value[self.output_pos] = _add(current_value[self.output_pos], value)
+        try:
+            total = _add(current_value[self.output_pos], value)
+        except _AddFailed as exc:
+            # Ignore the value, keep the sum of the others.
+            self.rejects.reject(value, exc)
+            return
+        current_value[self.output_pos] = total
 
 
-def _where_holds(where: Any, record: list[Any], what: str) -> bool:
-    """An aggregate's `where`, which is **not** `filter`'s test and says so.
+def _where_holds(
+    where: Any, record: list[Any], what: str, skipped: AggregateRejects
+) -> bool:
+    """`whereMatches`: an aggregate's `where`, which is **not** `filter`'s test.
 
-    `filter` asks `ToBool(resp)`; every aggregate asks `w.(int) != 1`, so a
+    `filter` asks `ToBool(resp)`; every aggregate asks `w.(int) == 1`, so a
     `where` yielding `2` retains a row in a filter and drops it from a sum. The
     asymmetry is the Go engine's and is transcribed rather than reconciled,
     because reconciling it would make this node answer a document differently
-    from the engine it is measured against. Go's type assertion *panics* on a
-    non-int; this raises, which is the same refusal with a name on it.
+    from the engine it is measured against.
+
+    **A `where` that cannot be evaluated skips the row and is logged**, as Go's
+    does since 2026-12-20 (a text compared with a number, say). Two errors are
+    not: a refusal (`ExpressionUnsupported`, `ColumnUnsupported`) is this node
+    failing where Go would have answered, and a `where` that evaluates to
+    something other than an int is a type assertion that *panics* in Go, which
+    this raises as `ColumnFailed` with a name on it.
     """
     if where is None:
         return True
     try:
         answer = where.eval(record)
-    except ColumnError as exc:
-        raise ColumnFailed(
-            f"while evaluating where on {what} aggregate: {exc}"
-        ) from exc
+    except (expressions.ExpressionUnsupported, ColumnUnsupported):
+        raise
+    except (ColumnError, expressions.ExpressionError) as exc:
+        skipped.skip_row(exc)
+        return False
     if answer is None:
         return False
     if not isinstance(answer, int) or isinstance(answer, bool):
@@ -432,39 +603,55 @@ def _where_holds(where: Any, record: list[Any], what: str) -> bool:
     return answer == 1
 
 
+class _AddFailed(ColumnError):
+    """`add` returned an error: the value is ignored, not the record failed."""
+
+
 def _add(lhs: Any, rhs: Any) -> Any:
     """`add`, over the pairs that function states and no others.
 
-    A string right-hand side is parsed to the left's type, a null left-hand side
+    A string right-hand side is parsed to the left's type as Go's `strconv`
+    parses it (`Atoi` for an int, `ParseFloat` for a double), a null left-hand side
     takes the right verbatim, and every other pair is an error naming both
-    types — which is `expressions._coerce_pair`'s rule one operator over, and
-    for its reason: a silent answer here is a sum over values nothing states can
-    be added.
+    types in Go's words. The error is the caller's to report: `sumColumnEval`
+    ignores the value and keeps the sum of the others.
+
+    An int sum wraps at 64 bits, as Go's `int` and `int64` do, rather than
+    growing as Python's int would (`expressions._wrap_int64`, which the
+    arithmetic operators use too).
     """
     if rhs is None:
         return lhs
     if lhs is None:
         return rhs
     if isinstance(lhs, bool) or isinstance(rhs, bool):
-        raise ColumnFailed(f"add called with unsupported types: ({lhs!r}, {rhs!r})")
+        raise _unsupported_add(lhs, rhs)
     if isinstance(lhs, int):
         if isinstance(rhs, int):
-            return lhs + rhs
+            return expressions._wrap_int64(lhs + rhs)
         if isinstance(rhs, float):
             return float(lhs) + rhs
         if isinstance(rhs, str):
-            return lhs + expressions.string_to_int(rhs)
+            # `strconv.Atoi`, not `String2Int`: `add` takes no `'1.0'` for an int.
+            try:
+                return expressions._wrap_int64(lhs + expressions.go_parse_int(rhs))
+            except expressions.ExpressionError as exc:
+                raise _AddFailed(str(exc)) from exc
     elif isinstance(lhs, float):
         if isinstance(rhs, (int, float)):
             return lhs + rhs
         if isinstance(rhs, str):
             try:
-                return lhs + float(rhs)
-            except ValueError as exc:
-                raise ColumnFailed(f"add: string is not a double: {rhs!r}") from exc
-    raise ColumnFailed(
-        f"add called with unsupported types: ({type(lhs).__name__}, "
-        f"{type(rhs).__name__})"
+                return lhs + expressions.go_parse_float(rhs)
+            except expressions.ExpressionError as exc:
+                raise _AddFailed(str(exc)) from exc
+    raise _unsupported_add(lhs, rhs)
+
+
+def _unsupported_add(lhs: Any, rhs: Any) -> _AddFailed:
+    return _AddFailed(
+        f"add called with unsupported types: ({expressions._go_type(lhs)}, "
+        f"{expressions._go_type(rhs)})"
     )
 
 
@@ -660,6 +847,7 @@ def _build_count(
         build_record_expression(
             getattr(spec, "where", None), source_columns, env, source_name
         ),
+        name=spec.name,
     )
 
 
@@ -683,6 +871,7 @@ def _build_sum(
         build_record_expression(
             getattr(spec, "where", None), source_columns, env, source_name
         ),
+        name=spec.name,
     )
 
 
@@ -694,8 +883,9 @@ _CAST_REFUSAL = (
     "(writers.encode_rdf_type_to_txt), so a cast changes what is *written* only "
     "where it fails — **but it changes what an aggregate can add**: `add`'s "
     "switch has no string case on the left, so a `sum` over a column of numeric "
-    "text errors on its second record in either engine unless the cast makes the "
-    "running total a number. A QC pipeline summing a money column off a stage "
+    "text holds its first value and ignores every later one (each logged) in "
+    "either engine unless the cast makes the running total a number. A QC "
+    "pipeline summing a money column off a stage "
     "file therefore needs the numeric arms of CastToRdfType, which this node "
     "does not have yet."
 )

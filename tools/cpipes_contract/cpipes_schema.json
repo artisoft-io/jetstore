@@ -2042,6 +2042,19 @@
           "default": null,
           "description": "Enables splitting large input files into byte-range shards and gives the boundary-alignment window in bytes: a reader whose range starts mid-file scans the first shard_offset bytes of its range for the last end-of-line and starts reading after it. 0 disables file splitting.",
           "title": "Shard Offset"
+        },
+        "size_with_stage_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Size the cluster from the stage inputs the later steps read as well as the main input. When true, the sharding start lists every stage channel read through file_key in any step (the input channel of its first pipe, or a merge channel, with or without lookback_periods), less the sharding step's own, and adds their files' size: the tier is chosen by the main input's size plus theirs, and the number of partitions is the main input's shards plus the shards their size makes at the tier's shard size, before multi_step_sharding_thresholds and max_nbr_partitions apply. The main input is cut as before and total_file_size stays the main input's size. A channel read through read_step_id is not counted; a channel that lists nothing or fails to list counts 0. False or unset: nothing is listed and every count is the main input's.",
+          "title": "Size With Stage Inputs"
         }
       },
       "title": "ClusterSpec",

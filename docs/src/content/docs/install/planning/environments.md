@@ -128,7 +128,7 @@ where a mistake is most expensive. UAT exists to run realistic load, and realist
 VPC is contention with PROD for NAT bandwidth and ENI capacity.
 
 **What it requires you to get right.** All three prefixes must differ, not just the input prefix.
-`JETS_s3_STAGE_PREFIX` and `JETS_s3_SCHEMA_TRIGGERS` **default by string substitution** on the input
+`JETS_s3_STAGE_PREFIX`, `JETS_s3_SCHEMA_TRIGGERS` and `JETS_s3_RUN_MANIFEST_PREFIX` **default by string substitution** on the input
 prefix (`GetS3StagePrefix`, `stack_model.go`), so setting a distinct `JETS_s3_INPUT_PREFIX` per stack
 gives distinct derived prefixes for free — but only if you let them derive. Setting the input prefix
 per environment and pinning the stage prefix to a shared literal is the failure this scenario invites.
@@ -195,7 +195,9 @@ concurrently, and check the bucket's notification configuration afterwards.
 **The blast radius is the bucket.** One bucket policy, one KMS key, one versioning and lifecycle
 configuration, one set of access logs, and one request-rate budget covering both environments. A
 lifecycle rule written for UAT retention applies to PROD objects under a different prefix unless it is
-scoped.
+scoped. The rules `JETS_S3_LIFECYCLE_JSON` sets are scoped by the prefixes it names, and each stack's
+carry its `JETS_STACK_SUFFIX` in their IDs, so two stacks on one bucket keep each other's rules
+([Bucket lifecycle rules](/docs/install/reference/stack-components/#bucket-lifecycle-rules-optional)).
 
 **Keep the removal policy in mind.** A bucket named by `JETS_BUCKET_NAME` is imported and never
 destroyed by any stack — which is the right behaviour here, and the reason the shared bucket should

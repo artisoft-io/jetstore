@@ -88,8 +88,9 @@ each image is built from a different source.
 ## Stack-level protections
 
 `TerminationProtection` on the stack, `DeletionProtection` on the Aurora cluster, and
-`RemovalPolicy_RETAIN` on the infer persistent volume are all deliberate. A `cdk destroy` will not
-remove the database or the model volume without those being lifted first; see
+`RemovalPolicy_RETAIN` on the infer persistent volume are all deliberate. A `cdk destroy` does
+not remove the database until the two protections are lifted, and never removes the model volume. The
+database's final snapshot, the log groups and a hub's bucket survive too; see
 [Tear down a stack](/docs/install/how-to/tear-down/).
 
 ## See also

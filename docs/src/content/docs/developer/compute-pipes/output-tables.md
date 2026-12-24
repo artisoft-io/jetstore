@@ -12,6 +12,26 @@ in `public`), the channel whose rows it receives (`channel_spec_name`), and opti
 Every field is in the generated
 [pipeline configuration reference](/docs/developer/reference/generated/pipeline-configuration/).
 
+A step writes a table through an `output_channel` of type `sql` naming the table's `key` in
+`output_table_key`. The rows travel on a channel named by that key, and the table's writer reads that
+channel (`outputTableChannel`, `output_table_channel.go`); `channel_spec_name` gives the rows' columns,
+not the channel's name, so the key and the spec name may differ, and two tables may share one channel
+spec. Until December 2026 the writer read the channel named by `channel_spec_name`, so a table whose key
+differed from it passed validation and then hung the run: the step blocked on a send nothing read.
+
+The step's further channels write a table the same way: a jetrules step's
+`jetrules_config.output_channels`, which replace its `output_channel`, an `anonymize` step's
+`keys_output_channel` and a `clustering` step's `correlation_output_channel`, each when it is of type
+`sql`, and a site operator's declared channel of type `sql`. Each is named after its
+`output_table_key` at the step's start (`validateOutputChConfig`, and for a site operator's
+`validateSiteOperator`, `output_channel_binding.go`), so it needs no `name` of its own, and one it
+carries is replaced. Until December 2026 a jetrules entry was refused without a name, which was then replaced,
+and a site operator's channel was not renamed at all, so its `name` had to be its key or the
+table's writer failed, naming the key. The step's start keeps the tables those channels
+name with the ones its `output_channel`s name (`SelectActiveOutputTable`, `actions_start_common.go`).
+Until December 2026 it kept only the latter, so a table only a further channel named had no writer,
+and the channel was written with nothing to drain it.
+
 The sharding step prepares each table before any node runs (`PrepareOutoutTable`,
 `write_table.go`): it creates a table that does not exist, and adds missing columns to one that does
 when `check_schema_changed` is set. The rows are then copied in by each node.

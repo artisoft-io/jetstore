@@ -644,8 +644,16 @@ NextKey:
 				return nil, http.StatusInternalServerError, fmt.Errorf("error inserting in jetsapi.input_registry table: %v", err)
 			}
 			if !registerFileKeyAction.NoAutomatedLoad {
-				// Check for any process that are ready to kick off
-				startPipelinesForInputRegistry(ctx, inputRegistryKey, source_period_key, sessionId, client.(string), domainKey, fileKey, token, resuming)
+				// Check for any process that are ready to kick off. A pipeline
+				// that does not start is not the registration's failure: the file
+				// is registered and the others are started, so the error is logged
+				// and the answer is unchanged, as RegisterDomainTables does.
+				err = startPipelinesForInputRegistry(ctx, inputRegistryKey, source_period_key, sessionId, client.(string), domainKey, fileKey, token, resuming)
+				if err != nil {
+					log.Printf("WARNING %s while starting the pipelines for file_key %q (input_registry %d, domain key %q), ignored: %v",
+						sessionId, fileKey, inputRegistryKey, domainKey, err)
+					err = nil
+				}
 			}
 		}
 		registered++

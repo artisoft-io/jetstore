@@ -866,6 +866,10 @@ func MergeTransformationSpec(host, override *TransformationSpec) error {
 // Function to prune the output tables and return only the tables used in pipeConfig
 // Returns an error if pipeConfig makes reference to a non-existent table
 //
+// A table is used when a channel of type sql names it by its output_table_key: an
+// apply's output_channel, or one of the further channels an operator writes
+// (outputChannelConfigs), the jetrules output_channels among them.
+//
 // An error channel names a table too. A synthesised default error channel is bound
 // to the default process_errors table by its spec name (isDefaultErrorChannel), and
 // without reading that here the table would be pruned away before the node ever saw
@@ -902,15 +906,39 @@ func SelectActiveOutputTable(tableConfig []*TableSpec, pipeConfig []PipeSpec) ([
 		activeTables = append(activeTables, spec)
 		return nil
 	}
-	// Two passes rather than one, so the tables an output_channel names keep the
-	// positions and the order they had before error channels were read here at all.
-	// The order is the order the writers are started in and the order their results
-	// reach Copy2DbResultCh; nothing observed depends on it, and a default that
-	// reshuffles an author's writers would be a change nobody asked for.
+	// Three passes rather than one, so the tables an output_channel names keep the
+	// positions and the order they had before the other channels were read here at
+	// all. The order is the order the writers are started in and the order their
+	// results reach Copy2DbResultCh; nothing observed depends on it, and a change
+	// that reshuffles an author's writers would be a change nobody asked for.
 	for i := range pipeConfig {
 		for j := range pipeConfig[i].Apply {
 			if err := addTable(pipeConfig[i].Apply[j].OutputChannel.OutputTableKey, "output_channel"); err != nil {
 				return nil, err
+			}
+		}
+	}
+	// The channels an operator writes beyond its output_channel name tables too: a
+	// jetrules step's jetrules_config.output_channels, which replace its
+	// output_channel, and the further outputs of anonymize, clustering and a site
+	// operator (outputChannelConfigs). Until December 2026 only the output_channel
+	// was read, so a sql entry among those naming a table no output_channel named
+	// had its table pruned here: the channel was registered on the node and
+	// written, and nothing drained it. Only a channel of type sql is read: it is the
+	// one validateOutputChConfig binds to its output_table_key, and a key left on a
+	// channel of another type names nothing the node registers. A site operator's
+	// declared sql channel is bound the same way since December 2026, at the start
+	// (validateSiteOperator); before that, named other than its key, its table's
+	// writer found no channel and the step failed (outputTableChannel).
+	for i := range pipeConfig {
+		for j := range pipeConfig[i].Apply {
+			for _, outCh := range outputChannelConfigs(&pipeConfig[i].Apply[j]) {
+				if outCh.Type != "sql" {
+					continue
+				}
+				if err := addTable(outCh.OutputTableKey, "the output channel "+outCh.Name); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -965,7 +993,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 	if err := validateLatestSessionOnly(cpConfig); err != nil {
 		return err
 	}
-	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateMergeChannelFormats(cpConfig), validateInputColumns(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), validateSqliteLookups(cpConfig), validateFilterWhenLiterals(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
+	if err := firstError(validateNoGoEngine(cpConfig), validateOutputTableColumnTypes(cpConfig), validateDistinctOn(cpConfig), validateMergeChannelPlacement(cpConfig), validateMergeChannelFormats(cpConfig), validateInputColumns(cpConfig), validateSplitterInputs(cpConfig), validateCompressions(cpConfig), validateSourcePosition(cpConfig), validateSqliteLookups(cpConfig), validateFilterWhenLiterals(cpConfig), validateCaseColumnKinds(cpConfig), resolveMergeChannels(cpConfig, pipeConfig)); err != nil {
 		return err
 	}
 	for i := range pipeConfig {
@@ -1055,7 +1083,7 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 			// 	transformationConfig.OutputChannel.SchemaProvider)
 			sp := cpConfig.GetSchemaProviderSpec(outputChConfig.SchemaProvider)
 
-			if err := firstError(validateSiteOperatorSpec(transformationConfig), validateClaimSetSummaryOperator(cpConfig, pipeSpec, transformationConfig, &outputChConfig)); err != nil {
+			if err := firstError(args.validateSiteOperator(cpConfig, transformationConfig), validateClaimSetSummaryOperator(cpConfig, pipeSpec, transformationConfig, &outputChConfig)); err != nil {
 				return err
 			}
 
@@ -1126,8 +1154,8 @@ func (args *CpipesStartup) ValidatePipeSpecConfig(cpConfig *ComputePipesConfig, 
 				}
 				for k := range jrConfig.OutputChannels {
 					outCh := &jrConfig.OutputChannels[k]
-					if len(outCh.Name) == 0 {
-						return fmt.Errorf("configuration error: jetrules operator output channel %d has no name", k)
+					if err := validateJetrulesOutputChannelName(k, outCh); err != nil {
+						return err
 					}
 					err := args.validateOutputChConfig(outCh, cpConfig.GetSchemaProviderSpec(outCh.SchemaProvider))
 					if err != nil {

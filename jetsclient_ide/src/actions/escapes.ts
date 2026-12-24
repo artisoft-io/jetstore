@@ -61,6 +61,13 @@ export interface EndpointRequest {
 export interface EndpointResult {
   statusCode: number;
   error?: string;
+  /**
+   * The answer's body, on a 200, when the host passes it on. Added 2026-12-20
+   * for *Resubmit as Pending*'s notification (`sessionResubmit.ts`), whose
+   * message is the answer. No step reads it, so a `post` step still drops it;
+   * a host that does not fill it leaves an escape to say less.
+   */
+  body?: unknown;
 }
 
 /**

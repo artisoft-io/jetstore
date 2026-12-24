@@ -5,11 +5,17 @@ schema, reads the committed library, or reads a corpus laid out in a temporary d
 """
 
 import json
+import os
+import shutil
+import subprocess
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from cpipes_contract import aliases, corpus
+from cpipes_contract.main import main
 from cpipes_contract.fragments import ROOT, Extractor, free_text_properties, tag_defaults
 
 HERE = Path(__file__).parent
@@ -59,7 +65,9 @@ def test_an_untagged_element_binds_by_which_keys_it_has():
     assert bound == Counter()
 
 
-def test_installed_jetstore_assets_are_not_corpus(tmp_path):
+def test_installed_jetstore_assets_are_not_corpus(tmp_path, monkeypatch):
+    # `x_ws` is no workspace an alias file maps, so the walk takes it only without one.
+    monkeypatch.delenv(aliases.ENV, raising=False)
     assets = corpus.jetstore_assets()
     assert assets, f"no .pc.json under {corpus.JETSTORE_ASSETS}"
     installed = sorted(assets)[0]
@@ -73,6 +81,138 @@ def test_installed_jetstore_assets_are_not_corpus(tmp_path):
     live, retired = corpus.config_files(tmp_path)
     assert [p.relative_to(live_dir).as_posix() for p in live] == ["own.pc.json", f"test/{installed}"]
     assert retired == []
+
+
+def _gate_corpus(tmp_path):
+    """A mapped workspace holding its own config, one under `test/`, and an installed
+    copy of a JetStore asset; and an unmapped workspace. `corpus` counts two files."""
+    installed = sorted(corpus.jetstore_assets())[0]
+    live_dir = tmp_path / "workspaces" / "acme_ws" / "pipes_config"
+    (live_dir / "test").mkdir(parents=True)
+    (live_dir / installed).write_text("{}")
+    (live_dir / "own.pc.json").write_text("{}")
+    (live_dir / "test" / installed).write_text("{}")
+    other = tmp_path / "workspaces" / "other_ws" / "pipes_config"
+    other.mkdir(parents=True)
+    (other / "other.pc.json").write_text("{}")
+    alias_file = tmp_path / "aliases.json"
+    alias_file.write_text(json.dumps({"acme_ws": "org1_ws", "acme": "org1"}))
+    return alias_file
+
+
+def test_validate_hands_the_gate_the_files_corpus_counts(tmp_path, monkeypatch):
+    """One definition of the corpus: `validate` passes `config_files`' live list to the
+    Go gate rather than letting the gate walk the workspaces by a rule of its own."""
+    monkeypatch.setenv(aliases.ENV, str(_gate_corpus(tmp_path / "root")))
+    code = tmp_path / "code"
+    code.mkdir()
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(["validate", "--code", str(code), "--corpus", "../root"]) == 0
+    (cmd, kw), = calls
+    assert cmd[-2:] == ["-files", "-"] and "-workspaces" not in cmd and "-corpus" not in cmd
+    live, _ = corpus.config_files(tmp_path / "root")
+    assert len(live) == 2
+    handed = kw["input"].splitlines()
+    assert [os.path.normpath(code / p) for p in handed] == [os.path.normpath(p) for p in live]
+
+
+@pytest.mark.skipif(shutil.which("go") is None, reason="needs the go toolchain")
+def test_the_go_gate_validates_as_many_files_as_corpus_counts(tmp_path, monkeypatch, capfd):
+    """The gate itself, run: its count is `corpus`'s, the installed copy left out."""
+    monkeypatch.setenv(aliases.ENV, str(_gate_corpus(tmp_path)))
+    live, _ = corpus.config_files(tmp_path)
+    capfd.readouterr()
+    main(["validate", "--code", str(HERE.parent.parent), "--corpus", str(tmp_path)])
+    out = capfd.readouterr().out
+    assert f"/{len(live)} validate under" in out, out
+
+
+def _two_workspace_corpus(tmp_path):
+    """A mapped workspace, an unmapped one, and JetStore's own, each with one live config."""
+    for ws in ("acme_ws", "other_ws", *sorted(corpus.PLATFORM_WORKSPACES)):
+        live_dir = tmp_path / "workspaces" / ws / "pipes_config"
+        live_dir.mkdir(parents=True)
+        (live_dir / f"{ws}_own.pc.json").write_text("{}")
+    alias_file = tmp_path / "aliases.json"
+    alias_file.write_text(json.dumps({"acme_ws": "org1_ws", "acme": "org1"}))
+    return alias_file
+
+
+def _workspaces_of(paths, root):
+    return sorted({p.relative_to(root / "workspaces").parts[0] for p in paths})
+
+
+def test_the_corpus_is_the_workspaces_the_alias_file_maps(tmp_path, monkeypatch, capsys):
+    alias_file = _two_workspace_corpus(tmp_path)
+    monkeypatch.setenv(aliases.ENV, str(alias_file))
+    monkeypatch.setattr(corpus, "_reported", set())
+    live, retired = corpus.config_files(tmp_path)
+    platform = sorted(corpus.PLATFORM_WORKSPACES)
+    assert _workspaces_of(live, tmp_path) == sorted(["acme_ws", *platform])
+    assert retired == []
+    selection = corpus.workspaces(tmp_path)
+    assert selection.skipped == ("other_ws",)
+    # The line names what was counted and what was skipped, and is printed once
+    # however many times the walk runs.
+    corpus.config_files(tmp_path)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert "acme_ws" in err[0] and "skipped, not in the alias file: other_ws" in err[0]
+
+
+def test_without_the_alias_file_every_workspace_is_counted_and_named(
+    tmp_path, monkeypatch, capsys
+):
+    _two_workspace_corpus(tmp_path)
+    monkeypatch.delenv(aliases.ENV, raising=False)
+    monkeypatch.setattr(corpus, "_reported", set())
+    live, _ = corpus.config_files(tmp_path)
+    everything = sorted(["acme_ws", "other_ws", *corpus.PLATFORM_WORKSPACES])
+    assert _workspaces_of(live, tmp_path) == everything
+    corpus.config_files(tmp_path)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert all(ws in err[0] for ws in everything) and "skipped" not in err[0]
+
+
+def test_the_measurement_and_the_library_skip_an_unmapped_workspace(tmp_path, monkeypatch):
+    """`measure` and `extract` read the corpus through `config_files`, so an unmapped
+    workspace adds nothing to either. Its config is one no mapped workspace has: a
+    count or a part from it would show."""
+    from cpipes_contract.fragments import extract
+    from cpipes_contract.matrix_schema import Matrix
+
+    alias_file = _two_workspace_corpus(tmp_path)
+    doc = {
+        "cluster_config": {},
+        "reducing_pipes_config": [],
+        "conditional_pipes_config": [{"pipes_config": [{
+            "type": "fan_out", "input": "input_row",
+            "apply": [{"type": "sort", "output_channel": {"name": "out"},
+                       "sort_config": {"domain_keys": ["k"]}}],
+        }]}],
+    }
+    (tmp_path / "workspaces" / "other_ws" / "pipes_config" / "other_ws_own.pc.json").write_text(
+        json.dumps(doc)
+    )
+    monkeypatch.setenv(aliases.ENV, str(alias_file))
+    matrix = Matrix.load(HERE / "matrix")
+    assert corpus.measure(matrix, tmp_path).files == 1 + len(corpus.PLATFORM_WORKSPACES)
+    parts = extract(SCHEMA, tmp_path).parts.values()
+    assert not [p for p in parts if p.defs_name == "TransformationSpecSort"]
+    assert all("other_ws" not in c.file for p in parts for c in p.citations)
+
+    # The same corpus without the alias file takes the unmapped workspace's config.
+    monkeypatch.delenv(aliases.ENV)
+    assert corpus.measure(matrix, tmp_path).files == 2 + len(corpus.PLATFORM_WORKSPACES)
+    parts = extract(SCHEMA, tmp_path).parts.values()
+    assert [p for p in parts if p.defs_name == "TransformationSpecSort"]
 
 
 def test_corpus_apply_records_exemplars_under_neutral_names(tmp_path, monkeypatch):

@@ -29,9 +29,12 @@ var errSignInRefused = errors.New("Invalid user or password, or the user has not
 
 // unknownUserHash is checked against the password a sign-in for an unknown
 // login sends, so that answer costs the same bcrypt work as a wrong password
-// and its timing does not tell the two apart.
+// and its timing does not tell the two apart. What it hashes does not matter,
+// the comparison's result being discarded, but bcrypt refuses more than 72
+// bytes: until 2026-12-23 this was a longer string, so there was no hash, the
+// comparison returned at once, and the timing told.
 var unknownUserHash = sync.OnceValue(func() []byte {
-	hash, err := user.Hash("jetstore unknown login " + time.Now().String())
+	hash, err := user.Hash("jetstore unknown login")
 	if err != nil {
 		log.Println("ERROR while hashing the unknown-login password:", err)
 	}
@@ -61,9 +64,10 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	// provided password
 	password := jetsUser.Password
-	// get user details including pwd for verification from db
+	// get user details including pwd for verification from db; from here on
+	// jetsUser.Email is the login as stored, whatever case was typed
 	email := jetsUser.Email
-	jetsUser, err = user.GetUserByEmail(server.dbpool, email)
+	jetsUser, err = user.GetUserByLogin(server.dbpool, email)
 	if err != nil {
 		switch {
 		case strings.Contains(err.Error(), "password authentication failed"):
@@ -75,7 +79,7 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// try again
-			jetsUser, err = user.GetUserByEmail(server.dbpool, email)
+			jetsUser, err = user.GetUserByLogin(server.dbpool, email)
 		}
 	}
 	if err != nil {
@@ -108,6 +112,7 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 	if globalDevMode {
 		jetsUser.DevMode = "true"
 	}
+	hub, hubSilentAfterMin := hubLogin()
 	data := map[string]interface{}{
 		"name":             jetsUser.Name,
 		"user_email":       jetsUser.Email,
@@ -125,6 +130,10 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 		// JETS_CUSTOM_BUTTONS_CONFIG_JSON, parsed once and never failing the
 		// sign-in (custom_buttons.go). Always a list, empty when unconfigured.
 		"custom_buttons": customButtons(),
+		// Whether this stack is a hub (JETS_HUB_ENABLED), and its
+		// JETS_HUB_SILENT_AFTER_MIN; false and 0 elsewhere (hub_login.go).
+		"hub":                  hub,
+		"hub_silent_after_min": hubSilentAfterMin,
 	}
 	JSON(w, http.StatusOK, data)
 }
