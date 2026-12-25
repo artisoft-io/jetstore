@@ -348,8 +348,8 @@ func (args *StartComputePipesArgs) StartShardingComputePipes(ctx context.Context
 	if err != nil {
 		return result, mainInputSchemaProvider, err
 	}
-	// The sharding step's nodes run on a Lambda.
-	warnKillSwitchMin(args.SessionId, stepId, cpipesStartup.CpConfig.ClusterConfig.KillSwitchMin)
+	warnKillSwitchMin(args.SessionId, stepId, cpipesStartup.CpConfig.ClusterConfig.KillSwitchMin) // the sharding step's nodes run on a Lambda
+	warnLazyQuotesCut(args.SessionId, stepId, inputChannelConfig, shardResult.shardRegistryRows)
 	cpShardingConfig := &ComputePipesConfig{
 		CommonRuntimeArgs: &ComputePipesCommonArgs{
 			CpipesMode:      "sharding",

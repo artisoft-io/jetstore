@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1552,25 +1551,11 @@ func populateDomainKeys(row map[string]any) error {
 	if !ok {
 		return fmt.Errorf("source_config: domain_keys_json must be a string, got %T", row["domain_keys_json"])
 	}
-	var f any
-	if err := json.Unmarshal([]byte(domainKeysJson), &f); err != nil {
-		return fmt.Errorf("while parsing domainKeysJson using json parser: %v", err)
+	keys, err := schema.SourceConfigDomainKeys(objectType, domainKeysJson)
+	if err != nil {
+		return err
 	}
-	// Extract the domain keys structure from the json
-	switch value := f.(type) {
-	case string, []any:
-		row["domain_keys"] = []string{objectType}
-	case map[string]any:
-		keys := make([]string, 0, len(value))
-		for k := range value {
-			if k != "jets:hashing_override" {
-				keys = append(keys, k)
-			}
-		}
-		row["domain_keys"] = keys
-	default:
-		return fmt.Errorf("domainKeysJson contains %v which is of a type that is not supported", value)
-	}
+	row["domain_keys"] = keys
 	return nil
 }
 

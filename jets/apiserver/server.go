@@ -42,6 +42,15 @@ type Server struct {
 	userDeletions singleFlight
 	// purgePreview is held while a preview_purge runs (previewPurge).
 	purgePreview sync.Mutex
+
+	// replacingPool is held while replacePool swaps the pool, and refusedLogins
+	// is signalled when the database refuses a new connection's password
+	// (refused_login.go); nil without a database secret, which nothing rotates.
+	replacingPool sync.Mutex
+	refusedLogins refusedLogins
+
+	// checkingRotation is held by checkSecretRotation.
+	checkingRotation sync.Mutex
 }
 
 var server = Server{}
@@ -714,7 +723,15 @@ func listenAndServe() error {
 			return fmt.Errorf("while getting dsn from aws secret: %v", err)
 		}
 	}
-	server.dbpool, err = pgxpool.New(context.Background(), *dsn)
+	poolConfig, err := pgxpool.ParseConfig(*dsn)
+	if err != nil {
+		return fmt.Errorf("while opening db connection: %v", err)
+	}
+	if *awsDsnSecret != "" && !globalDevMode {
+		server.refusedLogins = newRefusedLogins()
+		server.refusedLogins.watch(poolConfig)
+	}
+	server.dbpool, err = pgxpool.NewWithConfig(context.Background(), poolConfig)
 	if err != nil {
 		return fmt.Errorf("while opening db connection: %v", err)
 	}
@@ -778,13 +795,13 @@ func listenAndServe() error {
 	// jets/hub/ingest: on a hub (JETS_HUB_ENABLED=true), the loop that reads the
 	// spokes' batches into the jetsapi.hub_* tables and writes the hub's alarm
 	// metrics. With the setting unset it starts nothing.
-	hubingest.Start(context.Background(), server.dbpool)
+	hubingest.Start(context.Background(), runbookExec.Pool)
 
 	// jets/hub/publish: the hub publisher, which sends this stack's telemetry to
 	// its parent hub. It starts only when the stack is a spoke with a publish
 	// interval (JETS_HUB_STACK_ID, JETS_HUB_BUCKET, JETS_HUB_PUBLISH_INTERVAL_MIN),
 	// and never stops the apiserver.
-	publish.Start(context.Background(), server.dbpool)
+	publish.Start(context.Background(), runbookExec.Pool)
 
 	// jets/hub/control: a spoke's poll for its hub's requests, and a hub's
 	// intake of its spokes' acks and results, each started only when its
@@ -1001,12 +1018,21 @@ func listenAndServe() error {
 	// (api_pipeline_hold.go); nothing in dev mode or without a hold.
 	server.watchPipelineHold()
 
+	if server.refusedLogins != nil {
+		// A rotated database password refuses the connections the pool opens
+		// until the secrets are reloaded, so a refusal runs the check now
+		// rather than at the hour (since 2026-12-24).
+		go server.refusedLogins.run(context.Background(), func() {
+			log.Println("The database refused the password of a new connection, checking if the secrets have rotated")
+			server.checkSecretRotation(server.SecretsRotated)
+		})
+	}
+
 	// Start a background tasks to identify timed out and pending tasks and watch for secret rotation
 	if !globalDevMode {
 		go func() {
 			for {
 				time.Sleep(1 * time.Hour)
-				hbaErrCount = 0
 
 				// Check if the secrets have rotated
 				server.checkSecretRotation(server.SecretsRotated)
@@ -1058,7 +1084,13 @@ var hbaErrCount int
 // the last reload. The rotation is taken as seen only once reload succeeds, so
 // a failed reload is reported (secret_rotation_failed) and tried again at the
 // next check rather than never.
+//
+// It runs every hour, and at once when the database refuses a login; one check
+// runs at a time, so that the two do not both reload.
 func (server *Server) checkSecretRotation(reload func() error) {
+	server.checkingRotation.Lock()
+	defer server.checkingRotation.Unlock()
+	hbaErrCount = 0
 	tm, err := server.GetLastSecretRotation()
 	if err != nil {
 		log.Println("Warning: while getting last time the secret were rotated from db:", err)
@@ -1071,10 +1103,26 @@ func (server *Server) checkSecretRotation(reload func() error) {
 		server.report(reportedevent.SeverityError, reportedevent.SecretRotationFailed,
 			map[string]any{"error": err.Error(), "rotated_at": tm.UTC().Format(time.RFC3339)},
 			"the secrets rotated at %s and this apiserver task did not reload them; it tries again "+
-				"next hour: %v", tm.UTC().Format(time.RFC3339), err)
+				"within the hour: %v", tm.UTC().Format(time.RFC3339), err)
 		return
 	}
 	server.LastSecretRotation = tm
+}
+
+// reloadForSignIn reloads the secrets when a sign-in meets a rotated database
+// password, whether or not the rotation is recorded, and takes the rotation as
+// seen, so that the check the same refusal asks for (refusedLogins) does not
+// replace the pool again while the sign-in uses it.
+func (server *Server) reloadForSignIn() error {
+	server.checkingRotation.Lock()
+	defer server.checkingRotation.Unlock()
+	if err := server.SecretsRotated(); err != nil {
+		return err
+	}
+	if tm, err := server.GetLastSecretRotation(); err == nil && tm != nil {
+		server.LastSecretRotation = tm
+	}
+	return nil
 }
 
 func (server *Server) GetLastSecretRotation() (tm *time.Time, err error) {

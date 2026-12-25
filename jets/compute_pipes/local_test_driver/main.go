@@ -21,7 +21,8 @@ import (
 
 // Env variables:
 // JETS_BUCKET
-// JETS_DSN_SECRET
+// JETS_DSN_SECRET (needed only without JETS_DSN_URI_VALUE)
+// JETS_DSN_URI_VALUE the connection string, in place of the secret
 // JETS_REGION
 // JETS_s3_INPUT_PREFIX
 // JETS_s3_OUTPUT_PREFIX
@@ -70,10 +71,6 @@ func main() {
 	var err error
 	dbPoolSize = 10
 	awsDsnSecret = os.Getenv("JETS_DSN_SECRET")
-	if awsDsnSecret == "" {
-		hasErr = true
-		errMsg = append(errMsg, "Connection string must be provided using env JETS_DSN_SECRET")
-	}
 	awsRegion = os.Getenv("JETS_REGION")
 	if awsRegion == "" {
 		hasErr = true
@@ -100,10 +97,10 @@ func main() {
 		log.Println("Using SSH Tunnel to connect to DB")
 	}
 
-	// Get the dsn from the aws secret
-	dsn, err = awsi.GetDsnFromSecret(awsDsnSecret, usingSshTunnel, dbPoolSize)
+	dsn, err = resolveDsn(os.Getenv("JETS_DSN_URI_VALUE"), awsDsnSecret, func(secret string) (string, error) {
+		return awsi.GetDsnFromSecret(secret, usingSshTunnel, dbPoolSize)
+	})
 	if err != nil {
-		err = fmt.Errorf("while getting dsn from aws secret: %v", err)
 		log.Println(err)
 		hasErr = true
 		errMsg = append(errMsg, err.Error())
@@ -113,6 +110,7 @@ func main() {
 	log.Println("-----------")
 	log.Println("Got argument: awsBucket", awsBucket)
 	log.Println("Got argument: awsDsnSecret len", len(awsDsnSecret))
+	log.Println("Got env: JETS_DSN_URI_VALUE len", len(os.Getenv("JETS_DSN_URI_VALUE")))
 	log.Println("Got argument: dbPoolSize", dbPoolSize)
 	log.Println("Got argument: awsRegion", awsRegion)
 	log.Println("Got env: JETS_S3_KMS_KEY_ARN", os.Getenv("JETS_S3_KMS_KEY_ARN"))
@@ -228,6 +226,23 @@ func main() {
 	}
 completed:
 	log.Println("That's it folks!")
+}
+
+// resolveDsn is the database connection string: JETS_DSN_URI_VALUE when it is
+// given, as update_db and run_reports take it, else the one in the secret
+// JETS_DSN_SECRET names, which is read only then.
+func resolveDsn(uri, secret string, fromSecret func(secret string) (string, error)) (string, error) {
+	switch {
+	case uri != "":
+		return uri, nil
+	case secret == "":
+		return "", fmt.Errorf("the database connection must be provided using env JETS_DSN_URI_VALUE or JETS_DSN_SECRET")
+	}
+	dsn, err := fromSecret(secret)
+	if err != nil {
+		return "", fmt.Errorf("while getting dsn from aws secret: %v", err)
+	}
+	return dsn, nil
 }
 
 // reducingStartDone is the reducing loop's reading of what

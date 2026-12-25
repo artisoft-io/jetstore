@@ -4,16 +4,20 @@
 // It is the harness process of the rules unit tests: the
 // apiserver launches it once per test, from a pool, and records the result file
 // it writes; a rule author runs the same binary from a shell against a
-// checked-out workspace. **It opens no database connection**: the workspace is
-// read from $WORKSPACES_HOME/$WORKSPACE, compiled, and the result goes to a file.
+// checked-out workspace. **It opens no database connection and compiles
+// nothing**: it reads the compiled workspace under $WORKSPACES_HOME/$WORKSPACE
+// (workspace.db and build/), so compile the workspace first, and it writes the
+// result to a file.
 //
-//	rules_unit_test -out result.json [-rlimit_data_mb N] <test.tst.json>
+//	rules_unit_test -out result.json [-exit_status] [-rlimit_data_mb N] <test.tst.json>
 //
 // The test runs on the C++ engine, the only one. -engine names it and nothing else:
 // -engine go is refused, the Go engine having been retired in October 2026.
 //
 // The exit status is 0 whenever a result file was written, whatever the test's
-// status; it is 1 only when it could not be, and 2 for a usage error. See README.md.
+// status; it is 1 only when it could not be, and 2 for a usage error. With
+// -exit_status it is 3 when the result was written and is not a pass, for a build
+// job. See README.md.
 package main
 
 import (
@@ -39,10 +43,16 @@ const MemoryEnv = "JETS_RULES_UNIT_TEST_MEMORY_MB"
 // traces rule firings, as a workspace assessment's harness used it.
 const glogVerbosity = "35"
 
+// exitNotPassed is the exit status, with -exit_status, of a run whose result was
+// written and is not a pass. 1 is a result that could not be written, 2 a usage
+// error.
+const exitNotPassed = 3
+
 var (
 	outPath     = flag.String("out", "", "path of the result file to write (required)")
 	testFlag    = flag.String("test", "", "the .tst.json, absolute or relative to the workspace root (or give it as the argument)")
 	engine      = flag.String("engine", "", "the engine: native, the only one (go is refused: "+rulestest.GoEngineRetired+")")
+	exitStatus  = flag.Bool("exit_status", false, "exit with status 3 when the result is written and is not a pass; without it the status is then 0")
 	rlimitDataM = flag.Int("rlimit_data_mb", 0, "memory ceiling in MiB applied to this process as RLIMIT_DATA; 0 reads "+MemoryEnv+", absent means none")
 )
 
@@ -63,7 +73,7 @@ func main() {
 		testPath = flag.Arg(0)
 	}
 	if *outPath == "" || testPath == "" || flag.NArg() > 1 {
-		fmt.Fprintln(os.Stderr, "usage: rules_unit_test -out <result.json> [-rlimit_data_mb N] <test.tst.json>")
+		fmt.Fprintln(os.Stderr, "usage: rules_unit_test -out <result.json> [-exit_status] [-rlimit_data_mb N] <test.tst.json>")
 		flag.PrintDefaults()
 		os.Exit(2)
 	}
@@ -77,6 +87,16 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("rules_unit_test: %s %s on %s: %s %s\n", result.TestPath, result.LegacyMode, result.Engine, result.Status, result.Reason)
+	os.Exit(exitStatusOf(result, *exitStatus))
+}
+
+// exitStatusOf is the exit status of a run whose result was written: 0, or with
+// -exit_status exitNotPassed for a result that is not a pass (fail or error).
+func exitStatusOf(result *rulestest.Result, reportNotPassed bool) int {
+	if reportNotPassed && result.Status != rulestest.StatusPass {
+		return exitNotPassed
+	}
+	return 0
 }
 
 func run(testPath string, limitErr error) *rulestest.Result {

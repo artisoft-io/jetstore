@@ -155,12 +155,12 @@ func (p *Publisher) Cycle(ctx context.Context) (Result, error) {
 	defer unlock(conn)
 
 	var dbNow time.Time
-	if err := p.DB.QueryRow(ctx, `SELECT now()`).Scan(&dbNow); err != nil {
+	if err := p.DB().QueryRow(ctx, `SELECT now()`).Scan(&dbNow); err != nil {
 		return res, err
 	}
 	windowEnd := dbNow.Add(-windowLag)
 	now := p.now()
-	states, err := readStates(ctx, p.DB)
+	states, err := readStates(ctx, p.DB())
 	if err != nil {
 		return res, err
 	}
@@ -213,7 +213,7 @@ func (p *Publisher) Cycle(ctx context.Context) (Result, error) {
 		}
 		if err != nil {
 			class := ErrorClass(err)
-			if rerr := recordFailure(context.WithoutCancel(ctx), p.DB, streams, class, now); rerr != nil {
+			if rerr := recordFailure(context.WithoutCancel(ctx), p.DB(), streams, class, now); rerr != nil {
 				log.Printf("hub publisher: the failure was not recorded (%s)", ErrorClass(rerr))
 			}
 			return res, err
@@ -223,7 +223,7 @@ func (p *Publisher) Cycle(ctx context.Context) (Result, error) {
 			res.Sent[name] += n
 		}
 	}
-	if err := recordSuccess(ctx, p.DB, streams, now); err != nil {
+	if err := recordSuccess(ctx, p.DB(), streams, now); err != nil {
 		// The batches are written; the next cycle sends the same window again,
 		// and the hub upserts what it receives twice.
 		return res, err
@@ -242,7 +242,7 @@ func (p *Publisher) now() time.Time {
 // the pool so that the lock is released with it; ok is false when another
 // session holds the lock.
 func (p *Publisher) lock(ctx context.Context) (*pgx.Conn, bool, error) {
-	c, err := p.DB.Acquire(ctx)
+	c, err := p.DB().Acquire(ctx)
 	if err != nil {
 		return nil, false, err
 	}

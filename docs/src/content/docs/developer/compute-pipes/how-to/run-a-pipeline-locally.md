@@ -7,8 +7,9 @@ sidebar:
 ---
 
 Runs a pipeline end to end from a workstation: the real sharding and reducing starters against the
-database (through the ssh tunnel), then every node of every step, in order. The environment it needs
-is listed at the head of `jets/compute_pipes/local_test_driver/main.go`.
+database (through the ssh tunnel, or with a connection string), then every node of every step, in
+order. The environment it needs is listed at the head of
+`jets/compute_pipes/local_test_driver/main.go`.
 
 **Where a node runs** is decided per step, the way the state machine decides it:
 
@@ -24,6 +25,36 @@ itself (`datatable/pipeline_execution.go`, `run_cpipes_only`) with only the exec
 and session id, so no flag can be given — but it passes its own environment, so a URL exported where
 the apiserver is started reaches the driver. Without it the Python step is refused, which is what run
 2422 was (2026-09-29). A flag on the command line wins over the variable.
+
+## The database connection
+
+The driver reads the connection string from the secret `JETS_DSN_SECRET` names, and connects through
+the ssh tunnel. To use another database, give the connection string itself in `JETS_DSN_URI_VALUE`;
+`JETS_DSN_SECRET` is then not needed and not read (since release 4.1.32). The connection string is used
+as written, so it needs no tunnel, but `USING_SSH_TUNNEL` must still be set. An apiserver in dev mode
+passes both variables to the driver. A node in a container, below, still reads `JETS_DSN_SECRET`.
+
+## Local stand-ins for AWS
+
+**`AWS_ENDPOINT_URL` sends the driver's S3 and Secrets Manager calls to one address**, so a run can
+use a local stand-in for them:
+
+```bash
+export AWS_ENDPOINT_URL=http://127.0.0.1:4566
+export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test    # the SDK signs every call, so it needs some
+```
+
+The AWS SDK reads the variable, not JetStore. `AWS_ENDPOINT_URL_S3` sets the address for S3 alone,
+and wins over `AWS_ENDPOINT_URL` for it.
+
+**Write the address as an IP, not as `localhost`.** JetStore does not ask the SDK for path-style
+addressing. With an IP address the SDK puts the bucket in the path, `http://127.0.0.1:4566/my-bucket`.
+With a host name it puts the bucket in the host, `http://my-bucket.localhost:4566/`, a name the
+workstation must resolve and the stand-in understand. Both were checked with the SDK version in `go.mod`
+(`service/s3` 1.119.1), on JetStore's own S3 and Secrets Manager clients.
+
+A node that runs in a container, below, sees only the variables given to `docker run`: add
+`-e AWS_ENDPOINT_URL` for the native Go node.
 
 ## Steps that run on the Python node
 

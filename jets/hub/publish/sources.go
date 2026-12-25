@@ -38,7 +38,7 @@ var commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 func (p *Publisher) fleetStream(ctx context.Context, now time.Time) *stream {
 	st := &stream{name: streamFleet}
 	var version, commit *string
-	err := p.DB.QueryRow(ctx, `SELECT NULLIF(version, ''), NULLIF(workspace_commit, '')
+	err := p.DB().QueryRow(ctx, `SELECT NULLIF(version, ''), NULLIF(workspace_commit, '')
 		FROM jetsapi.workspace_version ORDER BY version DESC, key DESC LIMIT 1`).Scan(&version, &commit)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		st.errClass = ErrorClass(err)
@@ -72,7 +72,7 @@ func (p *Publisher) fleetStream(ctx context.Context, now time.Time) *stream {
 // the ledger is compared where the rows are; nothing of it is sent.
 func (p *Publisher) runStream(ctx context.Context, now, from, to time.Time) *stream {
 	st := &stream{name: streamRuns}
-	rows, err := p.DB.Query(ctx, `SELECT r.key, r.client, r.org, r.process_name, r.main_object_type, r.status,
+	rows, err := p.DB().Query(ctx, `SELECT r.key, r.client, r.org, r.process_name, r.main_object_type, r.status,
 		  r.failure_class, r.failure_source, r.start_time, r.last_update, r.workspace_version,
 		  r.main_input_records_count, r.dropped_records_count, r.fingerprint
 		FROM (
@@ -151,7 +151,7 @@ func (p *Publisher) alarmStream(ctx context.Context, now time.Time) *stream {
 		st.errClass = ErrorClass(err)
 		return st
 	}
-	sent, err := readLedger(ctx, p.DB, streamAlarms)
+	sent, err := readLedger(ctx, p.DB(), streamAlarms)
 	if err != nil {
 		st.errClass = ErrorClass(err)
 		return st
@@ -196,7 +196,7 @@ func detectionValue(signal string, s *string) *contract.Value {
 func (p *Publisher) detectionStream(ctx context.Context, now, since time.Time) *stream {
 	st := &stream{name: streamDetection}
 	var anomaly, hypothesis, incident *string
-	if err := p.DB.QueryRow(ctx, `SELECT to_regclass('jetsapi.anomaly')::text, to_regclass('jetsapi.hypothesis')::text,
+	if err := p.DB().QueryRow(ctx, `SELECT to_regclass('jetsapi.anomaly')::text, to_regclass('jetsapi.hypothesis')::text,
 		to_regclass('jetsapi.incident')::text`).Scan(&anomaly, &hypothesis, &incident); err != nil {
 		st.errClass = ErrorClass(err)
 		return st
@@ -213,7 +213,7 @@ func (p *Publisher) detectionStream(ctx context.Context, now, since time.Time) *
 		return `NOT EXISTS (SELECT 1 FROM ` + LedgerTable + ` l WHERE l.stream = '` + streamDetection +
 			`' AND l.item = ` + item + `)`
 	}
-	rows, err := p.DB.Query(ctx, `SELECT a.anomaly_id, a.detected_at, a.anomaly_signal_type, a.anomaly_subject_type,
+	rows, err := p.DB().Query(ctx, `SELECT a.anomaly_id, a.detected_at, a.anomaly_signal_type, a.anomaly_subject_type,
 		  a.anomaly_observed_value, a.anomaly_expected_min, a.anomaly_expected_max, `+runKeyOf("a.anomaly_session_id")+`
 		FROM jetsapi.anomaly a
 		WHERE a.detected_at >= $1 AND `+notSent("'anomaly:' || a.anomaly_id")+`
@@ -245,7 +245,7 @@ func (p *Publisher) detectionStream(ctx context.Context, now, since time.Time) *
 		return failed(st, err)
 	}
 
-	rows, err = p.DB.Query(ctx, `SELECT h.hypothesis_id, i.incident_detected_at, h.cause_category, h.hypothesis_locus,
+	rows, err = p.DB().Query(ctx, `SELECT h.hypothesis_id, i.incident_detected_at, h.cause_category, h.hypothesis_locus,
 		  h.confidence, `+runKeyOf("i.incident_session_id")+`
 		FROM jetsapi.hypothesis h JOIN jetsapi.incident i ON i.incident_id = h.hypothesis_incident_ref
 		WHERE i.incident_detected_at >= $1 AND `+notSent("'hypothesis:' || h.hypothesis_id")+`
@@ -316,12 +316,12 @@ func (p *Publisher) forwardStream(ctx context.Context, now time.Time, k contract
 	if readTo.Before(to) {
 		readTo = to
 	}
-	sent, err := readLedger(ctx, p.DB, st.name)
+	sent, err := readLedger(ctx, p.DB(), st.name)
 	if err != nil {
 		return failed(st, err)
 	}
 	table := pgx.Identifier{contract.Schema, contract.TableName(k)}.Sanitize()
-	rows, err := p.DB.Query(ctx, `SELECT t.key, t.received_at, to_jsonb(t) FROM `+table+` t
+	rows, err := p.DB().Query(ctx, `SELECT t.key, t.received_at, to_jsonb(t) FROM `+table+` t
 		WHERE t.received_at > $1 AND t.received_at <= $2 ORDER BY t.received_at, t.key`, from, readTo)
 	if err != nil {
 		return failed(st, err)

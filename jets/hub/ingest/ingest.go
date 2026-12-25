@@ -92,14 +92,20 @@ type Config struct {
 	PutMetric func(name string, count int) error
 }
 
+// PoolFunc returns the apiserver's current pool. The ingestion asks for it at
+// each use, because a secret rotation replaces the pool and closes the one the
+// loop was started with; until 2026-12-24 it kept that one, so after a rotation
+// every cycle failed until the apiserver restarted.
+type PoolFunc func() *pgxpool.Pool
+
 // Ingestor runs the ingestion's cycles.
 type Ingestor struct {
-	pool *pgxpool.Pool
+	pool PoolFunc
 	cfg  Config
 }
 
 // New returns an Ingestor over pool and cfg.
-func New(pool *pgxpool.Pool, cfg Config) *Ingestor {
+func New(pool PoolFunc, cfg Config) *Ingestor {
 	if cfg.PutMetric == nil {
 		cfg.PutMetric = func(name string, count int) error {
 			return awsi.LogMetricIn(MetricNamespace, name, nil, count)
@@ -133,7 +139,7 @@ var startLoop = func(ctx context.Context, in *Ingestor, every time.Duration) { g
 // nothing and starts nothing. A wrong setting, which the synth refuses first,
 // or a hub with no JETS_HUB_SELF_BUCKET, is logged and nothing starts: the
 // apiserver goes on without its ingestion.
-func Start(ctx context.Context, pool *pgxpool.Pool) bool {
+func Start(ctx context.Context, pool PoolFunc) bool {
 	h, isHub, err := transport.HubSettingsFromEnv()
 	if err != nil {
 		log.Printf("hub ingestion: not started: %v", err)
@@ -210,7 +216,7 @@ func (in *Ingestor) Cycle(ctx context.Context) (Report, error) {
 	// The lock is transaction-scoped, on a transaction of its own held for the
 	// cycle: it is released when the transaction ends, or when its connection
 	// is lost, however the cycle ends.
-	lockTx, err := in.pool.Begin(ctx)
+	lockTx, err := in.pool().Begin(ctx)
 	if err != nil {
 		return rep, fmt.Errorf("while taking the cycle's lock: %w", err)
 	}
@@ -259,7 +265,7 @@ func (in *Ingestor) Cycle(ctx context.Context) (Report, error) {
 // writeMetrics counts the silent stacks and the firing alarms of the fleet,
 // and writes the three metrics.
 func (in *Ingestor) writeMetrics(ctx context.Context, rep *Report) error {
-	silent, firing, err := countFleet(ctx, in.pool, in.cfg.SilentAfter)
+	silent, firing, err := countFleet(ctx, in.pool(), in.cfg.SilentAfter)
 	if err != nil {
 		return fmt.Errorf("while counting the silent spokes and the firing alarms: %w", err)
 	}

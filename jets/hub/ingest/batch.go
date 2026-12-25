@@ -70,11 +70,11 @@ func (in *Ingestor) ingestSpoke(ctx context.Context, s transport.Spoke, direct m
 	if err != nil {
 		return err
 	}
-	cursor, err := lastBatch(ctx, in.pool, spoke, prefix)
+	cursor, err := lastBatch(ctx, in.pool(), spoke, prefix)
 	if err != nil {
 		return fmt.Errorf("while reading its last batch: %w", err)
 	}
-	reg, err := loadRegistry(ctx, in.pool)
+	reg, err := loadRegistry(ctx, in.pool())
 	if err != nil {
 		return fmt.Errorf("while reading the registry: %w", err)
 	}
@@ -233,7 +233,7 @@ func checkBatch(spoke string, b *contract.Batch, direct map[string]bool, reg reg
 // and the stacks seen, the spoke's last batch with them. It returns the runs it
 // stored as failed that the hub did not already hold as failed.
 func (in *Ingestor) store(ctx context.Context, key string, b *contract.Batch, plan batchPlan) ([]runID, error) {
-	tx, err := in.pool.Begin(ctx)
+	tx, err := in.pool().Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +330,7 @@ func upsertStatement(k contract.Kind) string { return upsertStatements[k] }
 // batch to it, in one transaction: the object is not read again.
 func (in *Ingestor) refuse(ctx context.Context, spoke, key, class string, rep *Report) error {
 	logRefusal(spoke, key, class)
-	tx, err := in.pool.Begin(ctx)
+	tx, err := in.pool().Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -352,7 +352,7 @@ func (in *Ingestor) refuse(ctx context.Context, spoke, key, class string, rep *R
 // refuseOnce records the refusal of the object at key unless it is recorded
 // already, and leaves the spoke's last batch where it is.
 func (in *Ingestor) refuseOnce(ctx context.Context, spoke, key, class string, rep *Report) error {
-	tag, err := in.pool.Exec(ctx, `INSERT INTO `+refusalTable+` (batch, sender, refusal_class)
+	tag, err := in.pool().Exec(ctx, `INSERT INTO `+refusalTable+` (batch, sender, refusal_class)
 		SELECT $1, $2, $3 WHERE NOT EXISTS (SELECT 1 FROM `+refusalTable+` WHERE batch = $1 AND sender = $2)`,
 		key, spoke, class)
 	if err != nil {

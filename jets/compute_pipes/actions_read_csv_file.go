@@ -297,10 +297,14 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 			// The file's first data row is bad: reported as a whole read reports it
 		case pendingErr != nil:
 			// Past the file's start, a first record that does not read means the
-			// range was positioned inside a record: not expected when the shard
-			// offset and the shard sizes are properly set.
-			return 0, 0, fmt.Errorf("error while reading first input record (ReadCsvFile), got %d fields in records with %d headers: %v",
-				len(pendingRow), len(headers), pendingErr)
+			// range was positioned inside a record: a quoted line break near the
+			// cut (quoted_line_break_at_cut.go).
+			var hint string
+			if isBadRow(pendingErr) {
+				hint = cutInsideRecordHint(filePath, inputChannelConfig, shardOffset)
+			}
+			return 0, 0, fmt.Errorf("error while reading first input record (ReadCsvFile), got %d fields in records with %d headers: %v%s",
+				len(pendingRow), len(headers), pendingErr, hint)
 		}
 		if badRowChannel != nil {
 			pendingRaw = slices.Clone(csvReader.LastRawRecord())
@@ -378,8 +382,12 @@ func (cpCtx *ComputePipesContext) ReadCsvFile(
 						len(fields), maxRowLength)
 				}
 			}
+			var hint string
+			if inputRowCount == 0 || errors.Is(rowErr, csv.ErrQuote) || errors.Is(rowErr, csv.ErrBareQuote) {
+				hint = cutInsideRecordHint(filePath, inputChannelConfig, shardOffset)
+			}
 			return inputRowCount, badRowCount + 1,
-				fmt.Errorf("while reading input records (ReadCsvFile): %v", rowErr)
+				fmt.Errorf("while reading input records (ReadCsvFile): %v%s", rowErr, hint)
 
 		case rowErr != nil:
 			// Got unexpected error - err out
