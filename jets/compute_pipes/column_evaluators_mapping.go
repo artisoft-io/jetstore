@@ -212,7 +212,7 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 		}
 		outputVal = blankToNil(outputVal)
 		if outputVal != nil && config.codeBeforeCast {
-			outputVal = blankToNil(ctx.applyCodeValueMappingBeforeCast(outputVal))
+			outputVal = blankToNil(ctx.applyCodeValueMapping(outputVal))
 		}
 		if outputVal != nil {
 			// Cast to rdf type; several values by the output's arity, see sliceTargetArity
@@ -250,13 +250,50 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 }
 
 // applyCodeValueMapping maps value with the code value mapping when one is
-// defined. A value not in the mapping takes the __DEFAULT__ entry if any, else
-// is kept as is.
+// defined, each of its values when it has several: a []string, as a cleansing
+// function that returns several values gives, before the cast, and a []any, as
+// the cast makes of it, after (rdf_type text). Until 2026-12-24 a []any was
+// mapped as one code, its values formatted together.
+//
+// After the cast a value mapped to a blank is dropped, as the cast drops a blank
+// before it, and what is left has the cast's shape: null for no value, and one
+// value alone when the output's arity is not known (CastSliceToRdfType).
 func (ctx *mapColumnEval) applyCodeValueMapping(value any) any {
-	cvm := ctx.mapConfig.mapConfig.CodeValueMapping
-	if value == nil || cvm == nil {
+	if value == nil || ctx.mapConfig.mapConfig.CodeValueMapping == nil {
 		return value
 	}
+	switch values := value.(type) {
+	case []string:
+		mapped := make([]string, len(values))
+		for i, v := range values {
+			mapped[i] = ctx.mapCode(v)
+		}
+		return mapped
+	case []any:
+		mapped := make([]any, 0, len(values))
+		for _, v := range values {
+			if v == nil {
+				continue
+			}
+			if code := blankToNil(ctx.mapCode(v)); code != nil {
+				mapped = append(mapped, code)
+			}
+		}
+		switch {
+		case len(mapped) == 0:
+			return nil
+		case len(mapped) == 1 && ctx.asArray == nil:
+			return mapped[0]
+		}
+		return mapped
+	}
+	return ctx.mapCode(value)
+}
+
+// mapCode maps one value. A value not in the mapping takes the __DEFAULT__ entry
+// if any, else is kept as is.
+func (ctx *mapColumnEval) mapCode(value any) string {
+	cvm := ctx.mapConfig.mapConfig.CodeValueMapping
 	valueStr, ok := value.(string)
 	if !ok {
 		// humm, expecting a string
@@ -272,20 +309,6 @@ func (ctx *mapColumnEval) applyCodeValueMapping(value any) any {
 		}
 	}
 	return mappedVal
-}
-
-// applyCodeValueMappingBeforeCast maps the value a column whose rdf_type is not
-// text has before its cast: a string, or each of the strings a cleansing
-// function that returns several values gave.
-func (ctx *mapColumnEval) applyCodeValueMappingBeforeCast(value any) any {
-	if values, ok := value.([]string); ok {
-		mapped := make([]string, len(values))
-		for i, v := range values {
-			mapped[i], _ = ctx.applyCodeValueMapping(v).(string)
-		}
-		return mapped
-	}
-	return ctx.applyCodeValueMapping(value)
 }
 
 // mappedDefault is the column's default, mapped by the code value mapping when

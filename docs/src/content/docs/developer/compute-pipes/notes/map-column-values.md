@@ -20,6 +20,12 @@ does not name is cast as it is, and is rejected when the cast refuses it. Until 
 mapping on such a column was refused when the column was built, which failed the step at its start.
 For a text column (`text`, `string`, or no `rdf_type`) the order is unchanged.
 
+**Each value of several is mapped on its own.** `split_on`, `unique_split_on` and `slice_input` give
+several values, and the mapping, its `__DEFAULT__` included, applies to each. A value mapped to a
+blank is left out. On a text column this holds since JetStore 4.1.32; until then the values were
+mapped as one code, written `[A T]`, which no mapping names, so the column held that text or the
+`__DEFAULT__`.
+
 **Three situations.**
 - **Absent**: the input value is null.
 - **Rejected**: the input has a value and the cleansing function reports an error or the cast fails.
