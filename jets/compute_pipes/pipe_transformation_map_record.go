@@ -257,6 +257,7 @@ func (ctx *MapRecordTransformationPipe) Apply(input *[]any) error {
 // logs it, up to max_error_count.
 func (ctx *MapRecordTransformationPipe) reportRowError(e mapRecordError, rowJetsKey sql.NullString) {
 	ctx.errorCount++
+	ctx.builderContext.countRowError()
 	msg := e.msg
 	switch {
 	case ctx.errorCount <= ctx.maxErrorCount:
@@ -454,6 +455,7 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 		}
 	}
 	currentSourcePeriod, sourcePeriodType := GetCurrentSourcePeriod(ctx.env)
+	ctx.reportsRowErrors()
 	pipe := &MapRecordTransformationPipe{
 		span:                span,
 		window:              window,

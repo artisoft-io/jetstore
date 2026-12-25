@@ -826,6 +826,24 @@ are written when the row is inserted, `in progress`, since release 4.1.26**
 never reaches its status update still names its step; until then both were written with the status,
 and such a worker's row had an empty step id and no index.
 
+**`errors_count` is the number of errors the shard's operators met on their records**, since release
+4.1.32, whether a `process_errors` row was written for them or not. An operator writes a row for its
+first `max_error_count` errors only, counted per operator, or per pool worker for `jetrules`, and logs
+that it stopped; the count goes on. It is summed over the step's operators and their workers, and each
+error is counted as it is met, so a shard that fails keeps the errors met before
+(`RowErrorCounts`, `jets/compute_pipes/row_error_counts.go`). The operators are `map_record`,
+`jetrules`, `render` and the inference operators (a failed record and a provenance report each count),
+and a site operator, one for each `ReportError` it calls. So a site operator that stops calling
+`ReportError` at its own limit makes the count a lower bound.
+- `0`: the step has such an operator, and it met no error.
+- NULL: no operator of the step reports errors, the shard failed before it processed any file, or the
+  row was written before the column. A site operator that names no error channel counts only once it
+  reports an error. The Python node does not write the count.
+
+The count is written by a statement of its own after the row's status, so a database without the column
+loses only the count. `cpipes_execution_status_details.total_errors_count` is its sum over the step's
+nodes, NULL when none has a count.
+
 **`cpipes_execution_status_details` has a row per step, the index and the step id together, since
 release 4.1.26** (`insertCpipesStatusDetails`, `jets/datatable/status_update.go`): the status update
 groups the run's finished worker rows by both, and inserts the rows in step order, so their keys
@@ -933,7 +951,8 @@ distinct message head its rules raise (`source = 'rules'`, the head being the li
 - **`kind`** is `error`, or `debug` for a raise a workspace makes only while debugging, which is
   counted and never reported.
 - **`report_threshold`** counts the stored rows of the code in one run. It is a lower bound: an
-  operator instance stops storing rows at its `max_error_count`, 20 by default. Null takes the
+  operator instance stops storing rows at its `max_error_count`, 20 by default (the errors met are
+  counted in `pipeline_execution_details.errors_count`, by step and not by code). Null takes the
   workspace default row's threshold, else 1.
 - **The workspace default row** has `operator_type = '*'` and an empty `match_prefix`; it matches no
   message and sets the default threshold.

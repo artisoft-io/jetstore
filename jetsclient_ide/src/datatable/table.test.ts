@@ -1112,7 +1112,8 @@ describe("the two execution-detail tables, which are one screen behind two route
     expect([status.sortColumn, status.sortAscending]).toEqual(["shard_id", true]);
     expect([stats.sortColumn, stats.sortAscending]).toEqual(["total_input_files_size_mb", undefined]);
     // 13 and 8 since 2026-11-28: both tables gained Step Index (cpipes_step_index).
-    expect([status.columns.length, stats.columns.length]).toEqual([13, 8]);
+    // 14 since 2026-12-24: the execution details gained Errors Count.
+    expect([status.columns.length, stats.columns.length]).toEqual([14, 8]);
     expect([status.rowsPerPage, stats.rowsPerPage]).toEqual([20, 20]);
   });
 

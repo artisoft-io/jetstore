@@ -384,6 +384,7 @@ func (w *inferWorker) failedRecord(record *[]any, column string, err error) {
 		return
 	}
 	nbrErrors := w.pm.errorCount.Add(1)
+	w.builderContext.countRowError()
 	err = fmt.Errorf("%s: %v", w.labels.ErrPrefix, err)
 	maxErrors := int64(w.common.MaxErrorCount)
 	switch {
@@ -928,6 +929,7 @@ func (ctx *BuilderContext) newInferTransformationPipe(source *InputChannel, outp
 	// hold a record for the whole request timeout when everything else is shutting down.
 	callCtx, cancelCalls := newInferCallContext(ctx.done)
 
+	ctx.reportsRowErrors()
 	pm := &inferPoolManager{
 		workersTaskCh: make(chan []any, 1),
 		workersWg:     new(sync.WaitGroup),

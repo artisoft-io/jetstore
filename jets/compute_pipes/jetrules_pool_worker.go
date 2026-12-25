@@ -384,6 +384,13 @@ gotError:
 	return cpErr
 }
 
+// countError counts one error, on the worker for max_error_count and on the node
+// for its row's errors_count.
+func (ctx *JrPoolWorker) countError() {
+	ctx.errorCount++
+	ctx.builderContext.countRowError()
+}
+
 // reportRuleSet reports one rule set's failures to the log and the error
 // channel, in the order the loop meets them: the ExecuteRules error, the
 // maximum loop count reached, then each jets:exception. It is RunRuleSets'
@@ -395,7 +402,7 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 		ctx.statsSession.Count(rs.RuleSet, rdfSession)
 	}
 	if rs.ExecuteErr != nil {
-		ctx.errorCount++
+		ctx.countError()
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
 			log.Printf("jetrules: ExecuteRules returned error: %v", rs.ExecuteErr)
@@ -415,7 +422,7 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 	}
 	if rs.MaxLoopReached {
 		// Looped til the end, something might be wrong
-		ctx.errorCount++
+		ctx.countError()
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
 			log.Printf("jetrules: MAX LOOP REACHED, maxLooping is %d", rs.MaxLooping)
@@ -434,7 +441,7 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 	}
 	for _, hasException := range rs.Exceptions {
 		// report jetrules exception, save rete session
-		ctx.errorCount++
+		ctx.countError()
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
 			log.Printf("jetrule: jets:exception caught: %s", hasException)
@@ -1248,7 +1255,7 @@ func bigFloat(v any) *big.Float {
 // max_error_count, with the subject's key in row_jets_key and the property in
 // input_column.
 func (ctx *JrPoolWorker) reportMultipleValues(rdfSession JetRdfSession, subject RdfNode, pname, msg string) {
-	ctx.errorCount++
+	ctx.countError()
 	switch {
 	case ctx.errorCount <= ctx.config.MaxErrorCount:
 		log.Printf("warning: %s", msg)

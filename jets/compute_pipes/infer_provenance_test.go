@@ -333,6 +333,7 @@ func runBriefingTestPipe(t *testing.T, serverUrl string, config *OllamaSpec,
 		done:            make(chan struct{}),
 		errCh:           make(chan error, 10),
 		env:             make(map[string]any),
+		chResults:       &ChannelResults{RowErrors: &RowErrorCounts{}},
 	}
 	if config.Server == nil {
 		config.Server = &OllamaServerSpec{Url: serverUrl}
@@ -347,7 +348,7 @@ func runBriefingTestPipe(t *testing.T, serverUrl string, config *OllamaSpec,
 		t.Fatal(err)
 	}
 
-	result := &ollamaTestResult{}
+	result := &ollamaTestResult{rowErrors: builderContext.chResults.RowErrors}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -525,6 +526,7 @@ func TestProvenanceReportsHaveTheirOwnBudget(t *testing.T) {
 	if len(result.errorRecords) != 2 {
 		t.Fatalf("expecting max_error_count to bound the reports at 2, got %d", len(result.errorRecords))
 	}
+	checkErrorsCount(t, result.rowErrors, 4)
 }
 
 func TestNoProvenanceSchemaLeavesTheOperatorUnchanged(t *testing.T) {
@@ -535,6 +537,7 @@ func TestNoProvenanceSchemaLeavesTheOperatorUnchanged(t *testing.T) {
 	config := briefingTestConfig()
 	config.ProvenanceSchemaName = ""
 	result := runBriefingTestPipe(t, server.URL, config, [][]any{{"m-1", briefingTestEntity, nil, nil}})
+	checkErrorsCount(t, result.rowErrors, 0)
 	if len(result.outputRecords) != 1 || len(result.errorRecords) != 0 {
 		t.Fatalf("expecting one record and no report, got %d and %d",
 			len(result.outputRecords), len(result.errorRecords))

@@ -134,7 +134,7 @@ wire shape, and a shared key is one field rather than three copies of a list.
 | `retry_wait_sec` | 2 | Doubled per attempt |
 | `max_input_count` | 0 (unlimited) | Cost guard: past this count rows pass through **uncalled** |
 | `on_error` | `pass_through` | `pass_through`, `drop`, or `fail` |
-| `max_error_count` | 50 | Cap on rows written to the error channel |
+| `max_error_count` | 50 | Cap on rows written to the error channel. The errors past it are counted in [`errors_count`](/docs/developer/workspace/system-tables/#table-pipeline_execution_details) |
 | `row_key_column` | — | Column identifying the row in error reports (`row_jets_key`) |
 | `is_debug` | false | Log prompt and response per row |
 | `error_channel` | — | `{name, channel_spec_name}`, `process_errors` shape |

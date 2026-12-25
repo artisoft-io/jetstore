@@ -75,6 +75,12 @@
       "isNumeric": true
     },
     {
+      "name": "errors_count",
+      "label": "Errors Count",
+      "tooltip": "Number of errors the step's operators met on their records, stored in Process Errors or not",
+      "isNumeric": true
+    },
+    {
       "name": "run_duration",
       "label": "Duration",
       "tooltip": "Run duration",

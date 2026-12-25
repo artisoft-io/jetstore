@@ -13,6 +13,11 @@ which members, and why; its two dialogs show the records behind an error.
 The errors come from the rules, and from the mapping when a required value is missing. See
 [When something goes wrong](/docs/user/concepts/rule-engine/#when-something-goes-wrong) for how the rules raise them.
 
+A step stores its first errors only, 20 for each of its workers unless the pipeline configuration
+says otherwise, so a run with many errors shows fewer rows than it met. The number met is the
+*Errors Count* of [Pipeline Execution Details](/docs/user/screens/pipeline-execution-details/), step
+by step.
+
 **Capability:** `jetstore_read`.
 
 **Reached from** Home's *Pipelines Status* tab: select a run, then *View Process Errors*. It opens

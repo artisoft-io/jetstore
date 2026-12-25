@@ -73,6 +73,9 @@ its cleansing function rejected, with no cap, so a column rejecting every value 
 twice; `map_record`'s count of errors and its cap are unchanged. A value an accumulating column skips
 is not logged.
 
+Every error is counted in `errors_count` of the shard's `pipeline_execution_details` row, the ones past
+`max_error_count` included.
+
 **What the error row carries.** Since JetStore 4.1.32 a `map_record` row of `process_errors` names its
 column and its record, as a `jetrules` row does:
 - **`input_column`** is the mapping's input column. It is null when the mapping has none, and for a

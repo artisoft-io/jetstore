@@ -38,6 +38,7 @@ order. The table has no buttons.
 | Input Bad Records Count | the records it could not read |
 | Rete Sessions Count | the rule sessions it ran: one for each member whose records went to the rule engine, on the step that runs the rules |
 | Output Records Count | the records it wrote |
+| Errors Count | the errors its rules and mappings met, every one of them, where [Process Errors](/docs/user/screens/process-errors/) lists the first ones only; empty when the step has nothing that reports errors, and on rows written before JetStore 4.1.32 |
 | Duration | how long the shard ran |
 
 For the same run totalled per step, over all its shards, see

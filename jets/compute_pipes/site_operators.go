@@ -244,8 +244,11 @@ func (e operatorEnv) IsDebugMode() bool {
 // what this method removes -- the other half is the copy of setColumn it had to
 // make, whose comma-ok form is what keeps the discriminator columns additive.
 //
-// It does not count. See OperatorArgs.MaxErrorCount.
+// It does not hold the count of max_error_count (see OperatorArgs.MaxErrorCount).
+// Each call counts one error on the node's row (errors_count), whether or not
+// there is a channel to write it to.
 func (e operatorEnv) ReportError(ch *OutputChannel, rowErr RowLevelError) {
+	e.ctx.countRowError()
 	if ch == nil || ch.Config == nil || ch.Columns == nil {
 		return
 	}
@@ -328,6 +331,7 @@ func (ctx *BuilderContext) siteOperatorArgs(source *InputChannel, outCh *OutputC
 			return nil, fmt.Errorf("while resolving the error channel of site operator '%s': %v", spec.Type, err)
 		}
 		args.ErrorChannel = errorCh
+		ctx.reportsRowErrors()
 	}
 	if err := ctx.resolveSiteOutputChannels(args, siteConfig, spec.Type); err != nil {
 		return nil, err

@@ -17,6 +17,7 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 		// Channels created by the entity responsible to close them
 		InputSpan:    &InputSpan{},
 		RetainWindow: &RetainWindowDrops{},
+		RowErrors:    &RowErrorCounts{},
 	}
 
 	key, err := cpCtx.InsertPipelineExecutionStatus(dbpool)
@@ -300,6 +301,11 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 	}
 	// The records the node's retain window dropped, by reason, likewise.
 	if err2 = RecordRetainWindow(context.Background(), dbpool, key, cpCtx.ChResults.RetainWindow); err2 != nil {
+		log.Printf("%s node %d %v", cpCtx.SessionId, cpCtx.NodeId, err2)
+	}
+
+	// The errors the node's operators met, written to process_errors or not, likewise.
+	if err2 = RecordRowErrorCounts(context.Background(), dbpool, key, cpCtx.ChResults.RowErrors); err2 != nil {
 		log.Printf("%s node %d %v", cpCtx.SessionId, cpCtx.NodeId, err2)
 	}
 
