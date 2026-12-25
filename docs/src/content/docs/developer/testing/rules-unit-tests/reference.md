@@ -9,13 +9,14 @@ sidebar:
 ## Command line
 
 ```
-rules_unit_test -out <result.json> [-rlimit_data_mb N] <test.tst.json>
+rules_unit_test -out <result.json> [-exit_status] [-rlimit_data_mb N] <test.tst.json>
 ```
 
 | | |
 |---|---|
 | `<test.tst.json>` | the test, relative to the workspace root (`$WORKSPACES_HOME/$WORKSPACE`) or absolute. `-test <path>` is accepted too. Flags go **before** it: Go's flag package stops at the first non-flag |
 | `-out` | the result file to write. Required. It is written atomically |
+| `-exit_status` | exit with status 3 when the result is written and is not a pass, for a build job. Since release 4.1.32. The apiserver does not pass it |
 | `-rlimit_data_mb` | a memory ceiling in MiB. It is applied to the process itself as `RLIMIT_DATA` before anything else runs. When absent or 0, `JETS_RULES_UNIT_TEST_MEMORY_MB` is read; when that is absent too, there is no limit |
 | `-engine` | `native`, the only engine, or absent. `-engine go` is refused with exit status 2, naming the Go engine's retirement (October 2026). The apiserver does not pass it |
 | `WORKSPACES_HOME`, `WORKSPACE` | required. They name the workspace whose `build/` the test runs against |
@@ -25,7 +26,9 @@ rules_unit_test -out <result.json> [-rlimit_data_mb N] <test.tst.json>
 
 - `0` when a result file was written, whatever the test's status;
 - `1` when the result file could not be written;
-- `2` on a usage error.
+- `2` on a usage error;
+- `3`, only with `-exit_status`, when a result file was written and the test's status is `fail` or
+  `error`.
 
 A process killed by its memory ceiling or a deadline writes no result file. The caller records that
 as `error`.
