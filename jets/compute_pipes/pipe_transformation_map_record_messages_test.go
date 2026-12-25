@@ -8,8 +8,7 @@ import (
 )
 
 // Tests for the messages map_record stores on its error channel: every one
-// starts with "map_record: ", and a map column's rejection names the output
-// column as well as its position.
+// starts with "map_record: " and names the output column.
 
 // newMapRecordWithErrorChannel builds a map_record over the input columns
 // key1, key2 and the output columns of spec, with an error channel the test
@@ -131,7 +130,7 @@ func TestMapRecordStoresCleansingErrorWithTheColumnName(t *testing.T) {
 }
 
 // A value the cast to rdf type rejects keeps the cast's message, after the
-// prefix.
+// prefix, and ends with the output column's name.
 func TestMapRecordStoresCastErrorWithThePrefix(t *testing.T) {
 	spec := &TransformationSpec{
 		Type:            "map_record",
@@ -149,10 +148,13 @@ func TestMapRecordStoresCastErrorWithThePrefix(t *testing.T) {
 	if head := "map_record: while casting value to rdf type 'double': "; !strings.HasPrefix(got[0], head) {
 		t.Errorf("got %q, want it to start %q", got[0], head)
 	}
+	if tail := " (column qty)"; !strings.HasSuffix(got[0], tail) {
+		t.Errorf("got %q, want it to end %q", got[0], tail)
+	}
 }
 
 // A case expression's error keeps its own form after the prefix, the map
-// column's message inside it included.
+// column's message inside it included, and ends with the output column's name.
 func TestMapRecordStoresCaseExprErrorWithThePrefix(t *testing.T) {
 	expr := "key2"
 	spec := &TransformationSpec{
@@ -172,7 +174,7 @@ func TestMapRecordStoresCaseExprErrorWithThePrefix(t *testing.T) {
 	pipe, errCh := newMapRecordWithErrorChannel(t, spec, []string{"status"})
 	got := storedMessages(t, pipe, errCh, []any{"a", nil})
 	checkMessages(t, got, "map_record: while evaluating case_expr else clause: "+
-		"error mapping column at output position 0: status is required")
+		"error mapping column at output position 0: status is required (column status)")
 }
 
 // stubColumnEval returns err from every Update.

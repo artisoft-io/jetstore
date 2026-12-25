@@ -64,6 +64,8 @@ func markPerRecord(ce TransformationColumnEvaluator) {
 }
 
 type mapColumnConfig struct {
+	// inputColumn is the column's input column, "" when it has none
+	inputColumn  string
 	inputPos     int
 	outputPos    int
 	outputName   string
@@ -81,9 +83,10 @@ type mapColumnConfig struct {
 // message. map_record, which stores the column's error as its whole message,
 // writes namedMessage instead (see mapRecordErrorMessage).
 type mappingColumnError struct {
-	outputName string
-	outputPos  int
-	detail     string
+	inputColumn string
+	outputName  string
+	outputPos   int
+	detail      string
 }
 
 func (e *mappingColumnError) Error() string {
@@ -96,8 +99,32 @@ func (e *mappingColumnError) namedMessage() string {
 	return fmt.Sprintf("error mapping column %s at output position %d: %s", e.outputName, e.outputPos, e.detail)
 }
 
+func (e *mappingColumnError) InputColumn() string { return e.inputColumn }
+
 func (config *mapColumnConfig) columnError(detail string) error {
-	return &mappingColumnError{outputName: config.outputName, outputPos: config.outputPos, detail: detail}
+	return &mappingColumnError{inputColumn: config.inputColumn, outputName: config.outputName,
+		outputPos: config.outputPos, detail: detail}
+}
+
+// mappingCastError is the error a map column returns for a value its cast
+// rejects. It keeps the cast's message and carries the input column.
+type mappingCastError struct {
+	inputColumn string
+	rdfType     string
+	err         error
+}
+
+func (e *mappingCastError) Error() string {
+	return fmt.Sprintf("while casting value to rdf type '%s': %v", e.rdfType, e.err)
+}
+func (e *mappingCastError) Unwrap() error       { return e.err }
+func (e *mappingCastError) InputColumn() string { return e.inputColumn }
+
+// inputColumnError is a column evaluator's error that knows the input column
+// it is about, "" when the column has none.
+type inputColumnError interface {
+	error
+	InputColumn() string
 }
 
 // Update maps one column. The rules, in the order they apply:
@@ -191,7 +218,7 @@ func (ctx *mapColumnEval) Update(currentValue *[]any, input *[]any) error {
 			// Cast to rdf type; several values by the output's arity, see sliceTargetArity
 			outputVal, err = CastToRdfType(outputVal, mapConfig.RdfType, ctx.asArray)
 			if err != nil {
-				err = fmt.Errorf("while casting value to rdf type '%s': %v", mapConfig.RdfType, err)
+				err = &mappingCastError{inputColumn: config.inputColumn, rdfType: mapConfig.RdfType, err: err}
 				outputVal = nil
 			}
 		}
@@ -377,6 +404,7 @@ func (ctx *BuilderContext) BuildMapTCEvaluator(source *InputChannel, outCh *Outp
 	return &mapColumnEval{
 		asArray: asArray,
 		mapConfig: &mapColumnConfig{
+			inputColumn:    expr,
 			inputPos:       inputPos,
 			outputPos:      outputPos,
 			outputName:     spec.Name,

@@ -67,6 +67,23 @@ its cleansing function rejected, with no cap, so a column rejecting every value 
 twice; `map_record`'s count of errors and its cap are unchanged. A value an accumulating column skips
 is not logged.
 
+**What the error row carries.** Since JetStore 4.1.32 a `map_record` row of `process_errors` names its
+column and its record, as a `jetrules` row does:
+- **`input_column`** is the mapping's input column. It is null when the mapping has none, and for a
+  column that does not read one input column (a `lookup` or an `eval`, say).
+- **`error_message`** names the output column: in a map column's rejection as before
+  (`error mapping column hc:amount at output position 3: ...`), and at the end of any other message
+  (`while casting value to rdf type 'double': ... (column hc:amount)`). The start of a message is
+  unchanged, so an error code catalogue reads it as before.
+- **`row_jets_key`** is the `jets:key` the output record has: the mapped one, or the hash
+  `map_record` gives a record whose output has a class. When the output has no key it is the input
+  record's `jets:key`, and null when neither has one. A record `on_error: drop` keeps out of the
+  output carries the key it would have had. With `on_error: fail` the step stops at the first error:
+  when a later column maps the key, the row carries the input record's, or null.
+
+Until then both columns were null on every row but a short record's `input_column`, and a cast error
+named no column.
+
 **Measured** by `column_evaluators_mapping_test.go`, which builds both modes directly, including a map
 column updated in place followed by a `count` with a `where` on it. No pipeline in the workspace corpus
 has a `map` column in an `aggregate` or a `map_reduce` as of 2026-10-18.

@@ -36,7 +36,7 @@ func (ctx *caseExprEvaluator) Update(currentValue *[]any, input *[]any) error {
 			for _, node := range ctx.caseExpr[i].thenCases {
 				err := node.Update(currentValue, input)
 				if err != nil {
-					return fmt.Errorf("while evaluating case_expr then clause #%d: %v", i, err)
+					return fmt.Errorf("while evaluating case_expr then clause #%d: %w", i, err)
 				}
 			}
 			return nil
@@ -46,7 +46,7 @@ func (ctx *caseExprEvaluator) Update(currentValue *[]any, input *[]any) error {
 	for _, node := range ctx.elseExpr {
 		err := node.Update(currentValue, input)
 		if err != nil {
-			return fmt.Errorf("while evaluating case_expr else clause: %v", err)
+			return fmt.Errorf("while evaluating case_expr else clause: %w", err)
 		}
 	}
 	return nil
