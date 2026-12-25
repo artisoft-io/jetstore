@@ -7,8 +7,9 @@ sidebar:
 ---
 
 Runs a pipeline end to end from a workstation: the real sharding and reducing starters against the
-database (through the ssh tunnel), then every node of every step, in order. The environment it needs
-is listed at the head of `jets/compute_pipes/local_test_driver/main.go`.
+database (through the ssh tunnel, or with a connection string), then every node of every step, in
+order. The environment it needs is listed at the head of
+`jets/compute_pipes/local_test_driver/main.go`.
 
 **Where a node runs** is decided per step, the way the state machine decides it:
 
@@ -24,6 +25,14 @@ itself (`datatable/pipeline_execution.go`, `run_cpipes_only`) with only the exec
 and session id, so no flag can be given — but it passes its own environment, so a URL exported where
 the apiserver is started reaches the driver. Without it the Python step is refused, which is what run
 2422 was (2026-09-29). A flag on the command line wins over the variable.
+
+## The database connection
+
+The driver reads the connection string from the secret `JETS_DSN_SECRET` names, and connects through
+the ssh tunnel. To use another database, give the connection string itself in `JETS_DSN_URI_VALUE`;
+`JETS_DSN_SECRET` is then not needed and not read (since release 4.1.32). The connection string is used
+as written, so it needs no tunnel, but `USING_SSH_TUNNEL` must still be set. An apiserver in dev mode
+passes both variables to the driver. A node in a container, below, still reads `JETS_DSN_SECRET`.
 
 ## Steps that run on the Python node
 
