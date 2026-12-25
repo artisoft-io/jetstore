@@ -27,7 +27,16 @@ const OpenPoolTimeout = 20 * time.Second
 // from the error but a pool to query, pgxpool.New is enough, and the first
 // query's error is handled where it occurs.
 func OpenPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return OpenPoolConfig(ctx, cfg)
+}
+
+// OpenPoolConfig is OpenPool on a configuration made with pgxpool.ParseConfig.
+func OpenPoolConfig(ctx context.Context, cfg *pgxpool.Config) (*pgxpool.Pool, error) {
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
