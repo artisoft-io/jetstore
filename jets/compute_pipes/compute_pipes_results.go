@@ -136,6 +136,9 @@ type ChannelResults struct {
 	// from the map_record steps that name one (retain_window.go). Nil where no
 	// node context made one.
 	RetainWindow *RetainWindowDrops
+	// RowErrors counts the errors the node's operators met, recorded on the
+	// node's pipeline_execution_details row (row_error_counts.go).
+	RowErrors *RowErrorCounts
 }
 
 type SaveResultsContext struct {

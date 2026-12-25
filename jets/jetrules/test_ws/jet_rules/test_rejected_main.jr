@@ -1,0 +1,58 @@
+# Main Rule File for the test of the entities a rule rejects
+# (jets/compute_pipes/jetrules_rejections_test.go).
+#
+# A claim with a negative amount is rejected, with each of its xj:reason, if any.
+# A claim of amount 100 has two lines, of 10 and -10, and the second is rejected.
+# A claim of amount 200 has the second line only, of 20, which is kept: the line is the
+# same resource in every session.
+import "data_model/jets_model.jr"
+import "data_model/test_rejected_model.jr"
+
+[XJ_RejectClaim]:
+  (?c rdf:type xj:Claim).
+  (?c xj:amount ?a).[?a < 0]
+  ->
+  (?c rdf:type jets:Rejected)
+;
+
+[XJ_ClaimReason]:
+  (?c rdf:type jets:Rejected).
+  (?c xj:reason ?r)
+  ->
+  (?c jets:rejection_reason ?r)
+;
+
+[XJ_Billed]:
+  (?c rdf:type xj:Claim)
+  ->
+  (?c rdf:type xj:Billed)
+;
+
+[XJ_Lines]:
+  (?c rdf:type xj:Claim).
+  (?c xj:amount 100)
+  ->
+  (?c xj:line xj:line1).
+  (xj:line1 rdf:type xj:Line).
+  (xj:line1 xj:line_amount 10).
+  (?c xj:line xj:line2).
+  (xj:line2 rdf:type xj:Line).
+  (xj:line2 xj:line_amount -10)
+;
+
+[XJ_KeptLine]:
+  (?c rdf:type xj:Claim).
+  (?c xj:amount 200)
+  ->
+  (?c xj:line xj:line2).
+  (xj:line2 rdf:type xj:Line).
+  (xj:line2 xj:line_amount 20)
+;
+
+[XJ_RejectLine]:
+  (?l rdf:type xj:Line).
+  (?l xj:line_amount ?a).[?a < 0]
+  ->
+  (?l rdf:type jets:Rejected).
+  (?l jets:rejection_reason "negative line")
+;

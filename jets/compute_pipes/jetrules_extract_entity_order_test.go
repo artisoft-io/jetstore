@@ -301,7 +301,7 @@ func TestChildListsAreOrderedBeforeTheirParents(t *testing.T) {
 	for range 200 {
 		s, root := build()
 		obj := make(map[string]any)
-		extractAsEntity(s, true, root, obj, nil)
+		extractAsEntity(s, true, root, obj, nil, nil)
 		b, err := json.Marshal(obj)
 		if err != nil {
 			t.Fatalf("marshal: %v", err)

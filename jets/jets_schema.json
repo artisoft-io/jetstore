@@ -1878,6 +1878,16 @@
         "dataType": "int"
       },
       {
+        "columnName": "errors_count",
+        "description": "The errors this node's operators met on their records, whether a process_errors row was written for them or not: an operator stops writing rows at its max_error_count. 0 when they met none; NULL when no operator of the step reports errors, and on rows written before the column.",
+        "dataType": "long"
+      },
+      {
+        "columnName": "rejected_records_count",
+        "description": "The records this node's rules rejected by typing them jets:Rejected, each counted once per rule session and in errors_count too. They are written to no output. 0 when the rules rejected none; NULL when the step runs no rules, and on rows written before the column.",
+        "dataType": "long"
+      },
+      {
         "columnName": "user_email",
         "dataType": "text",
         "isNotNull": true
@@ -2510,6 +2520,16 @@
       },
       {
         "columnName": "total_input_bad_records_count",
+        "dataType": "long"
+      },
+      {
+        "columnName": "total_errors_count",
+        "description": "The step's errors: the sum of pipeline_execution_details.errors_count over its nodes. NULL when none of them has a count.",
+        "dataType": "long"
+      },
+      {
+        "columnName": "total_rejected_records_count",
+        "description": "The records the step's rules rejected: the sum of pipeline_execution_details.rejected_records_count over its nodes. NULL when none of them has a count.",
         "dataType": "long"
       },
       {

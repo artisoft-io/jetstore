@@ -102,6 +102,50 @@ func TestJetrulesPoolWorkerErrorFailsTheStep(t *testing.T) {
 		if s.result.ReteSessionCount != n || s.cases != n {
 			t.Errorf("rete sessions %d and xr:Case rows %d, want %d of each", s.result.ReteSessionCount, s.cases, n)
 		}
+		if got, ok := s.rowErrors.Errors(); !ok || got != 0 {
+			t.Errorf("errors_count is %d, %v; want 0", got, ok)
+		}
+		if got, ok := s.rowErrors.Rejected(); !ok || got != 0 {
+			t.Errorf("rejected_records_count is %d, %v; want 0", got, ok)
+		}
+	})
+
+	// Every worker stops writing rows at max_error_count, and the node's count
+	// goes on: all the errors of all the workers. Run it with -race.
+	t.Run("errors_beyond_max_error_count", func(t *testing.T) {
+		const n, poolSize, maxErrorCount = 80, 4, 2
+		s := runPoolStep(t, poolSize, n, func(int) string { return "xr:Case" },
+			withMaxErrorCount(maxErrorCount), withModes(func(i int) string {
+				if i%4 == 0 {
+					return "ok"
+				}
+				return "exception"
+			}))
+		if s.timedOut || s.doneClosed {
+			t.Fatalf("the step did not end normally: %+v", s)
+		}
+		if got, ok := s.rowErrors.Errors(); !ok || got != 60 {
+			t.Errorf("errors_count is %d, %v; want 60", got, ok)
+		}
+		if s.errorRows > poolSize*maxErrorCount {
+			t.Errorf("%d process_errors rows, want at most %d", s.errorRows, poolSize*maxErrorCount)
+		}
+	})
+
+	// A worker that fails reports no count of its own; the errors it had met are
+	// in the node's.
+	t.Run("errors_before_a_failure", func(t *testing.T) {
+		const bad = 5
+		s := runPoolStep(t, 1, 10, func(i int) string {
+			if i == bad {
+				return "xr:NoColumns"
+			}
+			return "xr:Case"
+		}, failAfter(bad), withModes(func(int) string { return "exception" }))
+		s.assertFailed(t, 1, wantErr)
+		if got, ok := s.rowErrors.Errors(); !ok || got != bad {
+			t.Errorf("errors_count is %d, %v; want %d", got, ok, bad)
+		}
 	})
 }
 
@@ -120,6 +164,9 @@ type poolStep struct {
 	// failureNotSeen says that, with failAfter, done was not closed in time
 	// after the bad bundle was handed out.
 	failureNotSeen bool
+	// errorRows is the number of process_errors rows written
+	errorRows int
+	rowErrors *compute_pipes.RowErrorCounts
 }
 
 // poolStepOption changes how runPoolStep hands out its bundles.
@@ -129,6 +176,20 @@ type poolStepOptions struct {
 	// failAfter is the bundle after which runPoolStep waits for the step to
 	// fail (done closed) before handing out the next one; -1 for none.
 	failAfter int
+	// mode is each bundle's xr:mode, "ok" when nil
+	mode func(i int) string
+	// maxErrorCount is the step's max_error_count
+	maxErrorCount int
+}
+
+// withModes gives bundle i the xr:mode mode(i).
+func withModes(mode func(i int) string) poolStepOption {
+	return func(o *poolStepOptions) { o.mode = mode }
+}
+
+// withMaxErrorCount sets the step's max_error_count, 20 without it.
+func withMaxErrorCount(n int) poolStepOption {
+	return func(o *poolStepOptions) { o.maxErrorCount = n }
 }
 
 // failAfter makes runPoolStep wait, once bundle i is handed out, for the step
@@ -154,7 +215,7 @@ func (e countingEngine) NewRdfSession() (compute_pipes.JetRdfSession, error) {
 func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) string,
 	opts ...poolStepOption) *poolStep {
 	t.Helper()
-	o := poolStepOptions{failAfter: -1}
+	o := poolStepOptions{failAfter: -1, maxErrorCount: 20, mode: func(int) string { return "ok" }}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -165,11 +226,12 @@ func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) strin
 	errCh := make(chan error, 1000)
 	builder := compute_pipes.NewBuilderContextForTest(1, "pool-error-test", nil)
 	builder.SetDoneForTest(done, errCh)
+	rowErrors := builder.CountRowErrorsForTest()
 
 	config := &compute_pipes.JetrulesSpec{
 		PoolSize:            poolSize,
 		OnError:             compute_pipes.OnErrorPassThrough,
-		MaxErrorCount:       20,
+		MaxErrorCount:       o.maxErrorCount,
 		ProcessName:         executeRulesRuleFile,
 		CurrentSourcePeriod: 1,
 	}
@@ -199,12 +261,12 @@ func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) strin
 	mgr := builder.NewJrPoolManager(config, source, rdfType2Columns, engine, errorOut, outputs, resCh, nil)
 	pipe := compute_pipes.NewJetrulesPipeForTest(mgr, done)
 
-	s := &poolStep{}
+	s := &poolStep{rowErrors: rowErrors}
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
 		for i := range nbundles {
-			bundle := []any{[]any{"case-" + strconv.Itoa(i), []any{rdfType(i)}, nil, "ok"}}
+			bundle := []any{[]any{"case-" + strconv.Itoa(i), []any{rdfType(i)}, nil, o.mode(i)}}
 			if err := pipe.Apply(&bundle); err != nil {
 				t.Errorf("Apply: %v", err)
 			}
@@ -244,6 +306,7 @@ func runPoolStep(t *testing.T, poolSize, nbundles int, rdfType func(i int) strin
 	default:
 	}
 	s.cases = len(caseCh)
+	s.errorRows = len(errorOut.Channel)
 	s.sessions = sessions.Load()
 	return s
 }

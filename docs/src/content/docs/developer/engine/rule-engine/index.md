@@ -27,6 +27,7 @@ in the section are now its specification.
 | [Values and operators](/docs/developer/engine/rule-engine/values-and-operators/) | what sums, doubles, text, arithmetic, comparisons, ties, lookups and text read as a bool give |
 | [The rete network at run time](/docs/developer/engine/rule-engine/rete-network/) | salience, a filter's re-entry, index removal, live iterators, vertex observations |
 | [Limits, memory safety and the sanitizer build](/docs/developer/engine/rule-engine/limits-and-memory-safety/) | the default vertex visit limit, leaks and a crash fixed, the sanitizer gate |
+| [Refuse one record](/docs/developer/engine/rule-engine/reject-a-record/) | `jets:Rejected`: a rule keeps one entity out of every output |
 | [The retired Go engine](/docs/developer/engine/rule-engine/go-engine/) | why there is one engine, and what differed between the two |
 
 The operators the engine registers are listed in the generated

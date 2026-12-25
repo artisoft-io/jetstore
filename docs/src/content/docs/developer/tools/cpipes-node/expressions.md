@@ -129,7 +129,8 @@ An operator can fail on one record: a pattern that does not compile, `LENGTH` of
 that is not a number. In Go the column's evaluator returns the error and `map_record` applies its
 `on_error` policy to it, and **since 2026-12-20 the Python node does the same**. Before, such an
 error ended the run whatever the policy said. The message written is the error's own text after
-`map_record: `, as Go's `mapRecordErrorMessage` writes it.
+`map_record: `, as Go's `mapRecordErrorMessage` writes it. Since release 4.1.32 the Go node's row also
+names the output column, the input column and the record's `jets:key`; the Python node's does not.
 
 | `on_error` | The record | The error |
 |---|---|---|

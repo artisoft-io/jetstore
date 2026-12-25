@@ -333,6 +333,7 @@ type ollamaTestResult struct {
 	errorRecords  [][]any
 	prompts       []string
 	pipelineErrs  []error
+	rowErrors     *RowErrorCounts
 }
 
 // runOllamaTestPipe builds the operator against the given stand in server, applies the
@@ -367,6 +368,7 @@ func runOllamaTestPipe(t *testing.T, serverUrl string, config *OllamaSpec, spec 
 		done:            make(chan struct{}),
 		errCh:           make(chan error, 10),
 		env:             make(map[string]any),
+		chResults:       &ChannelResults{RowErrors: &RowErrorCounts{}},
 	}
 	if config.Server == nil {
 		config.Server = &OllamaServerSpec{Url: serverUrl}
@@ -389,7 +391,7 @@ func runOllamaTestPipe(t *testing.T, serverUrl string, config *OllamaSpec, spec 
 	// The error channel is drained only when the operator owns one; it is closed
 	// below together with the output channel, the way the pipe executor does —
 	// the operator's Finally no longer closes it (see StartFanOutPipe).
-	result := &ollamaTestResult{}
+	result := &ollamaTestResult{rowErrors: builderContext.chResults.RowErrors}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -550,6 +552,23 @@ func TestOllamaServerFailurePassesRecordThrough(t *testing.T) {
 	if len(result.pipelineErrs) != 0 {
 		t.Errorf("a row level failure must not interrupt the pipeline, got %v", result.pipelineErrs)
 	}
+}
+
+// max_error_count caps the rows and not the count, over a pool of workers.
+func TestOllamaCountsTheErrorsPastMaxErrorCount(t *testing.T) {
+	server, _ := ollamaTestServer(t, []ollamaTestResponse{{status: http.StatusBadRequest}})
+	var records [][]any
+	for i := range 20 {
+		records = append(records, []any{fmt.Sprintf("c-%d", i), "tooth ache", nil, nil, nil})
+	}
+	result := runOllamaTestPipe(t, server.URL, &OllamaSpec{Model: "test-model", InferCommonSpec: InferCommonSpec{
+		PromptTemplate: "Classify {{claim_id}}", PoolSize: 4, MaxErrorCount: 2,
+		OutputMapping: []InferMappingSpec{{Column: "claim_category", Path: "category"}},
+		ErrorChannel:  &OutputChannelConfig{Name: "process_errors.out", SpecName: "process_errors"}}}, nil, records)
+	if len(result.errorRecords) != 2 {
+		t.Errorf("%d error rows, want 2", len(result.errorRecords))
+	}
+	checkErrorsCount(t, result.rowErrors, 20)
 }
 
 func TestOllamaOnErrorDrop(t *testing.T) {

@@ -22,6 +22,10 @@ It names the output row, and says nothing about which input group produced it. T
 carries S's `jets:key` in `row_jets_key` (the resource name when it has none) and the
 property in `input_column`.
 
+**A record a rule rejects is reported the same way**, since release 4.1.32: its `jets:key` in
+`row_jets_key`, or its resource name when it has none, and `input_column` null. See
+[Refuse one record](/docs/developer/engine/rule-engine/reject-a-record/).
+
 **A worker task carries only the group's rows, so the group's key is recovered from the
 configuration** (`jetrulesGroupingDomainKey`, `jetrules_grouping_key.go`): the domain key of
 the `group_by` or `merge` writing the operator's input channel in the same step, else the

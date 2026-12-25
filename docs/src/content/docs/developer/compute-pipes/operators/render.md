@@ -561,7 +561,9 @@ One row per **violation** rather than one per record, so an `each` over ten item
 which ten. **`max_error_count` counts those rows and not the records that wrote them**, so that
 record spends ten of the budget — which is `map_record`'s behaviour as well, its own count being per
 column evaluator. It caps reporting and nothing else: the eleventh failed record is still dropped,
-passed through or fatal exactly as `on_error` says, silently.
+passed through or fatal exactly as `on_error` says, silently. Every error is counted, past the cap too,
+in [`errors_count`](/docs/developer/workspace/system-tables/#table-pipeline_execution_details) of the
+shard's `pipeline_execution_details` row.
 
 **The record itself is forwarded once, whatever it did wrong** — which is the other count, and it is
 the one that belongs to the policy rather than to the diagnosis. A record with two violations writes

@@ -48,6 +48,9 @@ type JrPoolWorker struct {
 	// The keys of the rete session running, which its error rows carry (setSessionKeys).
 	sessionGroupingKey sql.NullString
 	sessionRowJetsKey  sql.NullString
+	// rejected are the entities the running session's rules rejected, true once
+	// reported; nil when there are none (jetrules_rejections.go).
+	rejected map[any]bool
 }
 
 func (ctx *BuilderContext) NewJrPoolWorker(config *JetrulesSpec, source *InputChannel, rdfType2Columns map[string][]string,
@@ -194,6 +197,7 @@ func NewSessionExtractor(config *JetrulesSpec, classes []ExtractClass, emit func
 // extracted per class, once each class's drain goroutine has received them all.
 func (x *SessionExtractor) Extract(rdfSession JetRdfSession) (map[string]int, error) {
 	counts := make(map[string]int, len(x.drains))
+	x.worker.findRejections(rdfSession)
 	for i, outChannel := range x.worker.outputChannels {
 		err := x.worker.extractSessionData(rdfSession, outChannel, outChannel.OutputCh.Config)
 		x.drains[i] <- nil
@@ -361,7 +365,9 @@ func (ctx *JrPoolWorker) executeRules(inputRecords *[]any,
 		}
 	}
 
-	// Extract data from the rdf session based on class names
+	// Extract data from the rdf session based on class names, less the entities
+	// the rules rejected
+	ctx.findRejections(rdfSession)
 	for _, outChannel := range ctx.outputChannels {
 		err = ctx.extractSessionData(rdfSession, outChannel, outChannel.OutputCh.Config)
 		if err != nil {
@@ -384,6 +390,13 @@ gotError:
 	return cpErr
 }
 
+// countError counts one error, on the worker for max_error_count and on the node
+// for its row's errors_count.
+func (ctx *JrPoolWorker) countError() {
+	ctx.errorCount++
+	ctx.builderContext.countRowError()
+}
+
 // reportRuleSet reports one rule set's failures to the log and the error
 // channel, in the order the loop meets them: the ExecuteRules error, the
 // maximum loop count reached, then each jets:exception. It is RunRuleSets'
@@ -395,7 +408,7 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 		ctx.statsSession.Count(rs.RuleSet, rdfSession)
 	}
 	if rs.ExecuteErr != nil {
-		ctx.errorCount++
+		ctx.countError()
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
 			log.Printf("jetrules: ExecuteRules returned error: %v", rs.ExecuteErr)
@@ -415,7 +428,7 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 	}
 	if rs.MaxLoopReached {
 		// Looped til the end, something might be wrong
-		ctx.errorCount++
+		ctx.countError()
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
 			log.Printf("jetrules: MAX LOOP REACHED, maxLooping is %d", rs.MaxLooping)
@@ -434,7 +447,7 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 	}
 	for _, hasException := range rs.Exceptions {
 		// report jetrules exception, save rete session
-		ctx.errorCount++
+		ctx.countError()
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
 			log.Printf("jetrule: jets:exception caught: %s", hasException)
@@ -1035,7 +1048,7 @@ func (ctx *JrPoolWorker) entityRow(rdfSession JetRdfSession, subject RdfNode, co
 		specialEncoding := outChannel.JrColumnEncodings[p]
 		if specialEncoding != nil {
 			// Special encoding for this column, extract the entire object as a json/toon/map[string]any
-			entityRow[i] = specialEncoding.EncodeColumnData(rdfSession, subject)
+			entityRow[i] = specialEncoding.encodeColumnData(rdfSession, subject, ctx.rejectedFilter(rdfSession))
 		} else {
 			entityRow[i] = ctx.extractLiteralValue(rdfSession, subject, p, cols.column(i), currentSourcePeriod, outChannel)
 		}
@@ -1248,7 +1261,7 @@ func bigFloat(v any) *big.Float {
 // max_error_count, with the subject's key in row_jets_key and the property in
 // input_column.
 func (ctx *JrPoolWorker) reportMultipleValues(rdfSession JetRdfSession, subject RdfNode, pname, msg string) {
-	ctx.errorCount++
+	ctx.countError()
 	switch {
 	case ctx.errorCount <= ctx.config.MaxErrorCount:
 		log.Printf("warning: %s", msg)
@@ -1295,8 +1308,9 @@ func (ctx *JrPoolWorker) extractSessionData(rdfSession JetRdfSession,
 			ctor.Next()
 			continue
 		}
-		// extract entity if we keep it (i.e. not an historical entity)
-		if keepObj {
+		// extract entity if we keep it (i.e. not an historical entity) and no rule
+		// rejected it
+		if keepObj && !ctx.isRejected(rdfSession, subject) {
 			// log.Printf("*** Extracting entity for subject %s", subject)
 			entityRow := ctx.entityRow(rdfSession, subject, columns, cols, currentSourcePeriod, outChannel)
 			// Apply the TransformationColumn, these are const values

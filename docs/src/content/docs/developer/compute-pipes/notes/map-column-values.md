@@ -20,6 +20,12 @@ does not name is cast as it is, and is rejected when the cast refuses it. Until 
 mapping on such a column was refused when the column was built, which failed the step at its start.
 For a text column (`text`, `string`, or no `rdf_type`) the order is unchanged.
 
+**Each value of several is mapped on its own.** `split_on`, `unique_split_on` and `slice_input` give
+several values, and the mapping, its `__DEFAULT__` included, applies to each. A value mapped to a
+blank is left out. On a text column this holds since JetStore 4.1.32; until then the values were
+mapped as one code, written `[A T]`, which no mapping names, so the column held that text or the
+`__DEFAULT__`.
+
 **Three situations.**
 - **Absent**: the input value is null.
 - **Rejected**: the input has a value and the cleansing function reports an error or the cast fails.
@@ -66,6 +72,26 @@ default `pass_through` keeps the record, logs the error and reports it to the er
 its cleansing function rejected, with no cap, so a column rejecting every value logged every record
 twice; `map_record`'s count of errors and its cap are unchanged. A value an accumulating column skips
 is not logged.
+
+Every error is counted in `errors_count` of the shard's `pipeline_execution_details` row, the ones past
+`max_error_count` included.
+
+**What the error row carries.** Since JetStore 4.1.32 a `map_record` row of `process_errors` names its
+column and its record, as a `jetrules` row does:
+- **`input_column`** is the mapping's input column. It is null when the mapping has none, and for a
+  column that does not read one input column (a `lookup` or an `eval`, say).
+- **`error_message`** names the output column: in a map column's rejection as before
+  (`error mapping column hc:amount at output position 3: ...`), and at the end of any other message
+  (`while casting value to rdf type 'double': ... (column hc:amount)`). The start of a message is
+  unchanged, so an error code catalogue reads it as before.
+- **`row_jets_key`** is the `jets:key` the output record has: the mapped one, or the hash
+  `map_record` gives a record whose output has a class. When the output has no key it is the input
+  record's `jets:key`, and null when neither has one. A record `on_error: drop` keeps out of the
+  output carries the key it would have had. With `on_error: fail` the step stops at the first error:
+  when a later column maps the key, the row carries the input record's, or null.
+
+Until then both columns were null on every row but a short record's `input_column`, and a cast error
+named no column.
 
 **Measured** by `column_evaluators_mapping_test.go`, which builds both modes directly, including a map
 column updated in place followed by a `count` with a `where` on it. No pipeline in the workspace corpus

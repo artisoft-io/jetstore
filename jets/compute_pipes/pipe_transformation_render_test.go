@@ -49,6 +49,7 @@ type renderTestResult struct {
 	outputRecords [][]any
 	errorRecords  [][]any
 	applyErrs     []error
+	rowErrors     *RowErrorCounts
 }
 
 // runRenderTestPipe builds the operator against a two-channel registry, applies
@@ -89,6 +90,7 @@ func runRenderTestPipe(t *testing.T, cpConfig *ComputePipesConfig, config *Rende
 		done:            make(chan struct{}),
 		errCh:           make(chan error, 10),
 		env:             make(map[string]any),
+		chResults:       &ChannelResults{RowErrors: &RowErrorCounts{}},
 	}
 	outputCh, err := registry.GetOutputChannel("briefings.out")
 	if err != nil {
@@ -101,7 +103,7 @@ func runRenderTestPipe(t *testing.T, cpConfig *ComputePipesConfig, config *Rende
 	}
 
 	// Drain while the operator runs: the channels are unbuffered.
-	result := &renderTestResult{}
+	result := &renderTestResult{rowErrors: builderContext.chResults.RowErrors}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -574,6 +576,7 @@ func TestRenderCapsErrorReporting(t *testing.T) {
 	if len(result.errorRecords) != 2 {
 		t.Errorf("got %d error rows, want max_error_count = 2", len(result.errorRecords))
 	}
+	checkErrorsCount(t, result.rowErrors, 4)
 	if len(result.outputRecords) != 0 {
 		t.Errorf("got %d records out; every one of the four failed", len(result.outputRecords))
 	}

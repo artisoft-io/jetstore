@@ -285,11 +285,14 @@ def test_the_side_effect_set_is_the_four_writes_and_no_others():
     # node's record_step_index since 2026-11-28, which until then it
     # did not write. input_span.go's and retain_window.go's are a map_record
     # step's input span and retain window, which this node's map_record does
-    # not compute, so it has nothing to write there.
+    # not compute, so it has nothing to write there. row_error_counts.go's is the
+    # errors_count of the shard's operators, and the records its rules rejected
+    # (added 2026-12-24): this node leaves both null.
     assert found["pipeline_execution_details"] == {
         "actions_process_file.go",
         "input_span.go",
         "retain_window.go",
+        "row_error_counts.go",
         "step_record.go",
     }
     # The three that are not this node's, each with the file that decides it.

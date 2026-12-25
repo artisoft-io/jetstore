@@ -71,3 +71,40 @@ func TestMapCodeValueMappingBeforeTheCastRejectsAnUnmappedCode(t *testing.T) {
 		t.Errorf("an absent input: got %#v, want the default 0", record[0])
 	}
 }
+
+// Each value of a cleansing function that returns several is mapped, on a text
+// column (after the cast) as on any other (before it).
+func TestMapCodeValueMappingOfSeveralValues(t *testing.T) {
+	cvm := map[string]string{"A": "Active", "T": "Terminated", "N/A": "", "1": "10", "2": "20"}
+	withDefault := map[string]string{"A": "Active", "__DEFAULT__": "Other"}
+	single, array := new(false), new(true)
+	for _, c := range []struct {
+		name, rdfType, input string
+		cvm                  map[string]string
+		asArray              *bool
+		want                 any
+	}{
+		{"text, an array property", "text", "A^T", cvm, array, []any{"Active", "Terminated"}},
+		{"text, one value of an array property", "text", "A", cvm, array, []any{"Active"}},
+		{"text, a single-valued property", "text", "A^T", cvm, single, "Active"},
+		{"text, arity unknown", "text", "A^T", cvm, nil, []any{"Active", "Terminated"}},
+		{"text, a code not mapped", "text", "A^X", cvm, array, []any{"Active", "X"}},
+		{"text, __DEFAULT__ per value", "text", "A^X", withDefault, array, []any{"Active", "Other"}},
+		{"text, a value mapped to blank", "text", "A^N/A^T", cvm, array, []any{"Active", "Terminated"}},
+		{"text, one value left, arity unknown", "text", "A^N/A", cvm, nil, "Active"},
+		{"text, every value mapped to blank", "text", "N/A^N/A", cvm, array, nil},
+		{"text, no mapping", "text", "A^T", nil, array, []any{"A", "T"}},
+		{"int, an array property", "int", "1^2", cvm, array, []any{10, 20}},
+	} {
+		ev, _ := buildInPlaceMapEval(t, "qty", "qty", &MapExpression{RdfType: c.rdfType,
+			CleansingFunction: "split_on", Argument: "^", CodeValueMapping: c.cvm})
+		ev.(*mapColumnEval).asArray = c.asArray
+		record := []any{c.input, "x"}
+		if err := ev.Update(&record, &record); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if !reflect.DeepEqual(record[0], c.want) {
+			t.Errorf("%s: got %#v, want %#v", c.name, record[0], c.want)
+		}
+	}
+}

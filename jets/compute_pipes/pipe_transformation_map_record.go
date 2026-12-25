@@ -16,9 +16,13 @@ import (
 // map_record: each input record is mapped to the output
 
 type MapRecordTransformationPipe struct {
-	source              *InputChannel
-	outputCh            *OutputChannel
-	columnEvaluators    []TransformationColumnEvaluator
+	source           *InputChannel
+	outputCh         *OutputChannel
+	columnEvaluators []TransformationColumnEvaluator
+	// columns names the column of each evaluator, for its error rows
+	columns []mapRecordColumn
+	// pending are the current record's errors, reported once its key is known
+	pending             []mapRecordError
 	onError             string
 	maxErrorCount       int
 	errorCount          int
@@ -55,6 +59,96 @@ func mapRecordErrorMessage(err error) string {
 		return msg
 	}
 	return mapRecordErrorPrefix + msg
+}
+
+// mapRecordColumn is what an error row says of the column an evaluator writes.
+type mapRecordColumn struct {
+	output string
+	// input is the input column, "" when the evaluator does not read one column
+	input string
+}
+
+func newMapRecordColumn(spec *TransformationColumnSpec) mapRecordColumn {
+	c := mapRecordColumn{output: spec.Name}
+	if strings.EqualFold(spec.Type, "select") && spec.Expr != nil {
+		c.input = *spec.Expr
+	}
+	return c
+}
+
+// mapRecordError is an error row to write: its input_column and error_message.
+type mapRecordError struct {
+	inputColumn, msg string
+}
+
+// columnError is the error row of evaluator i's error. Its input column is the
+// one the error names (a map column's, or a map column's inside a case), else
+// the evaluator's. The message ends with the output column's name when it does
+// not have it already; the end, so that the catalogue's match on a message's
+// head reads as before.
+func (ctx *MapRecordTransformationPipe) columnError(i int, err error) mapRecordError {
+	e := mapRecordError{msg: mapRecordErrorMessage(err)}
+	var column mapRecordColumn
+	if i < len(ctx.columns) {
+		column = ctx.columns[i]
+	}
+	if ice, ok := errors.AsType[inputColumnError](err); ok {
+		e.inputColumn = ice.InputColumn()
+	} else {
+		e.inputColumn = column.input
+	}
+	if _, named := err.(*mappingColumnError); !named && column.output != "" {
+		e.msg = fmt.Sprintf("%s (column %s)", e.msg, column.output)
+	}
+	return e
+}
+
+// recordJetsKey is the jets:key an error row gives a record: the key the output
+// record has, or would have had when on_error keeps it out of the output. That is
+// the output's jets:key once the columns are mapped, or rowHash when the output
+// has a class and no column gave it a key. Without either it is the input
+// record's jets:key, and null when the input has none. next is the first
+// evaluator that did not run (on_error fail stops at the first error): rowHash
+// is not the record's key when one of those gives it.
+func (ctx *MapRecordTransformationPipe) recordJetsKey(currentValues, input []any, rowHash string, next int) sql.NullString {
+	keyOf := func(columns *map[string]int, record []any) (string, bool) {
+		if columns == nil {
+			return "", false
+		}
+		pos, ok := (*columns)["jets:key"]
+		if !ok || pos >= len(record) {
+			return "", false
+		}
+		if record[pos] == nil {
+			return "", true
+		}
+		return strings.TrimSpace(fmt.Sprintf("%v", record[pos])), true
+	}
+	key, hasKeyColumn := keyOf(ctx.outputCh.Columns, currentValues)
+	if key == "" && hasKeyColumn && rowHash != "" {
+		key = rowHash
+		for i := next; i < len(ctx.columns); i++ {
+			if ctx.columns[i].output == "jets:key" {
+				key = ""
+			}
+		}
+	}
+	if key == "" {
+		key, _ = keyOf(ctx.source.Columns, input)
+	}
+	return sql.NullString{String: key, Valid: key != ""}
+}
+
+// reportPending reports the record's errors, with the record's key.
+func (ctx *MapRecordTransformationPipe) reportPending(currentValues, input []any, rowHash string, next int) {
+	if len(ctx.pending) == 0 {
+		return
+	}
+	key := ctx.recordJetsKey(currentValues, input, rowHash, next)
+	for _, e := range ctx.pending {
+		ctx.reportRowError(e, key)
+	}
+	ctx.pending = ctx.pending[:0]
 }
 
 // Implementing interface PipeTransformationEvaluator
@@ -97,12 +191,14 @@ func (ctx *MapRecordTransformationPipe) Apply(input *[]any) error {
 		err := ctx.columnEvaluators[i].Update(currentValues, input)
 		if err != nil {
 			hadError = true
-			ctx.reportRowError("", mapRecordErrorMessage(err))
+			ctx.pending = append(ctx.pending, ctx.columnError(i, err))
 			if ctx.onError == OnErrorFail {
+				ctx.reportPending(*currentValues, *input, rowHash, i+1)
 				return fmt.Errorf("error while applying column transformation: %v", err)
 			}
 		}
 	}
+	ctx.reportPending(*currentValues, *input, rowHash, len(ctx.columnEvaluators))
 	if hadError && ctx.onError == OnErrorDrop {
 		// on_error: drop - do not send the failed record to the output
 		return nil
@@ -158,19 +254,20 @@ func (ctx *MapRecordTransformationPipe) Apply(input *[]any) error {
 }
 
 // reportRowError writes a row error to the error channel, when there is one, and
-// logs it, up to max_error_count. It is the sink of the column evaluators' row
-// issues (see column_evaluators_row_issues.go), which take no on_error policy: the
-// record was evaluated, so it goes on.
-func (ctx *MapRecordTransformationPipe) reportRowError(inputColumn, msg string) {
+// logs it, up to max_error_count.
+func (ctx *MapRecordTransformationPipe) reportRowError(e mapRecordError, rowJetsKey sql.NullString) {
 	ctx.errorCount++
+	ctx.builderContext.countRowError()
+	msg := e.msg
 	switch {
 	case ctx.errorCount <= ctx.maxErrorCount:
 		log.Printf("mapping error: %s", msg)
 		if ctx.errorOutputCh != nil {
 			peRow := ctx.builderContext.NewProcessError("map_record")
 			peRow.ErrorMessage = msg
-			if len(inputColumn) > 0 {
-				peRow.InputColumn = sql.NullString{String: inputColumn, Valid: true}
+			peRow.RowJetsKey = rowJetsKey
+			if len(e.inputColumn) > 0 {
+				peRow.InputColumn = sql.NullString{String: e.inputColumn, Valid: true}
 			}
 			peRow.write2Chan(ctx.errorOutputCh, ctx.doneCh)
 		}
@@ -183,9 +280,11 @@ func (ctx *MapRecordTransformationPipe) reportRowError(inputColumn, msg string) 
 	}
 }
 
-// reportRowIssue is reportRowError for a column evaluator's row issue.
+// reportRowIssue is the sink of the column evaluators' row issues (see
+// column_evaluators_row_issues.go): reported as an error, but without the
+// on_error policy, since the record was evaluated and goes on.
 func (ctx *MapRecordTransformationPipe) reportRowIssue(inputColumn, msg string) {
-	ctx.reportRowError(inputColumn, mapRecordErrorMessage(errors.New(msg)))
+	ctx.pending = append(ctx.pending, mapRecordError{inputColumn: inputColumn, msg: mapRecordErrorMessage(errors.New(msg))})
 }
 
 func (ctx *MapRecordTransformationPipe) Done() error {
@@ -209,6 +308,7 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 	config := spec.MapRecordConfig
 	// Prepare the column evaluators
 	columnEvaluators := make([]TransformationColumnEvaluator, 0, len(spec.Columns))
+	columns := make([]mapRecordColumn, 0, len(spec.Columns))
 	// The mapping rows and their table, kept to check the retain window's column
 	var inputMappingItems []InputMappingExpr
 	var fileMappingTableName string
@@ -281,6 +381,7 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 			}
 			markPerRecord(ce)
 			columnEvaluators = append(columnEvaluators, ce)
+			columns = append(columns, mapRecordColumn{output: mappingExp.DataProperty, input: mappingExp.InputColumn.String})
 		}
 	}
 	for i := range spec.Columns {
@@ -294,6 +395,7 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 		// map_record writes one record per input record (see mapColumnEval.Update)
 		markPerRecord(ce)
 		columnEvaluators = append(columnEvaluators, ce)
+		columns = append(columns, newMapRecordColumn(&spec.Columns[i]))
 	}
 
 	// Get the error channel if configured
@@ -353,12 +455,14 @@ func (ctx *BuilderContext) NewMapRecordTransformationPipe(source *InputChannel, 
 		}
 	}
 	currentSourcePeriod, sourcePeriodType := GetCurrentSourcePeriod(ctx.env)
+	ctx.reportsRowErrors()
 	pipe := &MapRecordTransformationPipe{
 		span:                span,
 		window:              window,
 		source:              source,
 		outputCh:            outputCh,
 		columnEvaluators:    columnEvaluators,
+		columns:             columns,
 		spec:                spec,
 		currentSourcePeriod: currentSourcePeriod,
 		sourcePeriodType:    sourcePeriodType,

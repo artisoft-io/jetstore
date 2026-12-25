@@ -687,7 +687,8 @@ func (ca *StatusUpdate) registerRunOutputs(sessionId, schemaProviderJson string)
 // one per step, from the run's worker rows that are no longer in progress.
 // %[1]s is the inserted step index column, %[2]s its value, %[3]s the step's
 // grouping and %[4]s the order the rows are inserted in, so that their keys
-// follow the steps (cpipesStatusDetailsShapes).
+// follow the steps; %[5]s are the inserted totals of errors and %[6]s their values
+// (cpipesStatusDetailsShapes).
 //
 // **A step is its cpipes_step_index and its cpipes_step_id, since release
 // 4.1.26.** cpipes_step_id is the step a worker read from, so two steps that
@@ -704,7 +705,7 @@ const cpipesStatusDetailsStmt = `
 				nbr_nodes,
 				total_input_files_size_mb,
 				total_input_records_count,
-				total_input_bad_records_count,
+				total_input_bad_records_count,%[5]s
 				total_output_records_count
 			) (
 				SELECT 
@@ -714,7 +715,7 @@ const cpipesStatusDetailsStmt = `
 					count(*) AS nbr_nodes,
 					sum(ped.input_files_size_mb) AS total_input_files_size_mb,
 					sum(ped.input_records_count) AS total_input_records_count,
-					sum(ped.input_bad_records_count) AS total_input_bad_records_count,
+					sum(ped.input_bad_records_count) AS total_input_bad_records_count,%[6]s
 					sum(ped.output_records_count) AS total_output_records_count
 				FROM jetsapi.pipeline_execution_details ped,
 					jetsapi.pipeline_execution_status pe
@@ -729,7 +730,9 @@ const cpipesStatusDetailsStmt = `
 
 // cpipesStatusDetailsShapes are the statements insertCpipesStatusDetails tries,
 // in order, each when the one before refers to a column the database lacks:
-// the step index recorded and grouped by; grouped by but not recorded, on a
+// the step index recorded and grouped by, with the step's errors; the same
+// without the errors, on a database whose update_db has not added the errors and
+// rejected records columns (release 4.1.32); grouped by but not recorded, on a
 // database whose update_db has added pipeline_execution_details.cpipes_step_index
 // (release 4.1.26) and not cpipes_execution_status_details.cpipes_step_index;
 // and grouped by cpipes_step_id alone, as before release 4.1.26.
@@ -737,12 +740,20 @@ var cpipesStatusDetailsShapes = []struct {
 	stmt, warning string
 }{
 	{fmt.Sprintf(cpipesStatusDetailsStmt, "\n\t\t\t\tcpipes_step_index,", "\n\t\t\t\t\tped.cpipes_step_index,",
-		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id"), ""},
+		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id",
+		"\n\t\t\t\ttotal_errors_count,\n\t\t\t\ttotal_rejected_records_count,",
+		"\n\t\t\t\t\tsum(ped.errors_count) AS total_errors_count,"+
+			"\n\t\t\t\t\tsum(ped.rejected_records_count) AS total_rejected_records_count,"), ""},
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "\n\t\t\t\tcpipes_step_index,", "\n\t\t\t\t\tped.cpipes_step_index,",
+		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id", "", ""),
+		"pipeline_execution_details has no column errors_count or rejected_records_count, or " +
+			"cpipes_execution_status_details no total of them (update_db has not run), " +
+			"its rows are written without the errors"},
 	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "",
-		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id"),
+		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id", "", ""),
 		"cpipes_execution_status_details has no column cpipes_step_index (update_db has not run), " +
 			"its rows are written without the step index"},
-	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "", "ped.cpipes_step_id,", "ped.cpipes_step_id"),
+	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "", "ped.cpipes_step_id,", "ped.cpipes_step_id", "", ""),
 		"pipeline_execution_details has no column cpipes_step_index (update_db has not run), " +
 			"cpipes_execution_status_details groups the steps by cpipes_step_id alone"},
 }

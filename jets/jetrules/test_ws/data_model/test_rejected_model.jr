@@ -1,0 +1,28 @@
+# Data Model for the test of the entities a rule rejects
+# (jets/compute_pipes/jetrules_rejections_test.go)
+
+class xj:Line {
+  $base_classes = [jets:Entity],
+  $data_properties = [
+    xj:line_amount as int
+  ],
+  $as_table = true
+};
+
+class xj:Claim {
+  $base_classes = [jets:Entity],
+  $data_properties = [
+    xj:amount  as int,
+    xj:reason  as array of text
+  ],
+  $object_properties = [
+    xj:line    as array of resource
+  ],
+  $as_table = true
+};
+
+# A second class of the claims that are billed, extracted to a channel of its own
+class xj:Billed {
+  $base_classes = [jets:Entity],
+  $as_table = true
+};

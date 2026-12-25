@@ -97,6 +97,9 @@ process. Settings given at run time add to those in the rule files and do not re
 - **A rule can raise an error** on purpose, when the data breaks an expectation. It is recorded as a
   **process error** against the member's session, with the member's key, and the run still completes,
   with the status `completed`. The *Process Errors* screen lists them.
+- **A rule can refuse one record**, by typing it `jets:Rejected`. The record is written to no output,
+  the member's other records are, and the refusal is a process error naming the record and the rule's
+  reason. [Pipeline Execution Details](/docs/user/screens/pipeline-execution-details/) counts them.
 - **A runaway session is stopped.** Rules that keep adding facts forever would never end, so the
   engine counts the work done in each session and stops it past a limit, `jets:max_vertex_visits`.
   The stop is recorded as an error like any other.

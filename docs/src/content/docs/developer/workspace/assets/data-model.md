@@ -35,7 +35,10 @@ file here that is neither generated nor declared hand-authored, which is what ke
 `jets_model.jr` — the platform base model — used to exist as six committed copies, one per
 workspace, and had already diverged: a client workspace carried a four-line `iWorkBook` extension
 appended in place and load-bearing in three rule trees. It is JetStore's file, so it is installed
-like the rest, and a workspace's committed copy is a convenience rather than the authority.
+like the rest, and a workspace's committed copy is a convenience rather than the authority. Its two
+marker classes are read by the `jetrules` operator when it extracts a session: `jets:InputRecord`,
+which JetStore puts on an entity asserted from the input, and `jets:Rejected`, which a rule puts on an
+entity to [refuse it](/docs/developer/engine/rule-engine/reject-a-record/).
 
 ## The ownership header, and the guard
 

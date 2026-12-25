@@ -25,6 +25,13 @@ func NewBuilderContextForTest(peKey int, sessionId string, cpConfig *ComputePipe
 	return &BuilderContext{peKey: peKey, sessionId: sessionId, cpConfig: cpConfig}
 }
 
+// CountRowErrorsForTest gives the BuilderContext a node's count of errors, as
+// ProcessFilesAndReportStatus does, and returns it.
+func (ctx *BuilderContext) CountRowErrorsForTest() *RowErrorCounts {
+	ctx.chResults = &ChannelResults{RowErrors: &RowErrorCounts{}}
+	return ctx.chResults.RowErrors
+}
+
 // ExtractRowsBothWaysForTest builds the row of every subject of className in
 // rdfSession twice: by columnReader's one pass over the subject's triples, and by
 // one FindSP per column, which is how extraction read them before the single-pass
