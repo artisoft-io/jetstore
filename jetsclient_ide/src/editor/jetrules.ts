@@ -76,6 +76,8 @@ const CONFIG_PROPERTIES = new Set([
   "main_rule_sets",
   "table_name",
   "csv_file",
+  "client_supplied",
+  "database",
   "key",
   "columns",
 ]);

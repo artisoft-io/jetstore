@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { StringStream } from "@codemirror/language";
 import { jetRulesParser, type JetRulesState } from "./jetrules";
@@ -80,6 +82,25 @@ describe("jetrules stream parser", () => {
     const escaped = tokenize('"a \\" still string" class');
     expect(escaped[0]?.[1]).toBe("string");
     expect(escaped.find(([t]) => t === "class")?.[1]).toBe("keyword");
+  });
+
+  it("knows every configuration property the compiler's grammar has, as the VS Code extension does", () => {
+    const repo = fileURLToPath(new URL("../../../", import.meta.url));
+    const grammar = readFileSync(`${repo}jets/compilerv2/compiler/JetRule.g4`, "utf8");
+    // The `$` tokens, less $max_rule_exec, which the compiler refuses.
+    const properties = [...grammar.matchAll(/^\w+: '\$(\w+)';/gm)]
+      .map((m) => m[1]!)
+      .filter((name) => name !== "max_rule_exec")
+      .sort();
+    expect(properties).toEqual(expect.arrayContaining(["client_supplied", "database"]));
+    for (const name of properties) {
+      expect([name, tokenFor(`$${name} = 1`, `$${name}`)]).toEqual([name, "configProperty"]);
+    }
+    const extension = JSON.parse(
+      readFileSync(`${repo}tools/vscode-jetrule/syntaxes/jetrule.tmLanguage.json`, "utf8"),
+    ) as { repository: { "config-properties": { match: string } } };
+    const listed = /^\\\$\((.*)\)\\b$/.exec(extension.repository["config-properties"].match);
+    expect(listed?.[1]?.split("|").sort()).toEqual(properties);
   });
 
   it("does not let an unterminated string swallow the next line", () => {

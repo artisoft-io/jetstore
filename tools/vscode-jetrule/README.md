@@ -37,6 +37,6 @@ code --install-extension vscode-jetrule-<version>.vsix
 
 Delete the previous `.vsix` in the same commit; `.vscodeignore` keeps it out of the new package.
 0.1.1 (2026-11-28) is the first rebuild: 0.1.0 still highlighted `$max_rule_exec`, `toText` and
-`r?`, which the grammar had dropped.
+`r?`, which the grammar had dropped. 0.1.2 (2026-12-24) adds `$client_supplied` and `$database`.
 
 The grammar is derived from `jets/compilerv2/compiler/JetRule.g4`.
