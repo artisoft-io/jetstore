@@ -26,6 +26,7 @@ func (ctx *BuilderContext) NewJrPoolManager(
 
 	log.Println("Starting the Pool Manager")
 	ctx.reportsRowErrors()
+	ctx.rejectsRecords()
 	if config.PoolSize < 1 {
 		log.Printf("warning: cannot have a worker pool of size less than 1, setting to 1")
 		config.PoolSize = 1

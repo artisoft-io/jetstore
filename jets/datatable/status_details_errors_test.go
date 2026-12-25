@@ -1,7 +1,8 @@
 package datatable
 
 // cpipes_execution_status_details carries the step's errors, the sum of its
-// worker rows' errors_count, since release 4.1.32.
+// worker rows' errors_count, and the records its rules rejected, the sum of their
+// rejected_records_count, since release 4.1.32.
 //
 // Needs JETS_TEST_DSN; skipped otherwise.
 
@@ -39,8 +40,20 @@ func TestCpipesStatusDetailsTotalsTheErrors(t *testing.T) {
 	// A step with a node that has no count, one that met none, and one whose
 	// operators report no errors.
 	setErrorsCounts(t, pool, peKey, []*int64{new(int64(45)), new(int64(3)), nil, new(int64(0)), nil})
+	if _, err := pool.Exec(ctx, `UPDATE jetsapi.pipeline_execution_details SET rejected_records_count = shard_id + 1
+		WHERE pipeline_execution_status_key = $1 AND shard_id < 2`, peKey); err != nil {
+		t.Fatal(err)
+	}
 	if err := insertCpipesStatusDetails(ctx, pool, "s-errors", peKey); err != nil {
 		t.Fatal(err)
+	}
+	var rejected string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(coalesce(total_rejected_records_count::text, 'NULL'), ',' ORDER BY key)
+		FROM jetsapi.cpipes_execution_status_details WHERE session_id = 's-errors'`).Scan(&rejected); err != nil {
+		t.Fatal(err)
+	}
+	if rejected != "3,NULL,NULL" {
+		t.Errorf("total_rejected_records_count is %s, want 3, NULL and NULL", rejected)
 	}
 	rows, err := pool.Query(ctx, `SELECT total_errors_count FROM jetsapi.cpipes_execution_status_details
 		WHERE session_id = 's-errors' ORDER BY key`)
@@ -67,6 +80,8 @@ func TestCpipesStatusDetailsWithoutTheErrorsColumns(t *testing.T) {
 	for _, stmt := range []string{
 		`ALTER TABLE jetsapi.pipeline_execution_details DROP COLUMN errors_count`,
 		`ALTER TABLE jetsapi.cpipes_execution_status_details DROP COLUMN total_errors_count`,
+		`ALTER TABLE jetsapi.pipeline_execution_details DROP COLUMN rejected_records_count`,
+		`ALTER TABLE jetsapi.cpipes_execution_status_details DROP COLUMN total_rejected_records_count`,
 	} {
 		pool := createTablesFromSchema(t, "pipeline_execution_status", "pipeline_execution_details",
 			"cpipes_execution_status_details")

@@ -10,7 +10,9 @@ column involved and the message. A run whose rules raised errors still completes
 A run recorded by a release before 3.1.0 shows `errors` for the same outcome. Open this screen to see
 which members, and why; its two dialogs show the records behind an error.
 
-The errors come from the rules, and from the mapping when a required value is missing. See
+The errors come from the rules, and from the mapping when a required value is missing. A message that
+starts with *entity rejected by a rule* names a record the rules refused: it is in none of the step's
+outputs, *Row jets:key* is its key, and the reason follows when the rule gives one. See
 [When something goes wrong](/docs/user/concepts/rule-engine/#when-something-goes-wrong) for how the rules raise them.
 
 A step stores its first errors only, 20 for each of its workers unless the pipeline configuration

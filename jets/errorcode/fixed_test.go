@@ -27,6 +27,9 @@ func TestFixedCodesMatchTheWriters(t *testing.T) {
 		{"multiple values to null", OperatorJetrules,
 			fmt.Sprintf("property %s is not multi-value but has multiple values for subject %s, setting value to null",
 				"ex:p", "ex:s1"), CodeMultipleValuesNull},
+		// jets/compute_pipes/jetrules_rejections.go, reportRejection
+		{"rejected", OperatorJetrules, "entity rejected by a rule", CodeEntityRejected},
+		{"rejected with a reason", OperatorJetrules, "entity rejected by a rule: " + "negative amount", CodeEntityRejected},
 		// jets/rete/expr.h TruthOf, read by a filter, and, or and not, after the worker's prefix
 		{"truth_of", OperatorJetrules,
 			fmt.Sprintf("jets:exception caught: %s", "error: a rule tested text for truth: "+"'x' is not a boolean"),

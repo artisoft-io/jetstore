@@ -275,6 +275,8 @@ type JetResources struct {
 	Jets__operator                RdfNode
 	Jets__org                     RdfNode
 	Jets__range_value             RdfNode
+	Jets__rejected                RdfNode
+	Jets__rejection_reason        RdfNode
 	Jets__replace_chars           RdfNode
 	Jets__replace_with            RdfNode
 	Jets__row_id                  RdfNode
@@ -314,6 +316,8 @@ func (jr *JetResources) Initialize(je JetResourceManager) {
 	jr.Jets__operator = je.NewResource("jets:operator")
 	jr.Jets__org = je.NewResource("jets:org")
 	jr.Jets__range_value = je.NewResource("jets:range_value")
+	jr.Jets__rejected = je.NewResource("jets:Rejected")
+	jr.Jets__rejection_reason = je.NewResource("jets:rejection_reason")
 	jr.Jets__replace_chars = je.NewResource("jets:replace_chars")
 	jr.Jets__replace_with = je.NewResource("jets:replace_with")
 	jr.Jets__row_id = je.NewResource("jets:row_id")

@@ -2,6 +2,7 @@ package compute_pipes
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sync/atomic"
 )
@@ -15,6 +16,10 @@ type RowErrorCounts struct {
 	// reports is set when the node has an operator that reports errors
 	reports atomic.Bool
 	errors  atomic.Int64
+	// rejects is set when the node has a jetrules operator, whose rules may reject
+	// records; rejected counts the records they rejected, which count as errors too
+	rejects  atomic.Bool
+	rejected atomic.Int64
 }
 
 // reportsRowErrors says that the node has an operator that reports the errors it
@@ -34,6 +39,22 @@ func (ctx *BuilderContext) countRowError() {
 	}
 }
 
+// rejectsRecords says that the node has an operator whose rules may reject a record:
+// its count of rejected records is then 0, not null, when they reject none.
+func (ctx *BuilderContext) rejectsRecords() {
+	if c := ctx.rowErrorCounts(); c != nil {
+		c.rejects.Store(true)
+	}
+}
+
+// countRejectedRecord counts one record a rule rejected.
+func (ctx *BuilderContext) countRejectedRecord() {
+	if c := ctx.rowErrorCounts(); c != nil {
+		c.rejects.Store(true)
+		c.rejected.Add(1)
+	}
+}
+
 func (ctx *BuilderContext) rowErrorCounts() *RowErrorCounts {
 	if ctx == nil || ctx.chResults == nil {
 		return nil
@@ -50,15 +71,28 @@ func (c *RowErrorCounts) Errors() (n int64, ok bool) {
 	return c.errors.Load(), true
 }
 
-// RecordRowErrorCounts writes the node's count of errors to its
-// pipeline_execution_details row, key: 0 when its operators met none, and
-// nothing when none of them reports errors.
+// Rejected returns the number of records the node's rules rejected; ok is false
+// when the node runs no rules.
+func (c *RowErrorCounts) Rejected() (n int64, ok bool) {
+	if c == nil || !c.rejects.Load() {
+		return 0, false
+	}
+	return c.rejected.Load(), true
+}
+
+// RecordRowErrorCounts writes the node's count of errors, and of records its rules
+// rejected, to its pipeline_execution_details row, key: 0 when there were none, and
+// NULL for the records when the node runs no rules. It writes nothing when none of
+// the node's operators reports errors.
 func RecordRowErrorCounts(ctx context.Context, db spanExecer, key int, counts *RowErrorCounts) error {
 	n, ok := counts.Errors()
 	if !ok {
 		return nil
 	}
-	_, err := db.Exec(ctx, `UPDATE jetsapi.pipeline_execution_details SET errors_count = $1 WHERE key = $2`, n, key)
+	var rejected sql.NullInt64
+	rejected.Int64, rejected.Valid = counts.Rejected()
+	_, err := db.Exec(ctx, `UPDATE jetsapi.pipeline_execution_details
+		SET (errors_count, rejected_records_count) = ($1, $2) WHERE key = $3`, n, rejected, key)
 	if err != nil {
 		return fmt.Errorf("while recording the count of errors on pipeline_execution_details %d: %v", key, err)
 	}

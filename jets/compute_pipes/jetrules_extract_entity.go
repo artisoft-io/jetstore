@@ -13,13 +13,20 @@ import (
 )
 
 func (ce *JrSpecialColumnEncoding) EncodeColumnData(rdfSession JetRdfSession, subject RdfNode) any {
+	return ce.encodeColumnData(rdfSession, subject, nil)
+}
+
+// encodeColumnData is EncodeColumnData without the entities leaveOut, when not
+// nil, says to leave out of subject's own.
+func (ce *JrSpecialColumnEncoding) encodeColumnData(rdfSession JetRdfSession, subject RdfNode,
+	leaveOut func(RdfNode) bool) any {
 	if ce.Config == nil {
 		log.Panicf("bug: JrSpecialColumnEncoding.Config is nil")
 	}
 	// For toon and json encoding, we extract the entire object as a map[string]any
 	// log.Printf("*** Extracting json/toon obj - start")
 	entityObj := make(map[string]any)
-	extractAsEntity(rdfSession, ce.Config.RemoveModelPrefixes, subject, entityObj, ce.ExcludeProperties)
+	extractAsEntity(rdfSession, ce.Config.RemoveModelPrefixes, subject, entityObj, ce.ExcludeProperties, leaveOut)
 	// log.Printf("*** Extracting json/toon obj - end")
 	if ce.Config.EntityEncoding == "briefing_prose" {
 		// The deterministic briefing: the same entity
@@ -81,9 +88,10 @@ func (ce *JrSpecialColumnEncoding) EncodeColumnData(rdfSession JetRdfSession, su
 }
 
 // Navigate recursively the object properties and extract their values into a map[string]any
-// excluding the properties starting with _0:
+// excluding the properties starting with _0:, and the entities leaveOut, when not
+// nil, says to leave out
 func extractAsEntity(rdfSession JetRdfSession, removeModelPrefixes bool, subject RdfNode,
-	entityObj map[string]any, excludeProp map[string]bool) {
+	entityObj map[string]any, excludeProp map[string]bool, leaveOut func(RdfNode) bool) {
 
 	var objProperties map[string]RdfNode
 	itor := rdfSession.FindS(subject)
@@ -124,9 +132,14 @@ func extractAsEntity(rdfSession JetRdfSession, removeModelPrefixes bool, subject
 	for prop, node := range objProperties {
 		jtor := rdfSession.FindSP(subject, node)
 		for !jtor.IsEnd() {
+			subEntity := jtor.GetObject()
+			if leaveOut != nil && leaveOut(subEntity) {
+				jtor.Next()
+				continue
+			}
 			subEntityObj := make(map[string]any)
 			addToEntityObj(entityObj, removeModelPrefixes, prop, subEntityObj)
-			extractAsEntity(rdfSession, removeModelPrefixes, jtor.GetObject(), subEntityObj, excludeProp)
+			extractAsEntity(rdfSession, removeModelPrefixes, subEntity, subEntityObj, excludeProp, leaveOut)
 			jtor.Next()
 		}
 	}

@@ -105,6 +105,9 @@ func TestJetrulesPoolWorkerErrorFailsTheStep(t *testing.T) {
 		if got, ok := s.rowErrors.Errors(); !ok || got != 0 {
 			t.Errorf("errors_count is %d, %v; want 0", got, ok)
 		}
+		if got, ok := s.rowErrors.Rejected(); !ok || got != 0 {
+			t.Errorf("rejected_records_count is %d, %v; want 0", got, ok)
+		}
 	})
 
 	// Every worker stops writing rows at max_error_count, and the node's count

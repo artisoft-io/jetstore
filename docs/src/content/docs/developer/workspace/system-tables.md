@@ -840,9 +840,16 @@ and a site operator, one for each `ReportError` it calls. So a site operator tha
   row was written before the column. A site operator that names no error channel counts only once it
   reports an error. The Python node does not write the count.
 
-The count is written by a statement of its own after the row's status, so a database without the column
-loses only the count. `cpipes_execution_status_details.total_errors_count` is its sum over the step's
-nodes, NULL when none has a count.
+**`rejected_records_count` is the number of records the shard's rules rejected**, by typing them
+`jets:Rejected`, since release 4.1.32 (see
+[Refuse one record](/docs/developer/engine/rule-engine/reject-a-record/)). Each is counted once per
+rule session, however many output channels would have taken it, and it is one of the errors of
+`errors_count` too. It is `0` when the rules rejected none, and NULL when the step runs no rules, when
+`errors_count` is NULL, and on the Python node's rows.
+
+The two counts are written by a statement of their own after the row's status, so a database without
+the columns loses only the counts. `cpipes_execution_status_details.total_errors_count` and
+`total_rejected_records_count` are their sums over the step's nodes, NULL when none has a count.
 
 **`cpipes_execution_status_details` has a row per step, the index and the step id together, since
 release 4.1.26** (`insertCpipesStatusDetails`, `jets/datatable/status_update.go`): the status update

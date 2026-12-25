@@ -687,7 +687,7 @@ func (ca *StatusUpdate) registerRunOutputs(sessionId, schemaProviderJson string)
 // one per step, from the run's worker rows that are no longer in progress.
 // %[1]s is the inserted step index column, %[2]s its value, %[3]s the step's
 // grouping and %[4]s the order the rows are inserted in, so that their keys
-// follow the steps; %[5]s is the inserted total of errors and %[6]s its value
+// follow the steps; %[5]s are the inserted totals of errors and %[6]s their values
 // (cpipesStatusDetailsShapes).
 //
 // **A step is its cpipes_step_index and its cpipes_step_id, since release
@@ -731,8 +731,8 @@ const cpipesStatusDetailsStmt = `
 // cpipesStatusDetailsShapes are the statements insertCpipesStatusDetails tries,
 // in order, each when the one before refers to a column the database lacks:
 // the step index recorded and grouped by, with the step's errors; the same
-// without the errors, on a database whose update_db has not added errors_count
-// or total_errors_count (release 4.1.32); grouped by but not recorded, on a
+// without the errors, on a database whose update_db has not added the errors and
+// rejected records columns (release 4.1.32); grouped by but not recorded, on a
 // database whose update_db has added pipeline_execution_details.cpipes_step_index
 // (release 4.1.26) and not cpipes_execution_status_details.cpipes_step_index;
 // and grouped by cpipes_step_id alone, as before release 4.1.26.
@@ -741,12 +741,14 @@ var cpipesStatusDetailsShapes = []struct {
 }{
 	{fmt.Sprintf(cpipesStatusDetailsStmt, "\n\t\t\t\tcpipes_step_index,", "\n\t\t\t\t\tped.cpipes_step_index,",
 		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id",
-		"\n\t\t\t\ttotal_errors_count,",
-		"\n\t\t\t\t\tsum(ped.errors_count) AS total_errors_count,"), ""},
+		"\n\t\t\t\ttotal_errors_count,\n\t\t\t\ttotal_rejected_records_count,",
+		"\n\t\t\t\t\tsum(ped.errors_count) AS total_errors_count,"+
+			"\n\t\t\t\t\tsum(ped.rejected_records_count) AS total_rejected_records_count,"), ""},
 	{fmt.Sprintf(cpipesStatusDetailsStmt, "\n\t\t\t\tcpipes_step_index,", "\n\t\t\t\t\tped.cpipes_step_index,",
 		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id", "", ""),
-		"pipeline_execution_details has no column errors_count, or cpipes_execution_status_details " +
-			"no column total_errors_count (update_db has not run), its rows are written without the errors"},
+		"pipeline_execution_details has no column errors_count or rejected_records_count, or " +
+			"cpipes_execution_status_details no total of them (update_db has not run), " +
+			"its rows are written without the errors"},
 	{fmt.Sprintf(cpipesStatusDetailsStmt, "", "",
 		"ped.cpipes_step_index, ped.cpipes_step_id,", "ped.cpipes_step_index NULLS LAST, ped.cpipes_step_id", "", ""),
 		"cpipes_execution_status_details has no column cpipes_step_index (update_db has not run), " +

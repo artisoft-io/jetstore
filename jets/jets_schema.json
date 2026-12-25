@@ -1883,6 +1883,11 @@
         "dataType": "long"
       },
       {
+        "columnName": "rejected_records_count",
+        "description": "The records this node's rules rejected by typing them jets:Rejected, each counted once per rule session and in errors_count too. They are written to no output. 0 when the rules rejected none; NULL when the step runs no rules, and on rows written before the column.",
+        "dataType": "long"
+      },
+      {
         "columnName": "user_email",
         "dataType": "text",
         "isNotNull": true
@@ -2520,6 +2525,11 @@
       {
         "columnName": "total_errors_count",
         "description": "The step's errors: the sum of pipeline_execution_details.errors_count over its nodes. NULL when none of them has a count.",
+        "dataType": "long"
+      },
+      {
+        "columnName": "total_rejected_records_count",
+        "description": "The records the step's rules rejected: the sum of pipeline_execution_details.rejected_records_count over its nodes. NULL when none of them has a count.",
         "dataType": "long"
       },
       {

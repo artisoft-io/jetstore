@@ -167,6 +167,9 @@ A check takes one of three forms:
   - the maximum loop count reached;
   - a `jets:exception`.
 
+**A rejected entity is checked as a fact**: `(<key> rdf:type jets:Rejected)`, and its
+`jets:rejection_reason`. A test reads the session, not the outputs, so the entity is still there.
+
 **An exception becomes an ordinary check** when an expected check names
 `(jets:iState jets:exception ?)`.
 

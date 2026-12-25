@@ -32,6 +32,17 @@ class jets:InputRecord {
   $as_table = false
 };
 
+# Marker class to refuse one entity: a rule that types an entity jets:Rejected keeps it
+# out of every output, and out of a parent's json or toon column. The entity is reported
+# in process_errors, with jets:rejection_reason in the message when a rule sets it.
+class jets:Rejected {
+  $base_classes = [owl:Thing],
+  $data_properties = [
+    jets:rejection_reason as text
+  ],
+  $as_table = false
+};
+
 # State class used in rule engine working memory
 class jets:State {
   $base_classes = [owl:Thing],

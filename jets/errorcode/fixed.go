@@ -23,6 +23,7 @@ const (
 	CodeMaxLoopReached      = "jetrules: max loop reached"
 	CodeMultipleTextValues  = "jetrules: multiple text values kept as an array"
 	CodeMultipleValuesNull  = "jetrules: multiple values set to null"
+	CodeEntityRejected      = "jetrules: entity rejected by a rule"
 	CodeTextTestedForTruth  = "jetrules: a rule tested text for truth"
 	CodeSubstringFrom       = "jetrules: substring_of invalid jets:from"
 	CodeSubstringLength     = "jetrules: substring_of invalid jets:length"
@@ -63,7 +64,8 @@ var InferenceOperators = []string{OperatorOllama, OperatorEmbed, OperatorVllm}
 // Fixed returns JetStore's fixed codes, a new slice on every call.
 func Fixed() []Entry {
 	out := []Entry{
-		// The jetrules pool worker's own messages (reportRuleSet, reportMultipleValues)
+		// The jetrules pool worker's own messages (reportRuleSet, reportMultipleValues,
+		// reportRejection)
 		fixedEntry(OperatorJetrules, "ExecuteRules returned error", CodeExecuteRulesError,
 			"jets/compute_pipes jetrules_pool_worker.go reportRuleSet",
 			"The rule engine returned an error while executing a rule set."),
@@ -78,6 +80,9 @@ func Fixed() []Entry {
 			CodeMultipleValuesNull,
 			"jets/compute_pipes jetrules_pool_worker.go reportMultipleValues",
 			"A property the model declares single-valued had several values; the column was set to null."),
+		fixedEntry(OperatorJetrules, "entity rejected by a rule", CodeEntityRejected,
+			"jets/compute_pipes jetrules_rejections.go reportRejection",
+			"A rule typed an entity jets:Rejected; it was written to no output."),
 
 		// The rule engine's exceptions, asserted as jets:exception and written
 		// after RuleExceptionPrefix (jets/rete)

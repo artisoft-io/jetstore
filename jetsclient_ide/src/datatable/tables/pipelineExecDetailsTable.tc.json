@@ -81,6 +81,12 @@
       "isNumeric": true
     },
     {
+      "name": "rejected_records_count",
+      "label": "Rejected Records Count",
+      "tooltip": "Number of records the step's rules rejected; each is in Errors Count too",
+      "isNumeric": true
+    },
+    {
       "name": "run_duration",
       "label": "Duration",
       "tooltip": "Run duration",
