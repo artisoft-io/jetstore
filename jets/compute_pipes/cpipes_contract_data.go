@@ -990,7 +990,7 @@ var CpipesContract = map[string]map[string]ContractField{
 		"client":                              {},
 		"columns":                             {},
 		"comment":                             {},
-		"compression":                         {Values: []string{"none", "snappy"}},
+		"compression":                         {Values: []string{"none", "snappy", "gzip", "zip"}},
 		"delimiter":                           {},
 		"detect_cr_as_eol":                    {},
 		"detect_encoding":                     {},
