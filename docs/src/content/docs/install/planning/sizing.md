@@ -155,6 +155,21 @@ ones below.
   numbered on their own: a shard past the main input's count was never read, and with a
   `shard_offset` a large merge channel file, compressed by default, was split into byte ranges that
   its reader cannot read.
+- **Line breaks in quoted fields.** A csv file cut into byte ranges is read, on each node after the
+  first, from the last line break in the range's first `shard_offset` bytes (`ReadCsvFile`,
+  `jets/compute_pipes/actions_read_csv_file.go`). A line break inside a quoted field cannot be told
+  from one that ends a record, so when it is the last before a cut, the node starts inside a record.
+  What happens then depends on the quoting settings of the input channel:
+
+  | Setting | What the run does |
+  |---|---|
+  | none (the default) | The node most often fails on a quote it does not expect. Since release 4.1.32 the error says that a quoted line break near the cut is the likely cause |
+  | `use_lazy_quotes` | The quote is read as text: the record is lost and one is made up from its last line. There is no error when that line has as many fields as a record, or with `variable_fields_per_record`. Since release 4.1.32 the sharding start logs a warning when it cuts a file of such a channel (`warnLazyQuotesCut`) |
+  | `use_lazy_quotes_special` | Every line break ends a record, quoted or not, whether the file is cut or not. **Do not use it on a file whose fields hold line breaks** |
+
+  For a file whose quoted fields may hold line breaks, leave `shard_offset` out, so that one node
+  reads the file whole, or set the shard maximum (`default_shard_max_size_mb`, or the tier's
+  `shard_max_size_mb`) above the file's size.
 - **Partitions.** The number of partitions for the reducing steps is the number of sharding nodes,
   capped at `max_nbr_partitions`. From `multi_step_sharding_thresholds` nodes up, it is the square root
   of the node count plus one, so a large input is reduced in two levels. A step that hashes on a key

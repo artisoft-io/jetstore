@@ -331,7 +331,7 @@ type SchemaProviderSpec struct {
 	// Key is schema provider key for reference by compute pipes steps
 	// Format: csv, headerless_csv, fixed_width, parquet, parquet_select,
 	//              xlsx, headerless_xlsx
-	// Compression: none, snappy (parquet is always snappy).
+	// Compression: none, snappy, gzip, zip for a file read; none, snappy for one written (parquet is always snappy).
 	// DetectEncoding: Detect file encoding (limited) for text file format.
 	// DetectCrAsEol: Detect if \r is used as eol (format: csv,headerless_csv).
 	// DiscardFileHeaders: no reader reads it; whenever the main input's columns are declared, the declared names
@@ -849,7 +849,7 @@ type InputChannelConfig struct {
 	// Type range: memory (default), input, stage, generator
 	// Format: csv, headerless_csv, etc.
 	// ReadBatchSize: nbr of rows to read per record (format: parquet)
-	// Compression: none, snappy (parquet: always snappy)
+	// Compression: none, snappy, gzip, zip (parquet: always snappy)
 	// DetectEncoding: Detect file encoding (limited) for text file format
 	// DetectCrAsEol: Detect if \r is used as eol (format: csv,headerless_csv)
 	// DiscardFileHeaders: no reader reads it; declared columns stand with or without it (see SchemaProviderSpec).

@@ -16,8 +16,13 @@ The apiserver runs it once per test, from a pool, and records the result
 [system tables](/docs/developer/reference/generated/system-tables/)). A rule author can run the same
 binary from a shell against a checked-out workspace, with no apiserver and no database.
 
-- **It opens no database connection.** It reads the compiled workspace from
-  `$WORKSPACES_HOME/$WORKSPACE` and writes a file.
+- **It opens no database connection and compiles nothing.** It reads the compiled workspace under
+  `$WORKSPACES_HOME/$WORKSPACE` (`workspace.db` and `build/`) and writes a file, so compile the
+  workspace first.
+- **Its exit status does not tell whether the test passed**, unless `-exit_status` is given: it then
+  exits with status 3 when the result is not a pass, which fails a build job's step. The other
+  statuses are in the
+  [reference](/docs/developer/testing/rules-unit-tests/reference/#command-line).
 - **It builds one engine per run, in its own process**, and never shares an engine between tests.
   The meta graph locks when the first RDF session opens, so `rule_config` cannot change afterwards.
 

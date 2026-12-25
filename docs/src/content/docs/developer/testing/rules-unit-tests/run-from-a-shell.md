@@ -30,7 +30,8 @@ sidebar:
    ```
 
    It prints one line, for example `… fixed on native: pass`, and the details are in `/tmp/r.json`.
-   Its log is standard error.
+   Its log is standard error. The exit status is 0 even when the test fails; in a build job, add
+   `-exit_status` before the test, and a test that does not pass exits with status 3.
 
 Do not pass the harness `JETS_ENCRYPTION_KEY`, `JETS_ENCRYPTION_KEY_SECRET`, `API_SECRET` or
 `AWS_API_SECRET`. `JETS_SECRETS_WITHHELD=1` says they are absent on purpose, so the log does not
