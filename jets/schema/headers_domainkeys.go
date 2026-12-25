@@ -432,3 +432,28 @@ func GetObjectTypesFromDominsKeyJson(domainKeysJson string, defaultValue string)
 	}
 	return &objTypes, nil
 }
+
+// SourceConfigDomainKeys is source_config's domain_keys for a row's object_type
+// and domain_keys_json: the keys of the json object, less the
+// jets:hashing_override instruction, or the object type when the json is a
+// string or an array. A row with no domain_keys_json has its object type alone.
+func SourceConfigDomainKeys(objectType, domainKeysJson string) ([]string, error) {
+	var f any
+	if err := json.Unmarshal([]byte(domainKeysJson), &f); err != nil {
+		return nil, fmt.Errorf("while parsing domainKeysJson using json parser: %v", err)
+	}
+	switch value := f.(type) {
+	case string, []any:
+		return []string{objectType}, nil
+	case map[string]any:
+		keys := make([]string, 0, len(value))
+		for k := range value {
+			if k != "jets:hashing_override" {
+				keys = append(keys, k)
+			}
+		}
+		return keys, nil
+	default:
+		return nil, fmt.Errorf("domainKeysJson contains %v which is of a type that is not supported", value)
+	}
+}
