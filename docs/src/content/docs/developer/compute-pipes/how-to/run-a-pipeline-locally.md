@@ -34,6 +34,28 @@ the ssh tunnel. To use another database, give the connection string itself in `J
 as written, so it needs no tunnel, but `USING_SSH_TUNNEL` must still be set. An apiserver in dev mode
 passes both variables to the driver. A node in a container, below, still reads `JETS_DSN_SECRET`.
 
+## Local stand-ins for AWS
+
+**`AWS_ENDPOINT_URL` sends the driver's S3 and Secrets Manager calls to one address**, so a run can
+use a local stand-in for them:
+
+```bash
+export AWS_ENDPOINT_URL=http://127.0.0.1:4566
+export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test    # the SDK signs every call, so it needs some
+```
+
+The AWS SDK reads the variable, not JetStore. `AWS_ENDPOINT_URL_S3` sets the address for S3 alone,
+and wins over `AWS_ENDPOINT_URL` for it.
+
+**Write the address as an IP, not as `localhost`.** JetStore does not ask the SDK for path-style
+addressing. With an IP address the SDK puts the bucket in the path, `http://127.0.0.1:4566/my-bucket`.
+With a host name it puts the bucket in the host, `http://my-bucket.localhost:4566/`, a name the
+workstation must resolve and the stand-in understand. Both were checked with the SDK version in `go.mod`
+(`service/s3` 1.119.1), on JetStore's own S3 and Secrets Manager clients.
+
+A node that runs in a container, below, sees only the variables given to `docker run`: add
+`-e AWS_ENDPOINT_URL` for the native Go node.
+
 ## Steps that run on the Python node
 
 A step with `use_python_node` cannot run in this process: the Python `cp_node` is a separate
