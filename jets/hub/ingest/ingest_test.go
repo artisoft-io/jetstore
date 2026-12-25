@@ -59,7 +59,7 @@ func newFixture(t *testing.T, name string, spokes ...transport.Spoke) *fixture {
 // configure makes the ingestor for these spokes, as a redeployment with a new
 // JETS_HUB_SPOKES_JSON does.
 func (f *fixture) configure(spokes ...transport.Spoke) {
-	f.in = New(f.pool, Config{Store: f.store, Spokes: spokes, SilentAfter: time.Hour, Self: "this-hub",
+	f.in = New(func() *pgxpool.Pool { return f.pool }, Config{Store: f.store, Spokes: spokes, SilentAfter: time.Hour, Self: "this-hub",
 		PutMetric: func(name string, count int) error {
 			f.metrics[name] = append(f.metrics[name], count)
 			return nil
@@ -317,6 +317,22 @@ func TestNewDetectionValuesFromANewerSpokeAreStored(t *testing.T) {
 
 // Each refused object lands in hub_ingest_refusal by its key, the spoke and a
 // class, and nothing of its content reaches the hub's tables.
+// A secret rotation replaces the apiserver's pool and closes the one it
+// started with: the next cycle uses the new one.
+func TestTheNextCycleUsesAReplacedPool(t *testing.T) {
+	f := newFixture(t, "hub_ingest_replaced_pool", spokeA)
+	f.cycle()
+	old := f.pool
+	pool, err := pgxpool.New(context.Background(), old.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	f.pool = pool
+	old.Close()
+	f.cycle()
+}
+
 func TestRefusals(t *testing.T) {
 	for _, c := range []struct {
 		what  string

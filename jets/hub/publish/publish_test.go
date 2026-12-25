@@ -129,7 +129,7 @@ func newPublisher(t *testing.T, pool *pgxpool.Pool) (*Publisher, *transport.DirS
 	}
 	cw := &fakeCloudWatch{state: cwtypes.StateValueAlarm, at: time.Now().Add(-time.Hour)}
 	return &Publisher{
-		DB: pool, Store: store, StackID: self, Account: selfAccount,
+		DB: func() *pgxpool.Pool { return pool }, Store: store, StackID: self, Account: selfAccount,
 		JetstoreVersion: "2026.12.20", WorkspaceName: "ws",
 		Alarms: &CloudWatchAlarms{API: cw, Names: []string{"CPUUtilizationAlarmTwo", "autoServerFailedTwo"}},
 	}, store, cw
@@ -792,8 +792,30 @@ func TestTheServerStartsThePublisherAfterTheRunbookExecutor(t *testing.T) {
 	}
 	s := string(src)
 	runbook := strings.Index(s, "runbookExec.Start(context.Background())")
-	call := strings.Index(s, "publish.Start(context.Background(), server.dbpool)")
+	call := strings.Index(s, "publish.Start(context.Background(), runbookExec.Pool)")
 	if runbook < 0 || call < runbook || strings.Count(s, "publish.Start(") != 1 {
 		t.Errorf("server.go starts the runbook executor at %d and the publisher at %d", runbook, call)
+	}
+}
+
+// A secret rotation replaces the apiserver's pool and closes the one it
+// started with: the next cycle uses the new one.
+func TestTheNextCycleUsesAReplacedPool(t *testing.T) {
+	first := purgetest.DB(t, "hub_publish_replaced_pool")
+	p, _, _ := newPublisher(t, first)
+	current := first
+	p.DB = func() *pgxpool.Pool { return current }
+	if _, err := p.Cycle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := pgxpool.New(context.Background(), first.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(second.Close)
+	current = second
+	first.Close()
+	if _, err := p.Cycle(context.Background()); err != nil {
+		t.Fatalf("the cycle after the pool was replaced: %v", err)
 	}
 }

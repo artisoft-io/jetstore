@@ -147,13 +147,21 @@ pool was closed. It runs:
   connection string the apiserver started with when it has no `JETS_DSN_SECRET`). Until 2026-12-19 it
   reopened with the value read at start-up, which after a rotation of the database secret carries the
   old password, so the reopening could not log in.
-- **at once, when a sign-in meets a rotated database password**: `Login` (`api_users.go`) calls
-  `SecretsRotated` when reading the user fails with *password authentication failed*, and tries again.
+- **at once, when the database refuses a new connection's password** (since 2026-12-24): the pool
+  signals the refusal (`jets/apiserver/refused_login.go`) and the same check as the hourly one runs, at
+  most once a minute, so a rotation that is not finished yet is found a minute later. It does not run in
+  dev mode or without `JETS_DSN_SECRET`.
+- **at once, when a sign-in meets a rotated database password**: `Login` (`api_users.go`) reloads
+  the secrets when reading the user fails with *password authentication failed*, and tries again.
 
 So, after a rotation:
 
-- **Database secret**: connections already open stay open; a request that needs a new one may fail
-  until the next hourly check or the next sign-in.
+- **Database secret**: connections already open stay open. The first request that needs a new one
+  fails, and the apiserver then reloads the secret, so a request fails for a few seconds, or for about
+  a minute when it meets the rotation before it is finished. Until 2026-12-24 such requests failed until
+  the next hourly check or the next sign-in. On a hub and on a spoke, the ingestion and the publisher
+  use the new pool from their next query; until 2026-12-24 they kept the closed one, and **sent and
+  stored nothing after a rotation until the apiserver restarted**.
 - **API secret**: tokens signed with the old key stop validating when the apiserver reloads, so
   signed-in users must sign in again.
 - **Encryption key**: a git token that fails to decrypt makes the apiserver re-read the key and try

@@ -7,6 +7,7 @@ import (
 	"github.com/artisoft-io/jetstore/jets/awsi"
 	"github.com/artisoft-io/jetstore/jets/datatable"
 	"github.com/artisoft-io/jetstore/jets/dbutils"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // replacePool makes a pool on dsn the server's, after a secret rotation or to
@@ -22,16 +23,26 @@ import (
 // log in was swapped in: the reopening of the restricted logins then failed on
 // it, after the old pool, whose open connections still worked, was closed.
 func (server *Server) replacePool(dsn string) error {
-	pool, err := dbutils.OpenPool(context.Background(), dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return fmt.Errorf("while opening db connection: %v", err)
 	}
+	server.refusedLogins.watch(cfg)
+	pool, err := dbutils.OpenPoolConfig(context.Background(), cfg)
+	if err != nil {
+		return fmt.Errorf("while opening db connection: %v", err)
+	}
+	// One replacement at a time: a sign-in, the hourly check and a refused login
+	// may each ask for one. The old pool is closed after the lock is released,
+	// since closing waits for the queries still running on it.
+	server.replacingPool.Lock()
 	old := server.dbpool
 	server.dbpool = pool
 	datatable.PoolReplaced(pool)
 	if old != nil {
 		defer old.Close()
 	}
+	defer server.replacingPool.Unlock()
 	// The restricted logins' pools copy this pool's connection settings, so
 	// they are reopened with it.
 	if err = datatable.EnsureRestrictedLogins(context.Background(), pool); err != nil {

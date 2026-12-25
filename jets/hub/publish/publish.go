@@ -56,7 +56,11 @@ import (
 // Publisher sends one stack's telemetry to its parent hub. Make one with FromEnv,
 // or set the fields (a test does); Cycle runs one cycle and Run runs the loop.
 type Publisher struct {
-	DB      *pgxpool.Pool
+	// DB returns the apiserver's current pool, asked for at each use: a secret
+	// rotation replaces the pool and closes the one the publisher was started
+	// with. Until 2026-12-24 the publisher kept that one, so after a rotation
+	// it sent nothing until the apiserver restarted.
+	DB      func() *pgxpool.Pool
 	Store   transport.Store
 	StackID string
 	// Account is the stack's own AWS account, JETS_HUB_SELF_ACCOUNT: with
@@ -85,7 +89,7 @@ type Publisher struct {
 // a publish interval, and reports whether it did. With the settings unset it
 // starts nothing and logs nothing. Wrong settings are logged and start nothing:
 // the synth refuses them, so they are reached only by a hand-edited task.
-func Start(ctx context.Context, db *pgxpool.Pool) bool {
+func Start(ctx context.Context, db func() *pgxpool.Pool) bool {
 	p, interval, err := FromEnv(ctx, db)
 	if err != nil {
 		log.Printf("hub publisher: not started: %v", err)
@@ -101,7 +105,7 @@ func Start(ctx context.Context, db *pgxpool.Pool) bool {
 
 // FromEnv makes the publisher the deployment's settings ask for: nil, with no
 // error, when the stack is not a spoke or has no publish interval.
-func FromEnv(ctx context.Context, db *pgxpool.Pool) (*Publisher, time.Duration, error) {
+func FromEnv(ctx context.Context, db func() *pgxpool.Pool) (*Publisher, time.Duration, error) {
 	s, ok, err := transport.SpokeSettingsFromEnv()
 	if err != nil {
 		return nil, 0, err

@@ -20,7 +20,7 @@ var spokeTable = contract.Schema + "." + contract.SpokeTable
 // longer names is marked removed, with its row, its records and the rows of the
 // stacks below it kept. The hub's history stays.
 func (in *Ingestor) seedRegistry(ctx context.Context) error {
-	tx, err := in.pool.Begin(ctx)
+	tx, err := in.pool().Begin(ctx)
 	if err != nil {
 		return err
 	}

@@ -72,7 +72,7 @@ func (server *Server) Login(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(err.Error(), "password authentication failed"):
 			// re-open db connection
-			err = server.SecretsRotated()
+			err = server.reloadForSignIn()
 			if err != nil {
 				err = fmt.Errorf("while re-opening db connection after secret rotation: %v", err)
 				ERROR(w, http.StatusUnprocessableEntity, FormatError(err.Error()))
