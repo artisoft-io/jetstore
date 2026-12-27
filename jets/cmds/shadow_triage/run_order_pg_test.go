@@ -228,3 +228,28 @@ func TestTheLimitKeepsTheNewestRuns(t *testing.T) {
 		t.Errorf("the dates moved from %v to %v", was, again)
 	}
 }
+
+// A dry run over runs no triage has classified reports what the real run then
+// writes and joins, and writes nothing.
+func TestADryRunReportsWhatTheRealRunWrites(t *testing.T) {
+	db := runDB(t, "triage_dry_run")
+	first := plant(t, db, 1, true)
+	plant(t, db, 2, true)
+	plant(t, db, 3, false)
+	next := plant(t, db, 4, true)
+	plant(t, db, 5, true)
+
+	*dryRun = true
+	defer func() { *dryRun = false }()
+	dry := triageWindow(t, db, 200)
+	wantIncidents(t, db, "a dry run")
+	*dryRun = false
+	sum := triageWindow(t, db, 200)
+	wantIncidents(t, db, "the real run", failedAt(first), codeAt(first), failedAt(next), codeAt(next))
+	if dry.Incidents != sum.Incidents || dry.Hypotheses != sum.Hypotheses || dry.RunJoins != sum.RunJoins ||
+		dry.AlreadyRaised != sum.AlreadyRaised {
+		t.Errorf("the dry run reports %d incidents, %d hypotheses, %d joins and %d already raised; the real run "+
+			"writes %d, %d, %d and %d", dry.Incidents, dry.Hypotheses, dry.RunJoins, dry.AlreadyRaised,
+			sum.Incidents, sum.Hypotheses, sum.RunJoins, sum.AlreadyRaised)
+	}
+}
