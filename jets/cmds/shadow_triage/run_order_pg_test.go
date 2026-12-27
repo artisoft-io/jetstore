@@ -216,13 +216,14 @@ func TestTheLimitKeepsTheNewestRuns(t *testing.T) {
 	plant(t, db, 1, true)
 	second := plant(t, db, 2, true)
 	plant(t, db, 3, true)
-	if sum := triageWindow(t, db, 2); sum.Runs != 2 {
-		t.Errorf("%d runs classified under a limit of 2", sum.Runs)
+	if sum := triageWindow(t, db, 2); sum.Runs != 2 || sum.RunsLeftOut != 1 {
+		t.Errorf("under a limit of 2: %d runs classified, %d left out; want 2 and 1", sum.Runs, sum.RunsLeftOut)
 	}
 	was := wantIncidents(t, db, "the newest two", failedAt(second), codeAt(second))
-	if sum := triageWindow(t, db, 200); sum.Incidents != 0 || sum.RunJoins != 4 || sum.AlreadyRaised != 2 {
-		t.Errorf("all three: %d incidents, %d joins, %d already raised; want 0, 4 and 2", sum.Incidents, sum.RunJoins,
-			sum.AlreadyRaised)
+	if sum := triageWindow(t, db, 200); sum.Incidents != 0 || sum.RunJoins != 4 || sum.AlreadyRaised != 2 ||
+		sum.RunsLeftOut != 0 {
+		t.Errorf("all three: %d incidents, %d joins, %d already raised, %d left out; want 0, 4, 2 and 0", sum.Incidents,
+			sum.RunJoins, sum.AlreadyRaised, sum.RunsLeftOut)
 	}
 	if again := wantIncidents(t, db, "all three", failedAt(second), codeAt(second)); !maps.EqualFunc(was, again, time.Time.Equal) {
 		t.Errorf("the dates moved from %v to %v", was, again)

@@ -1366,16 +1366,12 @@ func raisedLoci(ctx context.Context, db DB, sessionId string) (raised, error) {
 // selecting it would cost a read and return nine not-evaluable findings.
 func RecentSessions(ctx context.Context, db DB, since time.Time, client, process string, limit int) ([]string, error) {
 	if limit <= 0 {
-		limit = 200
+		limit = defaultLimit
 	}
 	rows, err := db.Query(ctx,
-		`SELECT session_id FROM jetsapi.pipeline_execution_status
-		  WHERE start_time >= $1
-		    AND ($2 = '' OR client = $2)
-		    AND ($3 = '' OR process_name = $3)
-		    AND session_id <> $5
+		`SELECT session_id `+recentRunsFrom+`
 		  ORDER BY start_time DESC, key DESC
-		  LIMIT $4`, since, client, process, limit, triage.SentinelSession)
+		  LIMIT $5`, since, client, process, triage.SentinelSession, limit)
 	if err != nil {
 		return nil, fmt.Errorf("while listing recent sessions: %w", err)
 	}
@@ -1389,6 +1385,40 @@ func RecentSessions(ctx context.Context, db DB, since time.Time, client, process
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// defaultLimit is the limit of a selection given none.
+const defaultLimit = 200
+
+// recentRunsFrom and recentFeedAnomaliesFrom are what RecentSessions and
+// RecentFeedSessions select from, shared with the counts of what their limit
+// left out.
+const recentRunsFrom = `FROM jetsapi.pipeline_execution_status
+		  WHERE start_time >= $1
+		    AND ($2 = '' OR client = $2)
+		    AND ($3 = '' OR process_name = $3)
+		    AND session_id <> $4`
+
+const recentFeedAnomaliesFrom = `FROM jetsapi.anomaly a
+		  WHERE a.anomaly_subject_type = 'feed'
+		    AND a.detected_at >= $1
+		    AND ($2 = '' OR EXISTS (SELECT 1 FROM jetsapi.source_config sc
+		                             WHERE sc.table_name = a.anomaly_subject_ref AND sc.client = $2))`
+
+// leftOut returns how many more rows than selected stmt counts. A selection
+// shorter than its limit left nothing out, and is not counted.
+func leftOut(ctx context.Context, db DB, selected, limit int, stmt string, args ...any) (int, error) {
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	if selected < limit {
+		return 0, nil
+	}
+	var n int
+	if err := db.QueryRow(ctx, stmt, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("while counting the sessions past the limit of %d: %w", limit, err)
+	}
+	return max(n-selected, 0), nil
 }
 
 // SentinelHeaders counts the run headers on triage.SentinelSession that
@@ -1424,15 +1454,10 @@ func SentinelHeaders(ctx context.Context, db DB, since time.Time, client, proces
 // filter is set.
 func RecentFeedSessions(ctx context.Context, db DB, since time.Time, client string, limit int) ([]string, error) {
 	if limit <= 0 {
-		limit = 200
+		limit = defaultLimit
 	}
 	rows, err := db.Query(ctx,
-		`SELECT a.anomaly_session_id
-		   FROM jetsapi.anomaly a
-		  WHERE a.anomaly_subject_type = 'feed'
-		    AND a.detected_at >= $1
-		    AND ($2 = '' OR EXISTS (SELECT 1 FROM jetsapi.source_config sc
-		                             WHERE sc.table_name = a.anomaly_subject_ref AND sc.client = $2))
+		`SELECT a.anomaly_session_id `+recentFeedAnomaliesFrom+`
 		  GROUP BY a.anomaly_session_id
 		  ORDER BY max(a.detected_at) DESC, a.anomaly_session_id DESC
 		  LIMIT $3`, since, client, limit)
@@ -1463,6 +1488,11 @@ type Selection struct {
 	// triage.SentinelSession, which no run selection includes
 	// (SentinelHeaders).
 	Sentinel int
+	// RunsLeftOut and FeedsLeftOut count the runs and the feed sessions in the
+	// window past the limit, the oldest. **Nothing triages them later unless a
+	// longer window or a higher limit does**: a daily run's window reaches back
+	// hours past the one before, not a day.
+	RunsLeftOut, FeedsLeftOut int
 }
 
 // ErrFeedsOnlyWithProcess: a delivery belongs to no process, so a feeds-only
@@ -1504,6 +1534,10 @@ func SelectSessions(ctx context.Context, db DB, from time.Time, client, process 
 		if sel.Runs, err = RecentSessions(ctx, db, from, client, process, limit); err != nil {
 			return sel, err
 		}
+		if sel.RunsLeftOut, err = leftOut(ctx, db, len(sel.Runs), limit,
+			`SELECT count(*) `+recentRunsFrom, from, client, process, triage.SentinelSession); err != nil {
+			return sel, err
+		}
 		if sel.Sentinel, err = SentinelHeaders(ctx, db, from, client, process); err != nil {
 			return sel, err
 		}
@@ -1515,6 +1549,10 @@ func SelectSessions(ctx context.Context, db DB, from time.Time, client, process 
 		sel.FeedsSkipped = "jetsapi.anomaly is absent, so no session is selected for its feed anomalies"
 	default:
 		if sel.Feeds, err = RecentFeedSessions(ctx, db, from, client, limit); err != nil {
+			return sel, err
+		}
+		if sel.FeedsLeftOut, err = leftOut(ctx, db, len(sel.Feeds), limit,
+			`SELECT count(DISTINCT a.anomaly_session_id) `+recentFeedAnomaliesFrom, from, client); err != nil {
 			return sel, err
 		}
 	}

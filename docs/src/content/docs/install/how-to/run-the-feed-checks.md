@@ -97,6 +97,21 @@ The claims a **failed** pipeline run loaded are judged and never summarised, bec
 part of a load, so the next run that reads them releases them. Resubmitting the run loads the
 delivery under another session, whose claims are held until they are summarised.
 
+## When a day has more runs than triage reads
+
+Shadow triage reads at most `-limit` runs of its window, 200 unless you give another number, whether they
+failed or not, and as many sessions carrying a feed anomaly. It keeps the newest. **Those it leaves out
+are not triaged later**: the next daily run looks back 26 hours, not two days. The task's log then has a
+warning, its summary counts them (`runsLeftOut`, `feedSessionsLeftOut`), and the Detection screen shows
+them. To triage them, run it again with the same window and a higher limit, soon enough that the window
+still reaches them:
+
+```bash
+shadow_triage -since 26h -limit 2000
+```
+
+Nothing is raised twice.
+
 ## Raise a backfill's findings as incidents
 
 A backfill writes its findings dated at the first daily run that would have seen each one, so the

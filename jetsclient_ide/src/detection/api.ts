@@ -117,6 +117,9 @@ export interface TriageSummary {
    * their failures under, skipped rather than classified.
    */
   sentinelSkipped?: number;
+  /** Runs and feed sessions in the window past the limit, so not triaged. Absent before 4.1.32. */
+  runsLeftOut?: number;
+  feedSessionsLeftOut?: number;
 }
 
 /** What ECS says about a task the record has not seen finish. */

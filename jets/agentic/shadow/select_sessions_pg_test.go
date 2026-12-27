@@ -74,3 +74,55 @@ func TestSelectSessionsFeedsOnly(t *testing.T) {
 		t.Errorf("with a process: sessions %v, skipped %q", proc.Sessions, proc.FeedsSkipped)
 	}
 }
+
+// What the limit leaves out is counted, by the filters the selection has: the
+// runs by client and process, the feed sessions by their feed's client, and the
+// shared session with neither.
+func TestSelectSessionsCountsWhatTheLimitLeavesOut(t *testing.T) {
+	pool := freshDB(t, "shadow_select_left_out", migratedTables, true)
+	ctx := context.Background()
+	if _, err := feedfixture.Install(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if n := detectFeeds(t, pool); n == 0 {
+		t.Fatal("the detectors wrote no anomaly, so this test would prove nothing")
+	}
+	at := feedfixture.Clock
+	header(t, pool, "a_client", "a_process", "a_type", "run-1", "completed", at)
+	header(t, pool, "a_client", "a_process", "a_type", "run-2", "failed", at.Add(time.Minute))
+	header(t, pool, "a_client", "b_process", "a_type", "run-3", "completed", at.Add(2*time.Minute))
+	header(t, pool, "b_client", "a_process", "a_type", "run-4", "completed", at.Add(3*time.Minute))
+	header(t, pool, "a_client", "a_process", "a_type", "run-old", "failed", at.Add(-48*time.Hour))
+	plantSentinelFailure(t, pool, "a_process", at)
+	from := at.Add(-time.Hour)
+
+	all, err := SelectSessions(ctx, pool, from, "", "", 1000, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Runs) != 4 || len(all.Feeds) < 2 || all.RunsLeftOut != 0 || all.FeedsLeftOut != 0 {
+		t.Fatalf("no limit reached: %d runs and %d feed sessions, %d and %d left out", len(all.Runs), len(all.Feeds),
+			all.RunsLeftOut, all.FeedsLeftOut)
+	}
+	for _, c := range []struct {
+		client, process string
+		limit           int
+		feedsOnly       bool
+		runs, feeds     int
+	}{
+		{limit: 1, runs: 3, feeds: len(all.Feeds) - 1},
+		{limit: 4, runs: 0, feeds: max(len(all.Feeds)-4, 0)},
+		{limit: 0},
+		{limit: 1, client: "a_client", runs: 2},
+		{limit: 1, client: "a_client", process: "a_process", runs: 1},
+		{limit: 1, feedsOnly: true, feeds: len(all.Feeds) - 1},
+	} {
+		sel, err := SelectSessions(ctx, pool, from, c.client, c.process, c.limit, c.feedsOnly, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sel.RunsLeftOut != c.runs || sel.FeedsLeftOut != c.feeds {
+			t.Errorf("%+v: %d runs and %d feed sessions left out", c, sel.RunsLeftOut, sel.FeedsLeftOut)
+		}
+	}
+}

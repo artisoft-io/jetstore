@@ -188,7 +188,9 @@ type locusCensus struct {
 // RunJoins counts the run findings joined to their run condition's incident, an
 // error code being a finding of its own; rows recorded before that key counted
 // both under groupedIntoABurst. JoinsUnrecorded counts the joins of either kind
-// that were made and could not be recorded in jetsapi.incident_join.
+// that were made and could not be recorded in jetsapi.incident_join. RunsLeftOut
+// and FeedsLeftOut count the runs and the feed sessions in the window that
+// -limit left untriaged.
 type summary struct {
 	DryRun          bool                   `json:"dryRun"`
 	AttestOnly      bool                   `json:"attestOnly"`
@@ -199,6 +201,8 @@ type summary struct {
 	ChannelDetails  bool                   `json:"channelDetails"`
 	Runs            int                    `json:"runsClassified"`
 	FeedSessions    int                    `json:"feedSessionsSelected"`
+	RunsLeftOut     int                    `json:"runsLeftOut"`
+	FeedsLeftOut    int                    `json:"feedSessionsLeftOut"`
 	Incidents       int                    `json:"incidentsWritten"`
 	Hypotheses      int                    `json:"hypothesesWritten"`
 	AlreadyRaised   int                    `json:"alreadyRaised"`
@@ -304,6 +308,13 @@ func doJob(ctx context.Context, db *pgxpool.Pool, extent *triage.Extent, sum *su
 		}
 		sum.FeedSessions = len(sel.Feeds)
 		sum.SentinelSkipped = sel.Sentinel
+		sum.RunsLeftOut, sum.FeedsLeftOut = sel.RunsLeftOut, sel.FeedsLeftOut
+		if sel.RunsLeftOut > 0 || sel.FeedsLeftOut > 0 {
+			log.Printf("warning: -limit %d left out the oldest %d run(s) and %d session(s) carrying a feed anomaly "+
+				"since %s: they are not triaged, and the next daily run does not reach back to all of them. Run "+
+				"again with a higher -limit and the same -since",
+				*limit, sel.RunsLeftOut, sel.FeedsLeftOut, from.Format(time.RFC3339))
+		}
 		sessions = sel.Sessions
 	}
 	if sum.SentinelSkipped > 0 {

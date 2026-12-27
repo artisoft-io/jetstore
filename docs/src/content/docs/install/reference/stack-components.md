@@ -647,7 +647,9 @@ the incident, the finding's session and locus, when triage joined it (`joined_at
 finding carries (`finding_dated_at`, in the past after a backfill). **It is a record only**: the
 Incidents screen, the feed summaries and triage itself work out membership afresh each time and never
 read it. A join that could not be recorded is logged as a warning and counted in the run's summary as
-`joinsNotRecorded`, and stops nothing.
+`joinsNotRecorded`, and stops nothing. It triages at most the 200 newest runs and the 200 newest
+sessions carrying a feed anomaly, and counts the rest as `runsLeftOut` and `feedSessionsLeftOut` (see
+[When a day has more runs than triage reads](/docs/install/how-to/run-the-feed-checks/#when-a-day-has-more-runs-than-triage-reads)).
 
 - **Deployment**: `JETS_AGENTIC_DETECT_HOUR_UTC` set to an hour, 0 to 23; unset or empty builds
   nothing, and any other value stops the synth. 1024 MiB / 512 CPU. Image `JetStoreImage`, which
