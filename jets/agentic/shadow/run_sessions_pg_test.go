@@ -9,7 +9,9 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/agentic/audit"
 	"github.com/artisoft-io/jetstore/jets/agentic/observe/feedfixture"
+	"github.com/artisoft-io/jetstore/jets/agentic/runcondition"
 	"github.com/artisoft-io/jetstore/jets/agentic/triage"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -171,5 +173,67 @@ func TestRunSessionsOrdersARunSelectedForItsDelivery(t *testing.T) {
 		if got := incidentsAt(t, pool, locus, code); !slices.Equal(got, []string{IncidentIdForCode("run-01", locus, code)}) {
 			t.Errorf("incidents at %s %v, want one, on run-01", locus, got)
 		}
+	}
+}
+
+// countingDB counts the statements that write jetsapi.run_finding.
+type countingDB struct {
+	DB
+	findings int
+}
+
+func (c *countingDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "INSERT INTO jetsapi.run_finding") {
+		c.findings++
+	}
+	return c.DB.Exec(ctx, sql, args...)
+}
+
+// A run's verdicts are stored by one statement, each once: triaging it again
+// stores none, a verdict that says more replaces the one held, and one that says
+// less leaves it, the counts of a code with it.
+func TestARunsVerdictsAreStoredTogether(t *testing.T) {
+	pool := runConditionDB(t, "shadow_run_findings")
+	ctx := context.Background()
+	w := testWriter()
+	plantRun(t, pool, "run-01", 1, true, 1, 2)
+	db := &countingDB{DB: pool}
+	res, err := w.Run(ctx, db, "run-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := count(t, pool, `SELECT count(*) FROM jetsapi.run_finding`)
+	if res.RunFindings != stored || stored != 13 || db.findings != 1 {
+		t.Errorf("%d verdicts reported, %d stored, in %d statements; want 13, the eleven run loci and two codes, in one",
+			res.RunFindings, stored, db.findings)
+	}
+	if res = run(t, pool, &w, "run-01"); res.RunFindings != 0 {
+		t.Errorf("triaging the run again stored %d verdicts, want none", res.RunFindings)
+	}
+
+	n, seven := int64(5), int64(7)
+	later := fixtureNow.Add(time.Hour)
+	pr := triage.LocusPerRecordFailuresReported
+	got, err := storeRunFindings(ctx, pool, []runcondition.Row{
+		{SessionId: "run-01", Locus: pr, ErrorCode: codeAmount, Verdict: runcondition.VerdictPresent, StoredRows: &n,
+			TotalErrors: &seven, ClassifierRef: "triage@2", ClassifiedAt: later}, // held quiet
+		{SessionId: "run-01", Locus: pr, ErrorCode: codeMapping, Verdict: runcondition.VerdictQuiet, StoredRows: &n,
+			ClassifierRef: "triage@2", ClassifiedAt: later}, // held present
+		{SessionId: "run-01", Locus: triage.LocusWorkerFailed, Verdict: runcondition.VerdictNotEvaluable,
+			ClassifierRef: "triage@2", ClassifiedAt: later}, // held present
+	})
+	if err != nil || got != 1 {
+		t.Errorf("%d verdicts upgraded (%v), want 1", got, err)
+	}
+	want := []string{
+		pr + "/" + codeAmount + "/present/5/7",
+		pr + "/" + codeMapping + "/present/2/-",
+		triage.LocusWorkerFailed + "//present/-/-",
+	}
+	slices.Sort(want)
+	if held := rowsAt(t, pool, `SELECT concat_ws('/', locus, error_code, verdict, coalesce(stored_rows::text, '-'),
+		coalesce(total_errors::text, '-')) FROM jetsapi.run_finding WHERE error_code <> '' OR locus = $1`,
+		triage.LocusWorkerFailed); !slices.Equal(held, want) {
+		t.Errorf("held %v, want %v", held, want)
 	}
 }

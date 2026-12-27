@@ -840,14 +840,20 @@ func runFindingDate(p *runcondition.Placement) time.Time {
 	return time.Time{}
 }
 
-// storeRunFindingSQL stores one run locus's verdict, adding and upgrading and
-// never retracting: a row is inserted on a run's first classification and
-// replaced only by a verdict that says more (runcondition.Rank: not_evaluable,
-// absent, quiet, present), so a classification that can see less leaves the
-// row as it was.
-var storeRunFindingSQL = `INSERT INTO jetsapi.run_finding AS rf
+// storeRunFindingsSQL stores a run's verdicts, one row per run locus and per
+// error code, adding and upgrading and never retracting: a row is inserted on a
+// run's first classification and replaced only by a verdict that says more
+// (runcondition.Rank: not_evaluable, absent, quiet, present), so a
+// classification that can see less leaves the row as it was.
+//
+// **One statement for the run's rows**, because each statement here is a
+// transaction of its own and so a wait for the disk: the eleven rows of an
+// ordinary run, stored one at a time, were a third to over half of what
+// triaging it cost.
+var storeRunFindingsSQL = `INSERT INTO jetsapi.run_finding AS rf
     (session_id, locus, error_code, verdict, stored_rows, total_errors, classifier_ref, classified_at)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+  SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::bigint[], $7::text[],
+    $8::timestamptz[])
   ON CONFLICT (session_id, locus, error_code) DO UPDATE
      SET verdict = EXCLUDED.verdict, stored_rows = EXCLUDED.stored_rows,
          total_errors = EXCLUDED.total_errors,
@@ -860,20 +866,26 @@ func verdictRankSQL(col string) string {
 		runcondition.VerdictPresent)
 }
 
-// storeRunFindings stores the rows and returns how many were inserted or
-// upgraded.
+// storeRunFindings stores a run's rows, all of them or none, and returns how
+// many were inserted or upgraded. No two rows may have the same key, which the
+// rows of one report do not (runcondition.RowsOf).
 func storeRunFindings(ctx context.Context, db DB, rows []runcondition.Row) (int, error) {
-	n := 0
-	for _, r := range rows {
-		tag, err := db.Exec(ctx, storeRunFindingSQL, r.SessionId, r.Locus, r.ErrorCode, r.Verdict, r.StoredRows,
-			r.TotalErrors, r.ClassifierRef, r.ClassifiedAt)
-		if err != nil {
-			return n, fmt.Errorf("while storing the verdict of session %s at %s: %w", r.SessionId,
-				locusLabel(r.Locus, r.ErrorCode), err)
-		}
-		n += int(tag.RowsAffected())
+	if len(rows) == 0 {
+		return 0, nil
 	}
-	return n, nil
+	var sessions, loci, codes, verdicts, classifiers []string
+	var stored, totals []*int64
+	var at []time.Time
+	for _, r := range rows {
+		sessions, loci, codes = append(sessions, r.SessionId), append(loci, r.Locus), append(codes, r.ErrorCode)
+		verdicts, classifiers = append(verdicts, r.Verdict), append(classifiers, r.ClassifierRef)
+		stored, totals, at = append(stored, r.StoredRows), append(totals, r.TotalErrors), append(at, r.ClassifiedAt)
+	}
+	tag, err := db.Exec(ctx, storeRunFindingsSQL, sessions, loci, codes, verdicts, stored, totals, classifiers, at)
+	if err != nil {
+		return 0, fmt.Errorf("while storing the verdicts of session %s: %w", rows[0].SessionId, err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // classify gathers one session's evidence, classifies it and ranks what it
