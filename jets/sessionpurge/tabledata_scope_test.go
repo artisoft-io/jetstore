@@ -240,3 +240,35 @@ func TestClaimSetRunReadsToItsAsOfTime(t *testing.T) {
 		}
 	}
 }
+
+// The times compared are instants: a run's as-of time carries its zone, and the
+// database writes the others in its own, which need not be UTC.
+func TestPurgeTableDataHoldInADatabaseOfAnotherZone(t *testing.T) {
+	for _, zone := range []string{"UTC", "Pacific/Honolulu", "Asia/Tokyo"} {
+		t.Run(zone, func(t *testing.T) {
+			pool := purgetest.DB(t, testDB)
+			purgetest.Exec(t, pool, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET timezone = %L',
+				current_database(), '`+zone+`'); END $$`)
+			pool.Reset()
+			createClaimSetSummary(t, pool)
+			for id, hours := range map[string]int{"read": -1, "unread": 1} {
+				purgetest.Seed(t, pool, purgetest.Session{ID: id, Client: "c1", Registered: true,
+					LastUpdate: days(10).Add(time.Duration(hours) * time.Hour), DomainTables: []string{"Claims"}})
+			}
+			feedOf(t, pool, "c1", "feed1", "Claims")
+			for minutes, want := range map[int][]string{30: {"unread"}, 90: nil} {
+				purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
+				runWithSummary(t, pool, "r", days(10).Add(time.Duration(minutes)*time.Minute), nil)
+				if got := heldBy(t, pool); !slices.Equal(got, want) {
+					t.Errorf("held %v after a run started at %d minutes, want %v", got, minutes, want)
+				}
+			}
+			purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
+			asOf, _ := json.Marshal(days(10).Truncate(time.Second))
+			runWithSummary(t, pool, "r", days(1), `{"asOf":`+string(asOf)+`}`)
+			if got := heldBy(t, pool); !slices.Equal(got, []string{"unread"}) {
+				t.Errorf("held %v, want unread alone", got)
+			}
+		})
+	}
+}

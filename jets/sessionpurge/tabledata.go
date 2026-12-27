@@ -87,7 +87,7 @@ type TxBeginner interface {
 // it (claimSetHold.tablesExpr).
 func tableDataCandidatesStmt(claimTables string) string {
 	return `SELECT sr.session_id, greatest(sr.last_update, (SELECT max(pe.last_update)
-			FROM jetsapi.pipeline_execution_status pe WHERE pe.session_id = sr.session_id)), ` + claimTables + `
+			FROM jetsapi.pipeline_execution_status pe WHERE pe.session_id = sr.session_id))::timestamptz, ` + claimTables + `
 	FROM jetsapi.session_registry sr
 	WHERE sr.last_update <= $1::timestamptz AND sr.last_update > $2::timestamptz
 		AND sr.table_data_purged_at IS NULL
@@ -126,9 +126,11 @@ const claimSetFeedsStmt = `SELECT DISTINCT sc.client, sc.table_name,
 
 // claimSetRunsStmt reads the feed_detect runs that ended ok ($1 the command, $2
 // the status) and started after $3. The summary is read as text and parsed here
-// (claimSetRunOf), so one that is not JSON cannot fail the statement.
-const claimSetRunsStmt = `SELECT r.started_at, coalesce(r.summary, '') FROM jetsapi.agentic_detection_run r
-	WHERE r.command = $1 AND r.status = $2 AND r.started_at > $3
+// (claimSetRunOf), so one that is not JSON cannot fail the statement. The start
+// is read as an instant, as every time the hold compares is: the columns are in
+// the database's zone, and the as-of time in the summary carries its own.
+const claimSetRunsStmt = `SELECT r.started_at::timestamptz, coalesce(r.summary, '') FROM jetsapi.agentic_detection_run r
+	WHERE r.command = $1 AND r.status = $2 AND r.started_at > $3::timestamptz
 	ORDER BY r.started_at DESC`
 
 // claimSetDeliveredFeedsStmt reads, for the sessions of $1, the feeds of the
