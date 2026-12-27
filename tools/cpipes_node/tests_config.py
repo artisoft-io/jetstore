@@ -286,8 +286,9 @@ def test_the_authored_corpus_validates_through_both_models():
 def test_the_corpus_walk_counts_what_a_workspace_authored(tmp_path):
     """The walk's exact count, on a corpus built here.
 
-    Two workspaces: one with two authored configurations and one installed
-    copy named by its manifest, one with an authored configuration, a
+    Two workspaces: one with two authored configurations and two installed
+    copies, one named by JetStore's manifest and one by an asset package's, one
+    with an authored configuration of the same name as the package's copy, a
     configuration one level down (never counted, since the walk reads one level)
     and a file that is not a configuration.
     """
@@ -299,7 +300,8 @@ def test_the_corpus_walk_counts_what_a_workspace_authored(tmp_path):
         first / "a.pc.json",
         first / "b.pc.json",
         first / "installed.pc.json",
-        second / "c.pc.json",
+        first / "packaged.pc.json",
+        second / "packaged.pc.json",
         second / "test" / "nested.pc.json",
     ):
         path.write_text("{}")
@@ -307,17 +309,23 @@ def test_the_corpus_walk_counts_what_a_workspace_authored(tmp_path):
     (first / "jets_assets_manifest.json").write_text(
         json.dumps({"assets": {"installed.pc.json": {}}})
     )
+    packages = first.parent / "asset_packages"
+    packages.mkdir()
+    (packages / "example_pkg.manifest.json").write_text(
+        json.dumps({"assets": {"pipes_config/packaged.pc.json": "h", "reports/b.pc.json": "h"}})
+    )
     corpus = pipes_config_corpus(tmp_path)
     assert [p.name for p in corpus] == [
         "a.pc.json",
         "b.pc.json",
         "installed.pc.json",
-        "c.pc.json",
+        "packaged.pc.json",
+        "packaged.pc.json",
     ]
     assert [p.name for p in authored_configs(corpus)] == [
         "a.pc.json",
         "b.pc.json",
-        "c.pc.json",
+        "packaged.pc.json",
     ]
 
 
