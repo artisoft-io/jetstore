@@ -98,6 +98,10 @@ var fixedTables = []fixedTable{
 	// still open keeps its incident, and the agentic retention sweep deletes
 	// an incident once no session it stands for is held.
 	{"anomaly", "anomaly_session_id"},
+	// The record of the session's findings joined to an incident on another
+	// session (jets/agentic/audit's DDL): it is about a finding deleted here.
+	// The incident's own deletion takes the rows of its other sessions.
+	{"incident_join", "session_id"},
 	{"pipeline_execution_details", "session_id"},
 	{"pipeline_execution_channel_details", "session_id"},
 	{"cpipes_execution_status", "session_id"},

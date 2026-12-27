@@ -64,7 +64,10 @@
 // the condition's incident on its first delivery. After a person's verdict, a
 // finding detected later raises a new incident naming the judged one
 // (jets/agentic/feedcondition). A run finding joins its run condition's incident
-// the same way (jets/agentic/runcondition), and the two are counted apart.
+// the same way (jets/agentic/runcondition), and the two are counted apart. Each
+// join is recorded when it is made (jetsapi.incident_join); nothing reads the
+// record, so a join that cannot be recorded is logged and counted, and stops
+// nothing.
 //
 // **-feeds-only classifies those sessions and no run**, for after a
 // `feed_detect -mode backfill`. A backfill dates each finding at the first
@@ -99,6 +102,7 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/agentic/detectrun"
 	"github.com/artisoft-io/jetstore/jets/agentic/rca"
+	"github.com/artisoft-io/jetstore/jets/agentic/runcondition"
 	"github.com/artisoft-io/jetstore/jets/agentic/shadow"
 	"github.com/artisoft-io/jetstore/jets/agentic/triage"
 	"github.com/artisoft-io/jetstore/jets/awsi"
@@ -180,7 +184,8 @@ type locusCensus struct {
 // name it had when a condition was a day's burst, for the scripts that read it.
 // RunJoins counts the run findings joined to their run condition's incident, an
 // error code being a finding of its own; rows recorded before that key counted
-// both under groupedIntoABurst.
+// both under groupedIntoABurst. JoinsUnrecorded counts the joins of either kind
+// that were made and could not be recorded in jetsapi.incident_join.
 type summary struct {
 	DryRun          bool                   `json:"dryRun"`
 	AttestOnly      bool                   `json:"attestOnly"`
@@ -196,6 +201,7 @@ type summary struct {
 	AlreadyRaised   int                    `json:"alreadyRaised"`
 	FeedJoins       int                    `json:"groupedIntoABurst"`
 	RunJoins        int                    `json:"joinedToARunCondition"`
+	JoinsUnrecorded int                    `json:"joinsNotRecorded"`
 	SentinelSkipped int                    `json:"sentinelSkipped"`
 	UnmappedLoci    []string               `json:"unmappedLoci"`
 	Census          map[string]locusCensus `json:"census"`
@@ -222,6 +228,28 @@ func (sum *summary) addJoins(session string, res *shadow.SessionResult) {
 		log.Printf("%s locus %s: another run of a run condition, joined to the condition's incident "+
 			"rather than raised as another", session, g)
 	}
+	sum.JoinsUnrecorded += len(res.JoinsNotRecorded)
+	for _, g := range res.JoinsNotRecorded {
+		log.Printf("Warning: %s locus %s; the finding is joined all the same, since nothing reads the record, and "+
+			"triaging the session again records it", session, g)
+	}
+}
+
+// logWritten logs one incident a session's triage wrote. One on another session
+// is a condition's, raised where the condition began: a feed condition's first
+// delivery, or a run condition's first run.
+func logWritten(session string, wr *shadow.IncidentWritten) {
+	what := ""
+	if wr.SessionId != "" && wr.SessionId != session {
+		condition, first := "feed condition", "delivery"
+		if runcondition.IsRunLocus(wr.Locus) {
+			condition, first = "run condition", "run"
+		}
+		what = fmt.Sprintf(": the incident of the %s %s belongs to, raised on the condition's first %s, session %s",
+			condition, session, first, wr.SessionId)
+	}
+	log.Printf("%s %s locus %s -> %s, %d hypothesis(es), audit chain seq %d%s",
+		session, wr.IncidentId, wr.Locus, wr.Status, wr.Hypotheses, wr.ChainSeq, what)
 }
 
 func doAttest(ctx context.Context, db *pgxpool.Pool, sum *summary) error {
@@ -310,14 +338,7 @@ func doJob(ctx context.Context, db *pgxpool.Pool, extent *triage.Extent, sum *su
 		for _, wr := range res.Written {
 			incidents++
 			hypotheses += wr.Hypotheses
-			if wr.SessionId != "" && wr.SessionId != s {
-				log.Printf("%s %s locus %s -> %s, %d hypothesis(es), audit chain seq %d: the incident of the feed "+
-					"condition %s belongs to, raised on the condition's first delivery, session %s",
-					s, wr.IncidentId, wr.Locus, wr.Status, wr.Hypotheses, wr.ChainSeq, s, wr.SessionId)
-				continue
-			}
-			log.Printf("%s %s locus %s -> %s, %d hypothesis(es), audit chain seq %d",
-				s, wr.IncidentId, wr.Locus, wr.Status, wr.Hypotheses, wr.ChainSeq)
+			logWritten(s, &wr)
 		}
 		sum.addJoins(s, res)
 		sum.UnmappedLoci = append(sum.UnmappedLoci, res.UnmappedLoci...)

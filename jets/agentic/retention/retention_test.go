@@ -56,6 +56,8 @@ func incident(t *testing.T, pool *pgxpool.Pool, session, locus string, nHyp, nEv
 	return id
 }
 
+const nJoins = 2
+
 func children(t *testing.T, pool *pgxpool.Pool, id, locus string, nHyp, nEv, nRem int) {
 	t.Helper()
 	for i := range nHyp {
@@ -69,6 +71,11 @@ func children(t *testing.T, pool *pgxpool.Pool, id, locus string, nHyp, nEv, nRe
 			(incident_event_id, event_incident_ref, from_status, to_status, event_actor, event_actor_kind,
 			 transitioned_at)
 			VALUES ($1, $2, 'detected', 'triaged', 'triage@1', 'agent', now())`, fmt.Sprintf("ev_%s_%d", id, i), id)
+	}
+	// Two joins of other sessions' findings, on every incident.
+	for i := range nJoins {
+		purgetest.Exec(t, pool, `INSERT INTO jetsapi.incident_join (incident_ref, session_id, locus, joined_at)
+			VALUES ($1, $2, $3, now())`, id, fmt.Sprintf("joined-%d", i), locus)
 	}
 	for i := range nRem {
 		purgetest.Exec(t, pool, `INSERT INTO jetsapi.remediation
@@ -84,6 +91,7 @@ func rowsOf(t *testing.T, pool *pgxpool.Pool, id string) map[string]int64 {
 		HypothesisTable:    count(t, pool, `SELECT count(*) FROM jetsapi.hypothesis WHERE hypothesis_incident_ref = $1`, id),
 		RemediationTable:   count(t, pool, `SELECT count(*) FROM jetsapi.remediation WHERE incident_ref = $1`, id),
 		IncidentEventTable: count(t, pool, `SELECT count(*) FROM jetsapi.incident_event WHERE event_incident_ref = $1`, id),
+		IncidentJoinTable:  count(t, pool, `SELECT count(*) FROM jetsapi.incident_join WHERE incident_ref = $1`, id),
 	}
 }
 
@@ -118,7 +126,8 @@ func TestAnIncidentWithNoKeyGoesWithItsSession(t *testing.T) {
 	held := []string{registered, failed, input, withAnomaly}
 
 	before := rowsOf(t, pool, gone)
-	want := map[string]int64{IncidentTable: 1, HypothesisTable: 3, RemediationTable: 1, IncidentEventTable: 2}
+	want := map[string]int64{IncidentTable: 1, HypothesisTable: 3, RemediationTable: 1, IncidentEventTable: 2,
+		IncidentJoinTable: nJoins}
 	if !reflect.DeepEqual(before, want) {
 		t.Fatalf("seeded %v, want %v", before, want)
 	}
