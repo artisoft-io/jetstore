@@ -719,8 +719,10 @@ function ConditionSection({ condition: c, incidentId }: { condition: IncidentCon
  *
  * **Counts, never a message.** A message's tail can carry a record's values, so
  * the screen shows what the code says and how many rows carry it, and links to
- * the session's Process Errors rows for the text. **The counts are a lower
- * bound**: each operator stops storing rows at its maximum error count.
+ * the session's Process Errors rows for the text. **The rows are a lower
+ * bound**: each operator stops storing rows at its maximum error count. The
+ * errors column, the count without that limit, is shown when the run has it for
+ * at least one code.
  */
 function RunCodes({ codes }: { codes: RunCodeCount[] }) {
   if (codes.length === 0) {
@@ -730,6 +732,7 @@ function RunCodes({ codes }: { codes: RunCodeCount[] }) {
       </em>
     );
   }
+  const known = codes.filter((c) => c.totalErrors !== undefined).length;
   return (
     <>
       <table className="incident-table run-codes">
@@ -740,6 +743,7 @@ function RunCodes({ codes }: { codes: RunCodeCount[] }) {
             <th scope="col">
               Rows <span className="col-note">at least</span>
             </th>
+            {known > 0 && <th scope="col">Errors</th>}
             <th scope="col">Reports</th>
           </tr>
         </thead>
@@ -750,14 +754,16 @@ function RunCodes({ codes }: { codes: RunCodeCount[] }) {
                 <code className="incident-code">{c.code}</code>
               </td>
               <td>{c.storedRows}</td>
+              {known > 0 && <td>{c.totalErrors ?? "not known"}</td>}
               <td>{c.verdict === "present" ? "yes" : "no: below its threshold, or a debug code"}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <p className="empty-sub">
-        Rows stored, a lower bound: each operator stops storing rows at its maximum error count, so the run may
-        have failed more records than these.
+        {known > 0 && known === codes.length
+          ? "Errors is every error the run met with the code. Rows is how many of them are stored: each operator stops storing rows at its maximum error count. A code reports by its stored rows."
+          : "Rows stored, a lower bound: each operator stops storing rows at its maximum error count, so the run may have failed more records than these."}
       </p>
     </>
   );

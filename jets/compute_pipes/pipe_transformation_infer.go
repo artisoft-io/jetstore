@@ -384,8 +384,8 @@ func (w *inferWorker) failedRecord(record *[]any, column string, err error) {
 		return
 	}
 	nbrErrors := w.pm.errorCount.Add(1)
-	w.builderContext.countRowError()
 	err = fmt.Errorf("%s: %v", w.labels.ErrPrefix, err)
+	w.builderContext.countRowError(w.errorOutputCh, w.labels.Type, err.Error())
 	maxErrors := int64(w.common.MaxErrorCount)
 	switch {
 	case nbrErrors <= maxErrors:

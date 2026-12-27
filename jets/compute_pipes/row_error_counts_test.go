@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/compute_pipes/pipesmodel"
+	"github.com/artisoft-io/jetstore/jets/errorcode"
 )
 
 // Tests for errors_count, the errors a node's operators met. render, the
@@ -26,7 +27,7 @@ func checkErrorsCount(t *testing.T, counts *RowErrorCounts, want int64) {
 // every error counts, the ones past max_error_count included, and so does an
 // error channel's absence.
 func TestErrorsCountSumsTheNodesOperators(t *testing.T) {
-	ctx := &BuilderContext{done: make(chan struct{}), chResults: &ChannelResults{RowErrors: &RowErrorCounts{}}}
+	ctx := &BuilderContext{done: make(chan struct{}), chResults: &ChannelResults{RowErrors: countsByFixedCode()}}
 	if _, ok := ctx.chResults.RowErrors.Errors(); ok {
 		t.Errorf("a node with no operator that reports errors has a count")
 	}
@@ -61,6 +62,7 @@ func TestErrorsCountSumsTheNodesOperators(t *testing.T) {
 	}
 	wg.Wait()
 	checkErrorsCount(t, ctx.chResults.RowErrors, records)
+	CheckCodeTotalsForTest(t, ctx.chResults.RowErrors, map[string]int64{errorcode.CodeCastToRdfType: records})
 }
 
 // A site operator's step has a count when it names an error channel, and each
@@ -71,7 +73,7 @@ func TestErrorsCountOfASiteOperator(t *testing.T) {
 			"site_double": func(env pipesmodel.OperatorEnv, args *pipesmodel.OperatorArgs) (pipesmodel.PipeTransformationEvaluator, error) {
 				return newDoublingOperator(env, args)
 			}})
-		rig.ctx.chResults = &ChannelResults{RowErrors: &RowErrorCounts{}}
+		rig.ctx.chResults = &ChannelResults{RowErrors: countsByFixedCode()}
 		spec := &TransformationSpec{Type: "site_double", SiteConfig: &SiteOperatorSpec{}}
 		if withChannel {
 			spec.SiteConfig.ErrorChannel = &OutputChannelConfig{Name: "rows.errors", SpecName: "rows"}
@@ -82,6 +84,19 @@ func TestErrorsCountOfASiteOperator(t *testing.T) {
 		if _, ok := rig.ctx.chResults.RowErrors.Errors(); ok != withChannel {
 			t.Errorf("error channel %v: the node has a count: %v", withChannel, ok)
 		}
+		// It applies max_error_count itself, so no count by code is complete on its
+		// node, before it reports an error as after.
+		for range 2 {
+			doc := &recordingExecer{}
+			if err := RecordErrorCodeCounts(context.Background(), doc, 7, rig.ctx.chResults.RowErrors); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(fmt.Sprint(doc.args), `"partial":true`) {
+				t.Errorf("a node with a site operator writes %v, want a partial count", doc.args)
+			}
+			rig.ctx.countRowError(nil, "map_record", "boom")
+		}
+		rig.ctx.chResults.RowErrors.errors.Store(0)
 		env := operatorEnv{ctx: rig.ctx, operatorType: "site_double"}
 		env.ReportError(nil, RowLevelError{ErrorMessage: "boom"})
 		checkErrorsCount(t, rig.ctx.chResults.RowErrors, 1)
@@ -110,7 +125,7 @@ func TestRecordRowErrorCounts(t *testing.T) {
 		}
 	}
 	record(0, sql.NullInt64{})
-	ctx.countRowError()
+	ctx.countRowError(nil, "map_record", "boom")
 	record(1, sql.NullInt64{})
 	// A node that runs rules has a count of rejected records too, 0 included.
 	ctx.rejectsRecords()
@@ -138,7 +153,7 @@ func TestRecordRowErrorCountsOverAWorkerRow(t *testing.T) {
 	counts := &RowErrorCounts{}
 	ctx := &BuilderContext{chResults: &ChannelResults{RowErrors: counts}}
 	for range 45 {
-		ctx.countRowError()
+		ctx.countRowError(nil, "map_record", "boom")
 	}
 	for range 3 {
 		ctx.countRejectedRecord()

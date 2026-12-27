@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/template"
+	"github.com/artisoft-io/jetstore/jets/errorcode"
 	togo "github.com/toon-format/toon-go"
 )
 
@@ -90,7 +91,7 @@ func runRenderTestPipe(t *testing.T, cpConfig *ComputePipesConfig, config *Rende
 		done:            make(chan struct{}),
 		errCh:           make(chan error, 10),
 		env:             make(map[string]any),
-		chResults:       &ChannelResults{RowErrors: &RowErrorCounts{}},
+		chResults:       &ChannelResults{RowErrors: countsByFixedCode()},
 	}
 	outputCh, err := registry.GetOutputChannel("briefings.out")
 	if err != nil {
@@ -577,6 +578,7 @@ func TestRenderCapsErrorReporting(t *testing.T) {
 		t.Errorf("got %d error rows, want max_error_count = 2", len(result.errorRecords))
 	}
 	checkErrorsCount(t, result.rowErrors, 4)
+	CheckCodeTotalsForTest(t, result.rowErrors, map[string]int64{errorcode.CodeRender: 4})
 	if len(result.outputRecords) != 0 {
 		t.Errorf("got %d records out; every one of the four failed", len(result.outputRecords))
 	}

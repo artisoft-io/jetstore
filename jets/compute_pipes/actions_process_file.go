@@ -309,6 +309,11 @@ func (cpCtx *ComputePipesContext) ProcessFilesAndReportStatus(ctx context.Contex
 		log.Printf("%s node %d %v", cpCtx.SessionId, cpCtx.NodeId, err2)
 	}
 
+	// Those errors by error code, likewise.
+	if err2 = RecordErrorCodeCounts(context.Background(), dbpool, key, cpCtx.ChResults.RowErrors); err2 != nil {
+		log.Printf("%s node %d %v", cpCtx.SessionId, cpCtx.NodeId, err2)
+	}
+
 	// Register the per-channel detail of this shard with
 	// pipeline_execution_details' child table. One row per DAG edge, so the
 	// aggregate above can be read back as the flow it came from. Additive: the

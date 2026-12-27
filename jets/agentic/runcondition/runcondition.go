@@ -146,7 +146,10 @@ type Row struct {
 	ErrorCode string
 	Verdict   string
 	// StoredRows is a code's stored rows in the run, nil on a row with no code.
-	StoredRows    *int64
+	StoredRows *int64
+	// TotalErrors is a code's errors in the run, those with no stored row
+	// included, nil when it is not known. No verdict is read from it.
+	TotalErrors   *int64
 	ClassifierRef string
 	ClassifiedAt  time.Time
 }
@@ -186,8 +189,12 @@ func RowsOf(r *triage.Report, at time.Time) []Row {
 				v = VerdictPresent
 			}
 			n := c.StoredRows
+			var total *int64
+			if c.Total > 0 {
+				total = &c.Total
+			}
 			out = append(out, Row{SessionId: r.SessionId, Locus: f.Locus, ErrorCode: c.Code, Verdict: v,
-				StoredRows: &n, ClassifierRef: f.ClassifierRef, ClassifiedAt: at})
+				StoredRows: &n, TotalErrors: total, ClassifierRef: f.ClassifierRef, ClassifiedAt: at})
 		}
 	}
 	return out

@@ -391,10 +391,11 @@ gotError:
 }
 
 // countError counts one error, on the worker for max_error_count and on the node
-// for its row's errors_count.
-func (ctx *JrPoolWorker) countError() {
+// for its row's errors_count and error_code_counts. msg is the error's
+// process_errors message, written or not.
+func (ctx *JrPoolWorker) countError(msg string) {
 	ctx.errorCount++
-	ctx.builderContext.countRowError()
+	ctx.builderContext.countRowError(ctx.errorOutputCh, "jetrules", msg)
 }
 
 // reportRuleSet reports one rule set's failures to the log and the error
@@ -408,52 +409,55 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 		ctx.statsSession.Count(rs.RuleSet, rdfSession)
 	}
 	if rs.ExecuteErr != nil {
-		ctx.countError()
+		msg := fmt.Sprintf("ExecuteRules returned error: %v", rs.ExecuteErr)
+		ctx.countError(msg)
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
-			log.Printf("jetrules: ExecuteRules returned error: %v", rs.ExecuteErr)
+			log.Printf("jetrules: %s", msg)
 			if ctx.errorOutputCh != nil {
 				// report the rule error
 				peRow := ctx.newProcessError()
-				peRow.ErrorMessage = fmt.Sprintf("ExecuteRules returned error: %v", rs.ExecuteErr)
+				peRow.ErrorMessage = msg
 				peRow.write2Chan(ctx.errorOutputCh, ctx.done)
 			}
 		case ctx.errorCount == ctx.config.MaxErrorCount+1:
 			log.Printf("jetrules: reached max_error_count (%d), stop reporting errors", ctx.config.MaxErrorCount)
 		default:
 			if ctx.config.IsDebug {
-				log.Printf("jetrules: ExecuteRules returned error: %v", rs.ExecuteErr)
+				log.Printf("jetrules: %s", msg)
 			}
 		}
 	}
 	if rs.MaxLoopReached {
 		// Looped til the end, something might be wrong
-		ctx.countError()
+		msg := fmt.Sprintf("MAX LOOP REACHED, maxLooping is %d", rs.MaxLooping)
+		ctx.countError(msg)
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
-			log.Printf("jetrules: MAX LOOP REACHED, maxLooping is %d", rs.MaxLooping)
+			log.Printf("jetrules: %s", msg)
 			if ctx.errorOutputCh != nil {
 				peRow := ctx.newProcessError()
-				peRow.ErrorMessage = fmt.Sprintf("MAX LOOP REACHED, maxLooping is %d", rs.MaxLooping)
+				peRow.ErrorMessage = msg
 				peRow.write2Chan(ctx.errorOutputCh, ctx.done)
 			}
 		case ctx.errorCount == ctx.config.MaxErrorCount+1:
 			log.Printf("jetrules: reached max_error_count (%d), stop reporting errors", ctx.config.MaxErrorCount)
 		default:
 			if ctx.config.IsDebug {
-				log.Printf("jetrules: MAX LOOP REACHED, maxLooping is %d", rs.MaxLooping)
+				log.Printf("jetrules: %s", msg)
 			}
 		}
 	}
 	for _, hasException := range rs.Exceptions {
 		// report jetrules exception, save rete session
-		ctx.countError()
+		msg := fmt.Sprintf("jets:exception caught: %s", hasException)
+		ctx.countError(msg)
 		switch {
 		case ctx.errorCount <= ctx.config.MaxErrorCount:
-			log.Printf("jetrule: jets:exception caught: %s", hasException)
+			log.Printf("jetrule: %s", msg)
 			if ctx.errorOutputCh != nil {
 				peRow := ctx.newProcessError()
-				peRow.ErrorMessage = fmt.Sprintf("jets:exception caught: %s", hasException)
+				peRow.ErrorMessage = msg
 				if ctx.config.MaxReteSessionsSaved > 0 && ctx.nbrReteSessionsSaved < ctx.config.MaxReteSessionsSaved {
 					ctx.nbrReteSessionsSaved++
 					peRow.ReteSessionSaved = "Y"
@@ -465,7 +469,7 @@ func (ctx *JrPoolWorker) reportRuleSet(rdfSession JetRdfSession, rs *RuleSetOutc
 			log.Printf("jetrules: reached max_error_count (%d), stop reporting errors", ctx.config.MaxErrorCount)
 		default:
 			if ctx.config.IsDebug {
-				log.Printf("jetrule: jets:exception caught: %s", hasException)
+				log.Printf("jetrule: %s", msg)
 			}
 		}
 	}
@@ -1261,7 +1265,7 @@ func bigFloat(v any) *big.Float {
 // max_error_count, with the subject's key in row_jets_key and the property in
 // input_column.
 func (ctx *JrPoolWorker) reportMultipleValues(rdfSession JetRdfSession, subject RdfNode, pname, msg string) {
-	ctx.countError()
+	ctx.countError(msg)
 	switch {
 	case ctx.errorCount <= ctx.config.MaxErrorCount:
 		log.Printf("warning: %s", msg)

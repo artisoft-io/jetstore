@@ -80,15 +80,15 @@ func (ctx *JrPoolWorker) rejectedFilter(rdfSession JetRdfSession) func(RdfNode) 
 // reportRejection reports one rejected entity: to the log, and to the error channel
 // up to max_error_count, with the entity's key in row_jets_key.
 func (ctx *JrPoolWorker) reportRejection(rdfSession JetRdfSession, subject RdfNode) {
-	ctx.countError()
+	msg := rejectedMessage
+	if reason := rejectionReason(rdfSession, subject); reason != "" {
+		msg += ": " + reason
+	}
+	ctx.countError(msg)
 	ctx.builderContext.countRejectedRecord()
 	switch {
 	case ctx.errorCount <= ctx.config.MaxErrorCount:
 		key := subjectJetsKey(rdfSession, subject)
-		msg := rejectedMessage
-		if reason := rejectionReason(rdfSession, subject); reason != "" {
-			msg += ": " + reason
-		}
 		log.Printf("jetrules: %s, jets:key %s", msg, key)
 		if ctx.errorOutputCh != nil {
 			peRow := ctx.newProcessError()

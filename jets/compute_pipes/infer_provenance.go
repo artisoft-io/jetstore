@@ -278,9 +278,9 @@ func (w *inferWorker) checkProvenance(record *[]any, resp inferResponse) {
 // kind*, and the message that announces reaching it says which.
 func (w *inferWorker) reportProvenance(record *[]any, message string) {
 	nbr := w.pm.provenanceErrorCount.Add(1)
-	w.builderContext.countRowError()
 	maxErrors := int64(w.common.MaxErrorCount)
 	err := fmt.Errorf("%s: %s", w.labels.ErrPrefix, message)
+	w.builderContext.countRowError(w.errorOutputCh, w.labels.Type, err.Error())
 	switch {
 	case nbr <= maxErrors:
 		log.Println(err)

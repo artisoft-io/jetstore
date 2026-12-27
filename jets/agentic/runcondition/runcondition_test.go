@@ -45,7 +45,7 @@ func perRecordReport(verdict triage.Verdict, codes ...triage.CodeCount) *triage.
 func TestRowsOfAndVerdictAt(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	rows := RowsOf(perRecordReport(triage.Present,
-		triage.CodeCount{Code: "a", StoredRows: 3, State: triage.CodeReports},
+		triage.CodeCount{Code: "a", StoredRows: 3, Total: 500, State: triage.CodeReports},
 		triage.CodeCount{Code: "b", StoredRows: 1, State: triage.CodeQuiet},
 		triage.CodeCount{Code: "c", StoredRows: 9, State: triage.CodeDebug}), at)
 	if len(rows) != 5 {
@@ -66,6 +66,11 @@ func TestRowsOfAndVerdictAt(t *testing.T) {
 	}
 	if _, r := VerdictAt(rows, triage.LocusPerRecordFailuresReported, "a"); r.StoredRows == nil || *r.StoredRows != 3 {
 		t.Errorf("code a's row does not carry its stored rows: %+v", r)
+	} else if r.TotalErrors == nil || *r.TotalErrors != 500 {
+		t.Errorf("code a's row does not carry its total: %+v", r)
+	}
+	if _, r := VerdictAt(rows, triage.LocusPerRecordFailuresReported, "b"); r.TotalErrors != nil {
+		t.Errorf("code b's row has a total it was not given: %+v", r)
 	}
 	ne := RowsOf(perRecordReport(triage.NotEvaluable), at)
 	if got, _ := VerdictAt(ne, triage.LocusPerRecordFailuresReported, "a"); got != VerdictNotEvaluable {

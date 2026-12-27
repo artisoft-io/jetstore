@@ -20,6 +20,8 @@ type RowErrorCounts struct {
 	// records; rejected counts the records they rejected, which count as errors too
 	rejects  atomic.Bool
 	rejected atomic.Int64
+	// codes counts the errors by their error code
+	codes errorCodeCounts
 }
 
 // reportsRowErrors says that the node has an operator that reports the errors it
@@ -28,11 +30,34 @@ type RowErrorCounts struct {
 func (ctx *BuilderContext) reportsRowErrors() {
 	if c := ctx.rowErrorCounts(); c != nil {
 		c.reports.Store(true)
+		c.codes.readCatalogue(ctx.dbpool)
 	}
 }
 
-// countRowError counts one error an operator met.
-func (ctx *BuilderContext) countRowError() {
+// countRowError counts one error an operator met, and one of its code. message
+// and operatorType are those of the process_errors row the error has, or would
+// have had past max_error_count, on errorOutputCh, nil when there is none.
+func (ctx *BuilderContext) countRowError(errorOutputCh *OutputChannel, operatorType, message string) {
+	if c := ctx.rowErrorCounts(); c != nil {
+		c.reports.Store(true)
+		c.errors.Add(1)
+		c.codes.count(storedOperatorType(errorOutputCh, operatorType), message)
+	}
+}
+
+// runsSiteOperator says that the node runs a site operator. It applies
+// max_error_count itself, may report nothing past it, and may write its error rows
+// without ReportError, so the node's counts by code are partial, whether or not
+// the operator reports an error.
+func (ctx *BuilderContext) runsSiteOperator() {
+	if c := ctx.rowErrorCounts(); c != nil {
+		c.codes.partial.Store(true)
+	}
+}
+
+// countSiteRowError counts one error a site operator reported.
+func (ctx *BuilderContext) countSiteRowError() {
+	ctx.runsSiteOperator()
 	if c := ctx.rowErrorCounts(); c != nil {
 		c.reports.Store(true)
 		c.errors.Add(1)

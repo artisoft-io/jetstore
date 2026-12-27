@@ -738,13 +738,16 @@ CREATE INDEX IF NOT EXISTS incident_feed_condition_idx
 -- a deleted run is no position of any condition, so nothing reads its verdict.
 --
 -- stored_rows is the code's stored rows in the run, a lower bound because an operator
--- instance stops storing rows at its max_error_count; null on the '' rows.
+-- instance stops storing rows at its max_error_count; null on the '' rows. total_errors is
+-- the code's errors in the run, those with no stored row included, null when the run's
+-- workers did not all count them; no verdict is read from it.
 CREATE TABLE IF NOT EXISTS jetsapi.run_finding (
   session_id                       text NOT NULL,
   locus                            text NOT NULL,
   error_code                       text NOT NULL DEFAULT '',
   verdict                          text NOT NULL,
   stored_rows                      bigint,
+  total_errors                     bigint,
   classifier_ref                   text NOT NULL,
   classified_at                    timestamp with time zone NOT NULL,
   PRIMARY KEY (session_id, locus, error_code),
@@ -756,6 +759,8 @@ CREATE TABLE IF NOT EXISTS jetsapi.run_finding (
              CHECK (verdict <> '{quiet}' OR error_code <> '')
 );
 {run_finding_locus_check}-- stmt
+ALTER TABLE jetsapi.run_finding ADD COLUMN IF NOT EXISTS total_errors bigint;
+-- stmt
 -- One summary of one delivery of a profiled feed, which the five claim-set checks judge
 -- from, so they still judge once the claim rows are gone. Written by feed_detect before it
 -- judges (jets/agentic/observe/feed_claimset_summary.go, which says what each column holds

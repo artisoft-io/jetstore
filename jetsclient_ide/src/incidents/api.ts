@@ -214,10 +214,10 @@ export interface IncidentDetail extends IncidentRow {
   conditionError?: string;
   /**
    * A per-record failure incident's run: every error code its rows were given,
-   * most rows first, with the rows stored for each. Absent at any other locus
-   * and once the run is deleted.
+   * most rows first, with the rows stored for each, and its errors in the run
+   * where they are known. Absent at any other locus and once the run is deleted.
    *
-   * **The counts are a lower bound**: an operator stops storing rows at its
+   * **The stored rows are a lower bound**: an operator stops storing rows at its
    * maximum error count, so a run can have failed more records than it stored.
    * **No message travels with them**: a message's tail can carry a record's
    * values, and the run's Process Errors rows hold the text, under the
@@ -263,6 +263,11 @@ export interface RunCodeCount {
   verdict: string;
   /** Rows stored for the code in the run: a lower bound. */
   storedRows: number;
+  /**
+   * The code's errors in the run, those with no stored row included. Absent when
+   * the run's workers did not all count them, and from an older server.
+   */
+  totalErrors?: number;
 }
 
 /**

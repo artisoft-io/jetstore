@@ -1,5 +1,12 @@
 package compute_pipes
 
+import (
+	"maps"
+	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/errorcode"
+)
+
 // Hooks for the external test package compute_pipes_test.
 //
 // jetrules_execute_rules_test.go needs a real rule engine, and the engine's
@@ -28,8 +35,25 @@ func NewBuilderContextForTest(peKey int, sessionId string, cpConfig *ComputePipe
 // CountRowErrorsForTest gives the BuilderContext a node's count of errors, as
 // ProcessFilesAndReportStatus does, and returns it.
 func (ctx *BuilderContext) CountRowErrorsForTest() *RowErrorCounts {
-	ctx.chResults = &ChannelResults{RowErrors: &RowErrorCounts{}}
+	ctx.chResults = &ChannelResults{RowErrors: countsByFixedCode()}
 	return ctx.chResults.RowErrors
+}
+
+// countsByFixedCode is a node's count of errors with a catalogue that has no row,
+// so an error gets JetStore's fixed code or reads uncatalogued.
+func countsByFixedCode() *RowErrorCounts {
+	c := &RowErrorCounts{}
+	c.codes.catalogue.Store(errorcode.NewCatalogue(nil))
+	return c
+}
+
+// CheckCodeTotalsForTest checks that counts gives codes, and that it is complete.
+func CheckCodeTotalsForTest(t *testing.T, counts *RowErrorCounts, codes map[string]int64) {
+	t.Helper()
+	got, ok := counts.CodeTotals()
+	if !ok || got.Partial || !maps.Equal(got.Codes, codes) {
+		t.Errorf("the errors by code are %+v (%v), want %v", got, ok, codes)
+	}
 }
 
 // ExtractRowsBothWaysForTest builds the row of every subject of className in

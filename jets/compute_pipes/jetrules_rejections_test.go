@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
+	"github.com/artisoft-io/jetstore/jets/errorcode"
 	"github.com/artisoft-io/jetstore/jets/workspace"
 )
 
@@ -216,6 +217,7 @@ func TestJetrulesRejectsAnEntity(t *testing.T) {
 		}
 		r.errors = nil
 		r.check(t, "", nil, 5, 5)
+		compute_pipes.CheckCodeTotalsForTest(t, r.counts, map[string]int64{errorcode.CodeEntityRejected: 5})
 	})
 
 	// The session has not failed: on_error fail does not stop the run.

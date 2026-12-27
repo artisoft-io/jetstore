@@ -1139,6 +1139,44 @@ describe("a run condition and a per-record failure's codes", () => {
     expect(screen.getByText(/This page shows no message/)).toBeTruthy();
   });
 
+  it("shows a code's errors where the run counted them, and the lower bound where it did not", async () => {
+    const read = async (codes: object[]) => {
+      const { api } = await clientWith({ get_incident: { body: { ...disclosed, incident: { ...perRecord, codes } } } });
+      const { container, unmount } = renderAt(api, `/incidents/${perRecordIncident}`);
+      await screen.findByRole("heading", { name: "Run condition" });
+      const table = container.querySelector("table.run-codes")!;
+      const cells = (s: string) => [...table.querySelectorAll(s)].map((e) => e.textContent);
+      const out = {
+        heads: cells("th"),
+        cells: cells("tbody td"),
+        lower: screen.queryByText(/Rows stored, a lower bound/) !== null,
+        total: screen.queryByText(/Errors is every error the run met/) !== null,
+      };
+      unmount();
+      return out;
+    };
+    const other = { code: "other", verdict: "quiet", storedRows: 1 };
+    const no = "no: below its threshold, or a debug code";
+    expect(
+      await read([
+        { code, verdict: "present", storedRows: 20, totalErrors: 1234 },
+        { ...other, totalErrors: 1 },
+      ]),
+    ).toEqual({
+      heads: ["Code", "Rows at least", "Errors", "Reports"],
+      cells: [code, "20", "1234", "yes", "other", "1", "1", no],
+      lower: false,
+      total: true,
+    });
+    // One code with no count: it says so, and the rows are a lower bound.
+    expect(await read([{ code, verdict: "present", storedRows: 20, totalErrors: 1234 }, other])).toEqual({
+      heads: ["Code", "Rows at least", "Errors", "Reports"],
+      cells: [code, "20", "1234", "yes", "other", "1", "not known", no],
+      lower: true,
+      total: false,
+    });
+  });
+
   it("shows the run condition's span, says the count is of runs still held, and links each run", async () => {
     const { api } = await clientWith({ get_incident: { body: { ...disclosed, incident: perRecord } } });
     const { container } = renderAt(api, `/incidents/${perRecordIncident}`);

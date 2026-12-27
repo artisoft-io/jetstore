@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/compute_pipes"
+	"github.com/artisoft-io/jetstore/jets/errorcode"
 	"github.com/artisoft-io/jetstore/jets/workspace"
 )
 
@@ -111,22 +112,23 @@ func TestJetrulesPoolWorkerErrorFailsTheStep(t *testing.T) {
 	})
 
 	// Every worker stops writing rows at max_error_count, and the node's count
-	// goes on: all the errors of all the workers. Run it with -race.
+	// goes on: all the errors of all the workers, by code too. Run it with -race.
 	t.Run("errors_beyond_max_error_count", func(t *testing.T) {
 		const n, poolSize, maxErrorCount = 80, 4, 2
 		s := runPoolStep(t, poolSize, n, func(int) string { return "xr:Case" },
 			withMaxErrorCount(maxErrorCount), withModes(func(i int) string {
-				if i%4 == 0 {
-					return "ok"
-				}
-				return "exception"
+				return []string{"ok", "exception", "endless", "two_texts", "two_amounts", "runaway", "exception", "exception"}[i%8]
 			}))
 		if s.timedOut || s.doneClosed {
 			t.Fatalf("the step did not end normally: %+v", s)
 		}
-		if got, ok := s.rowErrors.Errors(); !ok || got != 60 {
-			t.Errorf("errors_count is %d, %v; want 60", got, ok)
+		if got, ok := s.rowErrors.Errors(); !ok || got != 70 {
+			t.Errorf("errors_count is %d, %v; want 70", got, ok)
 		}
+		compute_pipes.CheckCodeTotalsForTest(t, s.rowErrors, map[string]int64{
+			errorcode.UncataloguedCode("jetrules"): 30, errorcode.CodeMaxLoopReached: 10,
+			errorcode.CodeMultipleTextValues: 10, errorcode.CodeMultipleValuesNull: 10,
+			errorcode.CodeExecuteRulesError: 10})
 		if s.errorRows > poolSize*maxErrorCount {
 			t.Errorf("%d process_errors rows, want at most %d", s.errorRows, poolSize*maxErrorCount)
 		}

@@ -187,6 +187,9 @@ type RunCode struct {
 	// (below its threshold, or a debug code).
 	Verdict    string
 	StoredRows int64
+	// TotalErrors is the code's errors in the run, those with no stored row
+	// included, nil when it is not known: StoredRows is then a lower bound.
+	TotalErrors *int64
 }
 
 // RunIncidentDetail is what get_incident adds to a run incident.
@@ -233,7 +236,7 @@ func runConditionOf(h *runcondition.History, incidentId string, key RunIncidentK
 	return out
 }
 
-const readRunCodesSQL = `SELECT error_code, verdict, coalesce(stored_rows, 0)
+const readRunCodesSQL = `SELECT error_code, verdict, coalesce(stored_rows, 0), total_errors
   FROM jetsapi.run_finding
  WHERE session_id = $1 AND locus = $2 AND error_code <> ''
  ORDER BY stored_rows DESC NULLS LAST, error_code`
@@ -256,7 +259,7 @@ func readRunCodes(ctx context.Context, db observe.DB, session string) ([]RunCode
 	var out []RunCode
 	for rows.Next() {
 		var c RunCode
-		if err := rows.Scan(&c.Code, &c.Verdict, &c.StoredRows); err != nil {
+		if err := rows.Scan(&c.Code, &c.Verdict, &c.StoredRows, &c.TotalErrors); err != nil {
 			return nil, fmt.Errorf("while scanning an error code of session %s: %w", session, err)
 		}
 		out = append(out, c)
@@ -341,7 +344,11 @@ func sourcePayload(s observe.Source) map[string]any {
 func runCodesPayload(cs []RunCode) []map[string]any {
 	out := make([]map[string]any, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, map[string]any{"code": c.Code, "verdict": c.Verdict, "storedRows": c.StoredRows})
+		code := map[string]any{"code": c.Code, "verdict": c.Verdict, "storedRows": c.StoredRows}
+		if c.TotalErrors != nil {
+			code["totalErrors"] = *c.TotalErrors
+		}
+		out = append(out, code)
 	}
 	return out
 }

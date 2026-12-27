@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/errorcode"
 )
 
 // ---------------------------------------------------------------------------
@@ -333,7 +335,7 @@ func runBriefingTestPipe(t *testing.T, serverUrl string, config *OllamaSpec,
 		done:            make(chan struct{}),
 		errCh:           make(chan error, 10),
 		env:             make(map[string]any),
-		chResults:       &ChannelResults{RowErrors: &RowErrorCounts{}},
+		chResults:       &ChannelResults{RowErrors: countsByFixedCode()},
 	}
 	if config.Server == nil {
 		config.Server = &OllamaServerSpec{Url: serverUrl}
@@ -527,6 +529,7 @@ func TestProvenanceReportsHaveTheirOwnBudget(t *testing.T) {
 		t.Fatalf("expecting max_error_count to bound the reports at 2, got %d", len(result.errorRecords))
 	}
 	checkErrorsCount(t, result.rowErrors, 4)
+	CheckCodeTotalsForTest(t, result.rowErrors, map[string]int64{errorcode.ProvenanceFindingsCode("ollama"): 4})
 }
 
 func TestNoProvenanceSchemaLeavesTheOperatorUnchanged(t *testing.T) {
