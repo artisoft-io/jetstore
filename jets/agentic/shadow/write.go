@@ -87,9 +87,22 @@ type Writer struct {
 	Now func() time.Time
 
 	// dryRaised are the incidents a dry run has reported as written, so that
-	// the later deliveries of a condition, which a dry run leaves with no
+	// the later deliveries of a feed condition, which a dry run leaves with no
 	// incident to join, report joining it rather than raising it again.
 	dryRaised map[string]bool
+
+	// dryVerdicts, by session, and dryRunIncidents are the run verdicts and the
+	// run incidents a dry run has reported and a real run would have stored.
+	// Placing a later run's finding reads them beside the database's
+	// (overlayDry), so a dry run places it where a real run would.
+	dryVerdicts     map[string][]runcondition.Row
+	dryRunIncidents []dryRunIncident
+}
+
+// dryRunIncident is a run incident a dry run reported, at its condition's key.
+type dryRunIncident struct {
+	key      runcondition.Key
+	incident runcondition.Incident
 }
 
 // DefaultWriter is the starting point. Actor has no default and must be set.
@@ -264,7 +277,50 @@ func (r *SessionResult) Joins() (feed, run []string) {
 // join it; a finding stored after a person's verdict opens a new incident. A
 // per-record finding is one incident per reporting code, with the code's slug
 // in its id (IncidentIdForCode).
+//
+// **A run is placed by the runs classified before it**: a run no triage has
+// classified yet says nothing, so a condition's first run is the first whose
+// verdict is stored. A caller with several runs to triage hands them all to
+// RunSessions, which places them in the order they started.
 func (w *Writer) Run(ctx context.Context, db DB, sessionId string) (*SessionResult, error) {
+	s, err := w.open(ctx, db, sessionId)
+	if err != nil {
+		if s != nil {
+			return s.out, err
+		}
+		return nil, err
+	}
+	if err := w.placeRunFindings(ctx, db, s); err != nil {
+		return s.out, err
+	}
+	return s.out, w.placeDeliveryFindings(ctx, db, s)
+}
+
+// openSession is a session classified and ranked, its run verdicts stored,
+// with no finding placed yet. Placing is two steps, the findings at the run
+// loci and those at the delivery loci, which RunSessions takes in two orders.
+type openSession struct {
+	ev       *triage.Evidence
+	ranking  *rca.Ranking
+	findings []runcondition.Row
+	existing raised
+	byLocus  map[string][]rca.Hypothesis
+
+	severity, modelVersion string
+
+	out *SessionResult
+}
+
+// deliveryFindings reports whether a finding at a delivery locus is present.
+func (s *openSession) deliveryFindings() bool {
+	return slices.ContainsFunc(s.out.Report.Findings, func(f triage.Finding) bool {
+		return f.Fired() && !runcondition.IsRunLocus(f.Locus)
+	})
+}
+
+// open classifies and ranks a session and stores its verdicts at the run loci.
+// On an error it returns the session only when its result is worth reporting.
+func (w *Writer) open(ctx context.Context, db DB, sessionId string) (*openSession, error) {
 	if sessionId == "" {
 		return nil, errors.New("cannot classify without a session id: an incident cannot be keyed below the session")
 	}
@@ -276,8 +332,8 @@ func (w *Writer) Run(ctx context.Context, db DB, sessionId string) (*SessionResu
 	// one failure of many and key every one of them on one incident. It is
 	// skipped, and the caller counts it.
 	if sessionId == triage.SentinelSession {
-		return &SessionResult{SessionId: sessionId, Report: &triage.Report{SessionId: sessionId},
-			Ranking: &rca.Ranking{}, Sentinel: true}, nil
+		return &openSession{out: &SessionResult{SessionId: sessionId, Report: &triage.Report{SessionId: sessionId},
+			Ranking: &rca.Ranking{}, Sentinel: true}}, nil
 	}
 	severity := w.Severity
 	if severity == "" {
@@ -319,37 +375,57 @@ func (w *Writer) Run(ctx context.Context, db DB, sessionId string) (*SessionResu
 		}
 	}
 
+	s := &openSession{ev: ev, ranking: ranking, findings: runcondition.RowsOf(report, w.now()), existing: existing,
+		byLocus: map[string][]rca.Hypothesis{}, severity: severity, modelVersion: modelVersion, out: out}
+	for _, h := range ranking.Hypotheses {
+		s.byLocus[h.Locus] = append(s.byLocus[h.Locus], h)
+	}
+
 	// Every run locus's verdict is stored before any finding is placed, so the
 	// session is a position of its own conditions when they are read. Only a
 	// session with a live run header is a position of any; the rows of one
 	// without are stored by no one.
-	findings := runcondition.RowsOf(report, w.now())
 	live := ev.Header != nil && !ev.Header.Deleted()
 	if live && !w.DryRun && targets.RunFinding {
-		if out.RunFindings, err = storeRunFindings(ctx, db, findings); err != nil {
-			return out, err
+		if out.RunFindings, err = storeRunFindings(ctx, db, s.findings); err != nil {
+			return s, err
 		}
 	}
-
-	byLocus := map[string][]rca.Hypothesis{}
-	for i := range ranking.Hypotheses {
-		h := ranking.Hypotheses[i]
-		byLocus[h.Locus] = append(byLocus[h.Locus], h)
+	if live && w.DryRun {
+		if w.dryVerdicts == nil {
+			w.dryVerdicts = map[string][]runcondition.Row{}
+		}
+		w.dryVerdicts[sessionId] = s.findings
 	}
+	return s, nil
+}
 
-	for i := range report.Findings {
-		f := &report.Findings[i]
-		if !f.Fired() {
+// placeRunFindings places the session's present findings at the run loci
+// (writeRunFinding).
+func (w *Writer) placeRunFindings(ctx context.Context, db DB, s *openSession) error {
+	for i := range s.out.Report.Findings {
+		f := &s.out.Report.Findings[i]
+		if !f.Fired() || !runcondition.IsRunLocus(f.Locus) {
 			continue
 		}
-		if runcondition.IsRunLocus(f.Locus) {
-			if err := w.writeRunFinding(ctx, db, ev, f, findings, existing, byLocus[f.Locus], ranking,
-				severity, modelVersion, out); err != nil {
-				return out, err
-			}
+		if err := w.writeRunFinding(ctx, db, s.ev, f, s.findings, s.existing, s.byLocus[f.Locus], s.ranking,
+			s.severity, s.modelVersion, s.out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// placeDeliveryFindings places the session's present findings at the delivery
+// loci (placeFeedFinding), and writes the incidents placed on it.
+func (w *Writer) placeDeliveryFindings(ctx context.Context, db DB, s *openSession) error {
+	out, severity, modelVersion := s.out, s.severity, s.modelVersion
+	for i := range out.Report.Findings {
+		f := &out.Report.Findings[i]
+		if !f.Fired() || runcondition.IsRunLocus(f.Locus) {
 			continue
 		}
-		if id, ok := existing.has(f.Locus, ""); ok {
+		if id, ok := s.existing.has(f.Locus, ""); ok {
 			out.AlreadyRaised = append(out.AlreadyRaised, fmt.Sprintf("%s (%s)", f.Locus, id))
 			continue
 		}
@@ -357,7 +433,7 @@ func (w *Writer) Run(ctx context.Context, db DB, sessionId string) (*SessionResu
 		if slices.Contains(triage.DeliveryLoci, f.Locus) {
 			here, k, err := w.placeFeedFinding(ctx, db, f, severity, modelVersion, out)
 			if err != nil {
-				return out, err
+				return err
 			}
 			if !here {
 				continue
@@ -365,14 +441,14 @@ func (w *Writer) Run(ctx context.Context, db DB, sessionId string) (*SessionResu
 			key = k
 		}
 		if err := f.Validate(); err != nil {
-			return out, fmt.Errorf("the classifier produced a finding that does not validate, so it was not written: %w", err)
+			return fmt.Errorf("the classifier produced a finding that does not validate, so it was not written: %w", err)
 		}
 		written := IncidentWritten{
-			IncidentId: IncidentIdFor(sessionId, f.Locus),
-			SessionId:  sessionId,
+			IncidentId: IncidentIdFor(out.SessionId, f.Locus),
+			SessionId:  out.SessionId,
 			Locus:      f.Locus,
 			Status:     audit.IncidentDetected,
-			Hypotheses: len(byLocus[f.Locus]),
+			Hypotheses: len(s.byLocus[f.Locus]),
 		}
 		if w.DryRun {
 			// Report where it *would* have been left, so a dry run and a real
@@ -381,13 +457,13 @@ func (w *Writer) Run(ctx context.Context, db DB, sessionId string) (*SessionResu
 			out.Written = append(out.Written, written)
 			continue
 		}
-		if err := w.writeIncident(ctx, db, f, byLocus[f.Locus], ranking, severity, modelVersion, key,
+		if err := w.writeIncident(ctx, db, f, s.byLocus[f.Locus], s.ranking, severity, modelVersion, key,
 			&written); err != nil {
-			return out, err
+			return err
 		}
 		out.Written = append(out.Written, written)
 	}
-	return out, nil
+	return nil
 }
 
 // incidentKey is what an incident carries of the condition it stands for, so
@@ -490,7 +566,7 @@ func (w *Writer) writeRunFinding(ctx context.Context, db DB, ev *triage.Evidence
 			Hypotheses: len(hyps),
 		}
 		if w.DryRun {
-			w.reportDry(&written)
+			w.reportDryRun(&written, ev.Header)
 			out.Written = append(out.Written, written)
 			continue
 		}
@@ -520,7 +596,8 @@ func locusLabel(locus, code string) string {
 // having first raised the condition's incident on its first run when the
 // condition had none (that incident in Written), and reports false.
 //
-// The session's own verdict is overlaid on what is stored, so a dry run, which
+// The session's own verdict is overlaid on what is stored, and so is what a dry
+// run has reported of the sessions before it (overlayDry), so a dry run, which
 // stores nothing, places it as a real run would. A session with no live run
 // header is no position of any condition, and its incident is written here
 // with no key.
@@ -540,6 +617,7 @@ func (w *Writer) placeRunFinding(ctx context.Context, db DB, ev *triage.Evidence
 	if v, row := runcondition.VerdictAt(findings, f.Locus, code); row != nil {
 		hist.Overlay(f.SessionId, v, row.ClassifiedAt)
 	}
+	w.overlayDry(hist)
 	p := hist.Resolve(f.SessionId)
 	switch p.Kind {
 	case runcondition.AlreadyRaised:
@@ -550,10 +628,6 @@ func (w *Writer) placeRunFinding(ctx context.Context, db DB, ev *triage.Evidence
 		return false, "", nil
 	case runcondition.RaiseAnchor:
 		id := IncidentIdForCode(p.Anchor, f.Locus, code)
-		if w.DryRun && w.dryRaised[id] {
-			w.join(ctx, db, out, label, id, f, runFindingDate(&p))
-			return false, "", nil
-		}
 		// The first run may already carry an incident of this id that the key
 		// does not find: one written before the key carried the main input
 		// source. Raising the anchor would then write nothing (the id is
@@ -585,11 +659,33 @@ func (w *Writer) placeRunFinding(ctx context.Context, db DB, ev *triage.Evidence
 		w.join(ctx, db, out, label, id, f, runFindingDate(&p))
 		return false, "", nil
 	}
-	if id := IncidentIdForCode(f.SessionId, f.Locus, code); w.DryRun && w.dryRaised[id] {
-		out.AlreadyRaised = append(out.AlreadyRaised, fmt.Sprintf("%s (%s, reported by this dry run)", label, id))
-		return false, "", nil
-	}
 	return true, p.Basis(), nil
+}
+
+// overlayDry adds to a key's history what a dry run has reported at the key and
+// not stored: the verdicts of the runs it classified and the incidents it would
+// have written. A real run has stored both, and it does nothing.
+func (w *Writer) overlayDry(hist *runcondition.History) {
+	for _, r := range hist.Runs {
+		if v, row := runcondition.VerdictAt(w.dryVerdicts[r.SessionId], hist.Key.Locus, hist.Key.Code); row != nil {
+			hist.Overlay(r.SessionId, v, row.ClassifiedAt)
+		}
+	}
+	added := false
+	for _, d := range w.dryRunIncidents {
+		if d.key == hist.Key {
+			inc := d.incident
+			hist.Incidents, added = append(hist.Incidents, &inc), true
+		}
+	}
+	if added {
+		slices.SortStableFunc(hist.Incidents, func(a, b *runcondition.Incident) int {
+			if c := a.Position.Compare(b.Position); c != 0 {
+				return c
+			}
+			return strings.Compare(a.SessionId, b.SessionId)
+		})
+	}
 }
 
 // otherKeyIncident reports whether an incident of the given id exists and is
@@ -657,7 +753,7 @@ func (w *Writer) raiseRunAnchor(ctx context.Context, db DB, p *runcondition.Plac
 		Hypotheses: len(hyps),
 	}
 	if w.DryRun {
-		w.reportDry(written)
+		w.reportDryRun(written, ev.Header)
 		return written, nil
 	}
 	if err := w.writeIncident(ctx, db, &fc, hyps, ranking, severity, modelVersion, runKeyOf(ev.Header, p.Key.Locus, p.Key.Code),
@@ -744,14 +840,20 @@ func runFindingDate(p *runcondition.Placement) time.Time {
 	return time.Time{}
 }
 
-// storeRunFindingSQL stores one run locus's verdict, adding and upgrading and
-// never retracting: a row is inserted on a run's first classification and
-// replaced only by a verdict that says more (runcondition.Rank: not_evaluable,
-// absent, quiet, present), so a classification that can see less leaves the
-// row as it was.
-var storeRunFindingSQL = `INSERT INTO jetsapi.run_finding AS rf
+// storeRunFindingsSQL stores a run's verdicts, one row per run locus and per
+// error code, adding and upgrading and never retracting: a row is inserted on a
+// run's first classification and replaced only by a verdict that says more
+// (runcondition.Rank: not_evaluable, absent, quiet, present), so a
+// classification that can see less leaves the row as it was.
+//
+// **One statement for the run's rows**, because each statement here is a
+// transaction of its own and so a wait for the disk: the eleven rows of an
+// ordinary run, stored one at a time, were a third to over half of what
+// triaging it cost.
+var storeRunFindingsSQL = `INSERT INTO jetsapi.run_finding AS rf
     (session_id, locus, error_code, verdict, stored_rows, total_errors, classifier_ref, classified_at)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+  SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::bigint[], $7::text[],
+    $8::timestamptz[])
   ON CONFLICT (session_id, locus, error_code) DO UPDATE
      SET verdict = EXCLUDED.verdict, stored_rows = EXCLUDED.stored_rows,
          total_errors = EXCLUDED.total_errors,
@@ -764,20 +866,26 @@ func verdictRankSQL(col string) string {
 		runcondition.VerdictPresent)
 }
 
-// storeRunFindings stores the rows and returns how many were inserted or
-// upgraded.
+// storeRunFindings stores a run's rows, all of them or none, and returns how
+// many were inserted or upgraded. No two rows may have the same key, which the
+// rows of one report do not (runcondition.RowsOf).
 func storeRunFindings(ctx context.Context, db DB, rows []runcondition.Row) (int, error) {
-	n := 0
-	for _, r := range rows {
-		tag, err := db.Exec(ctx, storeRunFindingSQL, r.SessionId, r.Locus, r.ErrorCode, r.Verdict, r.StoredRows,
-			r.TotalErrors, r.ClassifierRef, r.ClassifiedAt)
-		if err != nil {
-			return n, fmt.Errorf("while storing the verdict of session %s at %s: %w", r.SessionId,
-				locusLabel(r.Locus, r.ErrorCode), err)
-		}
-		n += int(tag.RowsAffected())
+	if len(rows) == 0 {
+		return 0, nil
 	}
-	return n, nil
+	var sessions, loci, codes, verdicts, classifiers []string
+	var stored, totals []*int64
+	var at []time.Time
+	for _, r := range rows {
+		sessions, loci, codes = append(sessions, r.SessionId), append(loci, r.Locus), append(codes, r.ErrorCode)
+		verdicts, classifiers = append(verdicts, r.Verdict), append(classifiers, r.ClassifierRef)
+		stored, totals, at = append(stored, r.StoredRows), append(totals, r.TotalErrors), append(at, r.ClassifiedAt)
+	}
+	tag, err := db.Exec(ctx, storeRunFindingsSQL, sessions, loci, codes, verdicts, stored, totals, classifiers, at)
+	if err != nil {
+		return 0, fmt.Errorf("while storing the verdicts of session %s: %w", rows[0].SessionId, err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // classify gathers one session's evidence, classifies it and ranks what it
@@ -808,7 +916,8 @@ func (w *Writer) classify(ctx context.Context, db DB, sessionId string) (*triage
 }
 
 // reportDry sets the status a dry run reports an incident would be left at,
-// and remembers it, so the condition's later deliveries join it.
+// and remembers it, so a feed condition's later deliveries join it; a run
+// condition's later runs do by reportDryRun.
 func (w *Writer) reportDry(written *IncidentWritten) {
 	written.Status = audit.IncidentTriaged
 	if written.Hypotheses > 0 {
@@ -818,6 +927,22 @@ func (w *Writer) reportDry(written *IncidentWritten) {
 		w.dryRaised = map[string]bool{}
 	}
 	w.dryRaised[written.IncidentId] = true
+}
+
+// reportDryRun is reportDry for an incident at a run locus, on the run the
+// header is of, which a later run of its condition finds as a stored one's
+// (overlayDry). One on a session with no live run header carries no key and is
+// found by none.
+func (w *Writer) reportDryRun(written *IncidentWritten, h *triage.RunHeader) {
+	w.reportDry(written)
+	if h == nil || h.Deleted() {
+		return
+	}
+	w.dryRunIncidents = append(w.dryRunIncidents, dryRunIncident{
+		key: runcondition.KeyOf(h, written.Locus, written.ErrorCode),
+		incident: runcondition.Incident{IncidentId: written.IncidentId, SessionId: written.SessionId,
+			Status: written.Status, Position: h.StartTime},
+	})
 }
 
 // placeFeedFinding decides where a present finding at a delivery locus is
@@ -1220,7 +1345,8 @@ func raisedLoci(ctx context.Context, db DB, sessionId string) (raised, error) {
 }
 
 // RecentSessions returns the run headers that started within the window, newest
-// first, as session ids.
+// first, as session ids. Newest first is for the limit, which keeps the newest;
+// it is not the order runs are triaged in (RunSessions).
 //
 // **It selects on the header rather than on the worker rows**, which is a choice
 // with a consequence: locus `run_not_started` is a terminal header with no worker
