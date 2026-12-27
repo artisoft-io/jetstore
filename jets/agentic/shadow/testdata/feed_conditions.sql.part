@@ -1,0 +1,152 @@
+), fa AS (
+  SELECT a.anomaly_id AS aid, a.anomaly_session_id AS s, a.anomaly_subject_ref AS feed, a.anomaly_detector_ref AS det,
+         CASE WHEN a.anomaly_signal_type = 'arrival' THEN 'delivery_overdue'
+              WHEN a.anomaly_signal_type IN ('volume', 'freshness', 'distribution', 'cardinality', 'rule_breach')
+              THEN 'delivery_departs_profile' END AS locus,
+         CASE WHEN translate(a.anomaly_session_id, '0123456789', '') = '' AND ltrim(a.anomaly_session_id, '0') <> '' AND length(a.anomaly_session_id) <= 18
+              THEN CAST(a.anomaly_session_id AS bigint) END AS ms
+    FROM jetsapi.anomaly a
+   WHERE a.anomaly_subject_type = 'feed'
+), fd AS (
+  SELECT DISTINCT feed FROM fa
+), rg AS (
+  SELECT fd.feed, ir.session_id AS s, ir.key AS k, COALESCE(ir.file_key, '') AS fk,
+         (ir.deleted_at IS NOT NULL) AS del,
+         CASE WHEN translate(ir.session_id, '0123456789', '') = '' AND ltrim(ir.session_id, '0') <> '' AND length(ir.session_id) <= 18
+              THEN CAST(ir.session_id AS bigint) END AS ms
+    FROM jetsapi.input_registry ir JOIN fd ON fd.feed = ir.table_name
+   WHERE ir.source_type = 'file'
+), ro AS (
+  SELECT rg.*, row_number() OVER (PARTITION BY rg.feed, rg.fk ORDER BY rg.ms, rg.k) AS r
+    FROM rg WHERE rg.ms IS NOT NULL
+), pd AS (
+  SELECT fd.feed, p.file_key AS fk,
+         CASE WHEN translate(p.first_session_id, '0123456789', '') = '' AND ltrim(p.first_session_id, '0') <> '' AND length(p.first_session_id) <= 18
+              THEN CAST(p.first_session_id AS bigint) END AS pms
+    FROM jetsapi.purged_delivery p JOIN fd ON fd.feed = p.table_name
+), pg AS (
+  SELECT feed, fk, min(pms) AS pms FROM (
+    SELECT feed, fk, ms AS pms FROM ro WHERE r = 1 AND del AND fk <> ''
+    UNION ALL
+    SELECT feed, fk, pms FROM pd) u
+   WHERE pms IS NOT NULL
+   GROUP BY feed, fk
+), lv AS (
+  SELECT ro.feed, ro.s, ro.k, ro.fk, ro.ms,
+         row_number() OVER (PARTITION BY ro.feed, ro.fk ORDER BY ro.ms, ro.k) AS lr
+    FROM ro WHERE NOT ro.del
+), dl AS (
+  SELECT lv.feed, lv.s, lv.ms
+    FROM lv LEFT JOIN pg ON pg.feed = lv.feed AND pg.fk = lv.fk
+   WHERE lv.fk = '' OR (lv.lr = 1 AND (pg.pms IS NULL OR pg.pms >= lv.ms))
+), fdl AS (
+  SELECT feed, min(ms) AS first_ms FROM dl GROUP BY feed
+), ps AS (
+  SELECT feed, s, min(ms) AS ms, bool_or(d) AS d FROM (
+    SELECT feed, s, ms, true AS d FROM dl
+    UNION ALL
+    SELECT feed, s, ms, false AS d FROM fa WHERE ms IS NOT NULL) u
+   GROUP BY feed, s
+), pn AS (
+  SELECT ps.feed, ps.s, ps.ms, ps.d,
+         row_number() OVER (PARTITION BY ps.feed ORDER BY ps.ms, ps.s COLLATE "C") AS pi,
+         count(*) OVER (PARTITION BY ps.feed) AS np
+    FROM ps
+), ow AS (
+  SELECT DISTINCT feed, locus, s FROM fa WHERE locus IS NOT NULL
+), sh AS (
+  SELECT DISTINCT o.feed, o.locus, o.s
+    FROM ow o JOIN ow x ON x.locus = o.locus AND x.s = o.s AND x.feed <> o.feed
+), ca AS (
+  SELECT o.feed, o.locus, o.s, p.ms, p.pi, p.np, p.d, (sh.s IS NOT NULL) AS shd, f.first_ms
+    FROM ow o
+    JOIN pn p ON p.feed = o.feed AND p.s = o.s
+    LEFT JOIN sh ON sh.feed = o.feed AND sh.locus = o.locus AND sh.s = o.s
+    LEFT JOIN fdl f ON f.feed = o.feed
+), lk AS (
+  SELECT ca.*, lag(ca.pi) OVER w AS ppi, lag(ca.ms) OVER w AS pms, lag(ca.shd) OVER w AS pshd
+    FROM ca WINDOW w AS (PARTITION BY ca.feed, ca.locus ORDER BY ca.pi)
+), lk2 AS (
+  SELECT lk.*,
+         COALESCE(lk.ppi = lk.pi - 1 AND NOT lk.pshd AND NOT lk.shd
+                  AND (NOT (lk.first_ms IS NULL OR lk.pms < lk.first_ms) OR lk.pms / 86400000 = lk.ms / 86400000),
+                  false) AS lnk
+    FROM lk
+), il AS (
+  SELECT lk2.*,
+         sum(CASE WHEN lk2.lnk THEN 0 ELSE 1 END)
+           OVER (PARTITION BY lk2.feed, lk2.locus ORDER BY lk2.pi ROWS UNBOUNDED PRECEDING) AS cid
+    FROM lk2
+), oc AS (
+  SELECT feed, locus, cid, count(*) AS n, min(pi) AS fpi, max(pi) AS lpi, max(np) AS np, bool_or(shd) AS shd,
+         max(ms) AS lms
+    FROM il GROUP BY feed, locus, cid
+), cs AS (
+  SELECT oc.feed, oc.locus, concat('o', oc.cid) AS ck, oc.n, oc.fpi, oc.lpi, oc.shd, oc.lms,
+         CASE WHEN oc.lpi = oc.np THEN 'open'
+              WHEN nx.s IS NULL THEN 'no_finding'
+              WHEN oc.shd OR nx.shd THEN 'other_feed'
+              ELSE 'day_boundary' END AS en,
+         fs.s AS fs, lsm.s AS ls, lsm.ms AS lsms, lo.s AS los, lo.ms AS loms, hi.s AS his, hi.ms AS hims
+    FROM oc
+    LEFT JOIN ca nx ON nx.feed = oc.feed AND nx.locus = oc.locus AND nx.pi = oc.lpi + 1
+    JOIN pn fs ON fs.feed = oc.feed AND fs.pi = oc.fpi
+    JOIN pn lsm ON lsm.feed = oc.feed AND lsm.pi = oc.lpi
+    LEFT JOIN pn lo ON lo.feed = oc.feed AND lo.pi = oc.fpi - 1
+    LEFT JOIN pn hi ON hi.feed = oc.feed AND hi.pi = oc.lpi + 1
+), mb AS (
+  SELECT il.feed, il.locus, concat('o', il.cid) AS ck, il.s, il.ms FROM il
+), ic AS (
+  SELECT i.incident_id AS iid, i.incident_session_id AS s, i.incident_locus AS locus, i.incident_detected_at AS dt,
+         CASE WHEN COALESCE(i.incident_feed, '') <> '' AND i.incident_anchor_start_time IS NOT NULL
+              THEN i.incident_feed END AS kf,
+         CASE WHEN COALESCE(i.incident_feed, '') <> '' AND i.incident_anchor_start_time IS NOT NULL
+              THEN CAST(round(extract(epoch FROM i.incident_anchor_start_time) * 1000) AS bigint)
+              WHEN translate(i.incident_session_id, '0123456789', '') = '' AND ltrim(i.incident_session_id, '0') <> '' AND length(i.incident_session_id) <= 18
+              THEN CAST(i.incident_session_id AS bigint)
+              ELSE CAST(-62135596800000 AS bigint) END AS pms
+    FROM jetsapi.incident i
+   WHERE i.incident_locus IN ('delivery_overdue', 'delivery_departs_profile')
+), vd AS (
+  SELECT DISTINCT ON (e.event_incident_ref) e.event_incident_ref AS iid, e.to_status AS st, e.transitioned_at AS tt
+    FROM jetsapi.incident_event e
+   WHERE e.event_actor_kind = 'human'
+     AND e.to_status IN ('reclassified', 'suppressed_as_benign', 'verified')
+   ORDER BY e.event_incident_ref, e.transitioned_at, e.incident_event_id
+), hd AS (
+  SELECT DISTINCT c.feed, c.locus, c.ck, i.iid, i.s, i.pms, i.dt
+    FROM cs c
+    JOIN mb m ON m.feed = c.feed AND m.locus = c.locus AND m.ck = c.ck
+    JOIN ic i ON i.s = m.s AND i.locus = c.locus
+  UNION
+  SELECT c.feed, c.locus, c.ck, i.iid, i.s, i.pms, i.dt
+    FROM cs c
+    JOIN ic i ON i.kf = c.feed AND i.locus = c.locus
+   WHERE NOT c.shd
+     AND NOT EXISTS (SELECT 1 FROM pn p WHERE p.feed = c.feed AND p.s = i.s)
+     AND (c.los IS NULL OR c.loms < i.pms OR (c.loms = i.pms AND c.los < i.s COLLATE "C"))
+     AND (c.en = 'open'
+          OR (c.en = 'day_boundary' AND (i.pms < c.lsms OR (i.pms = c.lsms AND i.s < c.ls COLLATE "C")))
+          OR (c.en IN ('no_finding', 'other_feed') AND (i.pms < c.hims OR (i.pms = c.hims AND i.s < c.his COLLATE "C"))))
+), hv AS (
+  SELECT hd.*, vd.st, vd.tt,
+         row_number() OVER (PARTITION BY hd.feed, hd.locus, hd.ck
+                            ORDER BY hd.pms, hd.s COLLATE "C", hd.iid COLLATE "C") AS io
+    FROM hd LEFT JOIN vd ON vd.iid = hd.iid
+), st AS (
+  SELECT c.feed, c.locus, c.ck,
+         (SELECT min(split_part(a.det, '@', 1) COLLATE "C") FROM fa a
+           WHERE a.feed = c.feed AND a.locus = c.locus AND a.s = c.fs) AS stratum,
+         (SELECT string_agg(DISTINCT a.det, ' ' ORDER BY a.det) FROM fa a JOIN mb m ON m.s = a.s
+           WHERE m.feed = c.feed AND m.locus = c.locus AND m.ck = c.ck AND a.feed = c.feed AND a.locus = c.locus) AS dets
+    FROM cs c
+), cn AS (
+  SELECT c.feed, c.locus, c.ck, c.n, c.en, st.stratum, st.dets,
+         EXISTS (SELECT 1 FROM mb m CROSS JOIN pr WHERE m.feed = c.feed AND m.locus = c.locus AND m.ck = c.ck AND m.ms >= pr.d_ms) AS act,
+         EXISTS (SELECT 1 FROM hv WHERE hv.feed = c.feed AND hv.locus = c.locus AND hv.ck = c.ck AND hv.st IS NOT NULL) AS jdg,
+         (SELECT hv.iid FROM hv WHERE hv.feed = c.feed AND hv.locus = c.locus AND hv.ck = c.ck AND hv.io = 1) AS iid,
+         (SELECT count(*) FROM hv WHERE hv.feed = c.feed AND hv.locus = c.locus AND hv.ck = c.ck) AS ni,
+         (SELECT count(*) FROM hv h2 WHERE h2.feed = c.feed AND h2.locus = c.locus AND h2.ck = c.ck AND EXISTS (
+             SELECT 1 FROM hv h1 WHERE h1.feed = h2.feed AND h1.locus = h2.locus AND h1.ck = h2.ck AND h1.io < h2.io
+                AND h1.tt IS NOT NULL AND h1.tt < h2.dt)) AS nav
+    FROM cs c JOIN st ON st.feed = c.feed AND st.locus = c.locus AND st.ck = c.ck
