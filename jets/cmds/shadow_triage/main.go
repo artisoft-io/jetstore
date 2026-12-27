@@ -64,7 +64,9 @@
 // the condition's incident on its first delivery. After a person's verdict, a
 // finding detected later raises a new incident naming the judged one
 // (jets/agentic/feedcondition). A run finding joins its run condition's incident
-// the same way (jets/agentic/runcondition), and the two are counted apart. Each
+// the same way (jets/agentic/runcondition), and the two are counted apart. The
+// runs of one command are triaged in the order they started, so the incident of
+// a condition is on its first run (shadow.Writer.RunSessions). Each
 // join is recorded when it is made (jetsapi.incident_join); nothing reads the
 // record, so a join that cannot be recorded is logged and counted, and stops
 // nothing.
@@ -118,7 +120,7 @@ var (
 	process   = flag.String("process", "", "restrict to one process name")
 	session   = flag.String("session", "", "classify one run and ignore -since")
 	feedsOnly = flag.Bool("feeds-only", false, "classify only the sessions carrying a feed anomaly detected in the window, and no run; for after a feed_detect backfill")
-	limit     = flag.Int("limit", 200, "at most this many runs")
+	limit     = flag.Int("limit", 200, "at most this many runs, the newest, and as many sessions carrying a feed anomaly")
 	dryRun    = flag.Bool("dry-run", false, "classify, rank and report; write nothing")
 	attest    = flag.Bool("attest", false, "read the incident record back and report whether anything acted; classify nothing")
 
@@ -319,16 +321,15 @@ func doJob(ctx context.Context, db *pgxpool.Pool, extent *triage.Extent, sum *su
 	w := writerFromFlags()
 	census := map[string]int{}
 	incidents, hypotheses, already := 0, 0, 0
-	for _, s := range sessions {
-		res, err := w.Run(ctx, db, s)
-		if err != nil {
-			return err
-		}
+	// The sessions are selected newest first, for -limit to keep the newest;
+	// the writer places runs in the order they started.
+	if err := w.RunSessions(ctx, db, sessions, func(res *shadow.SessionResult) {
+		s := res.SessionId
 		if res.Sentinel {
 			// Named with -session: skipped by the writer, and counted here.
 			sum.SentinelSkipped++
 			log.Printf("%s: the shared session of the custom Lambdas' legacy failures, skipped and counted", s)
-			continue
+			return
 		}
 		for i := range res.Report.Findings {
 			f := &res.Report.Findings[i]
@@ -346,6 +347,8 @@ func doJob(ctx context.Context, db *pgxpool.Pool, extent *triage.Extent, sum *su
 			log.Printf("%s: %v fired and the cause mapping maps them to no cause class, so those incidents carry no hypothesis",
 				s, res.UnmappedLoci)
 		}
+	}); err != nil {
+		return err
 	}
 
 	// The advisory step: a feed whose deliveries look cumulative under an

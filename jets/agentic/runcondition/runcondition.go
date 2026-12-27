@@ -43,6 +43,14 @@
 // ends only at a run whose verdict at the key is absent.** A skipped run says
 // nothing about the key, so it neither joins nor ends a condition.
 //
+// **So a finding is placed by the runs classified when it is placed**, and runs
+// triaged together are placed in the order they started (shadow.Writer's
+// RunSessions): the first run of a condition is then the one its incident is
+// written on, and an absent run between two failures has ended the first one's
+// condition before the second is placed. A run classified out of that order,
+// one older than a limit kept or named alone, joins the incident its condition
+// already holds, which does not move.
+//
 // # Where a finding goes: Resolve
 //
 // A run incident carries its key and its position: the client, the process
