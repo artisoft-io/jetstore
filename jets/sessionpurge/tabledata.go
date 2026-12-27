@@ -82,10 +82,12 @@ type TxBeginner interface {
 // tableDataCandidatesStmt selects the sessions due: registered on or before $1
 // (the table-data clock), after $2 (the session's own clock, so a session the
 // purge deletes whole this run is not selected), not yet purged, and with no
-// deletion queued or failed. Oldest first. Beside each it reads its client, its
-// last_update and the claim tables that may hold it (claimSetHold.tablesExpr).
+// deletion queued or failed. Oldest first. Beside each it reads when its rows
+// were last loaded (tableDataCandidate.loaded) and the claim tables that may hold
+// it (claimSetHold.tablesExpr).
 func tableDataCandidatesStmt(claimTables string) string {
-	return `SELECT sr.session_id, sr.client, sr.last_update, ` + claimTables + `
+	return `SELECT sr.session_id, greatest(sr.last_update, (SELECT max(pe.last_update)
+			FROM jetsapi.pipeline_execution_status pe WHERE pe.session_id = sr.session_id)), ` + claimTables + `
 	FROM jetsapi.session_registry sr
 	WHERE sr.last_update <= $1::timestamptz AND sr.last_update > $2::timestamptz
 		AND sr.table_data_purged_at IS NULL
@@ -96,8 +98,12 @@ func tableDataCandidatesStmt(claimTables string) string {
 
 // tableDataCandidate is a row of tableDataCandidatesStmt.
 type tableDataCandidate struct {
-	id, client string
-	lastUpdate time.Time
+	id string
+	// loaded is when the session's rows were last loaded: its registration's
+	// last_update or, where later, its latest run's. A session is registered when
+	// its run ends, so the two are one; but it can hold several runs, and is
+	// registered when the first ends, while another may still be loading.
+	loaded time.Time
 	// claimTables are the claim tables the session has rows in, as positions in
 	// claimSetHold.tables; empty when a summary names the session.
 	claimTables []int32
@@ -120,10 +126,26 @@ const claimSetFeedsStmt = `SELECT DISTINCT sc.client, sc.table_name,
 
 // claimSetRunsStmt reads the feed_detect runs that ended ok ($1 the command, $2
 // the status) and started after $3. The summary is read as text and parsed here
-// (claimSetRunScope), so one that is not JSON cannot fail the statement.
+// (claimSetRunOf), so one that is not JSON cannot fail the statement.
 const claimSetRunsStmt = `SELECT r.started_at, coalesce(r.summary, '') FROM jetsapi.agentic_detection_run r
 	WHERE r.command = $1 AND r.status = $2 AND r.started_at > $3
 	ORDER BY r.started_at DESC`
+
+// claimSetDeliveredFeedsStmt reads, for the sessions of $1, the feeds of the
+// deliveries whose claims the session's rows can be: the table_name of the file
+// registrations it reads, its own, its runs' by input_session_id or by their main
+// input, which are the links feed_detect follows from a delivery to its claims
+// (observe.claimSetSessionOf). A feed is known by its table_name alone, unique in
+// source_config, and not by the client a delivery is registered or mapped under.
+const claimSetDeliveredFeedsStmt = `SELECT DISTINCT d.id, ir.table_name
+	FROM (SELECT s.id, s.id AS registration FROM unnest($1::text[]) AS s(id)
+		UNION SELECT pe.session_id, pe.input_session_id FROM jetsapi.pipeline_execution_status pe
+			WHERE pe.session_id = ANY($1::text[])
+		UNION SELECT pe.session_id, m.session_id FROM jetsapi.pipeline_execution_status pe
+			JOIN jetsapi.input_registry m ON m.key = pe.main_input_registry_key AND m.source_type = 'file'
+			WHERE pe.session_id = ANY($1::text[])) d
+	JOIN jetsapi.input_registry ir ON ir.session_id = d.registration AND ir.source_type = 'file'
+	WHERE ir.table_name IS NOT NULL`
 
 // claimSetFeed is a feed whose stored profile names a claim table.
 type claimSetFeed struct{ client, tableName string }
@@ -136,8 +158,10 @@ type claimSetTable struct {
 
 // claimSetRun is a feed_detect run that ended ok, and what limited it.
 type claimSetRun struct {
-	started time.Time
-	scope   *detectrun.Scope
+	// readTo is the time it read deliveries to: its start, or its as-of time
+	// where that is earlier, as when it was given one in the past.
+	readTo time.Time
+	scope  *detectrun.Scope
 }
 
 // claimSetHold is the hold of the table-data purge. A session is held, its
@@ -150,10 +174,19 @@ type claimSetRun struct {
 //  2. no jetsapi.claim_set_summary row has its session_id, so feed_detect has not
 //     summarised the rows yet;
 //  3. no feed_detect run recorded in jetsapi.agentic_detection_run started after
-//     the session's last_update, ended ok, was not a dry run, and covered the
-//     session (covers). A run that did and wrote no summary of the session never
-//     will (a pipeline run that read a delivery another run had loaded, or a
-//     feed with no valid profile), so the session is released.
+//     the session's rows were loaded (tableDataCandidate.loaded), read the
+//     deliveries registered since then (claimSetRun.readTo), ended ok, was not a
+//     dry run, and covered the session (covers). A run that did and wrote no
+//     summary of the session never will, as its feed's profile stands, so the
+//     session is released: another run had loaded the delivery it read, its feed
+//     has no valid profile, or its own run failed. feed_detect judges a failed
+//     run's claims and never summarises them, since they may be part of a load;
+//     and no later run finds them complete, because a run's status is final once
+//     its session is registered and resubmitting it makes another session, which
+//     is held on its own account.
+//
+// The unlimited daily run reads to its start, less the seconds between reading
+// its clock and recording itself; a session loaded within them waits for the next.
 //
 // Deleting a held session's claim rows would leave its delivery with no summary
 // to be judged from, ever. The hold never outlasts RETENTION_DAYS: the session
@@ -276,7 +309,14 @@ func (h claimSetHold) held(ctx context.Context, db Querier, cands []tableDataCan
 	if len(with) == 0 {
 		return nil, nil
 	}
-	oldest := with[0].lastUpdate // the candidates are read oldest first
+	ids := make([]string, len(with))
+	oldest := with[0].loaded
+	for i, c := range with {
+		ids[i] = c.id
+		if c.loaded.Before(oldest) {
+			oldest = c.loaded
+		}
+	}
 	rows, err := db.Query(ctx, claimSetRunsStmt, detectrun.CommandFeedDetect, detectrun.StatusOk, oldest)
 	if err != nil {
 		return nil, fmt.Errorf("while reading the feed_detect runs: %w", err)
@@ -285,57 +325,81 @@ func (h claimSetHold) held(ctx context.Context, db Querier, cands []tableDataCan
 	var started time.Time
 	var summary string
 	_, err = pgx.ForEachRow(rows, []any{&started, &summary}, func() error {
-		if scope, ok := claimSetRunScope(summary); ok {
-			runs = append(runs, claimSetRun{started: started, scope: scope})
+		if run, ok := claimSetRunOf(started, summary); ok {
+			runs = append(runs, run)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("while reading the feed_detect runs: %w", err)
 	}
+	feeds := map[string][]string{} // the feeds each session's deliveries are of
+	if slices.ContainsFunc(runs, func(r claimSetRun) bool { return r.scope != nil }) {
+		if rows, err = db.Query(ctx, claimSetDeliveredFeedsStmt, ids); err != nil {
+			return nil, fmt.Errorf("while reading the feeds of the sessions' deliveries: %w", err)
+		}
+		var id, feed string
+		_, err = pgx.ForEachRow(rows, []any{&id, &feed}, func() error {
+			feeds[id] = append(feeds[id], feed)
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("while reading the feeds of the sessions' deliveries: %w", err)
+		}
+	}
 	held := map[string]bool{}
 	for _, c := range with {
 		held[c.id] = !slices.ContainsFunc(runs, func(r claimSetRun) bool {
-			return r.started.After(c.lastUpdate) && h.covers(r.scope, c)
+			return r.readTo.After(c.loaded) && h.covers(r.scope, c, feeds[c.id])
 		})
 	}
 	return held, nil
 }
 
-// claimSetRunScope reads what limited a run from the summary its row records
+// claimSetRunOf reads what limited a run from the summary its row records
 // (observe.FeedProcessSummary); ok is false when the run releases nothing: a dry
 // run, which writes no summary of a session, or a summary that cannot be read,
 // which does not say what the run covered. The next run that covers the session
 // releases it. A run with no summary, or whose summary names no scope, read
-// every feed.
-func claimSetRunScope(summary string) (scope *detectrun.Scope, ok bool) {
+// every feed; one that records no as-of time read to its start, and an as-of time
+// after its start adds nothing to what it read.
+func claimSetRunOf(started time.Time, summary string) (run claimSetRun, ok bool) {
+	run.readTo = started
 	if summary == "" {
-		return nil, true
+		return run, true
 	}
 	var s struct {
 		DryRun bool             `json:"dryRun"`
+		AsOf   time.Time        `json:"asOf"`
 		Scope  *detectrun.Scope `json:"scope"`
 	}
 	if err := json.Unmarshal([]byte(summary), &s); err != nil || s.DryRun {
-		return nil, false
+		return run, false
 	}
-	return s.Scope, true
+	if !s.AsOf.IsZero() && s.AsOf.Before(started) {
+		run.readTo = s.AsOf
+	}
+	run.scope = s.Scope
+	return run, true
 }
 
 // covers reports whether a run of the scope read every feed the session's claim
-// rows may be of. In each claim table holding its rows, those are the feeds of
-// the session's client that name the table, or, where its client has none,
-// every feed that names it: a claim table can be shared by several clients'
-// feeds, and its rows do not name theirs.
-func (h claimSetHold) covers(scope *detectrun.Scope, c tableDataCandidate) bool {
+// rows may be of. In each claim table holding its rows, those are the feeds
+// naming the table that its deliveries are of (claimSetDeliveredFeedsStmt), or,
+// where they are of none of them, every feed that names it: a claim table can be
+// shared by several clients' feeds, and its rows do not name theirs. The
+// session's own client is not read: a delivery can be registered and mapped
+// under a client that is not its feed's and has a feed on the same table.
+func (h claimSetHold) covers(scope *detectrun.Scope, c tableDataCandidate, delivered []string) bool {
 	if scope == nil {
 		return true
 	}
 	for _, i := range c.claimTables {
 		feeds := h.tables[i].feeds
-		ofClient := slices.ContainsFunc(feeds, func(f claimSetFeed) bool { return f.client == c.client })
+		of := func(f claimSetFeed) bool { return slices.Contains(delivered, f.tableName) }
+		known := slices.ContainsFunc(feeds, of)
 		for _, f := range feeds {
-			if (!ofClient || f.client == c.client) && !scope.Covers(f.client, f.tableName) {
+			if (!known || of(f)) && !scope.Covers(f.client, f.tableName) {
 				return false
 			}
 		}
@@ -376,7 +440,7 @@ func PurgeTableData(ctx context.Context, db TxBeginner, before, wholeBefore time
 	}
 	cands, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (tableDataCandidate, error) {
 		var c tableDataCandidate
-		err := row.Scan(&c.id, &c.client, &c.lastUpdate, &c.claimTables)
+		err := row.Scan(&c.id, &c.loaded, &c.claimTables)
 		return c, err
 	})
 	if err != nil {

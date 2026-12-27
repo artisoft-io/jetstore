@@ -69,18 +69,25 @@ service.
 
 Where table data has a shorter retention than its session, the purge holds a delivery's claims until
 a run has summarised them, or has read their feed since they were loaded and written no summary (see
-[Table data on a clock of its own](/docs/install/reference/stack-components/)). It reads the scope a
-run recorded, so that a limited run does not release claims it never read:
+[Table data on a clock of its own](/docs/install/reference/stack-components/)). It reads the scope and
+the detection time a run recorded, so that a limited run does not release claims it never read:
 
-- a run with `-client` releases the sessions of those clients only;
+- a run with `-client` releases the deliveries of those clients' feeds only. A delivery is of the
+  feed whose table name it is registered under, whatever client registered or mapped it;
+- a run with `-as-of` in the past releases only what was loaded before that time;
 - a run with `-profiles` releases no session of a feed the file gives a profile, because it judged
   that feed from the file's profile, which may name other columns or another table than the stored
   one. It judged the other feeds from their stored profiles, and releases theirs;
-- a run with neither flag releases every session, as does a run recorded before scopes were.
+- a run with none of these flags releases every session loaded before it, as does a run recorded
+  before scopes were.
 
-The daily run has neither flag, so what a limited run leaves held, the next daily run that ends ok
-releases. A session whose claim table several feeds of its client share is released by a run that
-read all of them.
+The daily run has none of them, so what a limited run leaves held, the next daily run that ends ok
+releases. `-since`, `-late`, `-from` and `-step` hold nothing back: they choose the deliveries a run
+judges, and a run summarises every delivery registered by its detection time.
+
+The claims a **failed** pipeline run loaded are judged and never summarised, because they may be
+part of a load, so the next run that reads them releases them. Resubmitting the run loads the
+delivery under another session, whose claims are held until they are summarised.
 
 ## Raise a backfill's findings as incidents
 
