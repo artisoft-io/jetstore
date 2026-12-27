@@ -384,7 +384,12 @@ func clauseFindings(raw string, ranges []MeasureRange, columns []string, in *Inp
 	}
 	slices.SortFunc(claims, func(a, b claim) int { return a.start - b.start })
 
-	counts := deliveriesOf.FindAllStringSubmatchIndex(s, -1)
+	var counts [][]int
+	for _, m := range deliveriesOf.FindAllStringSubmatchIndex(s, -1) {
+		if w := s[m[0]:m[1]]; !perDelivery.MatchString(w[:strings.LastIndex(w, "deliver")]) {
+			counts = append(counts, m)
+		}
+	}
 	sub := func(m []int, g int) string {
 		if m[2*g] < 0 {
 			return ""

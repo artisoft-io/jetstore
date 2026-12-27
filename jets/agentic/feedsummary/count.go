@@ -84,6 +84,8 @@ const (
 	CatOpen       = "condition claimed open or ended when it is not"
 	CatVerdict    = "verdict not in the fact set"
 	CatRange      = "range across the deliveries misstated"
+	CatLimit      = "measurement said to be within the limit it departs from"
+	CatConfidence = "confidence given to a reading that has another"
 )
 
 var (
@@ -92,6 +94,7 @@ var (
 	monthDayYr  = regexp.MustCompile(`\b` + months + ` ([0-9]{1,2}),? ([0-9]{4})\b`)
 	isoDate     = regexp.MustCompile(`\b([0-9]{4})-([0-9]{2})-([0-9]{2})\b`)
 	numberToken = regexp.MustCompile(`-?[0-9][0-9,]*(?:\.[0-9]+)?%?`)
+	joined      = regexp.MustCompile(`[A-Za-z0-9%]$`)
 	emailToken  = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	incToken    = regexp.MustCompile(`\binc_[A-Za-z0-9_]+`)
 	snakeToken  = regexp.MustCompile(`\b[a-z]+(?:_[a-z]+)+\b`)
@@ -100,6 +103,8 @@ var (
 	// two words, the first of which is not "of".
 	deliveryCount = regexp.MustCompile(`\b([0-9]+|` + countWord +
 		`)\s+((?:[a-z]+\s+){0,2})deliver(?:y|ies)\b`)
+	// perDelivery ends a count that is of something else in each delivery.
+	perDelivery = regexp.MustCompile(`(?:^|\s)(?:per|a|an|each|every)\s+$`)
 	// endedClaim and openClaim are the words that say the condition has ended
 	// or is still open, in lower case.
 	endedClaim = regexp.MustCompile(`\b(?:has|had|have)\s+ended\b|\bended\b|\b(?:is|was|has been)\s+closed\b|\bno\s+longer\s+(?:open|ongoing|active)\b`)
@@ -434,10 +439,17 @@ func CountUntrue(text string, in *Input) *Count {
 	}
 	cat(CatDate, Decidable, "a full date written is a date of the input, to the day",
 		"a month or a weekday written without a full date is not checked; a date of the input given for "+
-			"another event (a condition's first delivery given as its last) passes", found)
+			"another event (a condition's first delivery given as its last, the start of a period given as when "+
+			"the feed departed) passes", found)
 
 	found = nil
-	for _, tok := range numberToken.FindAllString(rest, -1) {
+	for _, m := range numberToken.FindAllStringIndex(rest, -1) {
+		// A hyphen just after a word or a number joins them or gives a range
+		// (5,000-40,000), and is not the number's sign.
+		if m[0] > 0 && rest[m[0]] == '-' && joined.MatchString(rest[:m[0]]) {
+			m[0]++
+		}
+		tok := rest[m[0]:m[1]]
 		percent := strings.HasSuffix(tok, "%")
 		s := strings.TrimSuffix(strings.ReplaceAll(tok, ",", ""), "%")
 		x, err := strconv.ParseFloat(s, 64)
@@ -454,7 +466,9 @@ func CountUntrue(text string, in *Input) *Count {
 	}
 	cat(CatNumber, Approximate,
 		"every number written in digits equals a number of the input, rounded to the digits written",
-		"undercounts: a number spelled in words is not read, and a wrong number that equals another fact passes",
+		"undercounts: a number spelled in words is not read, and a wrong number that equals another fact passes, whatever "+
+			"it is said to be (the declaration's age given as how long it is valid, one period per delivery given "+
+			"as a period of one day)",
 		found)
 
 	// The overdue category. A sentence restating the declared threshold
@@ -480,7 +494,7 @@ func CountUntrue(text string, in *Input) *Count {
 	// word another, so each is approximate.
 	found = nil
 	for _, m := range deliveryCount.FindAllStringSubmatch(lower, -1) {
-		if strings.HasPrefix(m[2], "of ") {
+		if strings.HasPrefix(m[2], "of ") || perDelivery.MatchString(m[2]) {
 			continue
 		}
 		if n, _ := parseCount(m[1]); !slices.Contains(f.deliveryCounts, n) {
@@ -489,8 +503,8 @@ func CountUntrue(text string, in *Input) *Count {
 	}
 	cat(CatDeliveries, Approximate,
 		"a count written just before delivery or deliveries, in digits or in words, with "+
-			"at most two words between and the first not of, is a count of deliveries the input carries: the "+
-			"incident's, its condition's, those with no registration or no incident yet, those carrying a "+
+			"at most two words between, the first not of and the last not per, a, an, each or every, is a "+
+			"count of deliveries the input carries: the incident's, its condition's, those with no registration or no incident yet, those carrying a "+
 			"finding a range is over, or the previous condition's",
 		"undercounts a count written further from the word or of another noun (files, weeks), and a wrong count that equals another count of the input; overcounts a count of "+
 			"deliveries that is not of this condition (one delivery a week)",
@@ -540,6 +554,22 @@ func CountUntrue(text string, in *Input) *Count {
 			"lowest, a range introduced as across every delivery when only some carry the finding, and a claim about whether the limits "+
 			"differed; overcounts a true range of another thing (a quantity converted to other units)",
 		misstated)
+
+	cat(CatLimit, Approximate,
+		"no measurement of this delivery's findings is said to be within the limit its finding departs from, "+
+			"below it when it is a maximum or above it when it is a minimum, where the two values are given together "+
+			"and the second is called a bound, a limit, a maximum, a minimum, allowed, declared or expected",
+		"undercounts a claim in another wording or with other words between the values, one that names no limit, "+
+			"one in a clause with a negation or a condition, and one about another delivery's measurement",
+		limitFindings(text, in))
+
+	cat(CatConfidence, Approximate,
+		"a confidence written beside a cause's name, or in the parenthesis after it, that is the confidence of "+
+			"another reading is that cause's too",
+		"undercounts a cause described in other words, a confidence given to a check, which has none, or to a "+
+			"rank alone, one between two causes that could be either's, and a list of confidences given together; "+
+			"a confidence that is no reading's is the number category's",
+		confidenceFindings(text, in))
 
 	cat(CatOrder, NotAutomatable, "none",
 		"whether the readings are given in their ranked order needs a reader; no finding is reported", nil)

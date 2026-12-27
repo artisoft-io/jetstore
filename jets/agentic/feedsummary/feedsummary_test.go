@@ -387,7 +387,8 @@ func TestTheCounterFindsWhatIsUntrue(t *testing.T) {
 		"Paid amount is present in 12.3% of rows."
 	c := CountUntrue(draft, in)
 	want := map[string]int{CatDate: 1, CatOverdue: 1, CatNumber: 1, CatCause: 1, CatDetector: 1, CatDeclarer: 1,
-		CatIdentifier: 1, CatOrder: 0, CatDeliveries: 0, CatOpen: 0, CatVerdict: 0, CatRange: 0}
+		CatIdentifier: 1, CatOrder: 0, CatDeliveries: 0, CatOpen: 0, CatVerdict: 0, CatRange: 0, CatLimit: 0,
+		CatConfidence: 0}
 	for _, cat := range c.Categories {
 		if len(cat.Findings) != want[cat.Name] {
 			t.Errorf("%s: %d findings %v, want %d", cat.Name, len(cat.Findings), cat.Findings, want[cat.Name])
