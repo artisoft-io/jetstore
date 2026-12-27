@@ -13,8 +13,14 @@ package datatable
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/utils"
 )
 
 // holdFixture is the start fixture with the file staged, which
@@ -124,16 +130,46 @@ func TestNoHoldStartsAtOnce(t *testing.T) {
 	}
 }
 
-// A workstation is not held: dev mode starts nothing anyway, and the hold is
-// not consulted there.
+// A workstation is not held: in dev mode a start runs the pipeline on the
+// machine rather than through a state machine, and the hold is not consulted.
+//
+// The binaries it runs are stubs in a JETS_BIN_DIR of the test's own. Without them
+// the start executes the local_test_driver and run_reports installed on the
+// machine, with the shell's environment: with a database and a bucket configured
+// there, that is a run against them.
 func TestHoldNotConsultedInDevMode(t *testing.T) {
 	f := newHoldFixture(t)
+	binDir := t.TempDir()
+	argsFile := filepath.Join(binDir, "args")
+	stub := fmt.Sprintf("#!/bin/sh\necho \"$(basename \"$0\") $*\" >> '%s'\n", argsFile)
+	for _, name := range []string{"local_test_driver", "run_reports"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(utils.JetsBinDirEnvVar, binDir)
 	f.held = true
 	f.ctx.DevMode = true
 	asked := false
 	pipelineHeld = func(context.Context) bool { asked = true; return true }
-	_, _, _ = f.submit("dev1", func(map[string]any) {})
+	code, err, panicked := f.submit("dev1", func(map[string]any) {})
+	if panicked != nil || err != nil || code != http.StatusOK {
+		t.Errorf("submit in dev mode: %d, %v, panic %v", code, err, panicked)
+	}
 	if asked {
 		t.Error("the hold was read in dev mode")
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("the start did not run the binaries of JETS_BIN_DIR: %v", err)
+	}
+	for _, want := range []string{"local_test_driver -pipeline_execution_key 1 -file_key k -session_id dev1\n",
+		"-sessionId dev1 "} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("the start ran %q, without %q", args, want)
+		}
+	}
+	if s := f.status(t, "dev1"); s != "completed" || len(f.started) != 0 {
+		t.Errorf("status %q, state machines started %v; want completed and none", s, f.started)
 	}
 }
