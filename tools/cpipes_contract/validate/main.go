@@ -6,11 +6,11 @@
 //
 // **The corpus is `config_files`' (`cpipes_contract/corpus.py`), and this gate
 // does not re-derive it.** `python -m cpipes_contract validate` computes the live
-// list there and hands it over with -files, so the gate validates exactly the files
-// `corpus` counts: the alias file's workspaces, less the installed copies of the
-// configurations JetStore owns (`JETSTORE_ASSETS`). Without -files the gate walks
-// workspaces/*/pipes_config/** itself, as it always has, which still counts those
-// installed copies; with -workspaces, only the workspaces it names are walked.
+// list there and hands it over with -files: the files `corpus` counts, in the alias
+// file's workspaces, and the copies an install wrote into them, which `corpus` leaves
+// out and which run (`checked_files`). Without -files the gate walks
+// workspaces/*/pipes_config/** itself, as it always has, installed copies included;
+// with -workspaces, only the workspaces it names are walked.
 //
 // Run from the JetStore repo root:
 //

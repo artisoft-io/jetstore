@@ -17,7 +17,8 @@ package wsfile
 // each with a process_config/ directory. Point it at copies, never at checked
 // out workspaces. JETS_CLIENT_CONFIG_EXPORT_DIR, when set, receives the exports
 // and the rows that differ, one directory per workspace. Needs JETS_TEST_DSN;
-// run with -count=1.
+// run with -count=1. It is reported as skipped, NOT CHECKED, whenever no
+// workspace was compared: a test whose every subtest is skipped passes.
 
 import (
 	"context"
@@ -36,7 +37,8 @@ import (
 func TestClientConfigCorpusRoundTrip(t *testing.T) {
 	corpus := os.Getenv("JETS_CLIENT_CONFIG_CORPUS")
 	if corpus == "" {
-		t.Skip("JETS_CLIENT_CONFIG_CORPUS is not set")
+		t.Skip("NOT CHECKED: no workspace's scripts were exported and compared, because " +
+			"JETS_CLIENT_CONFIG_CORPUS is not set; see the header of this file")
 	}
 	outDir := os.Getenv("JETS_CLIENT_CONFIG_EXPORT_DIR")
 	t.Setenv("JETS_SCHEMA_FILE", filepath.Join(purgetest.JetsDir(), "jets_schema.json"))
@@ -44,12 +46,19 @@ func TestClientConfigCorpusRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	found, compared := 0, 0
 	for i, e := range entries {
 		dir := filepath.Join(corpus, e.Name(), "process_config")
 		if _, err := os.Stat(filepath.Join(dir, "base__workspace_init_db.sql")); err != nil {
 			continue
 		}
+		found++
 		t.Run(e.Name(), func(t *testing.T) {
+			defer func() {
+				if !t.Skipped() {
+					compared++
+				}
+			}()
 			var wsOut string
 			if outDir != "" {
 				wsOut = filepath.Join(outDir, e.Name())
@@ -59,6 +68,13 @@ func TestClientConfigCorpusRoundTrip(t *testing.T) {
 			}
 			corpusRoundTrip(t, i, dir, wsOut)
 		})
+	}
+	switch {
+	case found == 0:
+		t.Skipf("NOT CHECKED: no directory of %s holds process_config/base__workspace_init_db.sql", corpus)
+	case compared == 0:
+		t.Skipf("NOT CHECKED: %d workspaces found and none compared; each was skipped, for the reason it logs "+
+			"(without JETS_TEST_DSN there is no database to load them into)", found)
 	}
 }
 

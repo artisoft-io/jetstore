@@ -268,7 +268,7 @@ def check_corpus(schema: dict, matrix: Path, root: Path) -> tuple[int, list[str]
     """
     import jsonschema
 
-    from .corpus import config_files
+    from .corpus import checked_files
 
     defs = schema["$defs"]
     kind = {b["bundle"]: b["applies_to"] for b in _read(matrix / "bundles.csv")}
@@ -329,7 +329,8 @@ def check_corpus(schema: dict, matrix: Path, root: Path) -> tuple[int, list[str]
 
     import json as _json
 
-    live, _ = config_files(root)
-    for path in live:
+    # What JetStore runs, installed copies included: one its bundle rejects falsifies the
+    # authoring wherever the file was written.
+    for path in checked_files(root):
         visit(_json.loads(path.read_text()), str(path))
     return checked, findings

@@ -9,7 +9,7 @@ a test that passes when the oracle is missing.
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
@@ -48,8 +48,8 @@ def go_source(relative: str) -> str:
 def pipes_config_corpus(root: Path | None = None) -> tuple[Path, ...]:
     """Every `.pc.json` directly under a workspace's `pipes_config/`, sorted.
 
-    This includes the JetStore-owned configs installed into a workspace (see
-    `installed_assets`), which must validate like any other; the authored ones are
+    This includes the configs installed into a workspace (see `installed_assets`),
+    which run and so must validate like any other; the authored ones are
     this minus those. `root` is the directory holding `workspaces/`, the
     superproject unless a test hands it a fixture of its own.
     """
@@ -58,23 +58,28 @@ def pipes_config_corpus(root: Path | None = None) -> tuple[Path, ...]:
 
 
 def authored_configs(corpus: tuple[Path, ...]) -> list[Path]:
-    """The corpus less what JetStore installed into it (`installed_assets`)."""
+    """The corpus less what was installed into it (`installed_assets`)."""
     return [p for p in corpus if p.name not in installed_assets(p.parent)]
 
 
 def installed_assets(pipes_config: Path) -> frozenset[str]:
-    """The file names JetStore installed into this `pipes_config/`, from the
-    `jets_assets_manifest.json` the installer writes beside them.
+    """The names of the files installed into this `pipes_config/`, from the manifests
+    the installer writes: `jets_assets_manifest.json` beside them for JetStore's own,
+    and one per asset package in the workspace's `asset_packages/`, by path.
 
-    They are git-ignored copies of JetStore's own configs, present or not according
-    to whether the workspace's assets were installed in this checkout, so a count of
-    the corpus that includes them is a count of the checkout rather than of what
-    the workspace authored.
+    They are copies: JetStore's own are git-ignored, present or not according to
+    whether the workspace's assets were installed in this checkout, and a package's
+    are also in the workspace that publishes it. So a count of the corpus that
+    includes them is not a count of what the workspaces authored.
     """
+    names: set[str] = set()
     manifest = pipes_config / "jets_assets_manifest.json"
-    if not manifest.is_file():
-        return frozenset()
-    return frozenset(json.loads(manifest.read_text()).get("assets", {}))
+    if manifest.is_file():
+        names.update(json.loads(manifest.read_text()).get("assets", {}))
+    for package in pipes_config.parent.glob("asset_packages/*.manifest.json"):
+        paths = map(PurePosixPath, json.loads(package.read_text()).get("assets", {}))
+        names.update(p.name for p in paths if str(p.parent) == pipes_config.name)
+    return frozenset(names)
 
 
 MEMORY_CHANNEL = {"name": "out", "type": "memory", "channel_spec_name": "out"}
