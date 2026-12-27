@@ -209,6 +209,10 @@ func factsOf(in *Input) *facts {
 		num(float64(*in.Declaration.OverdueAfterDays))
 	}
 	num(float64(in.OtherFeeds))
+	if o := in.FindingsOf; o != nil {
+		add(o.SessionID)
+		day(o.Registered)
+	}
 	for _, x := range in.Findings {
 		f.detectors = append(f.detectors, x.Detector)
 		add(x.Column)
@@ -221,7 +225,7 @@ func factsOf(in *Input) *facts {
 		day(x.ObservedPeriod)
 		day(x.BoundPeriod)
 		day(x.OverdueFrom)
-		if !x.OverdueFrom.IsZero() && in.DetectedAt.After(x.OverdueFrom) {
+		if in.FindingsOf == nil && !x.OverdueFrom.IsZero() && in.DetectedAt.After(x.OverdueFrom) {
 			num(float64(int(in.DetectedAt.Sub(x.OverdueFrom).Hours() / 24)))
 		}
 	}

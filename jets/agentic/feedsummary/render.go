@@ -186,9 +186,19 @@ func (in *Input) Document() map[string]any {
 		}
 	}
 
+	// Present only when the findings are not the incident's own delivery's, so
+	// that every other document is what it was.
+	detected := in.DetectedAt
+	if o := in.FindingsOf; o != nil {
+		m["Findings_Session"] = o.SessionID
+		setDate(m, "Findings_Registered", o.Registered)
+		// How long the feed was overdue when the incident was found is a figure
+		// of the incident's own finding, not of this one.
+		detected = time.Time{}
+	}
 	findings := make([]any, 0, len(in.Findings))
 	for _, f := range in.Findings {
-		findings = append(findings, findingNode(f, pw, in.DetectedAt))
+		findings = append(findings, findingNode(f, pw, detected))
 	}
 	m["has_Findings"] = findings
 

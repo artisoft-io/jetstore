@@ -61,11 +61,12 @@ func Read(ctx context.Context, db observe.DB, inc *audit.Incident) (*Input, erro
 	}
 	at := ev.At(inc.Locus)
 	var fc *feedcondition.Feed
+	var of *Delivery
 	if len(at) == 0 {
 		// The delivery the incident is written on was deleted with its session,
 		// and its anomalies with it. An incident carrying its feed's key still
 		// stands for the deliveries of its condition placed in it, and is
-		// summarised from the earliest of them.
+		// summarised from the earliest of them, which the summary names.
 		var from string
 		if fc, from, err = keyedEvidence(ctx, db, inc); err != nil {
 			return nil, err
@@ -90,6 +91,8 @@ func Read(ctx context.Context, db observe.DB, inc *audit.Incident) (*Input, erro
 			return nil, fmt.Errorf("incident %s has no feed anomaly at %s on session %s, nor on session %s of its "+
 				"condition", inc.IncidentId, inc.Locus, inc.SessionId, from)
 		}
+		of = &Delivery{SessionID: from}
+		of.Registered, _ = triage.SessionArrival(from)
 	}
 	tables := []string{}
 	for _, a := range at {
@@ -107,6 +110,7 @@ func Read(ctx context.Context, db observe.DB, inc *audit.Incident) (*Input, erro
 		Locus:      inc.Locus,
 		DetectedAt: inc.DetectedAt.UTC(),
 		OtherFeeds: len(tables) - 1,
+		FindingsOf: of,
 	}
 	declared := ev.Feed(table)
 	in.Feed, in.Declaration = feedOf(table, declared, ev, in.DetectedAt)

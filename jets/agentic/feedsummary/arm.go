@@ -23,6 +23,11 @@ When has_Ranges is in the document the incident stands for several deliveries: f
 Use only names, numbers and dates that appear in the document. Do not name a check that is not in has_Findings or has_Ranges, or a cause that is not in has_Readings. Do not speculate.
 Reply as JSON: {"summary": "<the summary>"}.`
 
+// armFindingsOf is added to the instruction only when the findings are not the
+// incident's own delivery's, so that every other prompt is what it was.
+const armFindingsOf = `
+The delivery the incident was written on has been deleted: say so. The findings are those of the delivery of session Findings_Session, registered on Findings_Registered, and not of the incident's own; the readings were ranked from the deleted delivery's findings.`
+
 // armSchema constrains the reply to one string.
 var armSchema = json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}`)
 
@@ -37,7 +42,11 @@ func Prompt(in *Input) (system, user string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	return armSystem, string(b), nil
+	system = armSystem
+	if in.FindingsOf != nil {
+		system += armFindingsOf
+	}
+	return system, string(b), nil
 }
 
 // Drafter drafts a summary from a prompt.
