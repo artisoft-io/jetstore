@@ -46,4 +46,15 @@
 // backfill triaged newest first raises a later condition before the one before
 // it, whose incident the summary then names once it exists. Reading the summary
 // changes nothing.
+//
+// # The findings of several deliveries
+//
+// The findings paragraph describes the delivery the incident is written on.
+// For an incident holding several, the paragraph after it gives the range each
+// measurement took across them (MeasureRange) and how many carry it, from the
+// values already stored on their anomalies: a condition repeating one fault
+// and one drifting read alike without it. The deliveries and their findings are
+// those feedcondition places in the incident, so a delivery that belongs to
+// another incident is not counted. The counter checks each range and its count
+// (CatRange).
 package feedsummary

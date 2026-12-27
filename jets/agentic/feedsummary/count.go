@@ -83,6 +83,7 @@ const (
 	CatDeliveries = "deliveries miscounted"
 	CatOpen       = "condition claimed open or ended when it is not"
 	CatVerdict    = "verdict not in the fact set"
+	CatRange      = "range across the deliveries misstated"
 )
 
 var (
@@ -95,9 +96,9 @@ var (
 	incToken    = regexp.MustCompile(`\binc_[A-Za-z0-9_]+`)
 	snakeToken  = regexp.MustCompile(`\b[a-z]+(?:_[a-z]+)+\b`)
 	// deliveryCount is a count written just before "delivery" or
-	// "deliveries", in lower case: digits or a word from one to twenty, then
-	// at most two words, the first of which is not "of".
-	deliveryCount = regexp.MustCompile(`\b([0-9]+|` + strings.Join(countWords[1:], "|") +
+	// "deliveries", in lower case: digits or a word (countWord), then at most
+	// two words, the first of which is not "of".
+	deliveryCount = regexp.MustCompile(`\b([0-9]+|` + countWord +
 		`)\s+((?:[a-z]+\s+){0,2})deliver(?:y|ies)\b`)
 	// endedClaim and openClaim are the words that say the condition has ended
 	// or is still open, in lower case.
@@ -112,7 +113,7 @@ var (
 	overdueRule = regexp.MustCompile(`(?:\b([a-z]+)\s+)?\boverdue\s+(?:after|(?:threshold|grace)(?:\s+(?:of|is))?:?)\s+([0-9]+)[\s-]+days?\b|\b([0-9]+)-day\s+overdue\s+(?:threshold|grace)\b`)
 )
 
-// countWords are the counts the delivery category reads in words, by value.
+// countWords are the words up to twenty that a count is spelled with, by value.
 var countWords = []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
 	"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"}
 
@@ -238,6 +239,23 @@ func factsOf(in *Input) *facts {
 				f.deliveryCounts = append(f.deliveryCounts, n)
 			}
 		}
+		for i := range c.Ranges {
+			r := &c.Ranges[i]
+			if !slices.Contains(f.detectors, r.Detector) {
+				f.detectors = append(f.detectors, r.Detector)
+			}
+			add(r.Column)
+			if r.Low != nil {
+				num(*r.Low)
+				num(*r.High)
+			}
+			day(r.LowPeriod)
+			day(r.HighPeriod)
+			for _, n := range []int{r.Deliveries, r.Carrying} {
+				num(float64(n))
+				f.deliveryCounts = append(f.deliveryCounts, n)
+			}
+		}
 		num(float64(len(c.Others)))
 		if len(c.Others) > othersShown {
 			num(float64(len(c.Others) - othersShown))
@@ -298,6 +316,40 @@ func (f *facts) hasNumber(written float64, decimals int, percent bool) bool {
 	return false
 }
 
+// dateOf reads the date one of the three date patterns matched in s, m being
+// the match's submatch indexes.
+func dateOf(re *regexp.Regexp, s string, m []int) (time.Time, bool) {
+	sub := func(g int) string { return s[m[2*g]:m[2*g+1]] }
+	var y, d string
+	mon := 0
+	switch re {
+	case isoDate:
+		y, d = sub(1), sub(3)
+		mon, _ = strconv.Atoi(sub(2))
+	case dayMonthYr:
+		y, d = sub(3), sub(1)
+		mon = monthOf(sub(2))
+	default:
+		y, d = sub(3), sub(2)
+		mon = monthOf(sub(1))
+	}
+	yy, e1 := strconv.Atoi(y)
+	dd, e2 := strconv.Atoi(d)
+	if e1 != nil || e2 != nil {
+		return time.Time{}, false
+	}
+	return time.Date(yy, time.Month(mon), dd, 0, 0, 0, 0, time.UTC), true
+}
+
+func monthOf(s string) int {
+	for m := time.January; m <= time.December; m++ {
+		if m.String() == s {
+			return int(m)
+		}
+	}
+	return 0
+}
+
 // CountUntrue counts the statements of a summary that are untrue of the input.
 func CountUntrue(text string, in *Input) *Count {
 	f := factsOf(in)
@@ -335,8 +387,9 @@ func CountUntrue(text string, in *Input) *Count {
 			found = append(found, tok)
 		}
 	}
-	cat(CatDetector, Decidable, "a check written as its name is one that fired on this delivery",
-		"a check described in other words is not caught", found)
+	cat(CatDetector, Decidable, "a check written as its name is one that fired on this delivery, or on another delivery the incident holds",
+		"a check described in other words is not caught, nor one of another delivery said to have fired on this one",
+		found)
 
 	found = nil
 	for _, e := range emailToken.FindAllString(text, -1) {
@@ -347,8 +400,18 @@ func CountUntrue(text string, in *Input) *Count {
 	cat(CatDeclarer, Decidable, "every address written is the declaration's author",
 		"a declarer named without an address is not caught", found)
 
+	// The ranges, before the dates and numbers they are made of: a value judged
+	// as part of a range is not judged again.
+	misstated, judged := rangeFindings(text, in, f.deliveryCounts)
+	blanked := []byte(text)
+	for _, s := range judged {
+		for i := s[0]; i < s[1]; i++ {
+			blanked[i] = ' '
+		}
+	}
+
 	// Dates, then numbers in what is left once dates and identifiers are gone.
-	rest := text
+	rest := string(blanked)
 	for _, id := range f.identifiers {
 		rest = strings.ReplaceAll(rest, id, " ")
 	}
@@ -356,41 +419,15 @@ func CountUntrue(text string, in *Input) *Count {
 	rest = incToken.ReplaceAllString(rest, " ")
 	rest = emailToken.ReplaceAllString(rest, " ")
 	found = nil
-	takeDates := func(re *regexp.Regexp, parse func([]string) (time.Time, bool)) {
-		for _, m := range re.FindAllStringSubmatch(rest, -1) {
-			t, ok := parse(m)
+	for _, re := range []*regexp.Regexp{isoDate, dayMonthYr, monthDayYr} {
+		for _, m := range re.FindAllStringSubmatchIndex(rest, -1) {
+			t, ok := dateOf(re, rest, m)
 			if !ok || !f.hasDate(t) {
-				found = append(found, m[0])
+				found = append(found, rest[m[0]:m[1]])
 			}
 		}
 		rest = re.ReplaceAllString(rest, " ")
 	}
-	monthOf := func(s string) time.Month {
-		for m := time.January; m <= time.December; m++ {
-			if m.String() == s {
-				return m
-			}
-		}
-		return 0
-	}
-	ymd := func(y, m, d string, mon time.Month) (time.Time, bool) {
-		yy, e1 := strconv.Atoi(y)
-		dd, e2 := strconv.Atoi(d)
-		if mon == 0 {
-			mm, e3 := strconv.Atoi(m)
-			if e3 != nil {
-				return time.Time{}, false
-			}
-			mon = time.Month(mm)
-		}
-		if e1 != nil || e2 != nil {
-			return time.Time{}, false
-		}
-		return time.Date(yy, mon, dd, 0, 0, 0, 0, time.UTC), true
-	}
-	takeDates(isoDate, func(m []string) (time.Time, bool) { return ymd(m[1], m[2], m[3], 0) })
-	takeDates(dayMonthYr, func(m []string) (time.Time, bool) { return ymd(m[3], "", m[1], monthOf(m[2])) })
-	takeDates(monthDayYr, func(m []string) (time.Time, bool) { return ymd(m[3], "", m[2], monthOf(m[1])) })
 	cat(CatDate, Decidable, "a full date written is a date of the input, to the day",
 		"a month or a weekday written without a full date is not checked; a date of the input given for "+
 			"another event (a condition's first delivery given as its last) passes", found)
@@ -442,21 +479,16 @@ func CountUntrue(text string, in *Input) *Count {
 		if strings.HasPrefix(m[2], "of ") {
 			continue
 		}
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			n = slices.Index(countWords, m[1])
-		}
-		if !slices.Contains(f.deliveryCounts, n) {
+		if n, _ := parseCount(m[1]); !slices.Contains(f.deliveryCounts, n) {
 			found = append(found, strings.Join(strings.Fields(m[0]), " "))
 		}
 	}
 	cat(CatDeliveries, Approximate,
-		"a count written just before delivery or deliveries, in digits or as a word from one to twenty, with "+
+		"a count written just before delivery or deliveries, in digits or in words, with "+
 			"at most two words between and the first not of, is a count of deliveries the input carries: the "+
-			"incident's, its condition's, those with no registration or no incident yet, or the previous "+
-			"condition's",
-		"undercounts a count written further from the word, of another noun (files, weeks) or above twenty "+
-			"in words, and a wrong count that equals another count of the input; overcounts a count of "+
+			"incident's, its condition's, those with no registration or no incident yet, those carrying a "+
+			"finding a range is over, or the previous condition's",
+		"undercounts a count written further from the word or of another noun (files, weeks), and a wrong count that equals another count of the input; overcounts a count of "+
 			"deliveries that is not of this condition (one delivery a week)",
 		found)
 
@@ -490,6 +522,20 @@ func CountUntrue(text string, in *Input) *Count {
 			"other words (judged benign, dismissed) and a claim that an incident was judged without naming "+
 			"the verdict, and a verdict of the input given to the wrong incident passes",
 		found)
+
+	cat(CatRange, Approximate,
+		"two values given as a range (from A to B, between A and B), a lowest or highest value, or one value "+
+			"given for a counted number of deliveries, beside the name of a measurement, are the lowest and "+
+			"highest that measurement took across the deliveries the incident holds, rounded to the digits "+
+			"written, and a count of deliveries beside them (or beside a check alone, as N of the M or each of "+
+			"the M) is how many carried it; a limit of this delivery's own findings is let pass where the clause "+
+			"says it is one",
+		"the measurement is the one the clause names last before the values, or first after them, so an "+
+			"unusual word order is judged against another; undercounts a range with no measurement named, a "+
+			"measurement or drift described in words (it grew every week), a range given from its highest to its "+
+			"lowest, a range introduced as across every delivery when only some carry the finding, and a claim about whether the limits "+
+			"differed; overcounts a true range of another thing (a quantity converted to other units)",
+		misstated)
 
 	cat(CatOrder, NotAutomatable, "none",
 		"whether the readings are given in their ranked order needs a reader; no finding is reported", nil)

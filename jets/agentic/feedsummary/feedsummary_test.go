@@ -37,6 +37,9 @@ var allowedStrings = map[string]string{
 	"Condition.EndedInto":     "an incident identifier at the same locus",
 	"Condition.Verdict":       "closed vocabulary: audit.VerdictStatuses",
 	"Condition.Others":        "incident identifiers at the same locus",
+	"MeasureRange.Detector":   "closed vocabulary: feedprofile.Detectors",
+	"MeasureRange.Column":     "a required field the profile names, checked against it on read",
+	"MeasureRange.Unit":       "closed vocabulary: this package's units",
 	"Previous.Kind":           "closed vocabulary: this package's previous kinds",
 	"Previous.IncidentID":     "an incident identifier at the same locus",
 	"Previous.Verdict":        "closed vocabulary: audit.VerdictStatuses",
@@ -361,7 +364,7 @@ func TestTheCounterFindsWhatIsUntrue(t *testing.T) {
 		"Paid amount is present in 12.3% of rows."
 	c := CountUntrue(draft, in)
 	want := map[string]int{CatDate: 1, CatOverdue: 1, CatNumber: 1, CatCause: 1, CatDetector: 1, CatDeclarer: 1,
-		CatIdentifier: 1, CatOrder: 0, CatDeliveries: 0, CatOpen: 0, CatVerdict: 0}
+		CatIdentifier: 1, CatOrder: 0, CatDeliveries: 0, CatOpen: 0, CatVerdict: 0, CatRange: 0}
 	for _, cat := range c.Categories {
 		if len(cat.Findings) != want[cat.Name] {
 			t.Errorf("%s: %d findings %v, want %d", cat.Name, len(cat.Findings), cat.Findings, want[cat.Name])

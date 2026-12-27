@@ -395,6 +395,14 @@ person who receives the feed rather than for the person who wrote the detectors.
   what the profile declares. For example, *the required field paid_amount carries a value in 12.3%
   of the delivery's rows; the declaration requires at least 95.0%*, or, for an overdue feed, the
   last period delivered, the day the next became overdue, and the declared cadence;
+- **what the condition's deliveries measured**, when the incident stands for several: for each
+  check, the lowest and highest value found, or the one value when they all measured alike, and in
+  how many of the deliveries. For example, *the size ranged from 188,111 to 227,649 bytes in each of
+  the eight deliveries*. It covers the deliveries the incident stands for, and not later ones that
+  belong to another incident. A delivery a check is not counted for carries no such finding: it was
+  judged within the declaration, or not judged. No limit is given, because it can differ between
+  deliveries, as an expected size does when it follows the feed's recent ones; the sentence then
+  says so;
 - **the readings, best first**: each proposed cause in plain words and by its name, with its
   confidence, how many items of evidence are for and against it, and how evidenceable that cause is
   at this locus. These are the hypotheses listed further down the page, in the same order;

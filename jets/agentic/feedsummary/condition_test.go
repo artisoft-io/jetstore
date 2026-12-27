@@ -55,7 +55,7 @@ func raise(f *feedcondition.Feed, w int, verdictAt time.Time) {
 // and fails on anything the counter finds untrue of it.
 func summarise(t *testing.T, f *feedcondition.Feed, w int) (*Condition, string) {
 	t.Helper()
-	c := conditionOf(f, incOf(w), week(w), triage.LocusDeliveryDepartsProfile)
+	c, _ := conditionOf(f, incOf(w), week(w), triage.LocusDeliveryDepartsProfile)
 	if c == nil {
 		t.Fatalf("no condition holds week %d", w)
 	}
@@ -211,7 +211,7 @@ func TestADeliveryWithNoPlaceInTheOrderIsAConditionOfOne(t *testing.T) {
 		DetectedAt: weekAt(1), SubjectType: observe.SubjectFeed, SubjectRef: "acme_pharmacy",
 		SignalType: observe.SignalVolume, DetectorRef: "delivery_size@1"})
 	f = feedcondition.FromHistory(f.History)
-	c := conditionOf(f, "inc_manual_"+triage.LocusDeliveryDepartsProfile, "manual", triage.LocusDeliveryDepartsProfile)
+	c, _ := conditionOf(f, "inc_manual_"+triage.LocusDeliveryDepartsProfile, "manual", triage.LocusDeliveryDepartsProfile)
 	if c == nil || c.End != EndUnordered || c.Held != 1 || c.Unregistered != 1 || c.Previous.Kind != "" {
 		t.Fatalf("%+v", c)
 	}
