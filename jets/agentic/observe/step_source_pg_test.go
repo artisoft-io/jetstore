@@ -157,7 +157,7 @@ func TestStepRegressionJudgesEachRunAgainstItsOwnSource(t *testing.T) {
 	// A baseline that read every source of the process as one is refused on a
 	// database that records sources: matching it is the pooling above.
 	pooled, err := StepBaselines(ctx, pool, Window{Since: ev.Prior.Window.Since, Until: ev.Prior.Window.Until,
-		Client: "c1"})
+		Client: "c1"}, ev.Extent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestStepRegressionJudgesEachRunAgainstItsOwnSource(t *testing.T) {
 
 	// A baseline kept to one source judges only that source's runs.
 	one, err := StepBaselines(ctx, pool, Window{Since: ev.Prior.Window.Since, Until: ev.Prior.Window.Until,
-		Client: "c1", Source: &stepSourceB})
+		Client: "c1", Source: &stepSourceB}, ev.Extent)
 	if err != nil {
 		t.Fatal(err)
 	}

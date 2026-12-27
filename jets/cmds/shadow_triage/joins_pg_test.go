@@ -79,6 +79,9 @@ func TestATriageRunCountsFeedAndRunJoinsApart(t *testing.T) {
 		t.Errorf("%d sessions, %d incidents, %d feed joins, %d run joins; want 5, 2, 1 and 2",
 			sum.Runs, sum.Incidents, sum.FeedJoins, sum.RunJoins)
 	}
+	if sum.Regime != "aligned" {
+		t.Errorf("the summary's purge regime is %q over three live runs with their workers, want aligned", sum.Regime)
+	}
 	var recorded int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM jetsapi.incident_join`).Scan(&recorded); err != nil {
 		t.Fatal(err)

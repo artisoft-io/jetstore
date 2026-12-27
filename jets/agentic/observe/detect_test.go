@@ -630,8 +630,12 @@ func TestReadExtentAnswersOnAnUnmigratedDatabase(t *testing.T) {
 	if e.ExecutionRecord || e.ChannelDetails || e.Anomalies {
 		t.Errorf("an unmigrated database reported tables: %+v", e)
 	}
-	if e.Regime() != "unknown" {
-		t.Errorf("Regime() = %q over no record at all", e.Regime())
+	r, err := ReadRetention(ctx, bare, e)
+	if err != nil {
+		t.Fatalf("ReadRetention could not answer on an unmigrated database: %v", err)
+	}
+	if r.Regime() != "unknown" {
+		t.Errorf("Regime() = %q over no record at all", r.Regime())
 	}
 }
 

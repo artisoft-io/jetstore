@@ -51,7 +51,7 @@
 // the worker rows outlived their headers, by nine months in one. Now a
 // session's worker rows are deleted with it and its headers move to
 // pipeline_execution_status_archive, read with the live table through the
-// view pipeline_execution_history (see Extent). So a worker row with no
+// view pipeline_execution_history (see Retention). So a worker row with no
 // header is a legacy of the old purge, and a header with no worker row is,
 // in the history, a run whose session was deleted. Every join to the header
 // in this package is still an outer join, and the rows it could not key are

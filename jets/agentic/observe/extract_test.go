@@ -252,8 +252,12 @@ func TestStepBaselinesAggregatesPerSourceAndStep(t *testing.T) {
 	insertRun(t, pool, client, "p", "obj", client+"_orphan", "", true, base,
 		[]worker{{stepId: "reducing01", status: StatusCompleted, in: i64(1), out: i64(1)}})
 
+	extent, err := ReadExtent(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
 	set, err := StepBaselines(context.Background(), pool, Window{
-		Since: base.Add(-time.Hour), Client: client})
+		Since: base.Add(-time.Hour), Client: client}, extent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,8 +316,8 @@ func TestStepBaselinesAggregatesPerSourceAndStep(t *testing.T) {
 	}
 }
 
-// ReadExtent is how a detector learns which purge regime
-// the deployment is in, and whether the two tables update_db creates are there.
+// ReadExtent is how a detector learns whether the two tables update_db creates
+// are there, and ReadRetention which purge regime the deployment is in.
 func TestReadExtentReportsTheDeploymentsOwnLimits(t *testing.T) {
 	pool := testPool(t)
 	e, err := ReadExtent(context.Background(), pool)
@@ -326,7 +330,11 @@ func TestReadExtentReportsTheDeploymentsOwnLimits(t *testing.T) {
 	if e.ChannelDetails {
 		t.Error("pipeline_execution_channel_details reports present; this suite does not install it")
 	}
-	if e.Regime() == "" {
+	r, err := ReadRetention(context.Background(), pool, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Regime() == "" {
 		t.Error("Regime() named nothing")
 	}
 }

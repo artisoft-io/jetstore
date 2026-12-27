@@ -21,8 +21,8 @@ import (
 
 // Extent is observe's, plus the two tables triage reads that no detector does.
 // It is composed rather than added to observe.Extent for the reason above; the
-// embedded pointer keeps Regime() and the three deployment flags reachable
-// without a second name for them.
+// embedded pointer keeps the worker record's reach and the deployment flags
+// reachable without a second name for them.
 type Extent struct {
 	*observe.Extent
 	// ProcessErrors reports whether jetsapi.process_errors exists. It is a
@@ -541,6 +541,12 @@ type Evidence struct {
 	SessionId string
 	Extent    *Extent
 
+	// Retention is what the deployment's retention has left of the whole
+	// record, read only for a run whose finding names it, one that started
+	// before the oldest worker row and has none of its own
+	// (olderThanTheWorkers). Nil on any other run, where it was not read.
+	Retention *observe.Retention
+
 	// Header is nil when the run has none — never submitted, or purged. The
 	// two are indistinguishable and every predicate that needs it says so.
 	Header *RunHeader
@@ -651,6 +657,11 @@ func (c Classifier) Gather(ctx context.Context, db observe.DB, sessionId string,
 	}); err != nil {
 		return nil, err
 	}
+	if ev.olderThanTheWorkers() {
+		if ev.Retention, err = observe.ReadRetention(ctx, db, ev.Extent.Extent); err != nil {
+			return nil, err
+		}
+	}
 	if ev.Extent.ProcessErrors {
 		if ev.Errors, err = ReadErrorSummary(ctx, db, sessionId); err != nil {
 			return nil, err
@@ -703,7 +714,7 @@ func (c Classifier) Gather(ctx context.Context, db observe.DB, sessionId string,
 				prior.Source = &source
 				prior.RecentRuns = int(c.MinPriorRuns)
 			}
-			if ev.Prior, err = observe.StepBaselines(ctx, db, prior); err != nil {
+			if ev.Prior, err = observe.StepBaselines(ctx, db, prior, ev.Extent.Extent); err != nil {
 				return nil, err
 			}
 		}
@@ -758,6 +769,23 @@ func (ev *Evidence) runStart() (time.Time, bool) {
 		}
 	}
 	return earliest, true
+}
+
+// olderThanTheWorkers reports whether the run ended with no worker row and
+// started before the oldest worker row on the database: its rows may have been
+// purged, and it cannot be told from a run that never started.
+func (ev *Evidence) olderThanTheWorkers() bool {
+	return ev.Header != nil && ev.Header.Terminal() && len(ev.workerRows()) == 0 && ev.Extent != nil &&
+		!ev.Extent.OldestWorker.IsZero() && ev.Header.StartTime.Before(ev.Extent.OldestWorker)
+}
+
+// regime names the purge regime for a finding's basis, and says so when it was
+// not read rather than naming one.
+func (ev *Evidence) regime() string {
+	if ev.Retention == nil {
+		return "not read"
+	}
+	return ev.Retention.Regime()
 }
 
 // workerRows is the rows, or an empty slice when nothing was read.

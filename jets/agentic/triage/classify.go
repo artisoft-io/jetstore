@@ -151,7 +151,7 @@ func (c Classifier) runNotStarted(ev *Evidence) Finding {
 			ev.SessionId, ev.Header.Status, len(rows))}
 	}
 	// Terminal header, no worker rows. Before calling it, rule out the purge.
-	if oldest := ev.Extent.OldestWorker; !oldest.IsZero() && ev.Header.StartTime.Before(oldest) {
+	if ev.olderThanTheWorkers() {
 		return notEvaluable(locus, fmt.Sprintf(
 			"the run header of session %q is terminal at %q with no worker row, but the run started at %s "+
 				"and the oldest worker row anywhere on this database is %s. The worker record is purged "+
@@ -159,7 +159,7 @@ func (c Classifier) runNotStarted(ev *Evidence) Finding {
 				"the worker record cannot be told from a run that never started. The deployment's regime "+
 				"is %q",
 			ev.SessionId, ev.Header.Status, ev.Header.StartTime.Format(timeFmt),
-			oldest.Format(timeFmt), ev.Extent.Regime()),
+			ev.Extent.OldestWorker.Format(timeFmt), ev.regime()),
 			observe.ConfounderHistoryTruncated)
 	}
 	basis := fmt.Sprintf(
