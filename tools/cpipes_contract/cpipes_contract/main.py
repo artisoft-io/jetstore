@@ -377,8 +377,8 @@ def main(argv: list[str] | None = None) -> int:
 
     validate_cmd = sub.add_parser(
         "validate",
-        help="validate the live corpus, the files `corpus` counts, against the emitted "
-        "schema with the Go validator (santhosh-tekuri/jsonschema/v6) - the corpus gate",
+        help="validate the live corpus, the files `corpus` counts and the installed "
+        "copies it leaves out, against the emitted schema with the Go validator (santhosh-tekuri/jsonschema/v6) - the corpus gate",
     )
     validate_cmd.add_argument(
         "--code", type=Path, required=True, help="the JetStore repo root"
