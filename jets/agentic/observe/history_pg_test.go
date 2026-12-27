@@ -54,7 +54,7 @@ func deleteSessions(t *testing.T, pool *pgxpool.Pool, client string, sessions ..
 	}
 }
 
-// ReadExtent counts the archived headers with the live ones, so the record's
+// ReadRetention counts the archived headers with the live ones, so the record's
 // oldest header is a deleted session's run when that is the oldest.
 func TestReadExtentCountsTheArchivedRuns(t *testing.T) {
 	pool := purgeablePool(t, "agentic_observe_extent_history")
@@ -63,16 +63,23 @@ func TestReadExtentCountsTheArchivedRuns(t *testing.T) {
 	insertRun(t, pool, "c1", "p", "obj", "s-old", "completed", false, start, done)
 	insertRun(t, pool, "c1", "p", "obj", "s-new", "completed", false, start.Add(24*time.Hour), done)
 
-	before, err := ReadExtent(context.Background(), pool)
+	extent, err := ReadExtent(context.Background(), pool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !before.History || before.Headers != 2 || before.Archived != 0 || !before.OldestHeader.Equal(start) {
+	before, err := ReadRetention(context.Background(), pool, extent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !extent.History || !extent.OldestWorker.Equal(start) || before.Headers != 2 || before.Archived != 0 || !before.OldestHeader.Equal(start) {
 		t.Fatalf("before the deletion: %+v", before)
 	}
 
 	deleteSessions(t, pool, "c1", "s-old")
-	e, err := ReadExtent(context.Background(), pool)
+	if extent, err = ReadExtent(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	e, err := ReadRetention(context.Background(), pool, extent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,9 +90,9 @@ func TestReadExtentCountsTheArchivedRuns(t *testing.T) {
 		t.Errorf("the oldest header is %s; the deleted session's run, at %s, is still the oldest in the history",
 			e.OldestHeader, start)
 	}
-	if !e.OldestWorker.Equal(start.Add(24 * time.Hour)) {
-		t.Errorf("the oldest worker row is %s; the deleted session's went with it, so want %s",
-			e.OldestWorker, start.Add(24*time.Hour))
+	if !e.OldestWorker.Equal(start.Add(24*time.Hour)) || !extent.OldestWorker.Equal(e.OldestWorker) {
+		t.Errorf("the oldest worker row is %s and %s; the deleted session's went with it, so want %s",
+			e.OldestWorker, extent.OldestWorker, start.Add(24*time.Hour))
 	}
 	if e.Regime() != "header-outlives-detail" {
 		t.Errorf("Regime() = %q with a deleted session's header older than any worker row", e.Regime())
@@ -102,13 +109,17 @@ func TestRegimeReadsKeysNotTimes(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
 	done := []worker{{stepId: "reducing00", status: StatusCompleted, in: i64(100), out: i64(100)}}
-	read := func() *Extent {
+	read := func() *Retention {
 		t.Helper()
 		e, err := ReadExtent(ctx, pool)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return e
+		r, err := ReadRetention(ctx, pool, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
 	}
 
 	insertRun(t, pool, "c1", "p", "obj", "s-live", "completed", false, start, done)
@@ -153,7 +164,11 @@ func TestStepBaselinesSayWhichSourceLostARun(t *testing.T) {
 	w := Window{Since: t0, Until: t0.Add(24 * time.Hour)}
 	deleteSessions(t, pool, "c1", "a2", "a3")
 
-	set, err := StepBaselines(ctx, pool, w)
+	extent, err := ReadExtent(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := StepBaselines(ctx, pool, w, extent)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -69,8 +69,98 @@ func (w Window) until() time.Time {
 	return w.Until
 }
 
-// Extent is what a deployment's own retention has left of the record. It is the
-// code form of the first of the extraction's six queries.
+// Extent is what a read of the execution record has to know of the deployment:
+// which of the tables exist, and how far back the worker record reaches. It is
+// read beside every run judged.
+//
+// **What is counted over the whole record is Retention's**, a type of its own
+// rather than fields here that a caller could find zero because they were not
+// read.
+type Extent struct {
+	// OldestWorker is the earliest start_time of a worker row, zero when there
+	// are none.
+	OldestWorker time.Time
+
+	// History reports whether jetsapi.pipeline_execution_history exists. Where
+	// it does not, the database predates the archive.
+	History bool
+
+	// ExecutionRecord reports whether jetsapi.pipeline_execution_status and
+	// jetsapi.pipeline_execution_details both exist. When it is false
+	// OldestWorker is zero because there was nothing to read, not because the
+	// record is empty, and no detector can run at all.
+	//
+	// It was added 2026-08-27 because the first caller found the
+	// design's claim to be narrower than written: this function reported
+	// the two tables below and did so from the same statement that counted the
+	// header rows, so on a database where nothing had been migrated the query
+	// failed on the missing header table and reported neither. The precondition
+	// is only checkable if the check cannot itself fail on a missing relation,
+	// and to_regclass is the one thing here that cannot.
+	ExecutionRecord bool
+	// ChannelDetails reports whether jetsapi.pipeline_execution_channel_details
+	// exists. It is created by `update_db -migrateDb` from jets_schema.json and
+	// was absent from all four production environments measured on 2026-08-25,
+	// so a detector reading the DAG edge must check rather than assume.
+	ChannelDetails bool
+	// Anomalies reports whether jetsapi.anomaly exists. It arrives by the same
+	// update_db run — audit.InstallSchema is called from
+	// MigrateSystemTables, jets/migratedb/migrate.go — so the write target of every detector shares
+	// the deployment precondition of the table above.
+	Anomalies bool
+	// Sources reports whether jetsapi.input_registry exists, which a run's
+	// main input source is read from (Source). Where it does not, every run
+	// has the empty source.
+	Sources bool
+}
+
+// The tables, asked first and separately. to_regclass returns NULL for an
+// absent relation rather than raising, so this statement answers on any
+// database with a jetsapi schema — including one where update_db has never
+// run, which is the case it exists for.
+const tablesSQL = `SELECT
+  to_regclass('jetsapi.pipeline_execution_status') IS NOT NULL
+    AND to_regclass('jetsapi.pipeline_execution_details') IS NOT NULL,
+  to_regclass('jetsapi.pipeline_execution_channel_details') IS NOT NULL,
+  to_regclass('jetsapi.anomaly') IS NOT NULL,
+  to_regclass('jetsapi.pipeline_execution_history') IS NOT NULL,
+  to_regclass('jetsapi.input_registry') IS NOT NULL`
+
+// oldestWorkerSQL reads every worker row: nothing indexes start_time alone.
+const oldestWorkerSQL = `SELECT min(start_time) FROM jetsapi.pipeline_execution_details`
+
+// ReadExtent reports which of the tables exist and how far back the worker
+// record reaches. The two questions are two statements because the second
+// cannot be asked of a database that has not been migrated, and reporting the
+// first is the whole point of the function.
+//
+// **It is read for each run judged and not once for a command's runs.** Triage
+// and the detectors change nothing it says, but they are not alone on the
+// database: a session purge running beside them deletes worker rows, and a
+// baseline window that was whole when the command started then reaches past the
+// record (BaselineSet.Truncated), which a run's finding must say.
+func ReadExtent(ctx context.Context, db DB) (*Extent, error) {
+	var e Extent
+	if err := db.QueryRow(ctx, tablesSQL).Scan(
+		&e.ExecutionRecord, &e.ChannelDetails, &e.Anomalies, &e.History, &e.Sources); err != nil {
+		return nil, fmt.Errorf("while reading which execution tables exist: %w", err)
+	}
+	if !e.ExecutionRecord {
+		return &e, nil
+	}
+	var oldest *time.Time
+	if err := db.QueryRow(ctx, oldestWorkerSQL).Scan(&oldest); err != nil {
+		return nil, fmt.Errorf("while reading the oldest worker row: %w", err)
+	}
+	if oldest != nil {
+		e.OldestWorker = *oldest
+	}
+	return &e, nil
+}
+
+// Retention is what a deployment's own retention has left of the record. It is
+// the code form of the first of the extraction's six queries, and it reads the
+// whole of it (ReadRetention).
 //
 // # The regimes, against the session purge
 //
@@ -120,75 +210,44 @@ func (w Window) until() time.Time {
 //     that archives a session past retention also purges the archived runs
 //     older than 180 days, so the archive keeps nothing older than the live
 //     record.
-type Extent struct {
+type Retention struct {
 	// Headers counts the run headers in the record: the live table's and, where
-	// the history view exists, the archive's. OldestHeader is the earliest
-	// start_time among them, zero when there are none.
+	// the history view exists (Extent.History), the archive's. OldestHeader is
+	// the earliest start_time among them, zero when there are none.
 	Headers      int64
 	OldestHeader time.Time
-	OldestWorker time.Time // zero when there are none
+	// OldestWorker is Extent.OldestWorker, read with the counts below.
+	OldestWorker time.Time
 
-	// History reports whether jetsapi.pipeline_execution_history exists. Where
-	// it does not, the database predates the archive, and Headers and
-	// OldestHeader are the live table's.
-	History bool
 	// Archived counts the headers in the archive: runs whose session was
 	// deleted. Each has lost its worker rows, so a reader of the worker grain
 	// cannot see it, and a baseline that should have held it is shorter than
-	// its window says. Zero where History is false.
+	// its window says. Zero where there is no archive.
 	Archived int64
 
 	// HeaderlessWorkers counts the worker rows whose run header is in neither
-	// the live table nor the archive (the live table alone where History is
-	// false). BareHeaders counts the headers in the record that are older than
+	// the live table nor the archive (the live table alone where there is no
+	// archive). BareHeaders counts the headers in the record that are older than
 	// the oldest worker row and have no worker row of their own. Regime is
-	// read from these two, by key; see Extent.
+	// read from these two, by key; see above.
 	HeaderlessWorkers int64
 	BareHeaders       int64
-
-	// ExecutionRecord reports whether jetsapi.pipeline_execution_status and
-	// jetsapi.pipeline_execution_details both exist. When it is false the three
-	// numbers above are zero because there was nothing to count, not because
-	// the record is empty, and no detector can run at all.
-	//
-	// It was added 2026-08-27 because the first caller found the
-	// design's claim to be narrower than written: this function reported
-	// the two tables below and did so from the same statement that counted the
-	// header rows, so on a database where nothing had been migrated the query
-	// failed on the missing header table and reported neither. The precondition
-	// is only checkable if the check cannot itself fail on a missing relation,
-	// and to_regclass is the one thing here that cannot.
-	ExecutionRecord bool
-	// ChannelDetails reports whether jetsapi.pipeline_execution_channel_details
-	// exists. It is created by `update_db -migrateDb` from jets_schema.json and
-	// was absent from all four production environments measured on 2026-08-25,
-	// so a detector reading the DAG edge must check rather than assume.
-	ChannelDetails bool
-	// Anomalies reports whether jetsapi.anomaly exists. It arrives by the same
-	// update_db run — audit.InstallSchema is called from
-	// MigrateSystemTables, jets/migratedb/migrate.go — so the write target of every detector shares
-	// the deployment precondition of the table above.
-	Anomalies bool
-	// Sources reports whether jetsapi.input_registry exists, which a run's
-	// main input source is read from (Source). Where it does not, every run
-	// has the empty source.
-	Sources bool
 }
 
 // Regime names which regime the deployment is in, from the keys that join a
-// worker row to its header; see Extent. It is a description rather than a
+// worker row to its header; see Retention. It is a description rather than a
 // setting: nothing here can read RETENTION_DAYS, which lives in the purge
 // lambda's environment.
-func (e *Extent) Regime() string {
+func (r *Retention) Regime() string {
 	switch {
-	case e.OldestWorker.IsZero() || e.OldestHeader.IsZero():
+	case r.OldestWorker.IsZero() || r.OldestHeader.IsZero():
 		return "unknown"
-	case e.HeaderlessWorkers > 0 && e.BareHeaders > 0:
+	case r.HeaderlessWorkers > 0 && r.BareHeaders > 0:
 		return "mixed"
-	case e.HeaderlessWorkers > 0:
+	case r.HeaderlessWorkers > 0:
 		// Detail outlives its header: a join from detail to header drops rows.
 		return "detail-outlives-header"
-	case e.BareHeaders > 0:
+	case r.BareHeaders > 0:
 		// Headers outlive their detail: a run with zero detail rows is not a
 		// run that produced nothing.
 		return "header-outlives-detail"
@@ -197,23 +256,11 @@ func (e *Extent) Regime() string {
 	}
 }
 
-// The tables, asked first and separately. to_regclass returns NULL for an
-// absent relation rather than raising, so this statement answers on any
-// database with a jetsapi schema — including one where update_db has never
-// run, which is the case it exists for.
-const tablesSQL = `SELECT
-  to_regclass('jetsapi.pipeline_execution_status') IS NOT NULL
-    AND to_regclass('jetsapi.pipeline_execution_details') IS NOT NULL,
-  to_regclass('jetsapi.pipeline_execution_channel_details') IS NOT NULL,
-  to_regclass('jetsapi.anomaly') IS NOT NULL,
-  to_regclass('jetsapi.pipeline_execution_history') IS NOT NULL,
-  to_regclass('jetsapi.input_registry') IS NOT NULL`
-
-// extentSQL is for a database that predates the archive. The last two
+// retentionSQL is for a database that predates the archive. The last two
 // columns are HeaderlessWorkers and BareHeaders; both anti-joins are on
 // indexed keys (the header's primary key, and
 // pipeline_execution_details_pipeline_execution_status_key_idx).
-const extentSQL = `SELECT
+const retentionSQL = `SELECT
   (SELECT count(*) FROM jetsapi.pipeline_execution_status),
   0::bigint,
   (SELECT min(start_time) FROM jetsapi.pipeline_execution_status),
@@ -226,8 +273,8 @@ const extentSQL = `SELECT
       AND NOT EXISTS (SELECT 1 FROM jetsapi.pipeline_execution_details d
                        WHERE d.pipeline_execution_status_key = h.key))`
 
-// extentHistorySQL counts the headers in the history, live and archived.
-const extentHistorySQL = `SELECT
+// retentionHistorySQL counts the headers in the history, live and archived.
+const retentionHistorySQL = `SELECT
   (SELECT count(*) FROM jetsapi.pipeline_execution_history),
   (SELECT count(*) FROM jetsapi.pipeline_execution_history WHERE archived_at IS NOT NULL),
   (SELECT min(start_time) FROM jetsapi.pipeline_execution_history),
@@ -240,36 +287,35 @@ const extentHistorySQL = `SELECT
       AND NOT EXISTS (SELECT 1 FROM jetsapi.pipeline_execution_details d
                        WHERE d.pipeline_execution_status_key = h.key))`
 
-// ReadExtent reports which of the tables exist and what the deployment's
-// retention has left of the record. The two questions are two statements
-// because the second cannot be asked of a database that has not been migrated,
-// and reporting the first is the whole point of the function.
-func ReadExtent(ctx context.Context, db DB) (*Extent, error) {
-	var e Extent
-	if err := db.QueryRow(ctx, tablesSQL).Scan(
-		&e.ExecutionRecord, &e.ChannelDetails, &e.Anomalies, &e.History, &e.Sources); err != nil {
-		return nil, fmt.Errorf("while reading which execution tables exist: %w", err)
+// ReadRetention reads the record's retention. extent says which tables exist;
+// without an execution record there is nothing to count, and every field is zero
+// and the regime unknown.
+//
+// **It matches every worker row with its header and every old header with its
+// workers**, so its cost grows with the record, faster than ReadExtent's. A command reads it once, to say what it runs over; a run being judged
+// is given the extent, and the retention only where its finding names the regime.
+func ReadRetention(ctx context.Context, db DB, extent *Extent) (*Retention, error) {
+	var r Retention
+	if !extent.ExecutionRecord {
+		return &r, nil
 	}
-	if !e.ExecutionRecord {
-		return &e, nil
-	}
-	stmt := extentSQL
-	if e.History {
-		stmt = extentHistorySQL
+	stmt := retentionSQL
+	if extent.History {
+		stmt = retentionHistorySQL
 	}
 	var oldestHeader, oldestWorker *time.Time
-	err := db.QueryRow(ctx, stmt).Scan(&e.Headers, &e.Archived, &oldestHeader, &oldestWorker,
-		&e.HeaderlessWorkers, &e.BareHeaders)
+	err := db.QueryRow(ctx, stmt).Scan(&r.Headers, &r.Archived, &oldestHeader, &oldestWorker,
+		&r.HeaderlessWorkers, &r.BareHeaders)
 	if err != nil {
-		return nil, fmt.Errorf("while reading the execution record's extent: %w", err)
+		return nil, fmt.Errorf("while reading what retention has left of the execution record: %w", err)
 	}
 	if oldestHeader != nil {
-		e.OldestHeader = *oldestHeader
+		r.OldestHeader = *oldestHeader
 	}
 	if oldestWorker != nil {
-		e.OldestWorker = *oldestWorker
+		r.OldestWorker = *oldestWorker
 	}
-	return &e, nil
+	return &r, nil
 }
 
 // WorkerRow is one row of jetsapi.pipeline_execution_details, plus the two
@@ -621,8 +667,8 @@ type BaselineSet struct {
 	// it, so its run can no longer be put under one source, and a baseline is
 	// then said to be truncated rather than wrongly said to be whole.
 	Archived map[string]int64
-	// Extent is the deployment's retention state, read in the same call so a
-	// caller can tell a genuinely quiet window from a purged one.
+	// Extent says how far back the worker record reaches, so a caller can tell
+	// a genuinely quiet window from a purged one. It is the caller's own.
 	Extent *Extent
 	// RecentRead reports whether each baseline's Recent was read
 	// (Window.RecentRuns), and RecentRuns, keyed by main object type, how many
@@ -666,11 +712,11 @@ func (s *BaselineSet) ArchivedFor(b *StepBaseline) int64 {
 // This is the whole of the "SQL" in "SQL plus a Go emitter" for row 3 — one
 // GROUP BY with four FILTER clauses. The alternative shapes exist to carry
 // these same rows to an engine that would compute this again.
-func StepBaselines(ctx context.Context, db DB, w Window) (*BaselineSet, error) {
-	extent, err := ReadExtent(ctx, db)
-	if err != nil {
-		return nil, err
-	}
+//
+// extent is the one the caller read beside the rows it compares (ReadExtent),
+// and becomes the set's.
+func StepBaselines(ctx context.Context, db DB, w Window, extent *Extent) (*BaselineSet, error) {
+	var err error
 	set := &BaselineSet{Window: w, Extent: extent,
 		BySource: w.Source != nil || w.BySource || !extent.Sources}
 

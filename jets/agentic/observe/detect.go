@@ -62,8 +62,9 @@ import (
 // the run being judged, an Extent beside the rows rather than inside one of
 // the two results, and the configuration of each session the rows came from.
 type Evidence struct {
-	// Extent is the deployment's own limits, read once. A detector consults it
-	// for what it could not see rather than for what it found.
+	// Extent is the deployment's own limits, read once, and Prior's too. A
+	// detector consults it for what it could not see rather than for what it
+	// found.
 	Extent *Extent
 	// Workers are the rows to judge.
 	Workers *WorkerSet
@@ -116,7 +117,7 @@ func Gather(ctx context.Context, db DB, detect Window, baselineFor time.Duration
 			ProcessName: detect.ProcessName,
 			BySource:    true,
 		}
-		if ev.Prior, err = StepBaselines(ctx, db, prior); err != nil {
+		if ev.Prior, err = StepBaselines(ctx, db, prior, ev.Extent); err != nil {
 			return nil, err
 		}
 	}

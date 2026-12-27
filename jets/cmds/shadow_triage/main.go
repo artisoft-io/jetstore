@@ -103,6 +103,7 @@ import (
 	"time"
 
 	"github.com/artisoft-io/jetstore/jets/agentic/detectrun"
+	"github.com/artisoft-io/jetstore/jets/agentic/observe"
 	"github.com/artisoft-io/jetstore/jets/agentic/rca"
 	"github.com/artisoft-io/jetstore/jets/agentic/runcondition"
 	"github.com/artisoft-io/jetstore/jets/agentic/shadow"
@@ -455,11 +456,15 @@ func run(ctx context.Context, db *pgxpool.Pool, sum *summary) error {
 			"both present in this database, so there is nothing to classify. They are created by " +
 			"`update_db -migrateDb`; run that first.")
 	}
-	sum.Regime = extent.Regime()
+	kept, err := observe.ReadRetention(ctx, db, extent.Extent)
+	if err != nil {
+		return err
+	}
+	sum.Regime = kept.Regime()
 	sum.ChannelDetails = extent.ChannelDetails
 	log.Printf("record: %d run headers, %d of them archived with their deleted sessions, oldest %s; "+
 		"oldest worker row %s; purge regime %q",
-		extent.Headers, extent.Archived, stamp(extent.OldestHeader), stamp(extent.OldestWorker), extent.Regime())
+		kept.Headers, kept.Archived, stamp(kept.OldestHeader), stamp(kept.OldestWorker), sum.Regime)
 	if !extent.ChannelDetails {
 		log.Printf("record: jetsapi.pipeline_execution_channel_details is absent, so locus " +
 			"sink_failed_under_completed_worker is not_evaluable on every run here")
