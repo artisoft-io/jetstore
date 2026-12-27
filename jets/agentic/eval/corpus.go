@@ -16,9 +16,9 @@ import (
 //
 // **Live means workspaces/*/pipes_config/**.** The .pc.json under */data/ are
 // developer reference material JetStore never loads, and counting them
-// manufactures contradictions with the validator — excluding them moved
-// the corpus from 71 files to 45. This walk follows the same rule as the corpus
-// validator so the two cannot disagree about what the corpus is.
+// manufactures contradictions with the validator. The corpus validator
+// (tools/cpipes_contract) walks the same tree. Of it, this walk leaves out what
+// was installed rather than written there: see LoadCorpus.
 
 // Instance is one transformation instance in one file.
 type Instance struct {
@@ -30,12 +30,12 @@ type Instance struct {
 	//
 	// **A path rather than fixed indices, because transformations nest.** The
 	// first version of this walk read only the top-level pipes of the two
-	// authored shapes and found 257 instances across 8 operators. The corpus
-	// holds 458 across 14 — the figure every count in this project rests on —
-	// because `apply` arrays also occur inside conditional overrides and nested
-	// pipes. A flat walk undercounts by 44% and, worse, reports ten operators
-	// as untested when they have instances, which is precisely the failure
-	// the report's denominators exist to prevent.
+	// authored shapes, and `apply` arrays also occur inside conditional
+	// overrides and nested pipes. In 2026-08 it found 257 instances of the
+	// corpus's 458; on 2026-12-27 the same flat walk finds 276 of 1661. It
+	// undercounts and, worse, reports operators as untested when they have
+	// instances, which is precisely the failure the report's denominators exist
+	// to prevent.
 	Path  []Step
 	Index int
 }
@@ -56,7 +56,22 @@ type Corpus struct {
 }
 
 // LoadCorpus walks root/workspaces/*/pipes_config/** and enumerates every
-// transformation instance.
+// transformation instance the workspaces' authors wrote.
+//
+// **What an install put there is not corpus.** `install_workspace_assets` writes
+// files into a workspace that nobody wrote in it: JetStore's own pipeline
+// configurations, and those of each asset package the workspace takes. The
+// manifests it leaves behind name them all (workspace_assets.InstalledFiles),
+// and they are the filter: written by the thing that put the files there, so
+// they need no maintenance when an asset is added. A workspace nobody has
+// installed into has none, and nothing to leave out.
+//
+// **Counting a package's copies is worse than counting twice.** Its files are
+// also in the corpus in the workspace that publishes them, and a split by file
+// then holds out a document whose identical copy is on the training side, which
+// is the leak Split exists to prevent. On 2026-12-27, with the packages'
+// manifests not read, 34 of 111 files were such copies, and holding out one file
+// in three put an identical copy of 23 of the 37 held-out files in training.
 func LoadCorpus(root string) (*Corpus, error) {
 	dirs, err := filepath.Glob(filepath.Join(root, "workspaces", "*", "pipes_config"))
 	if err != nil {
@@ -67,37 +82,20 @@ func LoadCorpus(root string) (*Corpus, error) {
 	}
 	c := &Corpus{}
 	for _, dir := range dirs {
-		owned, err := jetstoreOwnedAssets(dir)
+		workspace := filepath.Dir(dir)
+		installed, err := workspace_assets.InstalledFiles(os.DirFS(workspace))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading the asset manifests in %s: %w", workspace, err)
 		}
 		err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".pc.json") {
 				return err
 			}
-			// **JetStore's own assets are not corpus, and until 2026-09-08 the
-			// distinction cost nothing because they were not on disk.**
-			// `install_workspace_assets` writes `embed_input_parts.pc.json` and
-			// `jets_loader.pc.json` into every workspace's pipes_config, from
-			// copies embedded in the JetStore binary. The image build has always
-			// run it; a developer's checkout had not, so a walk of
-			// `workspaces/*/pipes_config/**` happened to select only what a
-			// client authored.
-			//
-			// **That coincidence ended when the workspaces stopped committing
-			// them**: running the installer locally, which is now the documented
-			// step before an apiserver run, took this walk from 45 files to 49
-			// and from 459 transformation instances to 471. The numbers were not
-			// wrong before and are not wrong now -- the *definition* was
-			// answering "what is in this directory" while every consumer of it
-			// means "what did a client write".
-			//
-			// So the manifest the installer leaves behind is the filter. It is
-			// authoritative by construction, since it is written by the thing
-			// that put the files there, and it needs no maintenance when an
-			// asset is added. Its absence is a workspace nobody has installed
-			// into, where there is nothing to skip.
-			if owned[d.Name()] {
+			inWorkspace, err := filepath.Rel(workspace, path)
+			if err != nil {
+				return err
+			}
+			if _, ok := installed[filepath.ToSlash(inWorkspace)]; ok {
 				return nil
 			}
 			rel, _ := filepath.Rel(root, path)
@@ -123,11 +121,11 @@ func LoadCorpus(root string) (*Corpus, error) {
 
 // instancesIn enumerates the transformation instances of one authored config.
 //
-// Both authored shapes are walked. It was established that the root type carries
-// an authored document and a runtime one, and that the corpus is unanimous: 29
-// files use conditional_pipes_config, 20 use reducing_pipes_config, none uses
-// both and none uses the runtime root. Reading only one would silently measure
-// part of the corpus.
+// Both authored shapes are walked. The root type carries an authored document
+// and a runtime one, and the authored one has two shapes: of the 77 files on
+// 2026-12-27, 60 use conditional_pipes_config, 17 use reducing_pipes_config,
+// none uses both and none the runtime root. Reading only one would silently
+// measure part of the corpus.
 func instancesIn(raw []byte, file string) ([]Instance, error) {
 	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -203,8 +201,9 @@ func (c *Corpus) ByOperator() map[string]int {
 // **Instance-level holdout leaks and file-level does not.** Transformation
 // instances within one .pc.json share channel names, column vocabularies and
 // house idiom, so holding out an instance whose siblings sit in the few-shot
-// pool hands over most of the answer. With 45 live files the split is coarse,
-// and coarse is the honest option.
+// pool hands over most of the answer. With a corpus of tens of files the split
+// is coarse, and coarse is the honest option. It holds only while no document is
+// in the corpus twice, which is why LoadCorpus leaves out installed copies.
 type Split struct {
 	HeldOut []string
 	Train   []string
@@ -412,32 +411,4 @@ func replace(node any, path []Step, value any) error {
 	}
 	m[last.Key] = value
 	return nil
-}
-
-// jetstoreOwnedAssets reads the names JetStore installed into dir, from the
-// manifest `install_workspace_assets` writes beside them.
-//
-// A missing manifest is not an error: it is a workspace the installer has not
-// run against, which has no JetStore assets in it to exclude. That is the state
-// of a fresh clone, and reading it as "exclude nothing" is what makes the corpus
-// the same size before and after an install rather than only after one.
-func jetstoreOwnedAssets(dir string) (map[string]bool, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, workspace_assets.ManifestName))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("reading the asset manifest in %s: %w", dir, err)
-	}
-	var m struct {
-		Assets map[string]string `json:"assets"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("parsing the asset manifest in %s: %w", dir, err)
-	}
-	owned := make(map[string]bool, len(m.Assets)+1)
-	for name := range m.Assets {
-		owned[name] = true
-	}
-	return owned, nil
 }

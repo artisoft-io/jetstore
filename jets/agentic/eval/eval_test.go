@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	workspace_assets "github.com/artisoft-io/jetstore/jets/workspace_assets"
 )
 
 // --- what the report may and may not say -----------------------------------
@@ -354,6 +356,56 @@ func TestAgainstTheRealCorpus(t *testing.T) {
 	if head*100/len(c.Instances) < 70 {
 		t.Errorf("the two head operators are %d%% of %d instances; the skew the reporting rules assume has changed",
 			head*100/len(c.Instances), len(c.Instances))
+	}
+}
+
+// What an install wrote into a workspace is not corpus, whichever of the two
+// kinds of manifest records it, and the workspace's own files beside it are.
+func TestLoadCorpus_LeavesOutWhatWasInstalled(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(root, "workspaces", filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const doc = `{"conditional_pipes_config": [{"apply": [{"type":"map_record"}]}]}`
+	// The workspace that publishes a package, and one that takes it: one file as
+	// published, and one of an earlier release, which no comparison of contents
+	// would recognise.
+	write("reference_ws/pipes_config/pkg_a.pc.json", doc)
+	write("reference_ws/pipes_config/pkg_b.pc.json", doc+"\n")
+	write("client_ws/pipes_config/pkg_a.pc.json", doc)
+	write("client_ws/pipes_config/pkg_b.pc.json", doc+"\n\n")
+	write("client_ws/asset_packages/example_pkg.manifest.json", `{"package": "example_pkg", "version": "1.0.0",
+		"assets": {"pipes_config/pkg_a.pc.json": "h1", "pipes_config/pkg_b.pc.json": "h2"}}`)
+	// JetStore's own asset, and what the client wrote: beside it, and in a folder
+	// under a name JetStore installs elsewhere.
+	write("client_ws/pipes_config/jets_loader.pc.json", doc)
+	write("client_ws/pipes_config/"+workspace_assets.ManifestName, `{"assets": {"jets_loader.pc.json": "h3"}}`)
+	write("client_ws/pipes_config/own.pc.json", doc)
+	write("client_ws/pipes_config/sub/jets_loader.pc.json", doc)
+
+	c, err := LoadCorpus(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.Files, "\n")
+	want := strings.Join([]string{
+		"workspaces/client_ws/pipes_config/own.pc.json",
+		"workspaces/client_ws/pipes_config/sub/jets_loader.pc.json",
+		"workspaces/reference_ws/pipes_config/pkg_a.pc.json",
+		"workspaces/reference_ws/pipes_config/pkg_b.pc.json",
+	}, "\n")
+	if got != want {
+		t.Errorf("the corpus is\n%s\nwant\n%s", got, want)
+	}
+	if len(c.Instances) != 4 {
+		t.Errorf("%d instances, want one per file", len(c.Instances))
 	}
 }
 
