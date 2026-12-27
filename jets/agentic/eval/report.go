@@ -2,10 +2,16 @@
 // reporting rules.
 //
 // **The rules are constraints on what may be said, not formatting.** They exist
-// because the corpus is skewed — map_record and partition_writer are 83% of 458
-// transformation instances, and nine operators have four instances or fewer —
-// so the obvious summary of a run would report the health of two operators and
-// conceal thirteen. The rules, accepted 2026-08-18:
+// because the corpus is skewed: a few operators hold nearly all of its
+// transformation instances and half of them hold next to none, so the obvious
+// summary of a run would report the health of the few and conceal the rest.
+// Which few is a fact about the corpus on a day and not about the rules. When
+// they were accepted, on 2026-08-18, map_record and partition_writer were 83% of
+// 458 instances; on 2026-12-27 aggregate alone is 43% of 1661, those two are
+// 42%, and the least common 8 of the 17 operators hold 0.7% between them, two
+// instances each at most. So no rule names an operator, and what they need of the
+// corpus is one property, concealedOperators, which the report states from its own
+// figures and TestAgainstTheRealCorpus checks. The rules:
 //
 //   - **Per operator, with denominators visible.** A rate without its
 //     denominator is unreadable when the denominators differ by two orders of
@@ -19,8 +25,8 @@
 //     is a measurement; untested is the absence of one, and clustering is the
 //     case (its only instance was deleted).
 //   - **Every figure records which side of the template transition it came
-//     from**, because templates absorb the fat head and leave the model the
-//     thin tail: a rate from before and a rate from after are two different
+//     from**, because templates write what is repeated and leave the model
+//     what is not: a rate from before and a rate from after are two different
 //     populations.
 //
 // These are enforced here rather than left to whoever writes the summary. A
@@ -54,11 +60,11 @@ type Era string
 
 const (
 	// EraPreTemplates is before the template mechanism exists. The model
-	// is asked for everything, including the repetitive head.
+	// is asked for everything, including what is repeated.
 	EraPreTemplates Era = "pre_templates"
-	// EraPostTemplates is after it. Templates handle the head deterministically,
-	// so what reaches the model is the thin tail — the product improves while
-	// measured task difficulty rises.
+	// EraPostTemplates is after it. Templates write what is repeated
+	// deterministically, so what reaches the model is the remainder — the
+	// product improves while measured task difficulty rises.
 	EraPostTemplates Era = "post_templates"
 )
 
@@ -119,9 +125,10 @@ func (r OperatorResult) Line() string {
 //
 // **There is deliberately no total, and its absence is the design.** The rules
 // ban an aggregate compile-pass figure outright — not "discouraged", and not
-// "acceptable beside the breakdown". Two operators are 83% of the corpus, so
-// any total is those two wearing a coat, and it is the number that would
-// travel. A related point is that a compile-pass percentage arrives
+// "acceptable beside the breakdown". A few operators hold nearly all of the
+// corpus, so any total is those few wearing a coat, and it is the number that
+// would travel. String says so with the report's own figures
+// (noAggregateLine). A related point is that a compile-pass percentage arrives
 // somewhere as a quality claim; the defence is not having one to quote.
 //
 // A caller that genuinely needs one number for a specific purpose should
@@ -211,7 +218,64 @@ func (r *Report) String() string {
 	for _, op := range ops {
 		b.WriteString("  " + op.Line() + "\n")
 	}
-	b.WriteString("\nNo aggregate figure is published: two operators are 83% of the corpus, " +
-		"so a total reports their health and conceals the rest (decision 13).\n")
+	b.WriteString("\n" + noAggregateLine(ops) + "\n")
 	return b.String()
+}
+
+// concealedShare is the most of the corpus the less common half of the
+// operators may hold for a total to conceal them. At a tenth, a model that
+// failed every one of their cases would still move a total over the corpus by no
+// more than ten points; operators evenly spread hold a half.
+const concealedShare = 0.10
+
+// concealedOperators is the property the reporting rules rest on: the less
+// common half of the operators with live instances (rounded down), how many
+// operators that is of how many, the share of the live instances they hold, and
+// whether that share is small enough that a total would conceal their failing.
+//
+// **It is the tail that is measured and not the head**, because the head is what
+// changes. The first version of this check asked whether map_record and
+// partition_writer were 70% of the corpus, and went red on 2026-12-16 when the
+// commonest operator became a third one: the skew was as strong as ever and the
+// check had named the wrong operators. This asks nothing about which operators
+// are common or how many instances there are, so the corpus can grow by any
+// amount and it holds until the instances are spread over the operators.
+func concealedOperators(live map[string]int) (tail, of int, share float64, concealed bool) {
+	counts := make([]int, 0, len(live))
+	total := 0
+	for _, n := range live {
+		if n > 0 {
+			counts = append(counts, n)
+			total += n
+		}
+	}
+	tail, of = len(counts)/2, len(counts)
+	if tail == 0 {
+		return tail, of, 0, false
+	}
+	sort.Ints(counts)
+	held := 0
+	for _, n := range counts[:tail] {
+		held += n
+	}
+	share = float64(held) / float64(total)
+	return tail, of, share, share <= concealedShare
+}
+
+// noAggregateLine says why the report has no total. The figures are the
+// report's own, because a sentence quoting the corpus as it was one day is read
+// as describing the run it is printed under.
+func noAggregateLine(ops []OperatorResult) string {
+	live := map[string]int{}
+	for _, op := range ops {
+		live[op.Operator] = op.LiveInstances
+	}
+	const none = "No aggregate figure is published"
+	tail, of, share, concealed := concealedOperators(live)
+	if !concealed {
+		return none + ": each operator is read on its own line, against its own denominator."
+	}
+	return fmt.Sprintf("%s: the %d least common of these %d operators hold %.1f%% of the live "+
+		"instances, so a total would read nearly the same with every one of them failing.",
+		none, tail, of, 100*share)
 }
