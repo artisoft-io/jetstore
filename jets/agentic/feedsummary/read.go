@@ -145,7 +145,16 @@ func Read(ctx context.Context, db observe.DB, inc *audit.Incident) (*Input, erro
 			return nil, err
 		}
 	}
-	in.Condition = conditionOf(fc, inc.IncidentId, inc.SessionId, inc.Locus)
+	var held []triage.ConditionMember
+	in.Condition, held = conditionOf(fc, inc.IncidentId, inc.SessionId, inc.Locus)
+	if len(held) > 1 {
+		// Several deliveries: what each measured, from their stored findings.
+		found, err := readHeldFindings(ctx, db, held)
+		if err != nil {
+			return nil, err
+		}
+		in.Condition.Ranges = rangesOf(found, required)
+	}
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("incident %s: %w", inc.IncidentId, err)
 	}
@@ -354,21 +363,22 @@ func parseFinding(a observe.Anomaly, required []string) (Finding, bool) {
 // feedcondition. Which incident each position belongs to is feedcondition's
 // Resolve, the rule shadow triage writes by, applied to every position of the
 // condition: so the summary names the deliveries the writer joined to this
-// incident and no other reading of them. It reads nothing, and returns nil when
-// no condition of the feed holds the session at the locus.
+// incident and no other reading of them. It returns those deliveries beside the
+// condition, in the feed's order. It reads nothing, and returns nil when no
+// condition of the feed holds the session at the locus.
 //
 // **An incident carrying the feed's key is found by it** when its own session
 // is no position, its delivery deleted with its session: the condition is the
 // one holding it by its position, and the incident before it the latest that
 // condition holds before it, by position.
-func conditionOf(f *feedcondition.Feed, incident, session, locus string) *Condition {
+func conditionOf(f *feedcondition.Feed, incident, session, locus string) (*Condition, []triage.ConditionMember) {
 	self := f.IncidentById(incident)
 	c := triage.ConditionAt(f.Conditions, session, locus)
 	if c == nil && self != nil {
 		c = f.ConditionOf(self)
 	}
 	if c == nil {
-		return nil
+		return nil, nil
 	}
 	if self == nil {
 		self = &feedcondition.Incident{IncidentId: incident, SessionId: session, Locus: locus}
@@ -382,7 +392,7 @@ func conditionOf(f *feedcondition.Feed, incident, session, locus string) *Condit
 		if !c.First().Delivery {
 			out.Unregistered = 1
 		}
-		return out
+		return out, c.Members[:1]
 	}
 
 	// The incident each position belongs to, or "" for none yet.
@@ -411,10 +421,12 @@ func conditionOf(f *feedcondition.Feed, incident, session, locus string) *Condit
 	}
 	slices.Sort(out.Others)
 	if len(held) == 0 {
-		return nil
+		return nil, nil
 	}
 	out.Held = len(held)
+	members := make([]triage.ConditionMember, 0, len(held))
 	for _, i := range held {
+		members = append(members, c.Members[i])
 		if !c.Members[i].Delivery {
 			out.Unregistered++
 		}
@@ -471,5 +483,5 @@ func conditionOf(f *feedcondition.Feed, incident, session, locus string) *Condit
 			}
 		}
 	}
-	return out
+	return out, members
 }

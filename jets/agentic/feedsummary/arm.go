@@ -19,7 +19,8 @@ import (
 const armSystem = `You write a short summary of a feed incident for the operations team that receives a client's data feeds.
 The facts are in the JSON document the user sends, and nothing else is known.
 Say which feed, what departed from its declaration and when it was found; give the ranked readings in their order with their confidence; and give the declaration's author and age as the case against every reading.
-Use only names, numbers and dates that appear in the document. Do not name a check that is not in has_Findings or a cause that is not in has_Readings. Do not speculate.
+When has_Ranges is in the document the incident stands for several deliveries: for each measurement in it, give the lowest and highest value, or the one value when Same is set, and in how many of the deliveries it was found.
+Use only names, numbers and dates that appear in the document. Do not name a check that is not in has_Findings or has_Ranges, or a cause that is not in has_Readings. Do not speculate.
 Reply as JSON: {"summary": "<the summary>"}.`
 
 // armSchema constrains the reply to one string.

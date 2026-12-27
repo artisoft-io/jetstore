@@ -239,6 +239,11 @@ type Condition struct {
 	// evidence that triage has not reached.
 	Others   []string
 	Unraised int
+	// Ranges are what each measurement took across the deliveries held, from
+	// the findings stored on them; empty when the incident holds one delivery,
+	// whose findings are Input.Findings. A delivery of the condition that
+	// belongs to another incident, or to none yet, is not counted.
+	Ranges []MeasureRange
 	// Previous is the incident before this one at the locus.
 	Previous Previous
 }
@@ -344,6 +349,14 @@ func (in *Input) Validate() error {
 		for _, v := range []string{c.Verdict, c.Previous.Verdict} {
 			if v != "" && !slices.Contains(audit.VerdictStatuses, v) {
 				return fmt.Errorf("verdict %q is not a verdict status", v)
+			}
+		}
+		if len(c.Ranges) > 0 && c.Held < 2 {
+			return fmt.Errorf("ranges are given over %d deliveries", c.Held)
+		}
+		for i := range c.Ranges {
+			if err := c.Ranges[i].validate(c.Held); err != nil {
+				return err
 			}
 		}
 		ids := append(slices.Clone(c.Others), c.EndedInto, c.Previous.IncidentID)

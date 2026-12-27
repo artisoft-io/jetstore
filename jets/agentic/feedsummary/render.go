@@ -207,6 +207,17 @@ func (in *Input) Document() map[string]any {
 
 	if c := in.Condition; c != nil {
 		conditionNode(m, c)
+		// Present only for an incident holding several deliveries, so that the
+		// document of an incident holding one is what it was.
+		if len(c.Ranges) > 0 {
+			ranges := make([]any, 0, len(c.Ranges))
+			for i := range c.Ranges {
+				r := &c.Ranges[i]
+				ranges = append(ranges, rangeNode(r, c.Held, pw))
+				flag(m, "Ranges_Partial", r.Carrying < c.Held)
+			}
+			m["has_Ranges"] = ranges
+		}
 	}
 	if in.OtherFeeds > 0 {
 		m["Other_Feeds"] = in.OtherFeeds
