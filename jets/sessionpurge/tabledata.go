@@ -114,15 +114,16 @@ type tableDataCandidate struct {
 const claimSetHoldPrerequisitesStmt = `SELECT to_regclass('jetsapi.claim_set_summary') IS NOT NULL,
 	to_regclass('jetsapi.agentic_detection_run') IS NOT NULL`
 
-// claimSetFeedsStmt reads the feeds whose profile names a claim table, read
-// through to_jsonb of the row as jets/agentic/feedprofile reads it, so it runs
-// against a database whose source_config has no feed_profile_json.
-const claimSetFeedsStmt = `SELECT DISTINCT sc.client, sc.table_name,
+// claimSetFeedsStmt reads the feeds whose profile names a claim table and when
+// each one's source configuration was last saved. The profile is read through
+// to_jsonb of the row, as jets/agentic/feedprofile reads it, so it runs against a
+// database whose source_config has no feed_profile_json.
+const claimSetFeedsStmt = `SELECT sc.client, sc.table_name, sc.last_update::timestamptz,
 		to_jsonb(sc) -> 'feed_profile_json' -> 'claim_set' ->> 'table'
 	FROM jetsapi.source_config sc
 	WHERE jsonb_typeof(to_jsonb(sc) -> 'feed_profile_json' -> 'claim_set') = 'object'
 		AND (to_jsonb(sc) -> 'feed_profile_json' -> 'claim_set' ->> 'table') <> ''
-	ORDER BY 3, 1, 2`
+	ORDER BY 4, 1, 2`
 
 // claimSetRunsStmt reads the feed_detect runs that ended ok ($1 the command, $2
 // the status) and started after $3. The summary is read as text and parsed here
@@ -150,7 +151,12 @@ const claimSetDeliveredFeedsStmt = `SELECT DISTINCT d.id, ir.table_name
 	WHERE ir.table_name IS NOT NULL`
 
 // claimSetFeed is a feed whose stored profile names a claim table.
-type claimSetFeed struct{ client, tableName string }
+type claimSetFeed struct {
+	client, tableName string
+	// saved is its source configuration's last_update; zero where it has none,
+	// which is before every run.
+	saved time.Time
+}
 
 // claimSetTable is a claim table, its quoted identifier, and the feeds naming it.
 type claimSetTable struct {
@@ -178,10 +184,13 @@ type claimSetRun struct {
 //  3. no feed_detect run recorded in jetsapi.agentic_detection_run started after
 //     the session's rows were loaded (tableDataCandidate.loaded), read the
 //     deliveries registered since then (claimSetRun.readTo), ended ok, was not a
-//     dry run, and covered the session (covers). A run that did and wrote no
-//     summary of the session never will, as its feed's profile stands, so the
-//     session is released: another run had loaded the delivery it read, its feed
-//     has no valid profile, or its own run failed. feed_detect judges a failed
+//     dry run, and covered the session: its feed was in the run's scope, and its
+//     feed's source configuration was not saved since (covers). A run that did
+//     and wrote no summary of the session never will, so the session is released:
+//     another run had loaded the delivery it read, its feed has no valid profile,
+//     or its own run failed. A feed saved since the run may have been given its
+//     profile, or a corrected one, and the next run summarises from it the
+//     deliveries this one could not. feed_detect judges a failed
 //     run's claims and never summarises them, since they may be part of a load;
 //     and no later run finds them complete, because a run's status is final once
 //     its session is registered and resubmitting it makes another session, which
@@ -189,6 +198,13 @@ type claimSetRun struct {
 //
 // The unlimited daily run reads to its start, less the seconds between reading
 // its clock and recording itself; a session loaded within them waits for the next.
+//
+// Any save of a source configuration counts, since the row does not say whether
+// its profile changed: loading a client's configuration deletes the rows and
+// inserts them again, so its feeds' sessions wait for the next run. The save is
+// known by last_update, which the Source Configuration screen and that load both
+// move; a statement that updates feed_profile_json and leaves last_update alone
+// is not seen, and its feed's sessions are released as before it.
 //
 // Deleting a held session's claim rows would leave its delivery with no summary
 // to be judged from, ever. The hold never outlasts RETENTION_DAYS: the session
@@ -220,7 +236,8 @@ func readClaimSetHold(ctx context.Context, db Querier) (hold claimSetHold, err e
 	var skipped []string
 	at := map[string]int{} // position in tables, by identifier
 	var client, tableName, name string
-	_, err = pgx.ForEachRow(rows, []any{&client, &tableName, &name}, func() error {
+	var saved *time.Time
+	_, err = pgx.ForEachRow(rows, []any{&client, &tableName, &saved, &name}, func() error {
 		var ident string
 		switch parts := strings.Split(name, "."); len(parts) {
 		case 1:
@@ -239,7 +256,11 @@ func readClaimSetHold(ctx context.Context, db Querier) (hold claimSetHold, err e
 			at[ident] = i
 			tables = append(tables, claimSetTable{ident: ident})
 		}
-		tables[i].feeds = append(tables[i].feeds, claimSetFeed{client: client, tableName: tableName})
+		feed := claimSetFeed{client: client, tableName: tableName}
+		if saved != nil {
+			feed.saved = *saved
+		}
+		tables[i].feeds = append(tables[i].feeds, feed)
 		return nil
 	})
 	if err != nil {
@@ -336,7 +357,7 @@ func (h claimSetHold) held(ctx context.Context, db Querier, cands []tableDataCan
 		return nil, fmt.Errorf("while reading the feed_detect runs: %w", err)
 	}
 	feeds := map[string][]string{} // the feeds each session's deliveries are of
-	if slices.ContainsFunc(runs, func(r claimSetRun) bool { return r.scope != nil }) {
+	if len(runs) > 0 {
 		if rows, err = db.Query(ctx, claimSetDeliveredFeedsStmt, ids); err != nil {
 			return nil, fmt.Errorf("while reading the feeds of the sessions' deliveries: %w", err)
 		}
@@ -352,7 +373,7 @@ func (h claimSetHold) held(ctx context.Context, db Querier, cands []tableDataCan
 	held := map[string]bool{}
 	for _, c := range with {
 		held[c.id] = !slices.ContainsFunc(runs, func(r claimSetRun) bool {
-			return r.readTo.After(c.loaded) && h.covers(r.scope, c, feeds[c.id])
+			return r.readTo.After(c.loaded) && h.covers(r, c, feeds[c.id])
 		})
 	}
 	return held, nil
@@ -385,23 +406,25 @@ func claimSetRunOf(started time.Time, summary string) (run claimSetRun, ok bool)
 	return run, true
 }
 
-// covers reports whether a run of the scope read every feed the session's claim
-// rows may be of. In each claim table holding its rows, those are the feeds
-// naming the table that its deliveries are of (claimSetDeliveredFeedsStmt), or,
-// where they are of none of them, every feed that names it: a claim table can be
-// shared by several clients' feeds, and its rows do not name theirs. The
-// session's own client is not read: a delivery can be registered and mapped
-// under a client that is not its feed's and has a feed on the same table.
-func (h claimSetHold) covers(scope *detectrun.Scope, c tableDataCandidate, delivered []string) bool {
-	if scope == nil {
-		return true
+// covers reports whether the run read every feed the session's claim rows may be
+// of, as its source configuration stands: the feed was in the run's scope, and
+// was last saved before the time the run read to. In each claim table holding its
+// rows, those are the feeds naming the table that its deliveries are of
+// (claimSetDeliveredFeedsStmt), or, where they are of none of them, every feed
+// that names it: a claim table can be shared by several clients' feeds, and its
+// rows do not name theirs. The session's own client is not read: a delivery can
+// be registered and mapped under a client that is not its feed's and has a feed
+// on the same table.
+func (h claimSetHold) covers(run claimSetRun, c tableDataCandidate, delivered []string) bool {
+	read := func(f claimSetFeed) bool {
+		return run.readTo.After(f.saved) && run.scope.Covers(f.client, f.tableName)
 	}
 	for _, i := range c.claimTables {
 		feeds := h.tables[i].feeds
 		of := func(f claimSetFeed) bool { return slices.Contains(delivered, f.tableName) }
 		known := slices.ContainsFunc(feeds, of)
 		for _, f := range feeds {
-			if (!known || of(f)) && !scope.Covers(f.client, f.tableName) {
+			if (!known || of(f)) && !read(f) {
 				return false
 			}
 		}

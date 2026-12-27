@@ -79,7 +79,15 @@ the detection time a run recorded, so that a limited run does not release claims
   that feed from the file's profile, which may name other columns or another table than the stored
   one. It judged the other feeds from their stored profiles, and releases theirs;
 - a run with none of these flags releases every session loaded before it, as does a run recorded
-  before scopes were.
+  before scopes were, but not those of a feed whose source configuration was saved after it.
+
+**Whatever its flags, a run releases nothing of a feed whose source configuration was saved after the
+time the run read to**, its start or an earlier `-as-of`. The feed may have been given its profile
+since, or a corrected one, and the next run then summarises the deliveries still in the database. Any
+save counts, whether or not it changed the profile, and so does loading the client's configuration,
+which writes its source configurations again: the feed's claims are kept until the next daily run that
+ends ok. If you change a feed's profile with an SQL statement instead, set `last_update = now()` in
+the same statement, or the claims an earlier run read are released as if nothing had changed.
 
 The daily run has none of them, so what a limited run leaves held, the next daily run that ends ok
 releases. `-since`, `-late`, `-from` and `-step` hold nothing back: they choose the deliveries a run

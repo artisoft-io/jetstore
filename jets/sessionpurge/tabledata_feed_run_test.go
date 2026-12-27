@@ -22,7 +22,8 @@ import (
 // feedRunDB is a database holding the feed fixture with its claims under the
 // sessions of the pipeline runs that read the registrations, each such session
 // registered as a status update registers it, one hour after its delivery
-// arrived, and with the agentic layer's tables.
+// arrived, and with the agentic layer's tables. Every source configuration was
+// saved before the first delivery.
 func feedRunDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := purgetest.DB(t, testDB)
@@ -32,6 +33,7 @@ func feedRunDB(t *testing.T) *pgxpool.Pool {
 	if err := audit.InstallSchema(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	purgetest.Exec(t, pool, `UPDATE jetsapi.source_config SET last_update = '2020-01-01'`)
 	purgetest.Exec(t, pool, `UPDATE jetsapi.pipeline_execution_status
 		SET last_update = to_timestamp(input_session_id::bigint / 1000.0) + interval '1 hour'`)
 	purgetest.Exec(t, pool, `INSERT INTO jetsapi.session_registry
@@ -150,8 +152,8 @@ func TestTableDataPurgeAfterARunOfAnotherClient(t *testing.T) {
 	// client_x has a feed on the same claim table, and the deliveries of feed
 	// were registered and mapped under it.
 	purgetest.Exec(t, pool, `INSERT INTO jetsapi.source_config (object_type, client, org, table_name, domain_keys,
-			input_format, is_cumulative, user_email, feed_profile_json)
-		SELECT object_type, 'client_x', org, 'feed_x', domain_keys, input_format, is_cumulative, user_email, feed_profile_json
+			input_format, is_cumulative, user_email, feed_profile_json, last_update)
+		SELECT object_type, 'client_x', org, 'feed_x', domain_keys, input_format, is_cumulative, user_email, feed_profile_json, last_update
 		FROM jetsapi.source_config WHERE table_name = $1`, feed.TableName)
 	var want []string
 	for _, d := range feed.Deliveries {
@@ -270,5 +272,35 @@ func TestTableDataPurgeHoldsWhatALaterRunOfTheSessionLoaded(t *testing.T) {
 	runFeedDetect(t, pool, "after", asOf.AddDate(0, 0, 1), asOf.AddDate(0, 0, 1).Add(time.Second))
 	if held := purgeAll(t, pool); slices.Contains(held, id) {
 		t.Error("the session is held after a run that read it")
+	}
+}
+
+// A run made while a feed had no profile read none of its claims. Once the feed
+// is given one, the next run summarises every delivery still in the database, so
+// the claims are held from the earlier run until then, and no other feed's are.
+func TestTableDataPurgeHoldsAFeedGivenItsProfileAfterTheRun(t *testing.T) {
+	pool := feedRunDB(t)
+	feed, _ := feedfixture.FeedByTable(feedfixture.SiblingIncremental)
+	purgetest.Exec(t, pool, `CREATE TABLE public.declared AS SELECT feed_profile_json AS profile
+		FROM jetsapi.source_config WHERE table_name = $1`, feed.TableName)
+	purgetest.Exec(t, pool, `UPDATE jetsapi.source_config SET feed_profile_json = NULL WHERE table_name = $1`, feed.TableName)
+	at := feedfixture.Clock
+	runFeedDetect(t, pool, "before", at, at.Add(time.Second))
+	purgetest.Exec(t, pool, `UPDATE jetsapi.source_config SET feed_profile_json = (SELECT profile FROM public.declared),
+		last_update = $2::timestamptz WHERE table_name = $1`, feed.TableName, at.Add(time.Hour))
+	var want []string
+	for _, d := range feed.Deliveries {
+		want = append(want, feedfixture.RunSessionOf(d.SessionID))
+	}
+	slices.Sort(want)
+	if got := unsummarised(t, pool); !slices.Equal(got, want) {
+		t.Fatalf("the next run would summarise %v, want the feed's %d", got, len(want))
+	}
+	if held := purgeAll(t, pool); !slices.Equal(held, want) {
+		t.Errorf("%d sessions held, want the feed's %d and no other", len(held), len(want))
+	}
+	runFeedDetect(t, pool, "after", at.AddDate(0, 0, 1), at.AddDate(0, 0, 1).Add(time.Second))
+	if held := purgeAll(t, pool); len(held) != 0 {
+		t.Errorf("%v held after the next run, want none", held)
 	}
 }
