@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -128,15 +129,81 @@ func TestReport_PublishesNoAggregate(t *testing.T) {
 		},
 	}
 	out := r.String()
+	// The breakdown and the sentence saying why there is no total are checked
+	// apart: that sentence has the word "total" in it, and it is always there.
+	body, why, ok := strings.Cut(out, "\nNo aggregate figure is published")
+	if !ok {
+		t.Fatalf("the report does not say why there is no total:\n%s", out)
+	}
 	// 90/104 would be 87% — the flattering number the ban exists to prevent.
-	for _, forbidden := range []string{"87%", "total", "overall", "aggregate compile-pass"} {
-		if strings.Contains(strings.ToLower(out), strings.ToLower(forbidden)) &&
-			!strings.Contains(out, "No aggregate figure is published") {
+	for _, forbidden := range []string{"87%", "90 of 104", "total", "overall", "aggregate"} {
+		if strings.Contains(strings.ToLower(body), forbidden) {
 			t.Errorf("the report contains %q:\n%s", forbidden, out)
 		}
 	}
-	if !strings.Contains(out, "No aggregate figure is published") {
-		t.Errorf("the report does not say why there is no total:\n%s", out)
+	if strings.Contains(why, "87%") {
+		t.Errorf("the sentence refusing a total quotes one:\n%s", out)
+	}
+}
+
+// concealedOperators is what the rules rest on, so it is pinned on the two
+// distributions the corpus has had and on ones where the rules would have
+// nothing to conceal.
+func TestConcealedOperators(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		live      map[string]int
+		tail, of  int
+		concealed bool
+	}{
+		// Two operators at the head, the corpus of 2026-08.
+		{"two at the head", map[string]int{"map_record": 241, "partition_writer": 139, "sort": 30,
+			"merge": 8, "analyze": 4, "distinct": 1}, 3, 6, true},
+		// A third above both, the corpus since 2026-12-16. Neither of the
+		// two is what makes a total misleading.
+		{"another at the head", map[string]int{"aggregate": 707, "map_record": 361, "partition_writer": 340,
+			"sort": 75, "analyze": 5, "distinct": 2, "infer": 1}, 3, 7, true},
+		// The same shape at a hundred times the size: growth alone is not news.
+		{"grown", map[string]int{"aggregate": 70700, "map_record": 36100, "partition_writer": 34000,
+			"sort": 7500, "analyze": 500, "distinct": 200, "infer": 100}, 3, 7, true},
+		// Evenly spread: failing half the operators halves a total.
+		{"evenly spread", map[string]int{"a": 50, "b": 50, "c": 50, "d": 50}, 2, 4, false},
+		{"mildly uneven", map[string]int{"a": 60, "b": 50, "c": 20, "d": 15}, 2, 4, false},
+		// An operator with no instances is untested, not concealed.
+		{"no tail", map[string]int{"a": 50, "clustering": 0}, 0, 1, false},
+		{"empty", nil, 0, 0, false},
+	} {
+		tail, of, share, concealed := concealedOperators(tc.live)
+		if tail != tc.tail || of != tc.of || concealed != tc.concealed {
+			t.Errorf("%s: %d of %d operators hold %.1f%%, concealed %v; want %d of %d, %v",
+				tc.name, tail, of, 100*share, concealed, tc.tail, tc.of, tc.concealed)
+		}
+	}
+}
+
+// The reason a report gives for having no total is taken from its own
+// operators, so it cannot quote a corpus the run was not measured on.
+func TestReport_SaysWhyThereIsNoTotalFromItsOwnFigures(t *testing.T) {
+	report := func(ops ...OperatorResult) string {
+		return (&Report{
+			Era: EraPreTemplates, Model: "m", CaseSource: "s",
+			HeldOutFiles: []string{"a.pc.json"}, Operators: ops,
+		}).String()
+	}
+	skewed := report(
+		OperatorResult{Operator: "aggregate", LiveInstances: 700},
+		OperatorResult{Operator: "map_record", LiveInstances: 296},
+		OperatorResult{Operator: "analyze", LiveInstances: 3},
+		OperatorResult{Operator: "infer", LiveInstances: 1},
+		OperatorResult{Operator: "clustering", LiveInstances: 0})
+	if want := "the 2 least common of these 4 operators hold 0.4% of the live instances"; !strings.Contains(skewed, want) {
+		t.Errorf("the report does not say %q:\n%s", want, skewed)
+	}
+	even := report(
+		OperatorResult{Operator: "map_record", LiveInstances: 10},
+		OperatorResult{Operator: "analyze", LiveInstances: 10})
+	if !strings.Contains(even, "No aggregate figure is published") || strings.Contains(even, "least common") {
+		t.Errorf("a report on evenly spread operators claims a skew it does not have:\n%s", even)
 	}
 }
 
@@ -226,70 +293,65 @@ func TestCoverage_NamesWhatTheSplitCannotMeasure(t *testing.T) {
 	}
 }
 
-// Against the real corpus when it is present. The workspaces are submodules and
-// a prose-only or partial checkout will not have them, so this skips rather
-// than fails.
+// Against the real corpus when it is present.
 //
-// **Nothing here asserts a count, and that is the whole point.** Until
-// 2026-09-11 this test asserted `len(c.Files) == 41` and `len(c.Instances) ==
-// 455` as literals. They are a property of four *other* repositories --
-// the corpus's four workspaces are living workspaces that track
-// real installations -- so every legitimate asset change landed here as a red
-// test. The comment this one replaces was a four-paragraph account of the three
-// times that happened in a month, and a fourth -- an asset change removing two drain pipes,
-// 455 to 453 -- is what retired them. **Its own record is the argument: three
-// false failures and, in that account, not one walker defect.** A detector with
-// that ratio is worse than none, because a test that is red for a legitimate
-// reason is one somebody eventually edits without reading.
+// **Where this runs, and where it does not.** The rule workspaces are
+// repositories of their own, checked out beside this one in a parent checkout.
+// The test reads <parent>/workspaces/*/pipes_config, or $JETS_EVAL_CORPUS_ROOT
+// in the parent's place, and is **skipped where neither has a workspace**: a
+// clone of this repository alone, and a git worktree of it, whose parent folder
+// is not that checkout. A skip checked nothing, and in the summary line of a
+// package it reads as `ok`. Nothing runs it on a schedule: the skew check this
+// had was false from 2026-12-16, and no run with the workspaces in place said so
+// until 2026-12-27. From a worktree, name them:
 //
-// **The two literals were doing three jobs and only one of them wanted an
-// equality**. Each is now served by the thing it actually
-// needed, and each assertion below says which job it is standing in for, so that
-// a future reader does not "restore" a number:
+//	JETS_EVAL_CORPUS_ROOT=<checkout holding workspaces/> go test -count=1 -v \
+//	  -run TestAgainstTheRealCorpus ./jets/agentic/eval/
 //
-//   - **Guard the walker.** `instancesIn` finds `apply` arrays under both
-//     authored roots and at both depths; the first version of it read one shape
-//     and found 257 of them. That is a *relation*, not a count -- the nested
-//     walk finds strictly more than a flat one -- and `flatInstances` below
-//     recomputes the flat number from the same documents on every run, so the
-//     relation is checked rather than remembered.
-//   - **Guard the loader.** A manifest-exclusion bug that drops the corpus must
-//     fail rather than skip. That is a *floor*, and growth cannot break a floor.
-//   - **Be the denominator** every operator-coverage figure in this project
-//     rests on. That is a *measurement*, logged with the run that produced it
-//     and written down with its date.
+// **Always with -count=1.** The corpus lives outside the Go module, so the test
+// cache does not reliably notice when `workspaces/` moves: an `ok` over the old
+// corpus is replayed against the new one, indistinguishable from a real pass.
+// That cost three merges in 2026-09.
 //
-// **What this loses is real, and it is an accepted risk.** A floor and a relation cannot catch
-// a walker that miscounts by a constant; an equality could. What recovers most
-// of it is `TestTheWalkerCountsNestedShapes`, which asserts exact numbers over a
-// committed fixture -- a defect that shows over the shapes the fixture carries
-// is caught exactly, by name and by operator. What is genuinely gone is a defect
-// that only manifests over a shape the corpus has and the fixture does not, and
-// that is the price of not being told the news. The operator canaries and the
-// head-operator skew assertion below are properties rather than counts, predate
-// this phase, and have never gone stale.
+// **Nothing here asserts a count, and that is the whole point.** The corpus is
+// other repositories, living workspaces that track real installations, so a
+// count of it changes on every legitimate change to one of them. Until
+// 2026-09-11 this test asserted two such counts; they gave three false failures
+// in a month and found no walker defect. Each assertion below is the property
+// one of them was standing in for:
 //
-// **The -count=1 hazard is untouched by any of this.** The corpus lives
-// outside the Go module, so nothing in the cache key changes when `workspaces/`
-// moves: an old-corpus `ok` is replayed against a new corpus, and it is
-// indistinguishable from a real pass. That cost three merges in September.
-// **Run this and every corpus-reading test with -count=1.** An invariant that is
-// never re-run is not weaker than a literal that is never re-run; it is exactly
-// as weak.
+//   - **The loader's exclusion** must not empty the corpus. That is a *floor*,
+//     and growth cannot break a floor.
+//   - **The walk** finds strictly more than a flat one does. That is a
+//     *relation*, both sides recomputed from the same documents on every run.
+//   - **The walk reaches each canary operator the documents hold**, asked of
+//     the text of the documents, so a workspace may stop using an operator.
+//   - **No document is loaded twice**, or the split leaks.
+//   - **The skew the reporting rules rest on**, as the share of the less common
+//     operators (concealedOperators), whichever those are.
 //
-// **The figures, measured 2026-09-11 with -count=1 over the four workspaces at
-// the pin this commit records: 41 live files, 453 transformation instances, 14
-// operators.** A flat walk of the same 41 documents finds 257 across 8. They are
-// here as a dated measurement and nothing asserts them.
+// What a floor and a relation cannot catch is a walker that miscounts by a
+// constant. TestTheWalkerCountsNestedShapes recovers most of that, with exact
+// numbers over a committed fixture; a defect that shows only over a shape the
+// corpus has and the fixture has not is an accepted risk.
+//
+// The figures of 2026-12-27, which nothing asserts: 113 files on disk, 77 loaded
+// (34 are an asset package's installed copies and 2 JetStore's own), 1661
+// instances of 17 operators, 276 of them found by the flat walk.
 func TestAgainstTheRealCorpus(t *testing.T) {
 	root := repoRootWithWorkspaces(t)
 	onDisk := pcFilesOnDisk(t, root)
 	if len(onDisk) == 0 {
-		// No corpus in this checkout, which is a prose-only worktree rather than
-		// a defect. Distinguished from an empty *load* deliberately: the second
-		// is what the floor below exists to catch, and reading both as "skip" is
-		// how a loader bug would pass.
-		t.Skipf("no .pc.json under %s/workspaces/*/pipes_config", root)
+		// Distinguished from an empty *load* deliberately: the second is what the
+		// floor below exists to catch, and reading both as "skip" is how a loader
+		// bug would pass.
+		if os.Getenv(corpusRootEnv) != "" {
+			t.Fatalf("%s=%s holds no workspaces/*/pipes_config/**/*.pc.json", corpusRootEnv, root)
+		}
+		t.Skipf("NOT CHECKED: no rule workspace beside this checkout (looked for "+
+			"%s/workspaces/*/pipes_config), so neither the corpus walk nor the skew the reporting "+
+			"rules rest on was checked. Set %s to a checkout holding workspaces/ to check them",
+			root, corpusRootEnv)
 	}
 	c, err := LoadCorpus(root)
 	if err != nil {
@@ -304,58 +366,76 @@ func TestAgainstTheRealCorpus(t *testing.T) {
 		t.Logf("    %-20s %4d", op, byOp[op])
 	}
 
-	// **The floor, standing in for `len(c.Files) == 41`.** Its job is the
-	// loader: `jetstoreOwnedAssets` excludes what the installer's manifest
-	// names, and a bug there -- a manifest that names everything, a comparison
-	// that matches on the wrong field -- empties the corpus silently. 35 is
-	// below every measurement this walk has produced (41 today, 45 and 49 under
-	// two earlier definitions) and far above what any exclusion bug would leave.
-	// **It is deliberately not tight.** A floor that tracks the corpus is an
-	// equality wearing a different operator, and would fail on the next asset a
-	// client adds. What makes the failure diagnosable rather than bare is the
-	// second number: `pcFilesOnDisk` is what the walk was offered, so "loaded 3
-	// of 41" names the exclusion and "loaded 3 of 3" names the checkout.
+	// **The floor.** LoadCorpus leaves out what the install manifests name, and a
+	// bug there -- a manifest that names everything, a comparison that matches on
+	// the wrong field -- empties the corpus silently. 35 is below every
+	// measurement this walk has produced (41 on 2026-09-11, 77 on 2026-12-27) and
+	// far above what an exclusion bug would leave. **It is deliberately not
+	// tight**: a floor that tracks the corpus is an equality wearing a different
+	// operator. The second number in the message is what the walk was offered, so
+	// "loaded 3 of 113" names the exclusion and "loaded 3 of 3" names the checkout.
 	if len(c.Files) < 35 {
-		t.Errorf("the corpus loaded %d of the %d .pc.json on disk; the exclusion is dropping "+
-			"authored configs (the definition is workspaces/*/pipes_config/**, less what "+
-			"the asset manifest names)", len(c.Files), len(onDisk))
+		t.Errorf("the corpus loaded %d of the %d .pc.json on disk; either the exclusion is dropping "+
+			"authored configs (the definition is workspaces/*/pipes_config/**, less what the "+
+			"install manifests name) or most of the workspaces are not checked out", len(c.Files), len(onDisk))
 	}
-	// **The relation, standing in for `len(c.Instances) == 455`.** This is the
-	// defect the instance count was really guarding, stated as the property it
-	// is: the walk must find strictly more than a flat one does. Both numbers
-	// are measured from the same 41 documents in the same run, so the assertion
-	// cannot go stale -- the corpus can grow, shrink or be re-partitioned and
-	// the relation holds as long as the walk still reaches what a flat one
-	// cannot. It fails the moment somebody reduces `instancesIn` to one authored
-	// shape, which is what the first version of it was.
+	// **The relation.** Both numbers are measured from the same documents in the
+	// same run, so the corpus can grow, shrink or be re-partitioned and this holds
+	// as long as the walk still reaches what a flat one cannot. It fails the moment
+	// somebody reduces instancesIn to one authored shape, which is what the first
+	// version of it was.
 	if flat >= len(c.Instances) {
 		t.Errorf("the nested walk finds %d instances and a flat walk of the same documents finds "+
 			"%d; the walk is no longer reaching the apply arrays under conditional overrides "+
 			"(Instance, corpus.go)", len(c.Instances), flat)
 	}
-	// **"ollama" became "infer" on 2026-09-05** when patient_profile.pc.json moved to
-	// the backend-agnostic infer operator, which ResolveInferBackend rewrites into an
-	// ollama or vllm step at startup. The corpus records what was *authored*, so the
-	// only raw ollama instance stopped existing and this canary had to move with it.
-	//
-	// The count did not change -- 459 either way -- because one operator became
-	// another rather than being added or removed, which is why this list caught it and
-	// the instance assertion did not. **That is the argument for the canaries
-	// outliving the literals rather than an aside**: they name what must be
-	// reachable, and a name is not a quantity. infer sits in the same nested apply
-	// array ollama did, so a walk that misses nested arrays still fails here.
-	for _, op := range []string{"map_record", "partition_writer", "infer", "high_freq", "distinct"} {
-		if byOp[op] == 0 {
-			t.Errorf("%s has no instances; nested apply arrays are not being walked", op)
+	// **The canaries: operators the walk must reach where the documents hold
+	// them.** Two that are everywhere, two that are behind a conditional step's
+	// pipes_config (infer, jetrules) and two that are under the reducing root
+	// (high_freq, distinct), so a walk that misses either shape fails here by name.
+	// "Hold them" is asked of the documents' text, independently of the walk,
+	// because three of the six are in one or two files (2026-12-27): a workspace
+	// that stops using an operator is not a walker defect, and the list would
+	// otherwise have to follow it.
+	texts, loadedAs := map[string]string{}, map[string]string{}
+	for _, rel := range c.Files {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[rel] = string(raw)
+		// **No document twice.** SplitFiles divides files, so a document in the
+		// corpus under two names can be held out under one and trained on under
+		// the other. Installed copies were, until 2026-12-27 (LoadCorpus).
+		if other, ok := loadedAs[string(raw)]; ok {
+			t.Errorf("%s and %s are one document loaded twice; a split can hold out one and train "+
+				"on the other", other, rel)
+		}
+		loadedAs[string(raw)] = rel
+	}
+	for _, op := range []string{"map_record", "partition_writer", "infer", "jetrules", "high_freq", "distinct"} {
+		if byOp[op] > 0 {
+			continue
+		}
+		held := regexp.MustCompile(`"type"\s*:\s*"` + op + `"`)
+		for rel, text := range texts {
+			if held.MatchString(text) {
+				t.Errorf("%s has no instances and %s holds one; the walk is not reaching its apply array", op, rel)
+				break
+			}
 		}
 	}
-	// The skew the reporting rules exist because of — asserted, so that if it
-	// ever stops being true the rules can be revisited deliberately. A ratio
-	// rather than a count, which is why it has never gone stale.
-	head := byOp["map_record"] + byOp["partition_writer"]
-	if head*100/len(c.Instances) < 70 {
-		t.Errorf("the two head operators are %d%% of %d instances; the skew the reporting rules assume has changed",
-			head*100/len(c.Instances), len(c.Instances))
+	// **The skew the reporting rules exist because of**, asserted so that when it
+	// stops being true the rules are revisited deliberately. It says the less
+	// common half of the operators hold so little that a total would conceal them,
+	// and nothing about which operators those are.
+	tail, of, share, concealed := concealedOperators(byOp)
+	t.Logf("the %d least common of %d operators hold %.1f%% of the instances", tail, of, 100*share)
+	if !concealed {
+		t.Errorf("the %d least common of %d operators hold %.1f%% of %d instances, more than the %.0f%% "+
+			"below which a total conceals them; the reporting rules publish no total because it would, "+
+			"so read them again (the package comment, report.go)",
+			tail, of, 100*share, len(c.Instances), 100*concealedShare)
 	}
 }
 
@@ -415,13 +495,13 @@ func TestLoadCorpus_LeavesOutWhatWasInstalled(t *testing.T) {
 // **It is a reconstruction of the walk that was wrong, not an invented weaker
 // one.** `Instance`'s doc block (corpus.go) records that the first version read
 // only the top-level pipes of the authored shapes, found 257 instances across 8
-// operators, and undercounted by 44%. This reproduces that exactly -- 257 across
-// 8 on 2026-09-11 -- by descending through *array* structure from the two
+// operators, and undercounted by 44%. This reproduced that exactly, 257 across 8
+// on 2026-09-11, by descending through *array* structure from the two
 // authored roots and stopping at the first object key that is not `apply`. That
 // is the mistake in one sentence: `reducing_pipes_config` is an array of arrays
-// of pipes, so following arrays alone reaches all 257 of its instances, while
+// of pipes, so following arrays alone reaches all its instances, while
 // `conditional_pipes_config[i].pipes_config[j].apply` is behind a named key and
-// is missed entirely. Today that is 196 instances in 25 of the 41 documents.
+// is missed entirely. On 2026-12-27 that is 1385 of the 1661 instances.
 //
 // **Reproducing the historical number is what makes the relation worth
 // asserting.** A flat walk defined as "find nothing" would satisfy `flat <
@@ -482,7 +562,7 @@ func flatInstancesIn(t *testing.T, raw []byte) int {
 // pcFilesOnDisk is every .pc.json under the workspaces, before any exclusion.
 //
 // It exists so that "there is no corpus in this checkout" and "the loader
-// returned nothing" are different outcomes: the first is a prose-only worktree
+// returned nothing" are different outcomes: the first has no workspaces
 // and skips, the second is the bug the floor is for and fails. Reading both off
 // `len(c.Files)`, which is what this test did until 2026-09-11, makes an
 // exclusion bug indistinguishable from a partial checkout -- and the partial
@@ -523,13 +603,16 @@ func sortedOperators(byOp map[string]int) []string {
 	return out
 }
 
+// corpusRootEnv names a checkout holding workspaces/, for a checkout of this
+// repository that has none beside it.
+const corpusRootEnv = "JETS_EVAL_CORPUS_ROOT"
+
 func repoRootWithWorkspaces(t *testing.T) string {
 	t.Helper()
 	// The corpus lives in the *parent* checkout: workspaces/ are submodules of
-	// the parent repository, not of this repo. A worktree that initialised only
-	// jetstore_ai has none, which is why this test skips rather than fails —
-	// and why the override exists, since the parent is not always one level up.
-	if root := os.Getenv("JETS_EVAL_CORPUS_ROOT"); root != "" {
+	// the parent repository, not of this repo. The override exists because the
+	// parent is not always one level up.
+	if root := os.Getenv(corpusRootEnv); root != "" {
 		return root
 	}
 	wd, err := os.Getwd()
@@ -636,7 +719,7 @@ func TestReport_DistinguishesNotRunByTheSplitFromNotRunByTheHarness(t *testing.T
 // **An exact count over a committed fixture is legitimate and an exact count
 // over `workspaces/` is not**, which is the whole of the trade made here. This
 // document is this repository's; it changes when somebody means it to, and the
-// numbers below move in the same commit. The corpus is four other repositories
+// numbers below move in the same commit. The corpus is other repositories
 // tracking real installations, and its numbers move on somebody else's Tuesday.
 //
 // It is not a realistic pipeline and is not trying to be. It carries one of each
@@ -650,7 +733,7 @@ func TestReport_DistinguishesNotRunByTheSplitFromNotRunByTheHarness(t *testing.T
 // The second row is the defect the retired instance count existed to catch, and
 // the third is the one **nothing in the corpus exercises**: measured 2026-09-11,
 // a walk that counts every `apply` array but never recurses *into* an apply
-// element finds all 453 corpus instances, so `instancesIn`'s recursion there is
+// element finds all 453 corpus instances (and all 1661 on 2026-12-27), so `instancesIn`'s recursion there is
 // covered by this fixture alone.
 const nestedShapes = `{
   "conditional_pipes_config": [
@@ -700,7 +783,7 @@ func TestTheWalkerCountsNestedShapes(t *testing.T) {
 	if len(byOp) != 9 {
 		t.Errorf("the walk finds %d operators, want 9: %v", len(byOp), byOp)
 	}
-	// The five instances a flat walk reaches, and the six it does not. This is
+	// The six instances a flat walk reaches, and the five it does not. This is
 	// the relation TestAgainstTheRealCorpus asserts against the live corpus,
 	// pinned to an exact difference here -- so a change that makes the flat walk
 	// and the real one agree fails in a file somebody can read, rather than
