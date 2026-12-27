@@ -71,8 +71,9 @@ func TestAnomaliesDeletedWithTheirSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, r := range map[string]Report{"user": user, "retention": purge} {
-		if r.Done != 1 || r.Rows["jetsapi.anomaly"] != 3 || r.Rows["jetsapi.run_finding"] != 3 {
-			t.Errorf("the %s deletion: %+v, want one session with 3 anomalies and 3 run verdicts", name, r)
+		if r.Done != 1 || r.Rows["jetsapi.anomaly"] != 3 || r.Rows["jetsapi.run_finding"] != 3 ||
+			r.Rows["jetsapi.incident_join"] != 2 {
+			t.Errorf("the %s deletion: %+v, want one session with 3 anomalies, 3 run verdicts and 2 joins", name, r)
 		}
 	}
 	for id, want := range map[string]int64{"ret": 0, "usr": 0, "keep": 3} {
@@ -81,6 +82,10 @@ func TestAnomaliesDeletedWithTheirSession(t *testing.T) {
 		}
 		if n := count(t, pool, `SELECT count(*) FROM jetsapi.run_finding WHERE session_id = $1`, id); n != want {
 			t.Errorf("%d run verdicts left on %s, want %d", n, id, want)
+		}
+		if n := count(t, pool, `SELECT count(*) FROM jetsapi.incident_join WHERE session_id = $1`, id); (n == 2) != (want > 0) ||
+			(want == 0 && n != 0) {
+			t.Errorf("%d joins left on %s", n, id)
 		}
 	}
 	if n := count(t, pool, `SELECT count(*) FROM jetsapi.incident`); n != 3 {

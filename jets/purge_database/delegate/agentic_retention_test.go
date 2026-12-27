@@ -56,7 +56,9 @@ func n(t *testing.T, pool *pgxpool.Pool, stmt string, args ...any) int64 {
 }
 
 // seedAgentic writes, on a session, two anomalies, the run verdicts at one
-// locus, and an incident with three hypotheses, two events and a remediation.
+// locus, its finding's join to another session's incident, and an incident with
+// three hypotheses, two events, a remediation and a join of another session's
+// finding.
 func seedAgentic(t *testing.T, pool *pgxpool.Pool, session string) string {
 	t.Helper()
 	for _, id := range []string{"a1", "a2"} {
@@ -90,6 +92,8 @@ func seedAgentic(t *testing.T, pool *pgxpool.Pool, session string) string {
 	purgetest.Exec(t, pool, `INSERT INTO jetsapi.remediation
 		(remediation_id, incident_ref, autonomy_tier_required, reversibility, remediation_approval_state)
 		VALUES ($1, $2, 'T2', 'fully_reversible', 'draft')`, "r-"+inc, inc)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.incident_join (incident_ref, session_id, locus, joined_at)
+		VALUES ('inc_other_worker_failed', $1, 'worker_failed', now()), ($2, 'other', 'worker_failed', now())`, session, inc)
 	return inc
 }
 
@@ -103,6 +107,8 @@ func agenticRows(t *testing.T, pool *pgxpool.Pool, session string) map[string]in
 		"hypothesis":     n(t, pool, `SELECT count(*) FROM jetsapi.hypothesis WHERE hypothesis_incident_ref = $1`, inc),
 		"incident_event": n(t, pool, `SELECT count(*) FROM jetsapi.incident_event WHERE event_incident_ref = $1`, inc),
 		"remediation":    n(t, pool, `SELECT count(*) FROM jetsapi.remediation WHERE incident_ref = $1`, inc),
+		"incident_join": n(t, pool, `SELECT count(*) FROM jetsapi.incident_join WHERE incident_ref = $1 OR session_id = $2`,
+			inc, session),
 	}
 }
 
@@ -127,17 +133,19 @@ func TestThePurgeDeletesAnomaliesAndSweepsIncidents(t *testing.T) {
 	inc := seedAgentic(t, pool, "expired")
 	seedAgentic(t, pool, "recent")
 	full := map[string]int64{"anomaly": 2, "run_finding": 1, "incident": 1, "hypothesis": 3, "incident_event": 2,
-		"remediation": 1}
+		"remediation": 1, "incident_join": 2}
 
 	dry := purgeLogged(t, pool, purgeConfig{RetentionDays: 30, DryRun: true, Now: now, Deadline: now.Add(runBudget)})
 	wantLines(t, dry,
 		"   DRY RUN, nothing written: 2 rows from jetsapi.anomaly",
 		"   DRY RUN, nothing written: 1 rows from jetsapi.run_finding",
+		"   DRY RUN, nothing written: 1 rows from jetsapi.incident_join",
 		"Incident retention: DRY RUN, nothing written: 1 incidents whose own session is no longer held: 1 deleted, "+
 			"0 kept (a delivery or run still held is placed in them), 0 failed, 0 not reached before the deadline",
 		"   incident retention: DRY RUN, nothing written: 3 rows from jetsapi.hypothesis",
 		"   incident retention: DRY RUN, nothing written: 2 rows from jetsapi.incident_event",
 		"   incident retention: DRY RUN, nothing written: 1 rows from jetsapi.remediation",
+		"   incident retention: DRY RUN, nothing written: 1 rows from jetsapi.incident_join",
 		"   incident retention: DRY RUN, nothing written: 1 rows from jetsapi.incident",
 		"Agent audit retention: AGENT_AUDIT_RETENTION_DAYS is not set, the audit trail is kept")
 	for _, s := range []string{"expired", "recent"} {

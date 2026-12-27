@@ -219,7 +219,8 @@ Terminal state reporting for every state machine.
 Deletes sessions past the retention window, and the agentic rows nothing still held stands for.
 
 - **What goes with a session**: every row of it, in every table, the detectors' readings of it
-  (`jetsapi.anomaly`) and shadow triage's verdicts on its runs (`jetsapi.run_finding`) included,
+  (`jetsapi.anomaly`), shadow triage's verdicts on its runs (`jetsapi.run_finding`) and the record
+  of its findings joined to an incident on another session (`jetsapi.incident_join`) included,
   except its **input registrations**: its `jetsapi.input_registry` rows are **marked deleted**
   (`deleted_at` set) and kept, so a run that read the session, live or archived, still resolves its
   input (the schema provider of its main input, its client, org and object type), and a later
@@ -270,9 +271,9 @@ Deletes sessions past the retention window, and the agentic rows nothing still h
   [the coordinator map](/docs/install/planning/ingest-data-flow/) for the rule.
 - **When an incident goes**: after the sessions, in the same run, the purge deletes each incident no
   session it stands for is still held: its own session is gone (no registration, run, input or
-  reading left) and no delivery or run still held is placed in it. Its hypotheses, remediations and
-  events go with it, one transaction per incident. A person's verdict goes with its incident, so
-  read verdicts before their incidents' sessions age out.
+  reading left) and no delivery or run still held is placed in it. Its hypotheses, remediations,
+  events and recorded joins go with it, one transaction per incident. A person's verdict goes with
+  its incident, so read verdicts before their incidents' sessions age out.
 - **The agent's audit trail** (`jetsapi.agent_audit`, `agent_run`, `approval_event`,
   `change_proposal`) is kept by default. `AGENT_AUDIT_RETENTION_DAYS` sets a retention of its own:
   whole runs of `agent_audit` whose latest row is older go, the append-only guard lifted for the
@@ -638,7 +639,13 @@ The agentic layer's detectors and its shadow-mode triage, run daily
 [Run the feed checks](/docs/install/how-to/run-the-feed-checks/)), then
 `cbooter shadow_triage -since 26h` classifies the runs and the sessions carrying a feed anomaly,
 writes `jetsapi.incident` and `jetsapi.hypothesis` in shadow mode (nothing past `diagnosed`, nothing
-to `jetsapi.remediation`), and ends with its attestation that nothing acted.
+to `jetsapi.remediation`), and ends with its attestation that nothing acted. A finding that belongs to
+an incident already raised for the same feed or process joins it, and `jetsapi.incident_join` records
+the incident, the finding's session and locus, when triage joined it (`joined_at`) and the date the
+finding carries (`finding_dated_at`, in the past after a backfill). **It is a record only**: the
+Incidents screen, the feed summaries and triage itself work out membership afresh each time and never
+read it. A join that could not be recorded is logged as a warning and counted in the run's summary as
+`joinsNotRecorded`, and stops nothing.
 
 - **Deployment**: `JETS_AGENTIC_DETECT_HOUR_UTC` set to an hour, 0 to 23; unset or empty builds
   nothing, and any other value stops the synth. 1024 MiB / 512 CPU. Image `JetStoreImage`, which

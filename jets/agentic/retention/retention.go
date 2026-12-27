@@ -30,11 +30,14 @@
 //     carried one, or any other): its own session alone decides, since no
 //     condition finds it once its session is gone.
 //
-// Its hypotheses, remediations and events (jetsapi.hypothesis, remediation and
-// incident_event, joined to it by id with no foreign key) go with it, in one
-// transaction per incident. Only incidents whose own session is held no more
-// are read, so a day's sweep reads the incidents whose sessions the purge has
-// reached, and the conditions they belong to, each once.
+// Its hypotheses, remediations, events and recorded joins (jetsapi.hypothesis,
+// remediation, incident_event and incident_join, joined to it by id with no
+// foreign key) go with it, in one transaction per incident. The recorded joins
+// decide nothing here: which members are placed in it is derived, as above.
+//
+// Only incidents whose own session is held no more are read, so a day's sweep
+// reads the incidents whose sessions the purge has reached, and the conditions
+// they belong to, each once.
 //
 // The audit trail (agent_audit, agent_run, change_proposal, approval_event) is
 // never touched by Sweep. PurgeAudit deletes from it only when a retention of
@@ -82,6 +85,7 @@ const (
 	HypothesisTable    = "jetsapi.hypothesis"
 	RemediationTable   = "jetsapi.remediation"
 	IncidentEventTable = "jetsapi.incident_event"
+	IncidentJoinTable  = "jetsapi.incident_join"
 )
 
 // Report says what a sweep did, or for a dry run what it would have done.
@@ -157,6 +161,7 @@ const tablesSQL = `SELECT to_regclass('jetsapi.incident') IS NOT NULL,
        to_regclass('jetsapi.hypothesis') IS NOT NULL,
        to_regclass('jetsapi.remediation') IS NOT NULL,
        to_regclass('jetsapi.incident_event') IS NOT NULL,
+       to_regclass('jetsapi.incident_join') IS NOT NULL,
        EXISTS (SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'jetsapi' AND table_name = 'incident' AND column_name = 'incident_client'),
        EXISTS (SELECT 1 FROM information_schema.columns
@@ -195,26 +200,28 @@ var childTables = []childTable{
 	{HypothesisTable, "hypothesis_incident_ref"},
 	{RemediationTable, "incident_ref"},
 	{IncidentEventTable, "event_incident_ref"},
+	{IncidentJoinTable, "incident_ref"},
 }
 
 // Sweep deletes the incidents no session they stand for is still held, with
-// their hypotheses, remediations and events, one transaction per incident (see
-// the package comment). It never deletes an incident whose condition places a
+// their hypotheses, remediations, events and joins, one transaction per incident
+// (see the package comment). It never deletes an incident whose condition places a
 // live delivery or run in it. A failure on one incident is counted and rolled
 // back, and the sweep goes on; an error is returned only when the sweep cannot
 // read its work, or, in a dry run, cannot go on.
 func Sweep(ctx context.Context, db DB, opts Options) (Report, error) {
 	r := Report{Rows: map[string]int64{}}
-	var incident, anomaly, core, hyp, rem, ev, runKeyed, feedKeyed, sourced bool
-	if err := db.QueryRow(ctx, tablesSQL).Scan(&incident, &anomaly, &core, &hyp, &rem, &ev, &runKeyed,
-		&feedKeyed, &sourced); err != nil {
+	var incident, anomaly, core, hyp, rem, ev, joins, runKeyed, feedKeyed, sourced bool
+	if err := db.QueryRow(ctx, tablesSQL).Scan(&incident, &anomaly, &core, &hyp, &rem, &ev, &joins,
+		&runKeyed, &feedKeyed, &sourced); err != nil {
 		return r, fmt.Errorf("while asking which agentic tables are installed: %w", err)
 	}
 	if !incident || !anomaly || !core {
 		return r, nil
 	}
 	r.Installed = true
-	present := map[string]bool{HypothesisTable: hyp, RemediationTable: rem, IncidentEventTable: ev}
+	present := map[string]bool{HypothesisTable: hyp, RemediationTable: rem, IncidentEventTable: ev,
+		IncidentJoinTable: joins}
 	var children []childTable
 	for _, t := range childTables {
 		if present[t.name] {
@@ -378,7 +385,7 @@ var errBroken = errors.New("the transaction cannot continue")
 
 // deleteIncident deletes one incident and its rows in a transaction of its own
 // (a savepoint, in a dry run): the incident first, and only while its session
-// is still held no more, then its hypotheses, remediations and events. gone is
+// is still held no more, then its hypotheses, remediations, events and joins. gone is
 // false when the incident was not deleted because it is gone or its session is
 // held again.
 func deleteIncident(ctx context.Context, db DB, id string, children []childTable) (map[string]int64, bool, error) {

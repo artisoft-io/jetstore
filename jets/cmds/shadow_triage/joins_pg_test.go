@@ -79,4 +79,11 @@ func TestATriageRunCountsFeedAndRunJoinsApart(t *testing.T) {
 		t.Errorf("%d sessions, %d incidents, %d feed joins, %d run joins; want 5, 2, 1 and 2",
 			sum.Runs, sum.Incidents, sum.FeedJoins, sum.RunJoins)
 	}
+	var recorded int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM jetsapi.incident_join`).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != 3 || sum.JoinsUnrecorded != 0 {
+		t.Errorf("%d joins recorded and %d counted as not; want the 3 and none", recorded, sum.JoinsUnrecorded)
+	}
 }

@@ -157,10 +157,17 @@ type SessionResult struct {
 	// finding belongs to a condition whose incident is on another session: a
 	// feed condition's, "<locus> (into <incident id>)", or a run condition's,
 	// "<locus> [<code>] (into <incident id>)" with the code at
-	// per_record_failures_reported only. Nothing records the join; it is
-	// derived again on every read (the feedcondition and runcondition
-	// packages).
+	// per_record_failures_reported only. The join is recorded
+	// (jetsapi.incident_join) and derived again on every read (the
+	// feedcondition and runcondition packages): nothing reads the record.
 	Grouped []string
+	// JoinsRecorded is how many joins of this call were recorded for the first
+	// time; one already recorded keeps its row and its time. Zero for a dry
+	// run.
+	JoinsRecorded int
+	// JoinsNotRecorded says, one entry each, which joins could not be recorded
+	// and why. They are joins all the same, in Grouped (see join).
+	JoinsNotRecorded []string
 	// RunFindings is how many jetsapi.run_finding rows this call stored or
 	// upgraded: the verdict of every run locus, and of every error code, of a
 	// session with a live run header. Zero for a dry run.
@@ -509,9 +516,9 @@ func locusLabel(locus, code string) string {
 // placeRunFinding decides where a present finding at a run locus and code is
 // written, by its run condition (runcondition.Resolve), and reports true when
 // it is to be written on this session, with the basis sentence to append.
-// Otherwise it records the join in Grouped or AlreadyRaised, having first
-// raised the condition's incident on its first run when the condition had none
-// (that incident in Written), and reports false.
+// Otherwise it records the join (join) or names the incident in AlreadyRaised,
+// having first raised the condition's incident on its first run when the
+// condition had none (that incident in Written), and reports false.
 //
 // The session's own verdict is overlaid on what is stored, so a dry run, which
 // stores nothing, places it as a real run would. A session with no live run
@@ -539,12 +546,12 @@ func (w *Writer) placeRunFinding(ctx context.Context, db DB, ev *triage.Evidence
 		out.AlreadyRaised = append(out.AlreadyRaised, fmt.Sprintf("%s (%s)", label, p.Target.IncidentId))
 		return false, "", nil
 	case runcondition.Join:
-		out.Grouped = append(out.Grouped, fmt.Sprintf("%s (into %s)", label, p.Target.IncidentId))
+		w.join(ctx, db, out, label, p.Target.IncidentId, f, runFindingDate(&p))
 		return false, "", nil
 	case runcondition.RaiseAnchor:
 		id := IncidentIdForCode(p.Anchor, f.Locus, code)
 		if w.DryRun && w.dryRaised[id] {
-			out.Grouped = append(out.Grouped, fmt.Sprintf("%s (into %s)", label, id))
+			w.join(ctx, db, out, label, id, f, runFindingDate(&p))
 			return false, "", nil
 		}
 		// The first run may already carry an incident of this id that the key
@@ -575,7 +582,7 @@ func (w *Writer) placeRunFinding(ctx context.Context, db DB, ev *triage.Evidence
 		if raised.Status != "" {
 			out.Written = append(out.Written, *raised)
 		}
-		out.Grouped = append(out.Grouped, fmt.Sprintf("%s (into %s)", label, id))
+		w.join(ctx, db, out, label, id, f, runFindingDate(&p))
 		return false, "", nil
 	}
 	if id := IncidentIdForCode(f.SessionId, f.Locus, code); w.DryRun && w.dryRaised[id] {
@@ -660,6 +667,83 @@ func (w *Writer) raiseRunAnchor(ctx context.Context, db DB, p *runcondition.Plac
 	return written, nil
 }
 
+// join puts a finding placed on an incident of another session in the result's
+// Grouped, under its label, and records it unless this is a dry run. Every join
+// goes through it, so none is counted without being recorded or reported as not.
+//
+// **A join that cannot be recorded does not stop the run.** Nothing decides
+// anything by the record, so the finding is placed the same without it, while
+// stopping would leave the sessions after this one untriaged and their
+// incidents unraised, for a row no reader needs. It is not silent either: the
+// failure is in JoinsNotRecorded, which the command logs and counts in its
+// run's summary, and triaging the session again records the join, at that later
+// time. A database that has failed altogether stops the run at its next
+// statement, as before.
+func (w *Writer) join(ctx context.Context, db DB, out *SessionResult, label, incidentId string, f *triage.Finding,
+	dated time.Time) {
+	entry := fmt.Sprintf("%s (into %s)", label, incidentId)
+	out.Grouped = append(out.Grouped, entry)
+	if w.DryRun {
+		return
+	}
+	recorded, err := recordJoin(ctx, db, incidentId, f.SessionId, f.Locus, w.now(), dated)
+	if err != nil {
+		out.JoinsNotRecorded = append(out.JoinsNotRecorded, fmt.Sprintf("%s: %v", entry, err))
+		return
+	}
+	if recorded {
+		out.JoinsRecorded++
+	}
+}
+
+// recordJoinSQL records one join, once: a join already recorded keeps its row,
+// and so its first time. It selects from the incident, locking its row against
+// deletion, so a retention sweep running beside it either finds the join and
+// deletes it with the incident, or has deleted the incident and leaves nothing
+// to join. A join is a row of its own and one statement: a session's triage has
+// no transaction around it, each of its writes being complete by itself, and
+// the incident joined is committed before the join is.
+const recordJoinSQL = `INSERT INTO jetsapi.incident_join
+    (incident_ref, session_id, locus, joined_at, finding_dated_at)
+  SELECT i.incident_id, $2, $3, $4, $5
+    FROM jetsapi.incident i WHERE i.incident_id = $1 FOR KEY SHARE
+  ON CONFLICT (incident_ref, session_id, locus) DO NOTHING`
+
+// recordJoin records that a session's finding at a locus was placed on an
+// incident, at the time at, and reports whether it was new. dated is the date
+// the finding carries, zero when it is not known.
+func recordJoin(ctx context.Context, db DB, incidentId, sessionId, locus string, at, dated time.Time) (bool, error) {
+	var datedAt *time.Time
+	if !dated.IsZero() {
+		datedAt = &dated
+	}
+	tag, err := db.Exec(ctx, recordJoinSQL, incidentId, sessionId, locus, at, datedAt)
+	if err != nil {
+		return false, fmt.Errorf("while recording the join of session %s at %s to incident %s: %w", sessionId, locus,
+			incidentId, err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// feedFindingDate is the date a placed feed finding carries, the one a person's
+// verdict is compared with: its earliest anomaly's detected_at. Zero when no
+// condition holds the session.
+func feedFindingDate(p *feedcondition.Placement) time.Time {
+	if at := p.Condition.IndexOf(p.SessionId); at >= 0 {
+		return p.Condition.Members[at].FirstDetected
+	}
+	return time.Time{}
+}
+
+// runFindingDate is feedFindingDate for a run finding: when the run's present
+// verdict was stored.
+func runFindingDate(p *runcondition.Placement) time.Time {
+	if at := p.Condition.IndexOf(p.SessionId); at >= 0 {
+		return p.Condition.Members[at].ClassifiedAt
+	}
+	return time.Time{}
+}
+
 // storeRunFindingSQL stores one run locus's verdict, adding and upgrading and
 // never retracting: a row is inserted on a run's first classification and
 // replaced only by a verdict that says more (runcondition.Rank: not_evaluable,
@@ -739,15 +823,16 @@ func (w *Writer) reportDry(written *IncidentWritten) {
 // placeFeedFinding decides where a present finding at a delivery locus is
 // written, by its feed condition (feedcondition.Resolve), and reports true when
 // it is to be written on this session, with the condition and the previous
-// incident appended to its basis. Otherwise it records the join in Grouped,
+// incident appended to its basis. Otherwise it records the join (join),
 // having first raised the condition's incident on its first delivery when the
 // condition had none (R in Written), and reports false.
 //
-// **Nothing is written for a join**: which incident a delivery belongs to is
-// derived from the database on every read, so a second pass derives the same
-// join and writes nothing. **Nothing is retracted either**: an incident already
-// on a later delivery of the condition, as a day's burst was raised on its last
-// delivery before conditions, is the one the others join.
+// **A join is recorded and never read back** (recordJoin): which incident a
+// delivery belongs to is derived from the database on every read, so a second
+// pass derives the same join and writes nothing. **Nothing is retracted
+// either**: an incident already on a later delivery of the condition, as a day's
+// burst was raised on its last delivery before conditions, is the one the others
+// join.
 //
 // **The incident it writes carries its feed and position** (feedKeyOf), the
 // second return when it reports true, so the condition finds it after the
@@ -763,12 +848,12 @@ func (w *Writer) placeFeedFinding(ctx context.Context, db DB, f *triage.Finding,
 		out.AlreadyRaised = append(out.AlreadyRaised, fmt.Sprintf("%s (%s)", f.Locus, p.Target.IncidentId))
 		return false, nil, nil
 	case feedcondition.Join:
-		out.Grouped = append(out.Grouped, fmt.Sprintf("%s (into %s)", f.Locus, p.Target.IncidentId))
+		w.join(ctx, db, out, f.Locus, p.Target.IncidentId, f, feedFindingDate(&p))
 		return false, nil, nil
 	case feedcondition.RaiseAnchor:
 		id := IncidentIdFor(p.Anchor, f.Locus)
 		if w.DryRun && w.dryRaised[id] {
-			out.Grouped = append(out.Grouped, fmt.Sprintf("%s (into %s)", f.Locus, id))
+			w.join(ctx, db, out, f.Locus, id, f, feedFindingDate(&p))
 			return false, nil, nil
 		}
 		raised, err := w.raiseAnchor(ctx, db, &p, severity, modelVersion)
@@ -786,7 +871,7 @@ func (w *Writer) placeFeedFinding(ctx context.Context, db DB, f *triage.Finding,
 		if raised.Status != "" {
 			out.Written = append(out.Written, *raised)
 		}
-		out.Grouped = append(out.Grouped, fmt.Sprintf("%s (into %s)", f.Locus, id))
+		w.join(ctx, db, out, f.Locus, id, f, feedFindingDate(&p))
 		return false, nil, nil
 	}
 	if w.DryRun && w.dryRaised[IncidentIdFor(f.SessionId, f.Locus)] {

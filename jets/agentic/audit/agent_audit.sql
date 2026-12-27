@@ -518,7 +518,8 @@ CREATE INDEX IF NOT EXISTS incident_feed_condition_idx
 -- one, and a run that joins a condition has no incident of its own. A run condition ends
 -- at a run whose finding is absent, and only a stored verdict can say which runs those
 -- were. So the writer stores every run locus's verdict for every run it classifies. It
--- stores a verdict, not a join: which incident a run belongs to is derived on every read.
+-- stores a verdict, not a join: which incident a run belongs to is derived on every read,
+-- and jetsapi.incident_join only records when it was joined.
 --
 -- The key is (session_id, locus, error_code). error_code is '' at the eight run loci that
 -- have no code. At per_record_failures_reported the row with error_code '' is the locus
@@ -923,3 +924,69 @@ CREATE INDEX IF NOT EXISTS incident_event_incident_idx
 CREATE INDEX IF NOT EXISTS incident_event_human_verdict_idx
   ON jetsapi.incident_event (to_status, transitioned_at)
   WHERE event_actor_kind = 'human';
+-- stmt
+-- One finding joined to an incident raised on another session: which incident, which
+-- session and locus the finding is at, and when triage made the join.
+--
+-- **A record, and nothing reads it to decide anything.** Which incident a finding belongs
+-- to is derived on every read, from the positions, the findings, the incidents and the
+-- verdicts (jets/agentic/feedcondition and jets/agentic/runcondition), and stays so
+-- whether the rows here are present, absent or wrong. What a derivation cannot say is what
+-- the rule concluded on a past day, or when; a row says both, and it cannot be recovered
+-- later if it is not written when the join is made.
+--
+-- **Two times, and they are not the same clock.** joined_at is the time triage made the
+-- join, by triage's own clock. finding_dated_at is the date the finding itself carries,
+-- which the rule compares with a person's verdict: the earliest detected_at of the feed's
+-- anomalies at the locus on the session, or the time a run's present verdict was stored. A
+-- backfill dates its anomalies at the run that would have seen them, so a joined_at long
+-- after finding_dated_at is a finding dated in the past, not one that waited.
+--
+-- **A row says the finding was placed on that incident and when it first was**, not that it
+-- still is. The key is (incident_ref, session_id, locus) and a row is inserted once and
+-- never updated, so triaging the session again keeps the first time. A finding a later run
+-- places on another incident has a second row, and the first stays, because that join was
+-- made too. A finding given an incident of its own after a person's verdict keeps the row
+-- of the join it had before. An incident's own session has no row: incident_session_id and
+-- incident_detected_at already say it. A join made before this table existed has none.
+--
+-- It is a table and not an incident_event because a join is not a transition: an event
+-- requires a from and a to status, and a join moves none.
+--
+-- No foreign key, on hypothesis's precedent. A row goes with its incident, deleted by
+-- jets/agentic/retention, and with the finding's session, deleted by jets/sessionpurge,
+-- whichever goes first.
+CREATE TABLE IF NOT EXISTS jetsapi.incident_join (
+  incident_ref                     text NOT NULL,
+  session_id                       text NOT NULL,
+  locus                            text NOT NULL,
+  joined_at                        timestamp with time zone NOT NULL,
+  finding_dated_at                 timestamp with time zone,
+  PRIMARY KEY (incident_ref, session_id, locus),
+  CONSTRAINT incident_join_locus_ck CHECK (locus IN ('run_not_started', 'step_never_started', 'worker_not_terminated', 'worker_failed', 'sink_failed_under_completed_worker', 'rows_lost_silently', 'per_record_failures_reported', 'per_record_failures_unreportable', 'written_not_arrived', 'delivery_overdue', 'delivery_departs_profile', 'job_failed', 'main_input_empty', 'run_error_reported'))
+);
+-- stmt
+-- incident_join_locus_ck follows locus's vocabulary onto a table created before the
+-- vocabulary last changed. See _replaced_vocabulary_check in the emitter.
+DO $$
+DECLARE
+  admitted text[];
+BEGIN
+  SELECT array(SELECT m[1]
+                 FROM regexp_matches(pg_get_constraintdef(c.oid), '''([a-z0-9_]+)''', 'g') AS m)
+    INTO admitted
+    FROM pg_constraint c
+   WHERE c.conrelid = 'jetsapi.incident_join'::regclass AND c.conname = 'incident_join_locus_ck';
+  IF admitted IS NULL
+     OR NOT (admitted @> ARRAY['run_not_started', 'step_never_started', 'worker_not_terminated', 'worker_failed', 'sink_failed_under_completed_worker', 'rows_lost_silently', 'per_record_failures_reported', 'per_record_failures_unreportable', 'written_not_arrived', 'delivery_overdue', 'delivery_departs_profile', 'job_failed', 'main_input_empty', 'run_error_reported']::text[]
+             AND admitted <@ ARRAY['run_not_started', 'step_never_started', 'worker_not_terminated', 'worker_failed', 'sink_failed_under_completed_worker', 'rows_lost_silently', 'per_record_failures_reported', 'per_record_failures_unreportable', 'written_not_arrived', 'delivery_overdue', 'delivery_departs_profile', 'job_failed', 'main_input_empty', 'run_error_reported']::text[]) THEN
+    ALTER TABLE jetsapi.incident_join
+      DROP CONSTRAINT IF EXISTS incident_join_locus_ck,
+      ADD CONSTRAINT incident_join_locus_ck CHECK (locus IN ('run_not_started', 'step_never_started', 'worker_not_terminated', 'worker_failed', 'sink_failed_under_completed_worker', 'rows_lost_silently', 'per_record_failures_reported', 'per_record_failures_unreportable', 'written_not_arrived', 'delivery_overdue', 'delivery_departs_profile', 'job_failed', 'main_input_empty', 'run_error_reported'));
+  END IF;
+END $$;
+-- stmt
+-- "Which incidents did this session's findings join", and the deletion of a session's rows;
+-- the primary key answers only for an incident.
+CREATE INDEX IF NOT EXISTS incident_join_session_idx
+  ON jetsapi.incident_join (session_id);

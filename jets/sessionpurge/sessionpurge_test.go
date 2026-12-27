@@ -134,8 +134,8 @@ func TestStatusColumnsAgree(t *testing.T) {
 // another session is untouched.
 func TestExecuteDeletesEverywhere(t *testing.T) {
 	pool := purgetest.DB(t, testDB)
-	// The agentic tables, for jetsapi.run_finding, the one of them keyed by
-	// session_id and deleted with the session.
+	// The agentic tables, for jetsapi.run_finding and incident_join, those of
+	// them keyed by session_id and deleted with the session.
 	if err := audit.InstallSchema(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,8 @@ func TestExecuteDeletesEverywhere(t *testing.T) {
 	before := purgetest.SessionRows(t, pool, "s1")
 	for _, table := range []string{"public.DomainA", "public.Domain B", "jetsapi.input_registry", "jetsapi.input_loader_status",
 		"jetsapi.session_registry", "jetsapi.pipeline_execution_status", "jetsapi.pipeline_coordinator_map",
-		"jetsapi.cpipes_execution_status", "jetsapi.cpipes_execution_status_details", "jetsapi.run_finding"} {
+		"jetsapi.cpipes_execution_status", "jetsapi.cpipes_execution_status_details", "jetsapi.run_finding",
+		"jetsapi.incident_join"} {
 		if before[table] == 0 {
 			t.Fatalf("seed wrote no %s row for s1: %v", table, before)
 		}
@@ -216,7 +217,8 @@ func TestExecuteDeletesEverywhere(t *testing.T) {
 }
 
 // seedRunFindings writes three of the verdicts shadow triage stores for a run:
-// a locus with no code, the per-record locus as a whole, and one code there.
+// a locus with no code, the per-record locus as a whole, and one code there. It
+// writes the record of two of them joined to another session's incidents.
 func seedRunFindings(t *testing.T, pool *pgxpool.Pool, id string) {
 	t.Helper()
 	purgetest.Exec(t, pool, `INSERT INTO jetsapi.run_finding
@@ -224,6 +226,9 @@ func seedRunFindings(t *testing.T, pool *pgxpool.Pool, id string) {
 		($1, 'worker_failed', '', 'present', NULL, 'triage@1', now()),
 		($1, 'per_record_failures_reported', '', 'present', NULL, 'triage@1', now()),
 		($1, 'per_record_failures_reported', 'map_record: error mapping column', 'present', 3, 'triage@1', now())`, id)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.incident_join (incident_ref, session_id, locus, joined_at) VALUES
+		('inc_first_worker_failed', $1, 'worker_failed', now()),
+		('inc_first_per_record_failures_reported_map_record_error_mapping_column', $1, 'per_record_failures_reported', now())`, id)
 }
 
 // seedCpipes writes the two cpipes run tables' rows of a session: one

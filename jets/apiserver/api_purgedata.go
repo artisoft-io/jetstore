@@ -248,8 +248,8 @@ func resetDomainTablesArgs(runInitScripts, usingSshTunnel bool) []string {
 // reset has just dropped with every domain table, and it is read only for a
 // delivery still in input_registry, which the reset truncates: no summary can
 // be read again, and its whole purpose is gone the moment the data is. The
-// agentic layer's judgements on those deliveries, anomaly and run_finding, are
-// left as the reset leaves every other session table: they are a record of what
+// agentic layer's judgements on those deliveries, anomaly and run_finding, and
+// the joins recorded for them, incident_join, are left as the reset leaves every other session table: they are a record of what
 // was found, the incidents raised on them are retired by the agentic retention
 // sweep, and the orphan sweep removes them. jetsapi.purged_delivery is truncated
 // for the same reason as the summaries.

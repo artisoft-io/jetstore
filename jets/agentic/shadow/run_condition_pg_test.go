@@ -405,7 +405,7 @@ func TestARuleExceptionTailReachesNoIncident(t *testing.T) {
 		t.Fatal(err)
 	}
 	places := map[string]string{"the writer's result": string(out)}
-	for _, table := range []string{"incident", "incident_event", "hypothesis", "remediation", "run_finding",
+	for _, table := range []string{"incident", "incident_event", "hypothesis", "remediation", "run_finding", "incident_join",
 		"change_proposal", "approval_event", "agent_audit", "anomaly"} {
 		rows, err := pool.Query(ctx, "SELECT row_to_json(t)::text FROM jetsapi."+table+" t")
 		if err != nil {
