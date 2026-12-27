@@ -383,8 +383,8 @@ func armOrder(spec string, control bool) ([]armPass, error) {
 // caseList picks the held-out instances to ask for, stratified by operator.
 //
 // **Stratified rather than capped in corpus order**, because the figure is per
-// operator: two operators are most of the corpus, so a flat cap measures those
-// two and reports every other operator as not run.
+// operator: a few operators hold nearly all of the corpus, so a flat cap measures
+// those few and reports every other operator as not run.
 func caseList(c config, corpus *eval.Corpus, split *eval.Split, schemas map[string]json.RawMessage) ([]*eval.Case, error) {
 	heldFile := map[string]bool{}
 	for _, f := range split.HeldOut {
@@ -880,9 +880,10 @@ func probe(ctx context.Context, host string, timeout time.Duration) (string, str
 // aggregate.
 //
 // **There is deliberately no total.** The evaluation rules ban one, and here it would do
-// specific damage: two operators are most of the corpus, so a total is those two
-// wearing a coat, and the number that would travel is the one that cannot be
-// read.
+// specific damage: a few operators hold nearly all of the corpus, so a total is
+// those few wearing a coat, and the number that would travel is the one that
+// cannot be read. Which few is a fact about the corpus on a day; that the rest
+// would be concealed is what jets/agentic/eval checks (concealedOperators).
 func render(rep *runReport, live, held map[string]int) string {
 	var b strings.Builder
 	b.WriteString("first-shot schema validity — the fraction of requests whose FIRST response\n")

@@ -174,13 +174,16 @@ engine. `ldd` on a test binary built with `go test -c` shows which `libjets.so` 
 ### Tests that read a workspace
 
 Some tests check a claim against a workspace's own files, which are in a separate repository and not
-in a checkout of this one. Each **skips unless a variable names the folder** to read:
+in a checkout of this one. Each **skips unless a variable names the folder** to read, and a package
+whose test was skipped still reports `ok`, so run it with `-v` and look for the test's own line:
 
 | Variable | Read by | What it names |
 |---|---|---|
-| `JETS_PC_CORPUS_DIR` | `jets/compute_pipes`, `jets/agentic/briefing/briefingtmpl` | a folder walked for `*.pc.json` pipeline configurations |
-| `JETS_SQL_CORPUS_DIR` | `jets/sqlscript` | a folder walked for SQL scripts |
+| `JETS_EVAL_CORPUS_ROOT` | `jets/agentic/eval` | the folder **holding** `workspaces/`, whose pipeline configurations the evaluation cases are cut from. Unset, the test reads the folder the checkout is in, and skips when that holds no `workspaces/` |
+| `JETS_PC_CORPUS_DIR` | `jets/compute_pipes`, `jets/datatable`, `jets/agentic/briefing/briefingtmpl` | a folder walked for `*.pc.json` pipeline configurations |
+| `JETS_SQL_CORPUS_DIR` | `jets/sqlscript`, `jets/datatable` | a folder walked for SQL scripts |
 | `JETS_REPORTS_CORPUS_DIR` | `jets/run_reports/delegate` | a folder of workspaces whose `reports/*.sql` are parsed |
+| `JETS_CLIENT_CONFIG_CORPUS` | `jets/datatable/wsfile` | a folder of **copies** of workspaces whose `process_config/` scripts are loaded, exported and compared; needs `JETS_TEST_DSN` too |
 | `JETS_COMPILE_TEST_WORKSPACE` | `jets/workspace` | one workspace directory to compile |
 | `WORKSPACES_HOME`, `WORKSPACE` | tests in `jets/compute_pipes/jetrules_native_adaptor` | the folder of workspaces and the active one |
 
