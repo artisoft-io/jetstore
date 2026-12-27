@@ -167,10 +167,14 @@ func install(ctx context.Context, pool *pgxpool.Pool, feeds []Feed, profiles map
 		}
 		for _, d := range f.Deliveries {
 			key := periods[d.Period]
+			client := f.Client
+			if d.RegisteredClient != "" {
+				client = d.RegisteredClient
+			}
 			if _, err = tx.Exec(ctx, `INSERT INTO jetsapi.input_registry
 				(client, org, object_type, file_key, source_period_key, table_name, source_type, session_id, user_email, last_update)
 				VALUES ($1, $2, $3, $4, $5, $6, 'file', $7, 'system', $8)`,
-				f.Client, f.Org, DomainKey, d.FileKey, key, f.TableName, d.SessionID, d.Registered); err != nil {
+				client, f.Org, DomainKey, d.FileKey, key, f.TableName, d.SessionID, d.Registered); err != nil {
 				return Counts{}, fmt.Errorf("input_registry %s #%d: %w", f.TableName, d.Ordinal, err)
 			}
 			counts.InputRegistry++
@@ -216,13 +220,21 @@ func install(ctx context.Context, pool *pgxpool.Pool, feeds []Feed, profiles map
 	return counts, nil
 }
 
+// clientsOf returns every client the feeds' rows name: the feeds' own, and
+// those their deliveries are registered under.
 func clientsOf(feeds []Feed) []string {
 	seen := map[string]bool{}
 	var out []string
+	add := func(client string) {
+		if client != "" && !seen[client] {
+			seen[client] = true
+			out = append(out, client)
+		}
+	}
 	for _, f := range feeds {
-		if !seen[f.Client] {
-			seen[f.Client] = true
-			out = append(out, f.Client)
+		add(f.Client)
+		for _, d := range f.Deliveries {
+			add(d.RegisteredClient)
 		}
 	}
 	return out

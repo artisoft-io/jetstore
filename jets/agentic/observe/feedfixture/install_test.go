@@ -103,7 +103,8 @@ func TestInstallWritesTheWrittenCounts(t *testing.T) {
 }
 
 // The traps the plan names, present in the rows a detector reads: object_type
-// does not identify a feed, and file_key_staging.last_update is not an arrival.
+// does not identify a feed, file_key_staging.last_update is not an arrival, and
+// a registration's client is not always its feed's.
 func TestTheRowsCarryTheJoinTraps(t *testing.T) {
 	pool := freshDB(t)
 	if _, err := Install(context.Background(), pool); err != nil {
@@ -118,6 +119,20 @@ func TestTheRowsCarryTheJoinTraps(t *testing.T) {
 	deliveries := 0
 	for _, f := range Feeds() {
 		deliveries += len(f.Deliveries)
+		// On table_name alone every delivery is its feed's; on client too, one
+		// delivery of AdvancingCumulative is nobody's.
+		joined := `SELECT count(*) FROM jetsapi.input_registry ir
+			JOIN jetsapi.source_config sc ON sc.table_name = ir.table_name WHERE sc.table_name = $1`
+		wantSame := len(f.Deliveries)
+		if f.TableName == AdvancingCumulative {
+			wantSame--
+		}
+		if n := count(t, pool, joined, f.TableName); n != len(f.Deliveries) {
+			t.Errorf("%s: %d deliveries joined on table_name, want %d", f.TableName, n, len(f.Deliveries))
+		}
+		if n := count(t, pool, joined+" AND sc.client = ir.client", f.TableName); n != wantSame {
+			t.Errorf("%s: %d deliveries joined on table_name and client, want %d", f.TableName, n, wantSame)
+		}
 	}
 	if n := count(t, pool, "SELECT count(DISTINCT last_update) FROM jetsapi.input_registry"); n != deliveries {
 		t.Errorf("input_registry carries %d distinct registration times, want %d", n, deliveries)
@@ -175,12 +190,12 @@ func TestInstallWritesTheProfileColumnWhenItExists(t *testing.T) {
 // expected.json, not against this.
 //
 // It reads as the detectors read, and where it once read otherwise it says
-// why it no longer does. Two such places, both found on 2026-11-21 and neither
-// moving a verdict of the base fixture, since every base feed declares a size
-// range and registers under its own client: delivery_size with no size_bytes
-// is judged against the feed's trailing band rather than reported as a missing
-// field, and a delivery is joined to its feed on table_name alone rather than
-// on table_name, client and org.
+// why it no longer does. Two such places, both found on 2026-11-21. Neither
+// moved a verdict of the base fixture then; the second does since a delivery of
+// AdvancingCumulative is registered under RegistrationClient: delivery_size
+// with no size_bytes is judged against the feed's trailing band rather than
+// reported as a missing field, and a delivery is joined to its feed on
+// table_name alone rather than on table_name, client and org.
 
 type refProfile struct {
 	PeriodType         string `json:"period_type"`
@@ -244,9 +259,8 @@ type refReading struct {
 // A registration is joined to its feed on table_name alone, as the detectors
 // join it: table_name is unique in source_config, and a registration may name
 // a client or org other than its feed's, which is attributed to the feed and
-// reported, not dropped. This reading joined on client and org as well until
-// 2026-11, which no verdict here showed, because every fixture registration
-// names its feed's client and org.
+// reported, not dropped. One installed registration names another client
+// (RegistrationClient), so joining on client as well loses a delivery here.
 func readDeliveries(t *testing.T, pool *pgxpool.Pool, f Feed, p *refProfile, perRegistration bool) refReading {
 	t.Helper()
 	ctx := context.Background()

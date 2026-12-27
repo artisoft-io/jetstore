@@ -234,12 +234,6 @@ const (
 	// ClaimSetNoServiceDates: no row of the delivery, or of its predecessor
 	// where the check reads it, carries a date of service.
 	ClaimSetNoServiceDates = "no_service_dates"
-	// ClaimSetArrivalUnknown: the session id is not a registration time, so
-	// the delivery has no arrival to measure a lag from. A registration whose
-	// session id is not a time is no longer read as a delivery at all (it is
-	// counted on the coverage line), so this reason is kept for a caller that
-	// builds its own deliveries.
-	ClaimSetArrivalUnknown = "arrival_unknown"
 )
 
 // ClaimSetOptions bound a run of the claim-set detectors.
@@ -427,7 +421,7 @@ func ClaimSetJudgedDeliveries(vs []ClaimSetVerdict) []ClaimSetJudgedDelivery {
 type claimSetDelivery struct {
 	session string
 	ordinal int
-	arrival *time.Time // nil when the session id is not a registration time
+	arrival *time.Time // the registration time; claimSetDeliveriesOf always sets it
 	// reprocessed are the later registrations of the same file, not read.
 	reprocessed []FeedReprocessing
 }
@@ -1277,11 +1271,6 @@ func claimSetFire(v *ClaimSetVerdict, a Anomaly) {
 }
 
 func claimSetStale(v *ClaimSetVerdict, f feedprofile.Feed, d claimSetDelivery, a *ClaimSetAggregates, o ClaimSetOptions) {
-	if d.arrival == nil {
-		claimSetNotJudged(v, ClaimSetArrivalUnknown, fmt.Sprintf(
-			"session %s is not a registration time, so the delivery has no arrival to measure a lag from", d.session))
-		return
-	}
 	max := *f.Profile.MaxServiceDateLagDays
 	stale, dropNote := claimSetStaleDrops(a, max)
 	if a.Lag == nil || a.LagExceeds == nil {
