@@ -295,7 +295,8 @@ Deletes sessions past the retention window, and the agentic rows nothing still h
   summarised**: a session with rows in a table some feed profile names as its `claim_set.table` is
   left for the next run, counted as held, while no `jetsapi.claim_set_summary` row names it and no
   `feed_detect` run that read its feed has started since the session's rows were loaded and ended
-  ok; a run that has, and wrote no summary for it, never will, so the session is released. A
+  ok; a run that has, and wrote no summary for it, never will, so the session is released, unless
+  the feed's source configuration was saved after that run, when it waits for the next. A
   `-dry-run` releases nothing, a run limited by `-client` or `-profiles` releases only the sessions
   whose feeds it read under their stored profiles, and a run given an `-as-of` in the past only
   those loaded before it (see [What a limited run releases](/docs/install/how-to/run-the-feed-checks/#what-a-limited-run-releases)).

@@ -172,8 +172,7 @@ func TestPurgeTableDataDeadline(t *testing.T) {
 // claim table.
 func profileClaims(t *testing.T, pool *pgxpool.Pool, table string) {
 	t.Helper()
-	purgetest.Exec(t, pool, `INSERT INTO jetsapi.source_config (object_type, client, table_name, user_email, feed_profile_json)
-		VALUES ($1, 'c1', $1, 'u@x', jsonb_build_object('claim_set', jsonb_build_object('table', $1::text)))`, table)
+	feedOf(t, pool, "c1", table, table)
 }
 
 // feedDetectRun records a feed_detect run started at started, as detectrun

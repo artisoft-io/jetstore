@@ -14,12 +14,13 @@ import (
 )
 
 // feedOf gives client a feed, tableName, whose profile names table as its claim
-// table.
+// table, declared long before the runs.
 func feedOf(t *testing.T, pool *pgxpool.Pool, client, tableName, table string) {
 	t.Helper()
-	purgetest.Exec(t, pool, `INSERT INTO jetsapi.source_config (object_type, client, table_name, user_email, feed_profile_json)
-		VALUES ($2, $1, $2, 'u@x', jsonb_build_object('claim_set', jsonb_build_object('table', $3::text)))`,
-		client, tableName, table)
+	purgetest.Exec(t, pool, `INSERT INTO jetsapi.source_config
+		(object_type, client, table_name, user_email, feed_profile_json, last_update)
+		VALUES ($2, $1, $2, 'u@x', jsonb_build_object('claim_set', jsonb_build_object('table', $3::text)), $4::timestamptz)`,
+		client, tableName, table, days(100))
 }
 
 // deliveryOf registers a file of the feed tableName under session id, as client's,
@@ -238,5 +239,109 @@ func TestClaimSetRunReadsToItsAsOfTime(t *testing.T) {
 		if ok != tc.ok || (ok && !run.readTo.Equal(tc.want)) {
 			t.Errorf("%s: read to %s, releases %v; want %s, %v", tc.name, run.readTo, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// A run releases the sessions of a feed whose source configuration was last saved
+// before the time it read to, since it judged the feed from what was saved then. A
+// feed saved after it holds its own deliveries, not those of another feed on the
+// same claim table; and a session of no known delivery waits for every feed
+// naming the table. A row with no last_update holds nothing.
+func TestPurgeTableDataHoldReadsWhenTheFeedWasSaved(t *testing.T) {
+	pool := purgetest.DB(t, testDB)
+	createClaimSetSummary(t, pool)
+	for _, id := range []string{"ofA", "ofB", "unknown"} {
+		purgetest.Seed(t, pool, purgetest.Session{ID: id, Client: "c1", Registered: true, LastUpdate: days(20),
+			DomainTables: []string{"Claims"}})
+	}
+	feedOf(t, pool, "c1", "feedA", "Claims")
+	feedOf(t, pool, "c2", "feedB", "Claims")
+	deliveryOf(t, pool, "ofA", "c1", "feedA")
+	deliveryOf(t, pool, "ofB", "c1", "feedB")
+	purgetest.Exec(t, pool, `ALTER TABLE jetsapi.source_config ALTER COLUMN last_update DROP NOT NULL`)
+	for _, tc := range []struct {
+		name   string
+		savedB any
+		runs   []int // the days before now each run started
+		held   []string
+	}{
+		{"saved before the run", days(10), []int{9}, nil},
+		{"saved after the run", days(8), []int{9}, []string{"ofB", "unknown"}},
+		{"saved between two runs", days(8), []int{9, 7}, nil},
+		{"saved every day, the run after the save", days(0), []int{3, 2, 1}, []string{"ofB", "unknown"}},
+		{"no last_update", nil, []int{9}, nil},
+		{"no last_update and no run", nil, nil, []string{"ofA", "ofB", "unknown"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
+			purgetest.Exec(t, pool, `UPDATE jetsapi.source_config SET last_update = $1::timestamptz WHERE table_name = 'feedB'`,
+				tc.savedB)
+			for _, n := range tc.runs {
+				runWithSummary(t, pool, fmt.Sprint(n), days(n), summaryOf(t, nil, false))
+			}
+			if got := heldBy(t, pool); !slices.Equal(got, tc.held) {
+				t.Errorf("held %v, want %v", got, tc.held)
+			}
+		})
+	}
+
+	// A run as of a time before the save releases nothing of the feed, though it
+	// started after it: the hold compares one time of a run, the one it read to.
+	purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
+	purgetest.Exec(t, pool, `UPDATE jetsapi.source_config SET last_update = $1::timestamptz WHERE table_name = 'feedB'`, days(8))
+	asOf, _ := json.Marshal(days(15))
+	runWithSummary(t, pool, "asof", days(7), `{"asOf":`+string(asOf)+`}`)
+	if got, want := heldBy(t, pool), []string{"ofB", "unknown"}; !slices.Equal(got, want) {
+		t.Errorf("held %v after a run as of a time before the save, want %v", got, want)
+	}
+
+	// Held or not, a session past RETENTION_DAYS is the session deletion's.
+	purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
+	now := time.Now()
+	report, err := PurgeTableData(ctx, pool, now.AddDate(0, 0, -7), now.AddDate(0, 0, -19), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Candidates != 0 || report.Held != 0 {
+		t.Errorf("report %+v; want no session held past the session's own clock", report)
+	}
+}
+
+// The times compared are instants: a run's as-of time carries its zone, and the
+// database writes the others in its own, which need not be UTC.
+func TestPurgeTableDataHoldInADatabaseOfAnotherZone(t *testing.T) {
+	for _, zone := range []string{"UTC", "Pacific/Honolulu", "Asia/Tokyo"} {
+		t.Run(zone, func(t *testing.T) {
+			pool := purgetest.DB(t, testDB)
+			purgetest.Exec(t, pool, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET timezone = %L',
+				current_database(), '`+zone+`'); END $$`)
+			pool.Reset()
+			createClaimSetSummary(t, pool)
+			for id, hours := range map[string]int{"read": -1, "unread": 1} {
+				purgetest.Seed(t, pool, purgetest.Session{ID: id, Client: "c1", Registered: true,
+					LastUpdate: days(10).Add(time.Duration(hours) * time.Hour), DomainTables: []string{"Claims"}})
+			}
+			feedOf(t, pool, "c1", "feed1", "Claims")
+			for minutes, want := range map[int][]string{30: {"unread"}, 90: nil} {
+				purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
+				runWithSummary(t, pool, "r", days(10).Add(time.Duration(minutes)*time.Minute), nil)
+				if got := heldBy(t, pool); !slices.Equal(got, want) {
+					t.Errorf("held %v after a run started at %d minutes, want %v", got, minutes, want)
+				}
+			}
+			purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
+			asOf, _ := json.Marshal(days(10).Truncate(time.Second))
+			runWithSummary(t, pool, "r", days(1), `{"asOf":`+string(asOf)+`}`)
+			if got := heldBy(t, pool); !slices.Equal(got, []string{"unread"}) {
+				t.Errorf("held %v, want unread alone", got)
+			}
+			for minutes, want := range map[int][]string{-30: {"unread"}, 30: {"read", "unread"}} {
+				purgetest.Exec(t, pool, `UPDATE jetsapi.source_config SET last_update = $1::timestamptz`,
+					days(10).Add(time.Duration(minutes)*time.Minute))
+				if got := heldBy(t, pool); !slices.Equal(got, want) {
+					t.Errorf("the feed saved %d minutes after the time the run read to: held %v, want %v", minutes, got, want)
+				}
+			}
+		})
 	}
 }
