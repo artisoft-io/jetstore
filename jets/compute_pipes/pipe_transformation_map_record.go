@@ -257,8 +257,8 @@ func (ctx *MapRecordTransformationPipe) Apply(input *[]any) error {
 // logs it, up to max_error_count.
 func (ctx *MapRecordTransformationPipe) reportRowError(e mapRecordError, rowJetsKey sql.NullString) {
 	ctx.errorCount++
-	ctx.builderContext.countRowError()
 	msg := e.msg
+	ctx.builderContext.countRowError(ctx.errorOutputCh, "map_record", msg)
 	switch {
 	case ctx.errorCount <= ctx.maxErrorCount:
 		log.Printf("mapping error: %s", msg)

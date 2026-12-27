@@ -299,7 +299,7 @@ func (ctx *RenderTransformationPipe) failedRecord(input *[]any, err error) error
 func (ctx *RenderTransformationPipe) reportError(input *[]any, err error) error {
 	err = fmt.Errorf("render operator (template '%s'): %v", ctx.tmpl.Key(), err)
 	ctx.errorCount++
-	ctx.builderContext.countRowError()
+	ctx.builderContext.countRowError(ctx.errorOutputCh, RenderOperatorType, err.Error())
 	switch {
 	case ctx.errorCount <= ctx.maxErrorCount:
 		log.Println(err)

@@ -287,11 +287,14 @@ def test_the_side_effect_set_is_the_four_writes_and_no_others():
     # step's input span and retain window, which this node's map_record does
     # not compute, so it has nothing to write there. row_error_counts.go's is the
     # errors_count of the shard's operators, and the records its rules rejected
-    # (added 2026-12-24): this node leaves both null.
+    # (added 2026-12-24): this node leaves both null. row_error_codes.go's is those
+    # errors by code (added 2026-12-27), null here too, which a reader takes as
+    # not counted.
     assert found["pipeline_execution_details"] == {
         "actions_process_file.go",
         "input_span.go",
         "retain_window.go",
+        "row_error_codes.go",
         "row_error_counts.go",
         "step_record.go",
     }

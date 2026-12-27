@@ -1888,6 +1888,11 @@
         "dataType": "long"
       },
       {
+        "columnName": "error_code_counts",
+        "description": "The errors of errors_count by error code, as a JSON object: errors, their number; codes, from a code to its count; catalogue, the fingerprint of the error_code_catalogue the codes were given under; partial, true when some errors are not in codes. No message is held. NULL when the node did not count them, and on rows written before the column.",
+        "dataType": "jsonb"
+      },
+      {
         "columnName": "user_email",
         "dataType": "text",
         "isNotNull": true

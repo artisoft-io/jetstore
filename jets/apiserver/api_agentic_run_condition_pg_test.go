@@ -258,6 +258,17 @@ func TestARunIncidentsSpanIsItsRunCondition(t *testing.T) {
 		codes[0].(map[string]any)["storedRows"].(float64) != 2 || codes[0].(map[string]any)["verdict"] != "present" {
 		t.Errorf("the run's codes: %v", codes)
 	}
+	// No total here, since the run's workers counted none; one is sent when stored.
+	if _, known := codes[0].(map[string]any)["totalErrors"]; known {
+		t.Errorf("a code with no total sends one: %v", codes)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE jetsapi.run_finding SET total_errors = 41
+		WHERE session_id = $1 AND error_code <> ''`, sessions[0]); err != nil {
+		t.Fatal(err)
+	}
+	if cs := readIncident(t, pool, pr)["codes"].([]any); cs[0].(map[string]any)["totalErrors"] != 41.0 {
+		t.Errorf("the code's total is not sent: %v", cs)
+	}
 
 	// The middle run's session finds both incidents on the first.
 	ms := findIncidents(t, pool, sessions[1])["matches"].([]any)

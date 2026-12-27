@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/artisoft-io/jetstore/jets/errorcode"
 )
 
 // Test cases for the ollama transformation operator, see pipe_transformation_ollama.go
@@ -368,7 +370,7 @@ func runOllamaTestPipe(t *testing.T, serverUrl string, config *OllamaSpec, spec 
 		done:            make(chan struct{}),
 		errCh:           make(chan error, 10),
 		env:             make(map[string]any),
-		chResults:       &ChannelResults{RowErrors: &RowErrorCounts{}},
+		chResults:       &ChannelResults{RowErrors: countsByFixedCode()},
 	}
 	if config.Server == nil {
 		config.Server = &OllamaServerSpec{Url: serverUrl}
@@ -569,6 +571,7 @@ func TestOllamaCountsTheErrorsPastMaxErrorCount(t *testing.T) {
 		t.Errorf("%d error rows, want 2", len(result.errorRecords))
 	}
 	checkErrorsCount(t, result.rowErrors, 20)
+	CheckCodeTotalsForTest(t, result.rowErrors, map[string]int64{errorcode.InferenceCode("ollama"): 20})
 }
 
 func TestOllamaOnErrorDrop(t *testing.T) {

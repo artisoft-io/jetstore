@@ -847,7 +847,30 @@ rule session, however many output channels would have taken it, and it is one of
 `errors_count` too. It is `0` when the rules rejected none, and NULL when the step runs no rules, when
 `errors_count` is NULL, and on the Python node's rows.
 
-The two counts are written by a statement of their own after the row's status, so a database without
+**`error_code_counts` is those errors by error code**, the ones with no `process_errors` row included
+(`RecordErrorCodeCounts`, `jets/compute_pipes/row_error_codes.go`). It is a JSON object:
+
+- **`errors`**, the number of errors, as in `errors_count`;
+- **`codes`**, from a code to its count. The code is the one the error's `process_errors` row has, or
+  would have had, under [the error code catalogue](#table-error_code_catalogue): the node reads the
+  catalogue when it starts, and matches each error's message and operator type as a reader of
+  `process_errors` does, the longest matching prefix first. It holds codes only, never a message;
+- **`catalogue`**, a fingerprint of the catalogue the codes were given under;
+- **`partial`**, `true` when some errors are not in `codes`: the node runs a site operator, which
+  applies `max_error_count` itself, or it met more than 256 distinct codes.
+
+It is `{"errors": 0}` on a node that met no error, whether or not its step has an operator that
+reports them, and NULL when the errors were not counted by code: on the Python node's rows, on rows
+written before the column, or when the node could not read the catalogue. A node whose operators
+report errors and that cannot write it logs it and does not fail.
+
+**The errors of a code in a run are known only when every worker of the run is `completed` with a
+count that is not partial, under one catalogue**, the one the reader uses. A `process_errors` row does
+not name its worker, so one worker without a count leaves the whole run without totals, and the stored
+rows are then a lower bound (`errorcode.SumTotals`). A row a pipeline writes to `process_errors` by
+another way than an operator's error channel is in no count.
+
+The counts are written by statements of their own after the row's status, so a database without
 the columns loses only the counts. `cpipes_execution_status_details.total_errors_count` and
 `total_rejected_records_count` are their sums over the step's nodes, NULL when none has a count.
 
@@ -958,8 +981,9 @@ distinct message head its rules raise (`source = 'rules'`, the head being the li
 - **`kind`** is `error`, or `debug` for a raise a workspace makes only while debugging, which is
   counted and never reported.
 - **`report_threshold`** counts the stored rows of the code in one run. It is a lower bound: an
-  operator instance stops storing rows at its `max_error_count`, 20 by default (the errors met are
-  counted in `pipeline_execution_details.errors_count`, by step and not by code). Null takes the
+  operator instance stops storing rows at its `max_error_count`, 20 by default. The errors met are
+  counted by code in `pipeline_execution_details.error_code_counts`, and **no threshold is compared
+  with that count**. Null takes the
   workspace default row's threshold, else 1.
 - **The workspace default row** has `operator_type = '*'` and an empty `match_prefix`; it matches no
   message and sets the default threshold.
@@ -976,7 +1000,9 @@ the rows; see [Compiling a workspace](/docs/developer/workspace/compiling/).
 **Shadow triage reads the codes, per run.** Its per-record failures locus counts a run's rows by
 code (`jets/agentic/triage`, `ReadErrorCodes`), reports the codes whose stored rows reach their
 threshold, raises one incident per reporting code, and stores each code's verdict for the run in
-`jetsapi.run_finding`, from which a run condition is read (`jets/agentic/runcondition`). That table
+`jetsapi.run_finding`, from which a run condition is read (`jets/agentic/runcondition`). The code's
+errors in the run, where they are known, are stored beside its stored rows, in `total_errors`, and no
+verdict is read from them. That table
 is installed with the agentic tables and deleted from with the session. A database without this
 catalogue reads as an empty catalogue, and the run's log says so once.
 

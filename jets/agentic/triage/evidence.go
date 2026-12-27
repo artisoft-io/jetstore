@@ -50,6 +50,10 @@ type Extent struct {
 	// operator_type column, which a database migrated before the column was added
 	// lacks; the codes are then read with the operator inferred from each message.
 	ErrorOperatorType bool
+	// ErrorCodeCounts reports whether jetsapi.pipeline_execution_details has its
+	// error_code_counts column, each worker's errors by code past the cap on
+	// stored rows. Without it a code's count is a lower bound.
+	ErrorCodeCounts bool
 	// ReportedEvent reports whether jetsapi.reported_event exists, where
 	// JetStore reports an error it did not fail the run for; locus
 	// run_error_reported reads it.
@@ -64,6 +68,9 @@ const triageTablesSQL = `SELECT
   to_regclass('jetsapi.error_code_catalogue') IS NOT NULL,
   EXISTS (SELECT 1 FROM information_schema.columns
            WHERE table_schema = 'jetsapi' AND table_name = 'process_errors' AND column_name = 'operator_type'),
+  EXISTS (SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'jetsapi' AND table_name = 'pipeline_execution_details'
+             AND column_name = 'error_code_counts'),
   to_regclass('jetsapi.reported_event') IS NOT NULL`
 
 // ReadExtent reports what observe.ReadExtent does plus the two tables above.
@@ -77,7 +84,8 @@ func ReadExtent(ctx context.Context, db observe.DB) (*Extent, error) {
 	}
 	e := &Extent{Extent: base}
 	if err := db.QueryRow(ctx, triageTablesSQL).Scan(&e.ProcessErrors, &e.CpipesStatus,
-		&e.InputRegistry, &e.SourceConfig, &e.ErrorCatalogue, &e.ErrorOperatorType, &e.ReportedEvent); err != nil {
+		&e.InputRegistry, &e.SourceConfig, &e.ErrorCatalogue, &e.ErrorOperatorType,
+		&e.ErrorCodeCounts, &e.ReportedEvent); err != nil {
 		return nil, fmt.Errorf("while reading which triage tables exist: %w", err)
 	}
 	return e, nil
@@ -223,6 +231,8 @@ type ErrorSummary struct {
 	// jetsapi.error_code_catalogue is absent, and every workspace message then
 	// reads uncatalogued.
 	Catalogue bool
+	// fingerprint identifies the catalogue the codes were given under.
+	fingerprint string
 }
 
 const errorSummarySQL = `SELECT count(*), count(DISTINCT shard_id),
@@ -647,6 +657,12 @@ func (c Classifier) Gather(ctx context.Context, db observe.DB, sessionId string,
 		}
 		if err = ReadErrorCodes(ctx, db, ev.Extent, ev.Errors); err != nil {
 			return nil, err
+		}
+		// A run that has not ended may still meet errors, so no total is read
+		if ev.Header != nil && ev.Header.Terminal() {
+			if err = ReadErrorTotals(ctx, db, ev.Extent, ev.Errors); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if ev.Extent.ChannelDetails {

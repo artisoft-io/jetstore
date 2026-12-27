@@ -189,8 +189,9 @@ site**, which is the step that moved the answer:
 | `pipeline_execution_channel_details` INSERT ×N | after the UPDATE, additive |
 | `cpipes_metrics` INSERT ×N | only with a positive `report_interval_sec` |
 
-The Go node's count of the errors its operators met, `errors_count`, and of the records its rules
-rejected, is not written: both are NULL on this node's rows.
+The Go node's count of the errors its operators met, `errors_count`, of those errors by code,
+`error_code_counts`, and of the records its rules rejected, is not written: the three are NULL on this
+node's rows. A run with such a node has no total by error code.
 
 `process_errors` is not a direct write: it is reached through a `sql` output channel, which is why
 `OperatorEnv.report_error` exists.

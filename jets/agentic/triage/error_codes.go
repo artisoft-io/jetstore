@@ -31,6 +31,10 @@ import (
 //
 // The rows are capped per operator instance (errorcode.DefaultMaxErrorCount
 // unless configured), so a code's stored rows are a lower bound on its failures.
+// The compute-pipes workers count every error by the same code, and a code's
+// total is stated beside its stored rows when every worker of the run recorded
+// its counts (ReadErrorTotals). **The total decides nothing**: the threshold is
+// compared with the stored rows, with a total or without one.
 
 // The states of a code in one run.
 const (
@@ -52,6 +56,10 @@ type CodeCount struct {
 	Operator string
 	// StoredRows is how many of the run's rows have the code: a lower bound.
 	StoredRows int64
+	// Total is the errors of the code the run's workers met, written to
+	// process_errors or not; 0 when it is not known (ReadErrorTotals). It is
+	// never below StoredRows, and State does not depend on it.
+	Total int64
 	// Threshold is the code's reporting threshold, in stored rows per run.
 	Threshold int
 	// State is CodeReports, CodeQuiet or CodeDebug.
@@ -67,6 +75,9 @@ func (c CodeCount) Reports() bool { return c.State == CodeReports }
 // message.
 func (c CodeCount) Describe() string {
 	rows := plural(int(c.StoredRows), "stored row", "stored rows")
+	if c.Total > 0 {
+		rows += fmt.Sprintf(" of %d %s met", c.Total, plural(int(c.Total), "error", "errors"))
+	}
 	switch c.State {
 	case CodeDebug:
 		return fmt.Sprintf("%q %d %s, a debug raise, counted and never reported", c.Code, c.StoredRows, rows)
@@ -203,5 +214,79 @@ func ReadErrorCodes(ctx context.Context, db observe.DB, extent *Extent, s *Error
 		return fmt.Errorf("while reading the process_errors messages of session %q: %w", s.SessionId, err)
 	}
 	s.Codes = CodesOf(cat, messages)
+	s.fingerprint = cat.Fingerprint()
 	return nil
+}
+
+const errorTotalsSQL = `SELECT coalesce(status, ''), errors_count, error_code_counts::text
+  FROM jetsapi.pipeline_execution_details WHERE session_id = $1`
+
+// ReadErrorTotals sets the Total of the run's codes from the errors its workers
+// counted by code (pipeline_execution_details.error_code_counts), and changes
+// nothing else. It sets none unless every worker of the run has a complete count
+// made under the catalogue the codes were given with (errorcode.SumTotals), and
+// leaves a code at 0 when its total is absent or below its stored rows, which
+// says that the two were not counted alike. ReadErrorCodes is called first, on
+// the same summary, and the caller knows that the run has ended.
+func ReadErrorTotals(ctx context.Context, db observe.DB, extent *Extent, s *ErrorSummary) error {
+	if !extent.ErrorCodeCounts || len(s.Codes) == 0 {
+		return nil
+	}
+	rows, err := db.Query(ctx, errorTotalsSQL, s.SessionId)
+	if err != nil {
+		return fmt.Errorf("while reading the error totals of session %q: %w", s.SessionId, err)
+	}
+	defer rows.Close()
+	var workers []errorcode.WorkerTotals
+	for rows.Next() {
+		var status string
+		var w errorcode.WorkerTotals
+		var counts *string
+		if err := rows.Scan(&status, &w.ErrorsCount, &counts); err != nil {
+			return fmt.Errorf("while scanning the error totals of session %q: %w", s.SessionId, err)
+		}
+		w.Completed = status == observe.StatusCompleted
+		if counts != nil {
+			w.CodeCounts = []byte(*counts)
+		}
+		workers = append(workers, w)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("while reading the error totals of session %q: %w", s.SessionId, err)
+	}
+	totals, ok := errorcode.SumTotals(s.fingerprint, workers)
+	if !ok {
+		return nil
+	}
+	for i := range s.Codes {
+		if n := totals[s.Codes[i].Code]; n >= s.Codes[i].StoredRows {
+			s.Codes[i].Total = n
+		}
+	}
+	return nil
+}
+
+// countsReading says how to read the counts of a run's codes: as totals when
+// every code has one, else as the lower bound the cap on stored rows makes them.
+func countsReading(codes []CodeCount) string {
+	known := 0
+	for _, c := range codes {
+		if c.Total > 0 {
+			known++
+		}
+	}
+	if known > 0 && known == len(codes) {
+		return fmt.Sprintf("The errors met are totals: every worker of the run completed and counted its errors by "+
+			"code, those past the cap on stored rows included. The stored rows alone are compared with a threshold, "+
+			"and they are capped per operator instance, at %d for jetrules and map_record unless their "+
+			"max_error_count says otherwise and 50 for the inference operators", errorcode.DefaultMaxErrorCount)
+	}
+	which := ""
+	if known > 0 {
+		which = " of a code with no errors met"
+	}
+	return fmt.Sprintf("**Read the counts%s as a lower bound**: reporting is capped per operator instance, at %d for "+
+		"jetrules and map_record unless their max_error_count says otherwise and 50 for the inference "+
+		"operators, and past the cap the operator stops storing rows and keeps counting silently, so "+
+		"the censoring point varies with the cluster size", which, errorcode.DefaultMaxErrorCount)
 }

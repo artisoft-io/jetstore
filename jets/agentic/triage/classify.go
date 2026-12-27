@@ -8,7 +8,6 @@ import (
 
 	"github.com/artisoft-io/jetstore/jets/agentic/feedprofile"
 	"github.com/artisoft-io/jetstore/jets/agentic/observe"
-	"github.com/artisoft-io/jetstore/jets/errorcode"
 )
 
 // The nine predicates over the execution record, the two over a feed's
@@ -687,7 +686,8 @@ func (c Classifier) rowsLostSilently(ev *Evidence) Finding {
 // pipeline_execution_details_key, so a row cannot be joined to one worker. The
 // count is censored at a cap that differs by operator, 20 for jetrules and
 // map_record unless configured and 50 for the inference operators, and past the
-// cap an operator stops storing rows, so a code's count is a lower bound; and
+// cap an operator stops storing rows, so a code's stored rows are a lower bound,
+// and its total is known only when every worker recorded one (countsReading); and
 // grouping_key is written by the jetrules operator only, and by nothing before
 // 2026-10-13.
 func (c Classifier) perRecordFailuresReported(ev *Evidence) Finding {
@@ -750,10 +750,7 @@ func (c Classifier) perRecordFailuresReported(ev *Evidence) Finding {
 	}
 	basis := fmt.Sprintf(
 		"jetsapi.process_errors holds %d rows for session %q over %d shards, between %s and %s. %s. "+
-			"**Read the counts as a lower bound**: reporting is capped per operator instance, at %d for "+
-			"jetrules and map_record unless their max_error_count says otherwise and 50 for the inference "+
-			"operators, and past the cap the operator stops storing rows and keeps counting silently, so "+
-			"the censoring point varies with the cluster size. A code is the head its catalogue entry or "+
+			"%s. A code is the head its catalogue entry or "+
 			"JetStore names, and no message is quoted here, because a message's tail can carry a record's "+
 			"values. The table names a row's cpipes_step_id, error_channel and operator_type only where the "+
 			"error channel's spec declares them, %d of these rows naming their operator type, and has no "+
@@ -762,7 +759,7 @@ func (c Classifier) perRecordFailuresReported(ev *Evidence) Finding {
 			"operator only, and by nothing before 2026-10-13",
 		e.Rows, ev.SessionId, e.Shards,
 		e.First.Format(timeFmt), e.Last.Format(timeFmt), codes,
-		errorcode.DefaultMaxErrorCount, e.WithOperatorType,
+		countsReading(e.Codes), e.WithOperatorType,
 		e.WithInputColumn, e.WithReteSession)
 	verdict := Present
 	if reporting == 0 {

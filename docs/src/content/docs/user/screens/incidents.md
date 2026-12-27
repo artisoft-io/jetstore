@@ -155,7 +155,8 @@ finding joins it and has no incident of its own.
   [the error code catalogue](/docs/developer/workspace/system-tables/#table-error_code_catalogue)),
   and each code is a condition of its own, so a code you judge benign does not cover another code
   that starts the next week. The incident names its code and the stored rows of every code in the
-  run, as a lower bound, and **never quotes a message**, because a message's tail can carry a
+  run, with the errors the run met where they were counted and as a lower bound otherwise, and
+  **never quotes a message**, because a message's tail can carry a
   record's values; the session's Process Errors rows hold the text.
 - **A code below its reporting threshold raises nothing**, and a debug code never does; both are
   still counted in the incident's evidence when another code of the run raises one. Such a run
@@ -355,9 +356,12 @@ evidences* shows:
 - **the error code** the incident is for, read from the rule or operator that raised the rows and
   never from their values;
 - **the error codes in this run**: every code the run's process errors were given, most rows first,
-  with the rows stored for each and whether it reports. **The counts are a lower bound**: each
+  with the rows stored for each and whether it reports. **The rows are a lower bound**: each
   operator stops storing rows at its maximum error count, so the run may have failed more records
-  than it stored. A run that has been deleted has no codes left to show;
+  than it stored. **The *Errors* column is every error the run met with the code**, stored or not. It
+  is shown when every worker of the run completed and counted its errors by code, which a run before
+  the count was added, one with a failed worker, or one with an operator of your own workspace does
+  not. A code reports by its stored rows, never by this count. A run that has been deleted has no codes left to show;
 - **a link to the session's process errors**, the *Process Errors* screen of the incident's session,
   where the rows and their messages are read under your own permissions. The incident shows no
   message because a message's tail can carry a record's values.

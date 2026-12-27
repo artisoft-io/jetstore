@@ -148,7 +148,7 @@ func TestGetIncidentCarriesARunIncidentsCondition(t *testing.T) {
 	key := runcondition.Key{Client: "client_a", Process: "loader", Locus: run.Locus, Code: "amount not numeric"}
 	detail := &RunIncidentDetail{
 		Key:   RunIncidentKey{ErrorCode: key.Code, Client: key.Client, Process: key.Process, Anchor: t0},
-		Codes: []RunCode{{Code: key.Code, Verdict: "present", StoredRows: 7}, {Code: "other", Verdict: "quiet", StoredRows: 1}},
+		Codes: []RunCode{{Code: key.Code, Verdict: "present", StoredRows: 7, TotalErrors: rows(90)}, {Code: "other", Verdict: "quiet", StoredRows: 1}},
 		Condition: &IncidentRunCondition{Key: key, FirstSeen: t0, LastSeen: t0.Add(48 * time.Hour),
 			Runs: []RunConditionRun{{SessionId: "2", StartTime: t0, StoredRows: rows(7)},
 				{SessionId: "4", StartTime: t0.Add(48 * time.Hour), StoredRows: rows(3)}},
@@ -170,6 +170,8 @@ func TestGetIncidentCarriesARunIncidentsCondition(t *testing.T) {
 	if cs := inc["codes"].([]map[string]any); len(cs) != 2 || cs[0]["storedRows"] != int64(7) ||
 		cs[1]["verdict"] != "quiet" {
 		t.Errorf("codes %v", cs)
+	} else if _, known := cs[1]["totalErrors"]; cs[0]["totalErrors"] != int64(90) || known {
+		t.Errorf("the codes' totals: %v; want 90 for the first and none for the second", cs)
 	}
 	c, ok := inc["runCondition"].(map[string]any)
 	if !ok {

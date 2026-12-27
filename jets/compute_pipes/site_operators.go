@@ -248,7 +248,7 @@ func (e operatorEnv) IsDebugMode() bool {
 // Each call counts one error on the node's row (errors_count), whether or not
 // there is a channel to write it to.
 func (e operatorEnv) ReportError(ch *OutputChannel, rowErr RowLevelError) {
-	e.ctx.countRowError()
+	e.ctx.countSiteRowError()
 	if ch == nil || ch.Config == nil || ch.Columns == nil {
 		return
 	}
@@ -277,6 +277,7 @@ func (ctx *BuilderContext) buildSiteOperator(source *InputChannel, outCh *Output
 	if factory == nil {
 		return nil, false, nil
 	}
+	ctx.runsSiteOperator()
 	args, err := ctx.siteOperatorArgs(source, outCh, spec)
 	if err != nil {
 		return nil, true, err
@@ -289,8 +290,7 @@ func (ctx *BuilderContext) buildSiteOperator(source *InputChannel, outCh *Output
 		// A nil evaluator is how the builder says "this step's `when` was false,
 		// do not apply it" (BuildPipeTransformationEvaluator). A factory that
 		// returns one would be skipped for the whole run with nothing said.
-		return nil, true, fmt.Errorf(
-			"error: site operator '%s' returned a nil evaluator and no error", spec.Type)
+		return nil, true, fmt.Errorf("error: site operator '%s' returned a nil evaluator and no error", spec.Type)
 	}
 	return pipe, true, nil
 }

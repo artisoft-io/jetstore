@@ -666,10 +666,11 @@ func (w *Writer) raiseRunAnchor(ctx context.Context, db DB, p *runcondition.Plac
 // absent, quiet, present), so a classification that can see less leaves the
 // row as it was.
 var storeRunFindingSQL = `INSERT INTO jetsapi.run_finding AS rf
-    (session_id, locus, error_code, verdict, stored_rows, classifier_ref, classified_at)
-  VALUES ($1, $2, $3, $4, $5, $6, $7)
+    (session_id, locus, error_code, verdict, stored_rows, total_errors, classifier_ref, classified_at)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
   ON CONFLICT (session_id, locus, error_code) DO UPDATE
      SET verdict = EXCLUDED.verdict, stored_rows = EXCLUDED.stored_rows,
+         total_errors = EXCLUDED.total_errors,
          classifier_ref = EXCLUDED.classifier_ref, classified_at = EXCLUDED.classified_at
    WHERE ` + verdictRankSQL("rf.verdict") + ` < ` + verdictRankSQL("EXCLUDED.verdict")
 
@@ -685,7 +686,7 @@ func storeRunFindings(ctx context.Context, db DB, rows []runcondition.Row) (int,
 	n := 0
 	for _, r := range rows {
 		tag, err := db.Exec(ctx, storeRunFindingSQL, r.SessionId, r.Locus, r.ErrorCode, r.Verdict, r.StoredRows,
-			r.ClassifierRef, r.ClassifiedAt)
+			r.TotalErrors, r.ClassifierRef, r.ClassifiedAt)
 		if err != nil {
 			return n, fmt.Errorf("while storing the verdict of session %s at %s: %w", r.SessionId,
 				locusLabel(r.Locus, r.ErrorCode), err)
