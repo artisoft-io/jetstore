@@ -129,6 +129,10 @@ type Finding struct {
 	// measures a period rather than a quantity, or when the value did not parse.
 	Observed     *float64
 	ObservedUnit string
+	// ObservedMoreThan reports that Observed is what the measurement exceeds
+	// and not the measurement: the run that read the delivery dropped every
+	// record with a date of service as older than it.
+	ObservedMoreThan bool
 	// ObservedPeriod is the start of a period the detector observed (the
 	// latest period delivered for an overdue feed, a back-dated delivery's own
 	// period); zero otherwise.
@@ -294,9 +298,11 @@ const (
 	UnitShare          = "share"
 	UnitKeysAbsent     = "keys absent"
 	UnitPeriods        = "periods"
+	UnitRecordsOutside = "records outside"
 )
 
-var units = []string{"", UnitBytes, UnitDays, UnitCalendarMonths, UnitShare, UnitKeysAbsent, UnitPeriods}
+var units = []string{"", UnitBytes, UnitDays, UnitCalendarMonths, UnitShare, UnitKeysAbsent, UnitPeriods,
+	UnitRecordsOutside}
 
 var causes = []string{
 	rca.CauseSourceDeliveryFailure, rca.CauseSourceContentChange, rca.CauseTransportFailure,

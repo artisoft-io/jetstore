@@ -230,7 +230,7 @@ func splitRef(ref string) (string, int) {
 	return name, n
 }
 
-var quantity = regexp.MustCompile(`^(-?[0-9]+(?:\.[0-9]+)?)(?: (days|calendar months|keys absent))?$`)
+var quantity = regexp.MustCompile(`^(-?[0-9]+(?:\.[0-9]+)?)(?: (days|calendar months|keys absent|records outside))?$`)
 
 // parseQuantity reads a number with an optional unit from the closed list the
 // detectors write. A value of any other shape is not a quantity, and nothing
@@ -313,21 +313,26 @@ func parseFinding(a observe.Anomaly, required []string) (Finding, bool) {
 			f.Bound, f.BoundUnit = hi, UnitBytes
 		}
 	case feedprofile.ServiceDateStale:
-		if x, u, ok := parseQuantity(a.ObservedValue); ok && u != "" {
-			f.Observed, f.ObservedUnit = x, u
+		// In days or calendar months, or more than a number of days when the
+		// run that read the delivery dropped every record with a date.
+		v, more := strings.CutPrefix(a.ObservedValue, "more than ")
+		if x, u, ok := parseQuantity(v); ok && (u == UnitDays || u == UnitCalendarMonths && !more) {
+			f.Observed, f.ObservedUnit, f.ObservedMoreThan = x, u, more
 		}
-		if x, u, ok := parseQuantity(deref(a.ExpectedMax)); ok && u != "" {
+		if x, u, ok := parseQuantity(deref(a.ExpectedMax)); ok && u == UnitDays {
 			f.Bound, f.BoundUnit = x, u
 		}
 	case feedprofile.ServiceDateSpan:
 		// The span in days against the declared span, or, where the profile
 		// declares max_out_of_span_share, the share of dated rows outside the
-		// span against that share. The observed value and the bound are in
-		// one unit or the finding is left unread.
+		// span against that share, or, where it declares none and the only
+		// records outside the span are ones the run that read the delivery
+		// dropped, how many those are against none. The observed value and the
+		// bound are in one unit or the finding is left unread.
 		x, u, okX := parseQuantity(a.ObservedValue)
 		b, bu, okB := parseQuantity(deref(a.ExpectedMax))
 		switch {
-		case okX && okB && u == UnitDays && bu == UnitDays:
+		case okX && okB && u == bu && (u == UnitDays || u == UnitRecordsOutside && *b == 0):
 			f.Observed, f.ObservedUnit, f.Bound, f.BoundUnit = x, u, b, bu
 		case okX && okB && u == "" && bu == "":
 			f.Observed, f.ObservedUnit, f.Bound, f.BoundUnit = x, UnitShare, b, UnitShare

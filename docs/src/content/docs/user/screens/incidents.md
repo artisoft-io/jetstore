@@ -398,7 +398,10 @@ person who receives the feed rather than for the person who wrote the detectors.
 - **what departed from what**: one sentence per check that fired, with what was measured beside
   what the profile declares. For example, *the required field paid_amount carries a value in 12.3%
   of the delivery's rows; the declaration requires at least 95.0%*, or, for an overdue feed, the
-  last period delivered, the day the next became overdue, and the declared cadence;
+  last period delivered, the day the next became overdue, and the declared cadence. When the run that
+  read the delivery dropped records outside its retain window, the measurement can be how many it
+  dropped as outside the declared span, or that the newest date of service is *more than* a number
+  of days old, because no record with a date was kept;
 - **whose findings these are**, when the delivery the incident was written on has been deleted: the
   summary says it is no longer held, and that the findings it gives are those of the earliest delivery
   the incident still stands for, with that delivery's session and registration date. The readings

@@ -309,6 +309,7 @@ func findingNode(f Finding, periodWord string, detected time.Time) map[string]an
 	}
 	if f.Observed != nil {
 		n["Observed_Text"] = formatIn(*f.Observed, f.ObservedUnit)
+		flag(n, "More_Than", f.ObservedMoreThan)
 	}
 	if f.Bound != nil {
 		n["Bound_Text"] = formatIn(*f.Bound, f.BoundUnit)
@@ -348,6 +349,9 @@ func findingNode(f Finding, periodWord string, detected time.Time) map[string]an
 		}
 	case feedprofile.ServiceDateStale, feedprofile.ServiceDateSpan:
 		parsed = f.Observed != nil && f.Bound != nil
+		if parsed && f.ObservedUnit == UnitRecordsOutside {
+			n["Records"] = int(math.Round(*f.Observed))
+		}
 	case feedprofile.FieldCompleteness:
 		parsed = f.Observed != nil && f.Bound != nil && f.Column != ""
 	case feedprofile.DeliveryOverlap:

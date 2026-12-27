@@ -536,7 +536,7 @@ func CountUntrue(text string, in *Input) *Count {
 			"says it is one",
 		"the measurement is the one the clause names last before the values, or first after them, so an "+
 			"unusual word order is judged against another; undercounts a range with no measurement named, a "+
-			"measurement or drift described in words (it grew every week), a range given from its highest to its "+
+			"measurement or drift described in words (it grew every week), a range of what measurements exceed (from more than A to more than B), a range given from its highest to its "+
 			"lowest, a range introduced as across every delivery when only some carry the finding, and a claim about whether the limits "+
 			"differed; overcounts a true range of another thing (a quantity converted to other units)",
 		misstated)

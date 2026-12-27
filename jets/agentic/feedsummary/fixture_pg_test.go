@@ -147,6 +147,14 @@ func fixtureIncidents(t *testing.T, dbName string) (*pgxpool.Pool, []*audit.Inci
 	if _, err := feedfixture.Install(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	return pool, triaged(t, pool)
+}
+
+// triaged detects over an installed fixture, triages, and returns every
+// incident written, read back.
+func triaged(t *testing.T, pool *pgxpool.Pool) []*audit.Incident {
+	t.Helper()
+	ctx := context.Background()
 	n := detectFeeds(t, pool)
 	t.Logf("the detectors wrote %d anomalies", n)
 	sessions, err := shadow.RecentFeedSessions(ctx, pool, feedfixture.Clock.Add(-time.Hour), "", 1000)
@@ -183,7 +191,7 @@ func fixtureIncidents(t *testing.T, dbName string) (*pgxpool.Pool, []*audit.Inci
 		}
 		out = append(out, inc)
 	}
-	return pool, out
+	return out
 }
 
 // TestEveryFixtureIncidentIsSummarised renders the summary of every fixture
