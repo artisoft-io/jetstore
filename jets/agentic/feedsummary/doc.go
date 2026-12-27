@@ -47,6 +47,14 @@
 // it, whose incident the summary then names once it exists. Reading the summary
 // changes nothing.
 //
+// # When the incident's own delivery is deleted
+//
+// A delivery deleted with its session takes its findings with it, and the
+// incident still stands for its condition's other deliveries. The findings are
+// then read from the earliest of them, and the summary, the model arm's prompt
+// and the counter's facts say which delivery that is (Input.FindingsOf). The
+// readings stay the incident's own, ranked when it was raised.
+//
 // # The findings of several deliveries
 //
 // The findings paragraph describes the delivery the incident is written on.

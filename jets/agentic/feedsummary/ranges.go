@@ -21,7 +21,8 @@ import (
 //
 // One check has more than one range when it measured in more than one unit (a
 // lag in days on some deliveries, in calendar months on others), since the two
-// cannot be compared, and completeness has one per required field.
+// cannot be compared, or gave what its measurement exceeds on some and the
+// measurement on others, and completeness has one per required field.
 type MeasureRange struct {
 	// Detector and Column name the measurement, as on Finding.
 	Detector string
@@ -30,6 +31,9 @@ type MeasureRange struct {
 	// when the range is of a period, or of no quantity.
 	Low, High *float64
 	Unit      string
+	// MoreThan reports that Low and High are what the measurements exceed, as
+	// on Finding.
+	MoreThan bool
 	// LowPeriod and HighPeriod are the earliest and latest start of a period
 	// observed; zero otherwise.
 	LowPeriod, HighPeriod time.Time
@@ -158,7 +162,12 @@ func rangesOf(findings []observe.Anomaly, required []string) []MeasureRange {
 		mark(carrying, c, a.SessionId)
 		if f.Observed != nil {
 			mark(read, c, a.SessionId)
-			g := at(key{c, "quantity", f.ObservedUnit}, a.SessionId)
+			kind := "quantity"
+			if f.ObservedMoreThan {
+				kind = "more than"
+			}
+			g := at(key{c, kind, f.ObservedUnit}, a.SessionId)
+			g.r.MoreThan = f.ObservedMoreThan
 			x := *f.Observed
 			if g.r.Low == nil || x < *g.r.Low {
 				g.r.Low = &x
@@ -202,6 +211,12 @@ func rangesOf(findings []observe.Anomaly, required []string) []MeasureRange {
 		g.r.LimitsDiffer = len(g.limits) > 1
 		out = append(out, g.r)
 	}
+	least := func(r *MeasureRange) int {
+		if r.MoreThan {
+			return 1
+		}
+		return 0
+	}
 	rank := func(r *MeasureRange) int {
 		switch {
 		case r.period():
@@ -213,7 +228,8 @@ func rangesOf(findings []observe.Anomaly, required []string) []MeasureRange {
 	}
 	slices.SortFunc(out, func(a, b MeasureRange) int {
 		return cmp.Or(cmp.Compare(detectorOrder(a.Detector), detectorOrder(b.Detector)),
-			cmp.Compare(a.Column, b.Column), cmp.Compare(rank(&a), rank(&b)))
+			cmp.Compare(a.Column, b.Column), cmp.Compare(rank(&a), rank(&b)),
+			cmp.Compare(least(&a), least(&b)))
 	})
 	return out
 }
@@ -242,6 +258,7 @@ func rangeNode(r *MeasureRange, held int, periodWord string) map[string]any {
 	default:
 		n["Measured"] = "quantity"
 		n["Unit"] = r.Unit
+		flag(n, "More_Than", r.MoreThan)
 		if r.Unit == UnitPeriods {
 			n["Low"], n["High"] = int(math.Round(*r.Low)), int(math.Round(*r.High))
 			if periodWord != "" {

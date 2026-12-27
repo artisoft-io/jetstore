@@ -115,7 +115,7 @@ matter, only the locus; a delivery with findings at both loci belongs to two con
   splits it, and the incident stays the condition's incident when its own first delivery is deleted,
   because the incident keeps which feed it is for and where its delivery stood in the feed's order.
   Its page still shows its condition, its later deliveries, and a summary read from the earliest of
-  them.
+  them, which says so and names that delivery.
   An incident raised before incidents kept these is found through its own delivery, and belongs to
   no condition once that delivery and its findings are deleted.
 
@@ -398,7 +398,14 @@ person who receives the feed rather than for the person who wrote the detectors.
 - **what departed from what**: one sentence per check that fired, with what was measured beside
   what the profile declares. For example, *the required field paid_amount carries a value in 12.3%
   of the delivery's rows; the declaration requires at least 95.0%*, or, for an overdue feed, the
-  last period delivered, the day the next became overdue, and the declared cadence;
+  last period delivered, the day the next became overdue, and the declared cadence. When the run that
+  read the delivery dropped records outside its retain window, the measurement can be how many it
+  dropped as outside the declared span, or that the newest date of service is *more than* a number
+  of days old, because no record with a date was kept;
+- **whose findings these are**, when the delivery the incident was written on has been deleted: the
+  summary says it is no longer held, and that the findings it gives are those of the earliest delivery
+  the incident still stands for, with that delivery's session and registration date. The readings
+  stay the ones ranked from the deleted delivery's findings;
 - **what the condition's deliveries measured**, when the incident stands for several: for each
   check, the lowest and highest value found, or the one value when they all measured alike, and in
   how many of the deliveries. For example, *the size ranged from 188,111 to 227,649 bytes in each of

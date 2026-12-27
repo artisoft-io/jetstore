@@ -1,0 +1,37 @@
+{
+ "comment": "Eight summaries a small model (granite4.1:3b, temperature 0) drafted of the feed fixture's incidents, one each. The fixture is synthetic. TestTheCounterOverModelDrafts counts them.",
+ "drafts": [
+  {
+   "incident": "inc_1775455680000_delivery_departs_profile",
+   "text": "Feed Client: client_d, Feed Table: cumulative_declared_incremental. Incident detected on 2026-06-01. Declaration age is 92 days, declared by fixture@example.com on 2026-03-01. Delivery_size detector found value 188,111 bytes (above range 5,000-40,000 bytes). Service_date_span detector found value 670 days (above range 120-670 days). For 8 deliveries, delivery_size ranged from 188,111 to 227,649 bytes. For 8 deliveries, service_date_span ranged from 670 to 719 days. Readings: Rank 1 - source_content_change with confidence 0.80; Rank 2 - transformation_defect with confidence 0.60; Rank 3 - benign_variation with confidence 0.50."
+  },
+  {
+   "incident": "inc_1776060120000_delivery_overdue",
+   "text": "Feed: client_b (MedicalClaim type, stopped_incremental table). Departure: Delivery overdue by 36 days starting from 2026-04-26. Found on 2026-06-01. Declaration age: 92 days, declared by fixture@example.com on 2026-03-01. Has_Ranges: No specific ranges provided. has_Findings: One finding indicating delivery_overdue with Days_Overdue set to 36, Observed_Period on 2026-04-09, and Overdue_From set to 2026-04-26. has_Readings ranked: Reading 1 (Cause: source_delivery_failure, Confidence: 0.75) supports 3 times and contradicts 1 time. Reading 2 (Cause: benign_variation, Confidence: 0.40) supports 2 times and contradicts 3 times."
+  },
+  {
+   "incident": "inc_1776060240000_delivery_departs_profile",
+   "text": "Feed Client: client_b, Feed Table: incomplete_required_field. Departure from declaration detected on 2026-06-01. Declaration authored by fixture@example.com on 2026-03-01 and declared valid for 92 days. Incident ID: inc_1776060240000_delivery_departs_profile. The issue is with the 'fx:paid_amount' column, where readings range from 0.0% to 0.0% across 7 deliveries. Rank 1 reading has 75% confidence supporting source_content_change, rank 2 reading has 50% confidence supporting transformation_defect, and rank 3 reading has 40% confidence for benign_variation as contradiction."
+  },
+  {
+   "incident": "inc_1776664800000_delivery_departs_profile",
+   "text": "Feed Client: client_a, Feed Table: stale_cumulative. Incident detected on 2026-06-01. Declaration authored by fixture@example.com on 2026-03-01 and is 92 days old. Condition held from 2026-04-20 to 2026-05-25, open now. Ranges_Partial: yes. Has_Ranges: Range 1 - Detector service_date_stale measured quantity in 6 of 6 deliveries with values between 31 and 45 days. Range 2 - Detector delivery_unchanged measured equal in all 6 deliveries. Has_Readings: Reading 1 (Rank 1) - Cause source_content_change, Confidence 0.75, Supporting 3, Contradicting 1. Reading 2 (Rank 2) - Cause transformation_defect, Confidence 0.50, Supporting 2, Contradicting 2. Reading 3 (Rank 3) - Cause benign_variation, Confidence 0.40, Supporting 2, Contradicting 3."
+  },
+  {
+   "incident": "inc_1777874700000_delivery_departs_profile",
+   "text": "Feed Client: client_c, Feed Table: wide_span_incremental. Incident detected on 2026-06-01. Declaration age is 92 days, declared by fixture@example.com on 2026-03-01. Condition held from 2026-05-04 to 2026-05-12. Overdue after 5 days. Period is monthly with 1 period per delivery. Incident ID: inc_1777874700000_delivery_departs_profile. Locus: delivery_departs_profile. Findings: service_date_stale observed 1,768 days, service_date_span observed 395 days. Ranges: service_date_stale found in all 3 deliveries with values between 1,197 and 1,768 days; service_date_span found in all 3 deliveries with a constant value of 395 days. Readings: Rank 1 reading (confidence 0.83) attributed to source_content_change, Rank 2 (confidence 0.60) to transformation_defect, Rank 3 (confidence 0.50) to benign_variation."
+  },
+  {
+   "incident": "inc_1777874820000_delivery_departs_profile",
+   "text": "Feed: client_c (shrinking_cumulative table). Incident detected on 2026-06-01. Departed from declaration on 2026-05-04 to 2026-05-11 (1-day period). Declaration age: 92 days. Declared by fixture@example.com on 2026-03-01. No finding ended on 2026-05-11. Periodic week-long deliveries. Findings: 1) delivery_overlap detected '11' keys absent (confidence 0.75, rank 1), 2) source_content_change (confidence 0.50, rank 2), 3) benign_variation (confidence 0.40, rank 3)."
+  },
+  {
+   "incident": "inc_1779170700000_delivery_departs_profile",
+   "text": "Feed Client: client_c, Feed Table: wide_span_incremental. Incident detected on 2026-06-01. Declaration age is 92 days, declared by fixture@example.com on 2026-03-01. Three previous deliveries exist, from 2026-05-04 to 2026-05-12 with an incident inc_1777874700000_delivery_departs_profile of kind previous_condition. Findings: service_date_stale observed value 808 within 30 days bound, and service_date_span observed value 395 within 120 days bound. Ranges: service_date_stale found in all 3 deliveries with values ranging from 237 to 808 days; service_date_span found in all 3 deliveries with a constant value of 395 days. Readings ranked by confidence: source_content_change (0.83), transformation_defect (0.60), benign_variation (0.50)."
+  },
+  {
+   "incident": "inc_1779861960000_delivery_departs_profile",
+   "text": "Feed: client_c, Table: late_period_incremental. Departed from declaration on 2026-02-05 (detected on 2026-06-01). Declaration age: 92 days. Author: fixture@example.com, declared on 2026-03-01. Incident ID: inc_1779861960000_delivery_departs_profile. Locus: delivery_departs_profile. Overdue after 3 days. Periods per delivery: 1 week. Readings ranked by confidence: 1. source_content_change (0.50, conditional, supporting:2, contradicting:2) 2. transformation_defect (0.50, coarse, supporting:2, contradicting:2) 3. benign_variation (0.40, asymmetric, supporting:2, contradicting:3)."
+  }
+ ]
+}

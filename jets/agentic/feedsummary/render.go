@@ -186,9 +186,19 @@ func (in *Input) Document() map[string]any {
 		}
 	}
 
+	// Present only when the findings are not the incident's own delivery's, so
+	// that every other document is what it was.
+	detected := in.DetectedAt
+	if o := in.FindingsOf; o != nil {
+		m["Findings_Session"] = o.SessionID
+		setDate(m, "Findings_Registered", o.Registered)
+		// How long the feed was overdue when the incident was found is a figure
+		// of the incident's own finding, not of this one.
+		detected = time.Time{}
+	}
 	findings := make([]any, 0, len(in.Findings))
 	for _, f := range in.Findings {
-		findings = append(findings, findingNode(f, pw, in.DetectedAt))
+		findings = append(findings, findingNode(f, pw, detected))
 	}
 	m["has_Findings"] = findings
 
@@ -299,6 +309,7 @@ func findingNode(f Finding, periodWord string, detected time.Time) map[string]an
 	}
 	if f.Observed != nil {
 		n["Observed_Text"] = formatIn(*f.Observed, f.ObservedUnit)
+		flag(n, "More_Than", f.ObservedMoreThan)
 	}
 	if f.Bound != nil {
 		n["Bound_Text"] = formatIn(*f.Bound, f.BoundUnit)
@@ -338,6 +349,9 @@ func findingNode(f Finding, periodWord string, detected time.Time) map[string]an
 		}
 	case feedprofile.ServiceDateStale, feedprofile.ServiceDateSpan:
 		parsed = f.Observed != nil && f.Bound != nil
+		if parsed && f.ObservedUnit == UnitRecordsOutside {
+			n["Records"] = int(math.Round(*f.Observed))
+		}
 	case feedprofile.FieldCompleteness:
 		parsed = f.Observed != nil && f.Bound != nil && f.Column != ""
 	case feedprofile.DeliveryOverlap:

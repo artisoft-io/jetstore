@@ -37,7 +37,7 @@ const (
 	dateMark = "\x01"
 
 	valuePat = `(` + dateMark + `+|\b[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?|\b` + countWord + `\b)` +
-		`(?:\s*(%)|\s+(percent|bytes|calendar months?|months?|days?|weeks?|periods?|keys)\b)?`
+		`(?:\s*(%)|\s+(percent|bytes|calendar months?|months?|days?|weeks?|periods?|keys|records?)\b)?`
 	countPat = `(?:\b(all|each|every)\s+(?:one\s+)?(?:of\s+)?(?:the\s+|its\s+)?)?\b([0-9]+(?:,[0-9]{3})*|` + countWord +
 		`)(?:\s+(?:out\s+)?of\s+(?:the\s+|its\s+)?([0-9]+(?:,[0-9]{3})*|` + countWord + `))?\s+(?:[a-z]+\s+)?deliver(?:y|ies)\b`
 )
@@ -52,7 +52,9 @@ var (
 	deliveriesOf = regexp.MustCompile(countPat)
 	// limitWord marks a clause about a declared or expected limit, and
 	// comparison a value that is a limit and not a measurement.
-	limitWord  = regexp.MustCompile(`\b(?:expected|declar\w+|allow\w*|requir\w+|limits?|band|below|above)\b`)
+	limitWord = regexp.MustCompile(`\b(?:expected|declar\w+|allow\w*|requir\w+|limits?|band|below|above)\b`)
+	// moreThan is what comes just before a value the measurement exceeds.
+	moreThan   = regexp.MustCompile(`\b(?:more than|over|above)\s+$`)
 	comparison = regexp.MustCompile(`\b(?:below|above|under|over|least|most|more|less|than)\b`)
 )
 
@@ -115,6 +117,10 @@ func (w written) is(x float64, unit string) bool {
 		}
 	case "week", "weeks", "period", "periods":
 		if unit != UnitPeriods {
+			return false
+		}
+	case "record", "records":
+		if unit != UnitRecordsOutside {
 			return false
 		}
 	case "keys":
@@ -378,7 +384,12 @@ func clauseFindings(raw string, ranges []MeasureRange, columns []string, in *Inp
 	}
 	slices.SortFunc(claims, func(a, b claim) int { return a.start - b.start })
 
-	counts := deliveriesOf.FindAllStringSubmatchIndex(s, -1)
+	var counts [][]int
+	for _, m := range deliveriesOf.FindAllStringSubmatchIndex(s, -1) {
+		if w := s[m[0]:m[1]]; !perDelivery.MatchString(w[:strings.LastIndex(w, "deliver")]) {
+			counts = append(counts, m)
+		}
+	}
 	sub := func(m []int, g int) string {
 		if m[2*g] < 0 {
 			return ""
@@ -462,7 +473,7 @@ func clauseFindings(raw string, ranges []MeasureRange, columns []string, in *Inp
 				lo, hi := r.LowPeriod.UTC(), r.HighPeriod.UTC()
 				ok = r.period() && (a.Equal(lo) && b.Equal(hi) || a.Equal(hi) && b.Equal(lo) ||
 					c.kind == "lowest" && a.Equal(lo) || c.kind == "highest" && a.Equal(hi))
-			} else if r.Low != nil {
+			} else if r.Low != nil && (!r.MoreThan || moreThan.MatchString(s[:c.spans[0][0]])) {
 				is := func(w written, x float64) bool { return w.is(x, r.Unit) }
 				ok = is(c.lo, *r.Low) && is(c.hi, *r.High) || is(c.lo, *r.High) && is(c.hi, *r.Low) ||
 					c.kind == "lowest" && is(c.lo, *r.Low) || c.kind == "highest" && is(c.lo, *r.High)

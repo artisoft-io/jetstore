@@ -43,6 +43,12 @@ type Input struct {
 	// Findings are the anomalies at this incident's locus on this feed,
 	// in detector order.
 	Findings []Finding
+	// FindingsOf is the delivery Findings were found on when it is not the
+	// incident's own, which has been deleted with its findings: the earliest
+	// delivery the incident still stands for. Nil while the incident's own
+	// delivery is held. Readings are the incident's either way: they were
+	// ranked when it was raised.
+	FindingsOf *Delivery
 	// Readings are the incident's ranked hypotheses, best first.
 	Readings []Reading
 	// Condition is the feed's condition this incident is the incident of: the
@@ -57,6 +63,14 @@ type Input struct {
 	// the same session. The summary describes one feed and says how many it
 	// leaves out.
 	OtherFeeds int
+}
+
+// Delivery names one delivery of the feed.
+type Delivery struct {
+	// SessionID is the delivery's session, a time in epoch milliseconds.
+	SessionID string
+	// Registered is when it was registered, the session read as a time.
+	Registered time.Time
 }
 
 // Feed is the feed as its source configuration names it.
@@ -115,6 +129,10 @@ type Finding struct {
 	// measures a period rather than a quantity, or when the value did not parse.
 	Observed     *float64
 	ObservedUnit string
+	// ObservedMoreThan reports that Observed is what the measurement exceeds
+	// and not the measurement: the run that read the delivery dropped every
+	// record with a date of service as older than it.
+	ObservedMoreThan bool
 	// ObservedPeriod is the start of a period the detector observed (the
 	// latest period delivered for an overdue feed, a back-dated delivery's own
 	// period); zero otherwise.
@@ -280,9 +298,11 @@ const (
 	UnitShare          = "share"
 	UnitKeysAbsent     = "keys absent"
 	UnitPeriods        = "periods"
+	UnitRecordsOutside = "records outside"
 )
 
-var units = []string{"", UnitBytes, UnitDays, UnitCalendarMonths, UnitShare, UnitKeysAbsent, UnitPeriods}
+var units = []string{"", UnitBytes, UnitDays, UnitCalendarMonths, UnitShare, UnitKeysAbsent, UnitPeriods,
+	UnitRecordsOutside}
 
 var causes = []string{
 	rca.CauseSourceDeliveryFailure, rca.CauseSourceContentChange, rca.CauseTransportFailure,
@@ -313,6 +333,15 @@ func (in *Input) Validate() error {
 	}
 	if want := "inc_"; !strings.HasPrefix(in.IncidentID, want) || !strings.HasSuffix(in.IncidentID, "_"+in.Locus) {
 		return fmt.Errorf("incident id %q is not inc_<session>_%s", in.IncidentID, in.Locus)
+	}
+	if d := in.FindingsOf; d != nil {
+		if at, ok := triage.SessionArrival(d.SessionID); !ok || !at.Equal(d.Registered) {
+			return fmt.Errorf("the findings are given as those of session %q, which is not a delivery's", d.SessionID)
+		}
+		if in.IncidentID == "inc_"+d.SessionID+"_"+in.Locus {
+			return fmt.Errorf("the findings are given as those of another delivery than the incident's own, session %s",
+				d.SessionID)
+		}
 	}
 	if in.Declaration.PeriodType != "" && !slices.Contains(feedprofile.PeriodTypes, in.Declaration.PeriodType) {
 		return fmt.Errorf("period type %q is not in the vocabulary", in.Declaration.PeriodType)

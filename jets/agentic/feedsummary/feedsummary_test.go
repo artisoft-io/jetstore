@@ -19,6 +19,7 @@ import (
 var allowedStrings = map[string]string{
 	"Input.IncidentID":        "the incident's identifier, inc_<session>_<locus>",
 	"Input.Locus":             "closed vocabulary: triage.DeliveryLoci",
+	"Delivery.SessionID":      "a session id that reads as a time, checked by Validate",
 	"Feed.Table":              "source_config.table_name",
 	"Feed.Client":             "source_config.client",
 	"Feed.Org":                "source_config.org",
@@ -169,6 +170,24 @@ func TestRendersADeparture(t *testing.T) {
 	}
 }
 
+// The findings of another delivery are named as such with no condition read, and
+// the delivery's session and date are facts of the counter.
+func TestRendersTheFindingsOfAnotherDelivery(t *testing.T) {
+	in := departs()
+	in.Condition = nil
+	in.FindingsOf = &Delivery{SessionID: "1747612800000", Registered: day(2025, 5, 19)}
+	s, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "session 1747612800000, registered on 19 May 2025."; !strings.Contains(strings.Join(strings.Fields(s.Text), " "), want) {
+		t.Errorf("the summary does not say %q:\n%s", want, s.Text)
+	}
+	if c := CountUntrue(s.Text, in); c.Untrue() != 0 {
+		t.Errorf("the counter finds untrue statements in the render:\n%s", c)
+	}
+}
+
 // The span check reads as the span in days against the declared span, or, where
 // the profile declares max_out_of_span_share, as the share of dated rows
 // outside the span against that share.
@@ -281,6 +300,10 @@ func TestValidateRefusesAValueOutsideItsVocabulary(t *testing.T) {
 		"end":                func(in *Input) { in.Condition.End = "finished" },
 		"previous kind":      func(in *Input) { in.Condition.Previous.Kind = "earlier" },
 		"verdict":            func(in *Input) { in.Condition.Previous.Verdict = audit.IncidentClosed },
+		"findings' session":  func(in *Input) { in.FindingsOf = &Delivery{SessionID: "zq7canarymbr"} },
+		"own session": func(in *Input) {
+			in.FindingsOf = &Delivery{SessionID: "1747000000000", Registered: time.UnixMilli(1747000000000)}
+		},
 	} {
 		in := departs()
 		mutate(in)
@@ -364,7 +387,8 @@ func TestTheCounterFindsWhatIsUntrue(t *testing.T) {
 		"Paid amount is present in 12.3% of rows."
 	c := CountUntrue(draft, in)
 	want := map[string]int{CatDate: 1, CatOverdue: 1, CatNumber: 1, CatCause: 1, CatDetector: 1, CatDeclarer: 1,
-		CatIdentifier: 1, CatOrder: 0, CatDeliveries: 0, CatOpen: 0, CatVerdict: 0, CatRange: 0}
+		CatIdentifier: 1, CatOrder: 0, CatDeliveries: 0, CatOpen: 0, CatVerdict: 0, CatRange: 0, CatLimit: 0,
+		CatConfidence: 0}
 	for _, cat := range c.Categories {
 		if len(cat.Findings) != want[cat.Name] {
 			t.Errorf("%s: %d findings %v, want %d", cat.Name, len(cat.Findings), cat.Findings, want[cat.Name])
