@@ -9,10 +9,13 @@
 //   - jetsapi.source_config, one row per feed, with is_cumulative;
 //   - jetsapi.input_registry, one row per delivery (and, for the re-processing
 //     feeds, per re-registration), joined to its feed on
-//     table_name. Every feed of a client registers under the same domain key
-//     (DomainKey), as RegisterFileKeys writes it, so a detector that joins a
-//     delivery to its feed on object_type finds every feed of the client under
-//     one name;
+//     table_name. One delivery is registered under a client that owns no feed
+//     (RegistrationClient), as some deployments register theirs: it is its
+//     feed's all the same, so a reading that joins on client too loses it and
+//     finds a healthy feed overdue. Every feed of a client registers under the
+//     same domain key (DomainKey), as RegisterFileKeys writes it, so a detector
+//     that joins a delivery to its feed on object_type finds every feed of the
+//     client under one name;
 //   - jetsapi.source_period, one row per date a file key names, with
 //     month_period, week_period and day_period computed the way
 //     datatable.CalculatePeriod computes them;
@@ -54,10 +57,6 @@
 // trailing band (insufficient_history, then a firing). InstallNotJudged writes
 // them, alone or beside Install, with the profiles at NotJudgedProfilesPath,
 // and their expected verdicts are expected.json's not_judged section.
-//
-// arrival_unknown has no case: the detectors read a registration as a delivery
-// only when its session id is a registration time, so no installed row can
-// reach it.
 //
 // # What it declares, and what it expects
 //

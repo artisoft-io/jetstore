@@ -81,6 +81,13 @@ const (
 	Unprofiled = "unprofiled"
 )
 
+// RegistrationClient is a client that owns no feed and under which the last
+// delivery of AdvancingCumulative is registered. table_name is unique in
+// source_config, so no second feed can share it; a registration can, and is
+// its feed's whatever client it names. The delivery is a healthy feed's last,
+// so a reading that joins on client too finds that feed overdue.
+const RegistrationClient = "client_g"
+
 // Feed is one feed: its source_config row, its claim-set table and its
 // deliveries in registration order.
 type Feed struct {
@@ -111,6 +118,9 @@ type Delivery struct {
 	FileKey    string
 	FileSize   int64
 	Claims     []Claim
+	// RegisteredClient is input_registry.client where it is not the feed's
+	// client, "" where it is.
+	RegisteredClient string
 }
 
 // Reregistration is a later registration of a delivered file, as JetStore
@@ -293,6 +303,7 @@ func advancingCumulative(idx int) Feed {
 		}
 		f.Deliveries = append(f.Deliveries, delivery(idx, i+1, f.Client, f.ObjectType, f.TableName, r, r, len(held), held))
 	}
+	f.Deliveries[len(f.Deliveries)-1].RegisteredClient = RegistrationClient
 	return f
 }
 
