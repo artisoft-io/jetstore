@@ -405,6 +405,18 @@ function TriageDetail({
         already raised
         {s.dryRun && " (dry run)"}
       </div>
+      {(s.runsLeftOut ?? 0) + (s.feedSessionsLeftOut ?? 0) > 0 && (
+        <div className="detection-error" data-testid="left-out">
+          {[
+            (s.runsLeftOut ?? 0) > 0 && count(s.runsLeftOut, "run", "runs"),
+            (s.feedSessionsLeftOut ?? 0) > 0 &&
+              count(s.feedSessionsLeftOut, "feed session", "feed sessions"),
+          ]
+            .filter(Boolean)
+            .join(" and ")}{" "}
+          past the limit, not triaged
+        </div>
+      )}
       {(s.sentinelSkipped ?? 0) > 0 && (
         <div data-testid="sentinel-skipped">
           {count(s.sentinelSkipped, "failure", "failures")} on the shared legacy session skipped, not

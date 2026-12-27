@@ -217,6 +217,31 @@ describe("DetectionScreen", () => {
     expect(screen.queryByTestId("sentinel-skipped")).toBeNull();
   });
 
+  it("says how many runs and feed sessions were past the limit, and says nothing when none was", async () => {
+    const triage = scheduled[1]!;
+    const over = async (left: object) => {
+      const { api } = await clientWith({
+        list_detection_runs: deployedList([
+          scheduled[0]!,
+          { ...triage, summary: { ...triage.summary, ...left } },
+        ]),
+      });
+      renderScreen(api);
+      await screen.findByText(/3 runs classified/);
+      const text = screen.queryByTestId("left-out")?.textContent ?? null;
+      cleanup();
+      return text;
+    };
+    expect(await over({ runsLeftOut: 12, feedSessionsLeftOut: 1 })).toBe(
+      "12 runs and 1 feed session past the limit, not triaged",
+    );
+    expect(await over({ runsLeftOut: 1, feedSessionsLeftOut: 0 })).toBe(
+      "1 run past the limit, not triaged",
+    );
+    expect(await over({ runsLeftOut: 0, feedSessionsLeftOut: 0 })).toBeNull();
+    expect(await over({})).toBeNull();
+  });
+
   it("shows the feed checks, the feeds they did not judge and the feeds they could not read", async () => {
     const { api } = await clientWith({
       list_detection_runs: deployedList([
