@@ -293,8 +293,11 @@ Deletes sessions past the retention window, and the agentic rows nothing still h
   reading it, is left for the next run. **A profiled feed's claim rows are held until they are
   summarised**: a session with rows in a table some feed profile names as its `claim_set.table` is
   left for the next run, counted as held, while no `jetsapi.claim_set_summary` row names it and no
-  `feed_detect` run has ended ok since the session's last update; a `feed_detect` run that has, and
-  wrote no summary for it, never will, so the session is released. The hold never lasts past
+  `feed_detect` run that read its feed has started since the session's last update and ended ok; a
+  run that has, and wrote no summary for it, never will, so the session is released. A `-dry-run`
+  releases nothing, and a run limited by `-client` or `-profiles` releases only the sessions whose
+  feeds it read under their stored profiles (see [What a limited run releases](/docs/install/how-to/run-the-feed-checks/#what-a-limited-run-releases)).
+  The hold never lasts past
   `RETENTION_DAYS`, when the session is deleted whole as before, and an installation without the
   agentic layer's summary table holds nothing. Everything else stays until `RETENTION_DAYS`: the session's
   registration and input registry rows, its runs and their details, its agentic rows and the

@@ -55,12 +55,32 @@ A window or a backfill writes one row to `jetsapi.agentic_detection_run`, under 
 - per feed, how many verdicts carry `history_truncated`: a delivery with nothing before it is the
   feed's first, or its history was purged, and the two cannot be told apart.
 
+A run limited by `-client` or `-profiles` also records its **scope**: the clients named (`clients`),
+and the table names in the profile file (`profilesFromFile`). A run with neither flag records none.
+
 **A feed whose claim-set statement fails** does not stop the others. Its content checks judge
 nothing, the other feeds are judged and their findings written, and the run is then recorded
 **failed**, naming the feed. The record gives the database's error code and not its message, because
 a message about a value that could not be read quotes the value, and it may be a member's. The usual
 cause is a profile that names a column of the wrong kind, such as a member column as the date of
 service.
+
+## What a limited run releases
+
+Where table data has a shorter retention than its session, the purge holds a delivery's claims until
+a run has summarised them, or has read their feed since they were loaded and written no summary (see
+[Table data on a clock of its own](/docs/install/reference/stack-components/)). It reads the scope a
+run recorded, so that a limited run does not release claims it never read:
+
+- a run with `-client` releases the sessions of those clients only;
+- a run with `-profiles` releases no session of a feed the file gives a profile, because it judged
+  that feed from the file's profile, which may name other columns or another table than the stored
+  one. It judged the other feeds from their stored profiles, and releases theirs;
+- a run with neither flag releases every session, as does a run recorded before scopes were.
+
+The daily run has neither flag, so what a limited run leaves held, the next daily run that ends ok
+releases. A session whose claim table several feeds of its client share is released by a run that
+read all of them.
 
 ## Raise a backfill's findings as incidents
 

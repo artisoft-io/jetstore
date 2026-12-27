@@ -72,12 +72,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/artisoft-io/jetstore/jets/agentic/detectrun"
 	"github.com/artisoft-io/jetstore/jets/agentic/feedprofile"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -149,6 +151,9 @@ type FeedProcessFeeds struct {
 	// carries. A misspelt name would otherwise leave its feed unjudged
 	// without a word.
 	Unmatched []string
+	// Scope is what limited the feeds read, the clients named and the feeds a
+	// profile file gave a profile; nil when nothing did.
+	Scope *detectrun.Scope
 }
 
 const feedProcessClientsSQL = `SELECT DISTINCT client FROM jetsapi.source_config ORDER BY client`
@@ -160,6 +165,10 @@ const feedProcessClientsSQL = `SELECT DISTINCT client FROM jetsapi.source_config
 func ReadFeedProcessFeeds(ctx context.Context, db DB, clients []string,
 	profiles map[string]feedprofile.Profile) (FeedProcessFeeds, error) {
 	var out FeedProcessFeeds
+	if len(clients) > 0 || len(profiles) > 0 {
+		out.Scope = &detectrun.Scope{Clients: slices.Clone(clients),
+			ProfilesFromFile: slices.Sorted(maps.Keys(profiles))}
+	}
 	if len(clients) == 0 {
 		rows, err := db.Query(ctx, feedProcessClientsSQL)
 		if err != nil {
@@ -669,7 +678,10 @@ func (r FeedProcessResult) Lines() []string {
 // FeedProcessSummary is what a run records on its row of the detection-run
 // table.
 type FeedProcessSummary struct {
-	DryRun     bool                   `json:"dryRun"`
+	DryRun bool `json:"dryRun"`
+	// Scope is what limited the run to part of the feeds, absent when nothing
+	// did. The table-data purge reads it and DryRun (jets/sessionpurge).
+	Scope      *detectrun.Scope       `json:"scope,omitempty"`
 	Mode       string                 `json:"mode"`
 	Since      *time.Time             `json:"since,omitempty"`
 	AsOf       time.Time              `json:"asOf"`
@@ -691,7 +703,7 @@ type FeedProcessSummary struct {
 
 // Summary is the run row's summary of the result.
 func (r FeedProcessResult) Summary(dryRun bool, w FeedProcessWritten) FeedProcessSummary {
-	s := FeedProcessSummary{DryRun: dryRun, Mode: "window", AsOf: r.Options.AsOf, Steps: len(r.Steps),
+	s := FeedProcessSummary{DryRun: dryRun, Scope: r.Feeds.Scope, Mode: "window", AsOf: r.Options.AsOf, Steps: len(r.Steps),
 		Clients: len(r.Feeds.Clients), Profiled: len(r.Feeds.Profiled), Unprofiled: len(r.Feeds.Unprofiled),
 		Unmatched: r.Feeds.Unmatched, Found: len(r.Anomalies), Written: w.Inserted, Already: w.Existing, Summaries: w.Summaries,
 		Judged:     w.Judged,
