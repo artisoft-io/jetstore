@@ -680,7 +680,8 @@ func (r FeedProcessResult) Lines() []string {
 type FeedProcessSummary struct {
 	DryRun bool `json:"dryRun"`
 	// Scope is what limited the run to part of the feeds, absent when nothing
-	// did. The table-data purge reads it and DryRun (jets/sessionpurge).
+	// did. The table-data purge reads it, DryRun and AsOf (jets/sessionpurge): a
+	// run releases no claims loaded after its AsOf, which it did not read.
 	Scope      *detectrun.Scope       `json:"scope,omitempty"`
 	Mode       string                 `json:"mode"`
 	Since      *time.Time             `json:"since,omitempty"`

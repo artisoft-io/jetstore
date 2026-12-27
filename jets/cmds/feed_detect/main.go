@@ -52,8 +52,11 @@
 // (jets/agentic/detectrun), with what it found and its coverage -- every
 // reason a feed or a delivery was not judged, and every verdict carrying
 // history_truncated -- as the row's summary. A run limited by -client or
-// -profiles records that too (detectrun.Scope): the table-data purge releases a
-// session's claims only on a run that read the session's feed. A feed whose content checks fail
+// -profiles records that too (detectrun.Scope), and every run its as-of time: the
+// table-data purge releases a session's claims only on a run that read the
+// session's feed, and read it to a time after they were loaded. -since, -late,
+// -from and -step limit what is judged and not what is summarised, which is every
+// delivery registered by -as-of. A feed whose content checks fail
 // does not stop the others: they are judged and written, and the run is then
 // recorded failed, naming the feed.
 package main

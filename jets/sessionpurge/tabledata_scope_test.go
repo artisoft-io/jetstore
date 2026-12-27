@@ -22,6 +22,20 @@ func feedOf(t *testing.T, pool *pgxpool.Pool, client, tableName, table string) {
 		client, tableName, table)
 }
 
+// deliveryOf registers a file of the feed tableName under session id, as client's,
+// and returns the registration's key.
+func deliveryOf(t *testing.T, pool *pgxpool.Pool, id, client, tableName string) (key int) {
+	t.Helper()
+	err := pool.QueryRow(ctx, `INSERT INTO jetsapi.input_registry
+		(client, object_type, file_key, source_period_key, table_name, source_type, session_id, user_email)
+		VALUES ($1, 'ObjectA', 'in/' || $3 || $2, 1, $3, 'file', $2, 'system') RETURNING key`,
+		client, id, tableName).Scan(&key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 // runWithSummary records a feed_detect run that started at started and ended ok
 // with summary, NULL when it is nil.
 func runWithSummary(t *testing.T, pool *pgxpool.Pool, ref string, started time.Time, summary any) {
@@ -69,7 +83,7 @@ func heldBy(t *testing.T, pool *pgxpool.Pool) []string {
 func TestPurgeTableDataHoldReadsTheRunsScope(t *testing.T) {
 	pool := purgetest.DB(t, testDB)
 	createClaimSetSummary(t, pool)
-	// Session s<i> is of clients[i], whose feed is feed<i>.
+	// Session s<i> holds a delivery of feed<i>, which is clients[i]'s.
 	clients := []string{"acme", "acme_2", "acmeX2", "ac%", `q"u\o'te`, "ACME"}
 	var all []string
 	for i, c := range clients {
@@ -78,6 +92,7 @@ func TestPurgeTableDataHoldReadsTheRunsScope(t *testing.T) {
 		purgetest.Seed(t, pool, purgetest.Session{ID: id, Client: c, Registered: true, LastUpdate: days(10),
 			DomainTables: []string{"Claims"}})
 		feedOf(t, pool, c, fmt.Sprintf("feed%d", i), "Claims")
+		deliveryOf(t, pool, id, c, fmt.Sprintf("feed%d", i))
 	}
 	but := func(released ...string) []string {
 		return slices.DeleteFunc(slices.Clone(all), func(id string) bool { return slices.Contains(released, id) })
@@ -124,54 +139,104 @@ func TestPurgeTableDataHoldReadsTheRunsScope(t *testing.T) {
 	}
 }
 
-// Each session is released by the runs that started after its own last_update:
-// a run that covers its client but started before it does not count, whatever a
-// later run of another client's did.
+// Each session is released by the runs that started after its own rows were
+// loaded: a run that covers its feed but started before does not count, whatever a
+// later run of another client's did. A session registered first and loaded again
+// last, by another run of it, waits for a run after that and holds no other back.
 func TestPurgeTableDataHoldComparesEachSessionsOwnTime(t *testing.T) {
 	pool := purgetest.DB(t, testDB)
 	createClaimSetSummary(t, pool)
-	for id, age := range map[string]int{"early": 20, "late": 10} {
+	for id, age := range map[string]int{"again": 25, "early": 20, "late": 10} {
 		purgetest.Seed(t, pool, purgetest.Session{ID: id, Client: "c1", Registered: true, LastUpdate: days(age),
 			DomainTables: []string{"Claims"}})
 	}
+	purgetest.Exec(t, pool, `UPDATE jetsapi.pipeline_execution_status SET last_update = $1::timestamptz
+		WHERE session_id = 'again'`, days(3))
 	feedOf(t, pool, "c1", "feed1", "Claims")
 	runWithSummary(t, pool, "between", days(15), summaryOf(t, &detectrun.Scope{Clients: []string{"c1"}}, false))
 	runWithSummary(t, pool, "other", days(5), summaryOf(t, &detectrun.Scope{Clients: []string{"c2"}}, false))
-	if got := heldBy(t, pool); !slices.Equal(got, []string{"late"}) {
-		t.Errorf("held %v, want late alone", got)
+	if got := heldBy(t, pool); !slices.Equal(got, []string{"again", "late"}) {
+		t.Errorf("held %v, want again and late", got)
 	}
 }
 
-// What a session's rows may be of decides the feeds a run must have read: every
-// claim table that holds them, every feed of the session's client that names
-// one, and, where the client has none, every feed that does.
+// What a session's rows may be of decides the feeds a run must have read: in
+// every claim table that holds them, the feeds naming it that the session's
+// deliveries are of, and, where they are of none, every feed naming it. The
+// deliveries are found as feed_detect finds them, from the session itself and
+// from its runs, and the client they are registered and mapped under says nothing.
 func TestPurgeTableDataHoldNeedsEveryFeedTheRowsMayBeOf(t *testing.T) {
 	pool := purgetest.DB(t, testDB)
 	createClaimSetSummary(t, pool)
-	purgetest.Seed(t, pool, purgetest.Session{ID: "both", Client: "c1", Registered: true, LastUpdate: days(10),
-		DomainTables: []string{"ClaimsA", "ClaimsB"}})
-	purgetest.Seed(t, pool, purgetest.Session{ID: "nofeed", Client: "c3", Registered: true, LastUpdate: days(10),
-		DomainTables: []string{"ClaimsB"}})
+	seed := func(id, client string, tables ...string) int {
+		return purgetest.Seed(t, pool, purgetest.Session{ID: id, Client: client, Registered: true, LastUpdate: days(10),
+			DomainTables: tables})[0]
+	}
 	feedOf(t, pool, "c1", "feedA", "ClaimsA")
 	feedOf(t, pool, "c1", "feedB", "public.ClaimsB") // the same table as "ClaimsB"
 	feedOf(t, pool, "c2", "feedC", "ClaimsB")
+	// Deliveries of feedA and of feedB, rows in the claim tables of both.
+	seed("both", "c1", "ClaimsA", "ClaimsB")
+	deliveryOf(t, pool, "both", "c1", "feedA")
+	deliveryOf(t, pool, "both", "c1", "feedB")
+	// No delivery of any feed.
+	seed("nofeed", "c1", "ClaimsB")
+	// Deliveries of c2's feed registered and mapped under c1, which has a feed on
+	// the same claim table: one read by input session, one by main input.
+	run := seed("byinput", "c1", "ClaimsB")
+	deliveryOf(t, pool, "in1", "c1", "feedC")
+	purgetest.Exec(t, pool, `UPDATE jetsapi.pipeline_execution_status SET input_session_id = 'in1' WHERE key = $1`, run)
+	run = seed("bymain", "c1", "ClaimsB")
+	purgetest.Exec(t, pool, `UPDATE jetsapi.pipeline_execution_status SET main_input_registry_key = $2 WHERE key = $1`,
+		run, deliveryOf(t, pool, "in2", "c1", "feedC"))
+	all := []string{"both", "byinput", "bymain", "nofeed"}
 	for _, tc := range []struct {
 		name  string
-		scope detectrun.Scope
+		scope *detectrun.Scope
 		held  []string
 	}{
-		{"one of two feeds replaced", detectrun.Scope{ProfilesFromFile: []string{"feedB"}}, []string{"both", "nofeed"}},
-		{"another client's feed replaced", detectrun.Scope{ProfilesFromFile: []string{"feedC"}}, []string{"nofeed"}},
-		{"the session's client", detectrun.Scope{Clients: []string{"c1"}}, []string{"nofeed"}},
-		{"a client with no feed", detectrun.Scope{Clients: []string{"c3"}}, []string{"both", "nofeed"}},
-		{"every client naming the table", detectrun.Scope{Clients: []string{"c1", "c2"}}, nil},
+		{"an unlimited run", nil, nil},
+		{"one of two feeds replaced", &detectrun.Scope{ProfilesFromFile: []string{"feedB"}}, []string{"both", "nofeed"}},
+		{"another client's feed replaced", &detectrun.Scope{ProfilesFromFile: []string{"feedC"}},
+			[]string{"byinput", "bymain", "nofeed"}},
+		{"the client the sessions are of", &detectrun.Scope{Clients: []string{"c1"}}, []string{"byinput", "bymain", "nofeed"}},
+		{"the client of the deliveries' feed", &detectrun.Scope{Clients: []string{"c2"}}, []string{"both", "nofeed"}},
+		{"a client with no feed", &detectrun.Scope{Clients: []string{"c3"}}, all},
+		{"every client naming the table", &detectrun.Scope{Clients: []string{"c1", "c2"}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			purgetest.Exec(t, pool, `DELETE FROM jetsapi.agentic_detection_run`)
-			runWithSummary(t, pool, "r", days(9), summaryOf(t, &tc.scope, false))
+			runWithSummary(t, pool, "r", days(9), summaryOf(t, tc.scope, false))
 			if got := heldBy(t, pool); !slices.Equal(got, tc.held) {
 				t.Errorf("held %v, want %v", got, tc.held)
 			}
 		})
+	}
+}
+
+// A run read the deliveries registered by its as-of time: by its start where it
+// records none, as a row from before this was read, or one after its start.
+func TestClaimSetRunReadsToItsAsOfTime(t *testing.T) {
+	started := time.Date(2026, 6, 1, 5, 0, 7, 500e6, time.UTC)
+	for _, tc := range []struct {
+		name, summary string
+		want          time.Time
+		ok            bool
+	}{
+		{"no summary", "", started, true},
+		{"no as-of time", `{"dryRun":false}`, started, true},
+		{"a null as-of time", `{"asOf":null}`, started, true},
+		{"the zero time, a run that failed to begin", `{"asOf":"0001-01-01T00:00:00Z"}`, started, true},
+		{"the daily run's, its clock to the second", `{"asOf":"2026-06-01T05:00:06Z"}`, started.Add(-1500 * time.Millisecond), true},
+		{"the past", `{"asOf":"2026-05-01T00:00:00Z"}`, time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), true},
+		{"the past in another zone", `{"asOf":"2026-05-01T00:00:00-05:00"}`, time.Date(2026, 5, 1, 5, 0, 0, 0, time.UTC), true},
+		{"the future", `{"asOf":"2027-01-01T00:00:00Z"}`, started, true},
+		{"not a time", `{"asOf":"yesterday"}`, started, false},
+		{"a dry run", `{"dryRun":true,"asOf":"2026-06-01T05:00:06Z"}`, started, false},
+	} {
+		run, ok := claimSetRunOf(started, tc.summary)
+		if ok != tc.ok || (ok && !run.readTo.Equal(tc.want)) {
+			t.Errorf("%s: read to %s, releases %v; want %s, %v", tc.name, run.readTo, ok, tc.want, tc.ok)
+		}
 	}
 }

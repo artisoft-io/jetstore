@@ -6,7 +6,9 @@ import "slices"
 // the run's summary records it. The table-data purge (jets/sessionpurge) reads
 // it: a run releases the claims of a session only when it read them. A run
 // nothing limited records no scope, and so does a run recorded before scopes
-// were, which reads as one that read every feed.
+// were, which reads as one that read every feed. What limits a run in time, its
+// as-of time, is not here: the summary records it for every run, and the purge
+// reads it there (observe.FeedProcessSummary.AsOf).
 type Scope struct {
 	// Clients are the clients the run was limited to (-client), nil when it
 	// read every client's feeds.
