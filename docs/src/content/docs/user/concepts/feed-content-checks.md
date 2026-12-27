@@ -53,8 +53,8 @@ are still in the table, its predecessors included, so the first run summarises e
 held. The summary is a row of `jetsapi.claim_set_summary`, and it is deleted with the session whose
 claims it read, on the retention period, not with the claims themselves. Where the claims have a
 shorter retention of their own, the purge keeps a delivery's claims until a run of `feed_detect`
-has summarised them, or has run since without summarising them, but never past the session's
-retention period. A run with `-dry-run`
+has summarised them, or has read their feed since without summarising them, but never past the
+session's retention period. A run with `-dry-run`
 judges from the summaries it computes and writes none.
 
 **A delivery whose claims are mapped after its window is judged by a later run, once.** A daily run

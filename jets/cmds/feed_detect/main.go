@@ -51,7 +51,9 @@
 // A window or backfill run writes one row to jetsapi.agentic_detection_run
 // (jets/agentic/detectrun), with what it found and its coverage -- every
 // reason a feed or a delivery was not judged, and every verdict carrying
-// history_truncated -- as the row's summary. A feed whose content checks fail
+// history_truncated -- as the row's summary. A run limited by -client or
+// -profiles records that too (detectrun.Scope): the table-data purge releases a
+// session's claims only on a run that read the session's feed. A feed whose content checks fail
 // does not stop the others: they are judged and written, and the run is then
 // recorded failed, naming the feed.
 package main
@@ -335,6 +337,7 @@ func detect(ctx context.Context, db *pgxpool.Pool, c config, o observe.FeedProce
 	if err != nil {
 		return err
 	}
+	sum.Scope = feeds.Scope
 	res, err := observe.RunFeedProcess(ctx, db, feeds, o)
 	if err != nil {
 		return err

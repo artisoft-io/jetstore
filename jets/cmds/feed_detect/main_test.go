@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -206,6 +207,62 @@ func TestFeedDetectRunsWithNoModelAndRecordsItsCoverage(t *testing.T) {
 	pool.QueryRow(ctx, "SELECT count(*) FROM jetsapi.anomaly").Scan(&after)
 	if after != before {
 		t.Errorf("a dry run wrote %d anomalies", after-before)
+	}
+}
+
+// A run records what limited it, the clients named and the feeds a profile file
+// gave a profile, and records nothing when nothing did. An empty client list and
+// an empty profile file limit nothing.
+func TestFeedDetectRecordsWhatLimitedIt(t *testing.T) {
+	pool := testDB(t)
+	captureLog(t)
+	ctx := context.Background()
+	raw, err := feedfixture.Profiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	one, none := filepath.Join(dir, "one.json"), filepath.Join(dir, "none.json")
+	doc, _ := json.Marshal(map[string]any{feedfixture.StaleCumulative: raw[feedfixture.StaleCumulative]})
+	os.WriteFile(one, doc, 0o644)
+	os.WriteFile(none, []byte("{}"), 0o644)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want *detectrun.Scope
+	}{
+		{"nothing", nil, nil},
+		{"an empty list and an empty file", []string{"-client", " ,", "-profiles", none}, nil},
+		{"clients", []string{"-client", "no_such, other"}, &detectrun.Scope{Clients: []string{"no_such", "other"}}},
+		{"profiles", []string{"-profiles", one}, &detectrun.Scope{ProfilesFromFile: []string{feedfixture.StaleCumulative}}},
+		{"both", []string{"-client", "other", "-profiles", one}, &detectrun.Scope{Clients: []string{"other"},
+			ProfilesFromFile: []string{feedfixture.StaleCumulative}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := pool.Exec(ctx, `DELETE FROM jetsapi.agentic_detection_run`); err != nil {
+				t.Fatal(err)
+			}
+			c, err := parseFlags(append([]string{"-as-of", feedfixture.Clock.Format(time.RFC3339)}, tc.args...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			o, err := c.options(time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := recorded(ctx, pool, c, o); err != nil {
+				t.Fatal(err)
+			}
+			var sum struct {
+				Scope *detectrun.Scope `json:"scope"`
+			}
+			if err := json.Unmarshal(runOf(t, pool).Summary, &sum); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(sum.Scope, tc.want) {
+				t.Errorf("recorded scope %+v, want %+v", sum.Scope, tc.want)
+			}
+		})
 	}
 }
 

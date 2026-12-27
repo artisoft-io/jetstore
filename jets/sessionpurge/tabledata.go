@@ -2,9 +2,11 @@ package sessionpurge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,10 +82,11 @@ type TxBeginner interface {
 // tableDataCandidatesStmt selects the sessions due: registered on or before $1
 // (the table-data clock), after $2 (the session's own clock, so a session the
 // purge deletes whole this run is not selected), not yet purged, and with no
-// deletion queued or failed. Oldest first. Beside each it reads the hold, a
-// boolean expression of sr (claimSetHold), which may bind $3 to $5.
-func tableDataCandidatesStmt(hold string) string {
-	return `SELECT sr.session_id, (` + hold + `) FROM jetsapi.session_registry sr
+// deletion queued or failed. Oldest first. Beside each it reads its client, its
+// last_update and the claim tables that may hold it (claimSetHold.tablesExpr).
+func tableDataCandidatesStmt(claimTables string) string {
+	return `SELECT sr.session_id, sr.client, sr.last_update, ` + claimTables + `
+	FROM jetsapi.session_registry sr
 	WHERE sr.last_update <= $1::timestamptz AND sr.last_update > $2::timestamptz
 		AND sr.table_data_purged_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM jetsapi.session_deletion d
@@ -91,28 +94,54 @@ func tableDataCandidatesStmt(hold string) string {
 	ORDER BY sr.last_update, sr.session_id`
 }
 
+// tableDataCandidate is a row of tableDataCandidatesStmt.
+type tableDataCandidate struct {
+	id, client string
+	lastUpdate time.Time
+	// claimTables are the claim tables the session has rows in, as positions in
+	// claimSetHold.tables; empty when a summary names the session.
+	claimTables []int32
+}
+
 // claimSetHoldPrerequisitesStmt says whether the claim-set summary is deployed:
 // its table, and the record of the feed_detect runs that write it.
 const claimSetHoldPrerequisitesStmt = `SELECT to_regclass('jetsapi.claim_set_summary') IS NOT NULL,
 	to_regclass('jetsapi.agentic_detection_run') IS NOT NULL`
 
-// claimSetTablesStmt reads the claim tables the feed profiles name, read
+// claimSetFeedsStmt reads the feeds whose profile names a claim table, read
 // through to_jsonb of the row as jets/agentic/feedprofile reads it, so it runs
 // against a database whose source_config has no feed_profile_json.
-const claimSetTablesStmt = `SELECT DISTINCT to_jsonb(sc) -> 'feed_profile_json' -> 'claim_set' ->> 'table'
+const claimSetFeedsStmt = `SELECT DISTINCT sc.client, sc.table_name,
+		to_jsonb(sc) -> 'feed_profile_json' -> 'claim_set' ->> 'table'
 	FROM jetsapi.source_config sc
 	WHERE jsonb_typeof(to_jsonb(sc) -> 'feed_profile_json' -> 'claim_set') = 'object'
 		AND (to_jsonb(sc) -> 'feed_profile_json' -> 'claim_set' ->> 'table') <> ''
-	ORDER BY 1`
+	ORDER BY 3, 1, 2`
 
-// claimSetDryRunPattern matches the summary a dry run of feed_detect records,
-// as encoding/json writes observe.FeedProcessSummary: a dry run writes no
-// summary, so it releases nothing.
-const claimSetDryRunPattern = `%"dryRun":true%`
+// claimSetRunsStmt reads the feed_detect runs that ended ok ($1 the command, $2
+// the status) and started after $3. The summary is read as text and parsed here
+// (claimSetRunScope), so one that is not JSON cannot fail the statement.
+const claimSetRunsStmt = `SELECT r.started_at, coalesce(r.summary, '') FROM jetsapi.agentic_detection_run r
+	WHERE r.command = $1 AND r.status = $2 AND r.started_at > $3
+	ORDER BY r.started_at DESC`
 
-// claimSetHold returns the hold of the table-data purge, as a boolean
-// expression of the candidate sr for tableDataCandidatesStmt, with the values
-// it binds from $3. A session is held, its table data kept, when all of:
+// claimSetFeed is a feed whose stored profile names a claim table.
+type claimSetFeed struct{ client, tableName string }
+
+// claimSetTable is a claim table, its quoted identifier, and the feeds naming it.
+type claimSetTable struct {
+	ident string
+	feeds []claimSetFeed
+}
+
+// claimSetRun is a feed_detect run that ended ok, and what limited it.
+type claimSetRun struct {
+	started time.Time
+	scope   *detectrun.Scope
+}
+
+// claimSetHold is the hold of the table-data purge. A session is held, its
+// table data kept, when all of:
 //
 //  1. it has rows in a claim table, a table some source_config.feed_profile_json
 //     names as claim_set.table (a bare name in public, "schema.table" naming
@@ -121,10 +150,10 @@ const claimSetDryRunPattern = `%"dryRun":true%`
 //  2. no jetsapi.claim_set_summary row has its session_id, so feed_detect has not
 //     summarised the rows yet;
 //  3. no feed_detect run recorded in jetsapi.agentic_detection_run started after
-//     the session's last_update and ended ok, a dry run aside. A run that did
-//     and wrote no summary of the session never will (a pipeline run that read
-//     a delivery another run had loaded, or a feed with no valid profile), so
-//     the session is released.
+//     the session's last_update, ended ok, was not a dry run, and covered the
+//     session (covers). A run that did and wrote no summary of the session never
+//     will (a pipeline run that read a delivery another run had loaded, or a
+//     feed with no valid profile), so the session is released.
 //
 // Deleting a held session's claim rows would leave its delivery with no summary
 // to be judged from, ever. The hold never outlasts RETENTION_DAYS: the session
@@ -136,73 +165,182 @@ const claimSetDryRunPattern = `%"dryRun":true%`
 // Each table is an identifier quoted by pgx.Identifier and guarded by
 // to_regclass; one that does not resolve, or has no session_id, is skipped and
 // logged. Each is indexed on session_id, as the purge already assumes.
-func claimSetHold(ctx context.Context, db Querier) (string, []any, error) {
+type claimSetHold struct{ tables []claimSetTable }
+
+// readClaimSetHold reads the claim tables the hold looks in; none, when nothing
+// is to be held.
+func readClaimSetHold(ctx context.Context, db Querier) (hold claimSetHold, err error) {
 	var summaries, runs bool
 	if err := db.QueryRow(ctx, claimSetHoldPrerequisitesStmt).Scan(&summaries, &runs); err != nil {
-		return "", nil, fmt.Errorf("while looking for the claim-set summary: %w", err)
+		return hold, fmt.Errorf("while looking for the claim-set summary: %w", err)
 	}
 	if !summaries || !runs {
-		return "false", nil, nil
+		return hold, nil
 	}
-	rows, err := db.Query(ctx, claimSetTablesStmt)
+	rows, err := db.Query(ctx, claimSetFeedsStmt)
 	if err != nil {
-		return "", nil, fmt.Errorf("while reading the claim tables of the feed profiles: %w", err)
+		return hold, fmt.Errorf("while reading the claim tables of the feed profiles: %w", err)
 	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return "", nil, fmt.Errorf("while reading the claim tables of the feed profiles: %w", err)
-	}
-	var idents []string
+	var tables []claimSetTable
 	var skipped []string
-	for _, name := range names {
-		parts := strings.Split(name, ".")
-		switch len(parts) {
+	at := map[string]int{} // position in tables, by identifier
+	var client, tableName, name string
+	_, err = pgx.ForEachRow(rows, []any{&client, &tableName, &name}, func() error {
+		var ident string
+		switch parts := strings.Split(name, "."); len(parts) {
 		case 1:
-			idents = append(idents, pgx.Identifier{"public", parts[0]}.Sanitize())
+			ident = pgx.Identifier{"public", parts[0]}.Sanitize()
 		case 2:
-			idents = append(idents, pgx.Identifier{parts[0], parts[1]}.Sanitize())
+			ident = pgx.Identifier{parts[0], parts[1]}.Sanitize()
 		default:
-			skipped = append(skipped, name)
+			if !slices.Contains(skipped, name) {
+				skipped = append(skipped, name)
+			}
+			return nil
 		}
+		i, ok := at[ident]
+		if !ok {
+			i = len(tables)
+			at[ident] = i
+			tables = append(tables, claimSetTable{ident: ident})
+		}
+		tables[i].feeds = append(tables[i].feeds, claimSetFeed{client: client, tableName: tableName})
+		return nil
+	})
+	if err != nil {
+		return hold, fmt.Errorf("while reading the claim tables of the feed profiles: %w", err)
 	}
 	found := map[string]bool{}
-	if len(idents) > 0 {
+	if len(tables) > 0 {
+		idents := make([]string, len(tables))
+		for i, t := range tables {
+			idents[i] = t.ident
+		}
 		rows, err = db.Query(ctx, `SELECT t.ident FROM unnest($1::text[]) AS t(ident)
 			JOIN pg_class c ON c.oid = to_regclass(t.ident) AND c.relkind IN ('r', 'p')
 			JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'session_id' AND NOT a.attisdropped`, idents)
 		if err != nil {
-			return "", nil, fmt.Errorf("while resolving the claim tables: %w", err)
+			return hold, fmt.Errorf("while resolving the claim tables: %w", err)
 		}
 		resolved, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
-			return "", nil, fmt.Errorf("while resolving the claim tables: %w", err)
+			return hold, fmt.Errorf("while resolving the claim tables: %w", err)
 		}
 		for _, ident := range resolved {
 			found[ident] = true
 		}
 	}
-	var has []string
-	for _, ident := range idents {
-		if found[ident] {
-			has = append(has, `EXISTS (SELECT 1 FROM `+ident+` x WHERE x.session_id = sr.session_id)`)
+	for _, t := range tables {
+		if found[t.ident] {
+			hold.tables = append(hold.tables, t)
 		} else {
-			skipped = append(skipped, ident)
+			skipped = append(skipped, t.ident)
 		}
 	}
 	if len(skipped) > 0 {
 		log.Printf("sessionpurge: %d claim tables named by a feed profile skipped, not a table or no session_id: %s",
 			len(skipped), strings.Join(skipped, ", "))
 	}
-	if len(has) == 0 {
-		return "false", nil, nil
+	return hold, nil
+}
+
+// tablesExpr is the expression of the candidate sr that lists the claim tables
+// it has rows in and no summary was written from, as positions in h.tables:
+// conditions 1 and 2 of the hold.
+func (h claimSetHold) tablesExpr() string {
+	if len(h.tables) == 0 {
+		return `'{}'::int[]`
 	}
-	hold := `(` + strings.Join(has, `
-			OR `) + `)
-		AND NOT EXISTS (SELECT 1 FROM jetsapi.claim_set_summary s WHERE s.session_id = sr.session_id)
-		AND NOT EXISTS (SELECT 1 FROM jetsapi.agentic_detection_run r
-			WHERE r.command = $3 AND r.status = $4 AND r.started_at > sr.last_update
-				AND coalesce(r.summary, '') NOT LIKE $5)`
-	return hold, []any{detectrun.CommandFeedDetect, detectrun.StatusOk, claimSetDryRunPattern}, nil
+	has := make([]string, len(h.tables))
+	for i, t := range h.tables {
+		has[i] = fmt.Sprintf(`CASE WHEN EXISTS (SELECT 1 FROM %s x WHERE x.session_id = sr.session_id) THEN %d END`,
+			t.ident, i)
+	}
+	return `CASE WHEN EXISTS (SELECT 1 FROM jetsapi.claim_set_summary s WHERE s.session_id = sr.session_id)
+		THEN '{}'::int[]
+		ELSE array_remove(ARRAY[` + strings.Join(has, `,
+			`) + `]::int[], NULL) END`
+}
+
+// held returns the ids of the candidates that are held: condition 3 over those
+// the statement found claim rows for. The runs are read once, after the
+// candidates, so a run that ended between the two reads had written its
+// summaries before it is taken to release anything.
+func (h claimSetHold) held(ctx context.Context, db Querier, cands []tableDataCandidate) (map[string]bool, error) {
+	var with []tableDataCandidate
+	for _, c := range cands {
+		if len(c.claimTables) > 0 {
+			with = append(with, c)
+		}
+	}
+	if len(with) == 0 {
+		return nil, nil
+	}
+	oldest := with[0].lastUpdate // the candidates are read oldest first
+	rows, err := db.Query(ctx, claimSetRunsStmt, detectrun.CommandFeedDetect, detectrun.StatusOk, oldest)
+	if err != nil {
+		return nil, fmt.Errorf("while reading the feed_detect runs: %w", err)
+	}
+	var runs []claimSetRun
+	var started time.Time
+	var summary string
+	_, err = pgx.ForEachRow(rows, []any{&started, &summary}, func() error {
+		if scope, ok := claimSetRunScope(summary); ok {
+			runs = append(runs, claimSetRun{started: started, scope: scope})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("while reading the feed_detect runs: %w", err)
+	}
+	held := map[string]bool{}
+	for _, c := range with {
+		held[c.id] = !slices.ContainsFunc(runs, func(r claimSetRun) bool {
+			return r.started.After(c.lastUpdate) && h.covers(r.scope, c)
+		})
+	}
+	return held, nil
+}
+
+// claimSetRunScope reads what limited a run from the summary its row records
+// (observe.FeedProcessSummary); ok is false when the run releases nothing: a dry
+// run, which writes no summary of a session, or a summary that cannot be read,
+// which does not say what the run covered. The next run that covers the session
+// releases it. A run with no summary, or whose summary names no scope, read
+// every feed.
+func claimSetRunScope(summary string) (scope *detectrun.Scope, ok bool) {
+	if summary == "" {
+		return nil, true
+	}
+	var s struct {
+		DryRun bool             `json:"dryRun"`
+		Scope  *detectrun.Scope `json:"scope"`
+	}
+	if err := json.Unmarshal([]byte(summary), &s); err != nil || s.DryRun {
+		return nil, false
+	}
+	return s.Scope, true
+}
+
+// covers reports whether a run of the scope read every feed the session's claim
+// rows may be of. In each claim table holding its rows, those are the feeds of
+// the session's client that name the table, or, where its client has none,
+// every feed that names it: a claim table can be shared by several clients'
+// feeds, and its rows do not name theirs.
+func (h claimSetHold) covers(scope *detectrun.Scope, c tableDataCandidate) bool {
+	if scope == nil {
+		return true
+	}
+	for _, i := range c.claimTables {
+		feeds := h.tables[i].feeds
+		ofClient := slices.ContainsFunc(feeds, func(f claimSetFeed) bool { return f.client == c.client })
+		for _, f := range feeds {
+			if (!ofClient || f.client == c.client) && !scope.Covers(f.client, f.tableName) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // PurgeTableData deletes the table data of the sessions registered on or before
@@ -228,30 +366,30 @@ func claimSetHold(ctx context.Context, db Querier) (string, []any, error) {
 // table_data_purged_at yet.
 func PurgeTableData(ctx context.Context, db TxBeginner, before, wholeBefore time.Time, opts Options) (TableDataReport, error) {
 	report := newTableDataReport()
-	hold, holdArgs, err := claimSetHold(ctx, db)
+	hold, err := readClaimSetHold(ctx, db)
 	if err != nil {
 		return report, err
 	}
-	rows, err := db.Query(ctx, tableDataCandidatesStmt(hold), append([]any{before, wholeBefore}, holdArgs...)...)
+	rows, err := db.Query(ctx, tableDataCandidatesStmt(hold.tablesExpr()), before, wholeBefore)
 	if err != nil {
 		return report, fmt.Errorf("while reading the sessions whose table data is due: %w", err)
 	}
-	type candidate struct {
-		id   string
-		held bool
-	}
-	cands, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
-		var c candidate
-		err := row.Scan(&c.id, &c.held)
+	cands, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (tableDataCandidate, error) {
+		var c tableDataCandidate
+		err := row.Scan(&c.id, &c.client, &c.lastUpdate, &c.claimTables)
 		return c, err
 	})
 	if err != nil {
 		return report, fmt.Errorf("while reading the sessions whose table data is due: %w", err)
 	}
+	held, err := hold.held(ctx, db, cands)
+	if err != nil {
+		return report, err
+	}
 	report.Candidates = len(cands)
 	var ids []string
 	for _, c := range cands {
-		if c.held {
+		if held[c.id] {
 			report.Held++
 			report.HeldSessions = append(report.HeldSessions, c.id)
 		} else {
