@@ -178,6 +178,20 @@ type SessionResult struct {
 	Sentinel bool
 }
 
+// Joins splits Grouped by the kind of condition joined: the findings that
+// joined a feed condition's incident, and those that joined a run
+// condition's. The entry's locus, its first word, decides.
+func (r *SessionResult) Joins() (feed, run []string) {
+	for _, g := range r.Grouped {
+		if locus, _, _ := strings.Cut(g, " "); runcondition.IsRunLocus(locus) {
+			run = append(run, g)
+		} else {
+			feed = append(feed, g)
+		}
+	}
+	return feed, run
+}
+
 // Run classifies one session, ranks what it found, and writes one incident per
 // present locus with that locus's hypotheses under it.
 //
