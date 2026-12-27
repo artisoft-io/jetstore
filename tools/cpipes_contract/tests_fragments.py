@@ -83,9 +83,99 @@ def test_installed_jetstore_assets_are_not_corpus(tmp_path, monkeypatch):
     assert retired == []
 
 
+def _installed_corpus(tmp_path):
+    """A workspace that publishes an asset package, and one that takes it.
+
+    The taker holds the package's file as published, one of an earlier release, which
+    no comparison of contents would recognise, and one under `test/`; an asset of
+    JetStore's that only the installer's manifest names, as a retired one is; and its
+    own files, one of them under a name the package installs elsewhere.
+    """
+    ws = tmp_path / "workspaces"
+    for rel, text in {
+        "publisher_ws/pipes_config/pkg_a.pc.json": "{}",
+        "publisher_ws/pipes_config/pkg_b.pc.json": "{}",
+        "publisher_ws/pipes_config/test/pkg_c.pc.json": "{}",
+        "taker_ws/pipes_config/pkg_a.pc.json": "{}",
+        "taker_ws/pipes_config/pkg_b.pc.json": "{ }",
+        "taker_ws/pipes_config/test/pkg_c.pc.json": "{}",
+        "taker_ws/asset_packages/example_pkg.manifest.json": json.dumps({
+            "package": "example_pkg", "version": "1.0.0", "assets": {
+                "pipes_config/pkg_a.pc.json": "h1", "pipes_config/pkg_b.pc.json": "h2",
+                "pipes_config/test/pkg_c.pc.json": "h3", "reports/r.sql": "h4"}}),
+        "taker_ws/pipes_config/retired_asset.pc.json": "{}",
+        "taker_ws/pipes_config/jets_assets_manifest.json": json.dumps(
+            {"assets": {"retired_asset.pc.json": "h5"}}),
+        "taker_ws/pipes_config/own.pc.json": "{}",
+        "taker_ws/pipes_config/test/pkg_a.pc.json": "{}",
+    }.items():
+        path = ws / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    published = ["pkg_a.pc.json", "pkg_b.pc.json", "test/pkg_c.pc.json"]
+    counted = [f"publisher_ws/pipes_config/{n}" for n in published] + [
+        "taker_ws/pipes_config/own.pc.json", "taker_ws/pipes_config/test/pkg_a.pc.json"]
+    installed = [f"taker_ws/pipes_config/{n}" for n in (*published, "retired_asset.pc.json")]
+    return sorted(counted), sorted(installed)
+
+
+def test_what_an_install_recorded_is_not_corpus(tmp_path, monkeypatch):
+    """An asset package's files are counted in the workspace that publishes them and
+    not again in each one that takes them, whichever manifest records the copy."""
+    from cpipes_contract.matrix_schema import Matrix
+
+    monkeypatch.delenv(aliases.ENV, raising=False)
+    counted, installed = _installed_corpus(tmp_path)
+    rel = lambda paths: sorted(p.relative_to(tmp_path / "workspaces").as_posix() for p in paths)
+    live, retired = corpus.config_files(tmp_path)
+    assert rel(live) == counted
+    assert retired == []
+    assert rel(corpus.installed_files(tmp_path)) == installed
+    assert corpus.measure(Matrix.load(HERE / "matrix"), tmp_path).files == len(counted)
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"assets": ["pipes_config/own.pc.json"]}'])
+def test_an_unreadable_manifest_records_nothing(tmp_path, monkeypatch, text):
+    """As the installer reads it: absent, rather than a reason to stop or to guess."""
+    monkeypatch.delenv(aliases.ENV, raising=False)
+    ws = tmp_path / "workspaces" / "x_ws"
+    (ws / "pipes_config").mkdir(parents=True)
+    (ws / "asset_packages").mkdir()
+    (ws / "pipes_config" / "own.pc.json").write_text("{}")
+    (ws / "pipes_config" / "jets_assets_manifest.json").write_text(text)
+    (ws / "asset_packages" / "p.manifest.json").write_text(text)
+    live, _ = corpus.config_files(tmp_path)
+    assert [p.name for p in live] == ["own.pc.json"]
+
+
+def test_what_is_checked_is_what_runs(tmp_path, monkeypatch, capsys):
+    """`validate` and `bundles` ask whether a configuration JetStore runs is right, and
+    an installed one runs: they check it, though the corpus does not count it. The
+    installed copy here is wrong and its published one is not, so only a check that
+    opens the copy finds it."""
+    from cpipes_contract.bundles import check_corpus
+
+    monkeypatch.delenv(aliases.ENV, raising=False)
+    monkeypatch.setattr(corpus, "_reported", set())
+    counted, installed = _installed_corpus(tmp_path)
+    handed = {
+        os.path.normpath(tmp_path / line) for line in corpus.gate_listing(tmp_path, tmp_path).split()
+    }
+    assert handed == {str(tmp_path / "workspaces" / rel) for rel in (*counted, *installed)}
+    assert f"with the {len(installed)} installed copies" in capsys.readouterr().err
+
+    (tmp_path / "workspaces" / "taker_ws" / "pipes_config" / "pkg_b.pc.json").write_text(
+        json.dumps({"conditional_pipes_config": [{"pipes_config": [{"apply": [{"type": "sort"}]}]}]})
+    )
+    checked, findings = check_corpus(SCHEMA, HERE / "matrix", tmp_path)
+    assert checked == 1
+    assert len(findings) == 1 and "taker_ws/pipes_config/pkg_b.pc.json" in findings[0]
+
+
 def _gate_corpus(tmp_path):
     """A mapped workspace holding its own config, one under `test/`, and an installed
-    copy of a JetStore asset; and an unmapped workspace. `corpus` counts two files."""
+    copy of a JetStore asset; and an unmapped workspace. `corpus` counts two files, and
+    three run."""
     installed = sorted(corpus.jetstore_assets())[0]
     live_dir = tmp_path / "workspaces" / "acme_ws" / "pipes_config"
     (live_dir / "test").mkdir(parents=True)
@@ -100,9 +190,9 @@ def _gate_corpus(tmp_path):
     return alias_file
 
 
-def test_validate_hands_the_gate_the_files_corpus_counts(tmp_path, monkeypatch):
-    """One definition of the corpus: `validate` passes `config_files`' live list to the
-    Go gate rather than letting the gate walk the workspaces by a rule of its own."""
+def test_validate_hands_the_gate_what_runs(tmp_path, monkeypatch):
+    """One definition of the corpus: `validate` passes `checked_files`' list to the Go
+    gate rather than letting the gate walk the workspaces by a rule of its own."""
     monkeypatch.setenv(aliases.ENV, str(_gate_corpus(tmp_path / "root")))
     code = tmp_path / "code"
     code.mkdir()
@@ -117,20 +207,21 @@ def test_validate_hands_the_gate_the_files_corpus_counts(tmp_path, monkeypatch):
     (cmd, kw), = calls
     assert cmd[-2:] == ["-files", "-"] and "-workspaces" not in cmd and "-corpus" not in cmd
     live, _ = corpus.config_files(tmp_path / "root")
-    assert len(live) == 2
+    checked = corpus.checked_files(tmp_path / "root")
+    assert len(live) == 2 and len(checked) == 3 and set(live) < set(checked)
     handed = kw["input"].splitlines()
-    assert [os.path.normpath(code / p) for p in handed] == [os.path.normpath(p) for p in live]
+    assert [os.path.normpath(code / p) for p in handed] == [os.path.normpath(p) for p in checked]
 
 
 @pytest.mark.skipif(shutil.which("go") is None, reason="needs the go toolchain")
-def test_the_go_gate_validates_as_many_files_as_corpus_counts(tmp_path, monkeypatch, capfd):
-    """The gate itself, run: its count is `corpus`'s, the installed copy left out."""
+def test_the_go_gate_validates_the_files_it_is_handed(tmp_path, monkeypatch, capfd):
+    """The gate itself, run: its count is `checked_files`', the installed copy included."""
     monkeypatch.setenv(aliases.ENV, str(_gate_corpus(tmp_path)))
-    live, _ = corpus.config_files(tmp_path)
+    checked = corpus.checked_files(tmp_path)
     capfd.readouterr()
     main(["validate", "--code", str(HERE.parent.parent), "--corpus", str(tmp_path)])
     out = capfd.readouterr().out
-    assert f"/{len(live)} validate under" in out, out
+    assert f"/{len(checked)} validate under" in out, out
 
 
 def _two_workspace_corpus(tmp_path):

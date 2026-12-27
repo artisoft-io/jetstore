@@ -90,10 +90,19 @@ and counting them manufactured contradictions with the validator.
 configurations JetStore owns (`jetstore_assets`, `JETSTORE_ASSETS`), for the reason the paragraph
 below gives; and since 2026-12-20 the corpus is also only the workspaces the alias file maps, with
 JetStore's own ([Run the contract checks](/docs/developer/tools/cpipes-contract/run-the-checks/#measure-the-corpus)). The table below is the measurement of
-2026-11-10, before the subtraction, and is kept as it was. **The Go corpus gate reads this same
-list**: `cpipes-contract validate` hands `config_files`' live files to it, so the package has one
-corpus definition rather than two; until 2026-12-20 the gate walked `workspaces/*/pipes_config/**`
+2026-11-10, before the subtraction, and is kept as it was. **The Go corpus gate reads the list
+this package computes**: `cpipes-contract validate` hands it over, so the package has one corpus
+definition rather than two; until 2026-12-20 the gate walked `workspaces/*/pipes_config/**`
 itself, kept the installed copies, and counted 48 files where `corpus` counted 43.
+
+**Corrected again 2026-12-27: it also subtracts the files an asset package installed**, which are
+counted in the workspace that publishes the package and were counted once more in each workspace
+that takes it. `installed_paths` reads both kinds of manifest the installer leaves,
+`pipes_config/jets_assets_manifest.json` for JetStore's own files and
+`asset_packages/<name>.manifest.json` for each package's. No recorded figure moved, because the
+workspaces the alias file maps take no package. **And what is counted is no longer what is
+checked**: an installed copy runs, so `validate` and `bundles` read it too (`checked_files`), while
+the matrix, the fragment library and every count are still measured over `config_files`.
 
 A second corpus definition exists in the tree, in `jets/agentic/eval`, and the two answer different
 questions:
@@ -101,13 +110,14 @@ questions:
 | Tool | Rule | Files, 2026-11-10 |
 |---|---|---:|
 | `cpipes-contract corpus`, `check --corpus` (`config_files`) | every `.pc.json` under a `pipes_config` directory in `workspaces/` | **51** |
-| `jets/agentic/eval` (`LoadCorpus`, `jetstoreOwnedAssets`) | `workspaces/*/pipes_config/**`, less the names in that directory's `jets_assets_manifest.json` | **46** |
+| `jets/agentic/eval` (`LoadCorpus`) | `workspaces/*/pipes_config/**`, less the names in that directory's `jets_assets_manifest.json`, and since 2026-12-27 less every file either kind of manifest names (`workspace_assets.InstalledFiles`) | **46** |
 
-**The five files between them are installed copies of JetStore's own two configs**
+**The five files between them were installed copies of JetStore's own two configs**
 (`embed_input_parts.pc.json`, `jets_loader.pc.json`), which `install_workspace_assets` writes into
-each workspace and the workspace repositories do not track. So this package's number depends on
-whether the installer has run in the checkout: on a fresh clone, with nothing installed, the two rules
-agree at the tracked count. The corpus grows from commits in the workspace repositories, so read any
+each workspace and the workspace repositories do not track. So this package's number depended, until
+2026-11-19, on whether the installer had run in the checkout. The two rules now leave out the same
+files, and give the same count over the same workspaces: 77 on 2026-12-27 over six workspaces, with
+no alias file set. The corpus grows from commits in the workspace repositories, so read any
 count as a dated measurement; `cpipes-contract corpus` prints today's.
 
 ## Two documents, and only one of them is the schema

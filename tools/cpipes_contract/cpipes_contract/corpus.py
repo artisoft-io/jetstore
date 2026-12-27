@@ -21,6 +21,14 @@ worklist for the matrix extraction, not a bug.
 **And only the workspaces the alias file names are the corpus** (`workspaces` below),
 with JetStore's own: a checkout may hold others beside them, and the walk must not
 count them or carry their configurations into the fragment library.
+
+**What is counted and what is checked are two lists.** A configuration an install copied
+into a workspace is counted where it is written and not again in each copy, so
+`config_files` leaves the copies out and the matrix, the fragment library and every
+published figure are measured over it. But JetStore runs the copy, and the workspace that
+publishes it may not be in the checkout, or may have moved on since the copy was taken. So
+the commands that ask whether a configuration is right, `validate` and `bundles`, read
+`checked_files`: the counted ones and the installed copies.
 """
 
 from __future__ import annotations
@@ -71,6 +79,37 @@ JETSTORE_ASSETS = Path(__file__).resolve().parents[3] / "jets" / "workspace_asse
 def jetstore_assets() -> frozenset[str]:
     """The names of the `.pc.json` JetStore installs into a workspace's `pipes_config/`."""
     return frozenset(p.name for p in JETSTORE_ASSETS.glob("*.pc.json"))
+
+
+# The two kinds of manifest `install_workspace_assets` leaves in a workspace, naming what
+# it wrote there: JetStore's own, in each directory it installs into and keyed by file
+# name, and one per asset package, keyed by workspace-relative path
+# (`ManifestName` and `PackageManifestPath`, `jets/workspace_assets`).
+JETSTORE_MANIFEST = "jets_assets_manifest.json"
+PACKAGE_MANIFESTS = "asset_packages/*.manifest.json"
+
+
+def _recorded(manifest: Path) -> frozenset[str]:
+    """The names a manifest records; none when it is absent or cannot be read, which is
+    how the installer reads it (`decodeManifest`, `decodePackageManifest`)."""
+    try:
+        assets = json.loads(manifest.read_text(encoding="utf-8"))["assets"]
+        return frozenset(name for name, digest in assets.items() if digest)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return frozenset()
+
+
+def installed_paths(workspace: Path) -> frozenset[str]:
+    """The workspace-relative paths an install wrote configurations at, in `workspace`.
+
+    JetStore's own by name, so that a copy with no manifest beside it is still known,
+    and everything either kind of manifest records.
+    """
+    names = jetstore_assets() | _recorded(workspace / LIVE_PARENT / JETSTORE_MANIFEST)
+    paths = {f"{LIVE_PARENT}/{name}" for name in names}
+    for manifest in workspace.glob(PACKAGE_MANIFESTS):
+        paths |= _recorded(manifest)
+    return frozenset(paths)
 
 
 # The workspaces that are JetStore's own rather than a deployment's. Their names are
@@ -129,8 +168,8 @@ def workspaces(root: Path) -> Selection:
     return Selection(tuple(counted), tuple(skipped), True)
 
 
-# The lines `report` has printed: one walk calls `config_files` more than once (the
-# `corpus` command, then `measure`), and the selection is worth saying once.
+# The lines `report` and `checked_files` have printed: one command reads the corpus more
+# than once (`corpus`, then `measure`), and what went in is worth saying once.
 _reported: set[str] = set()
 
 
@@ -142,43 +181,71 @@ def report(selection: Selection) -> None:
         print(line, file=sys.stderr)
 
 
+def _classify(root: Path) -> tuple[list[Path], list[Path], list[Path]]:
+    """The corpus workspaces' `.pc.json`, as (counted, installed copies, retired)."""
+    live: list[Path] = []
+    installed: list[Path] = []
+    retired: list[Path] = []
+    selection = workspaces(root)
+    report(selection)
+    for ws in selection.counted:
+        workspace = root / "workspaces" / ws
+        copies = installed_paths(workspace)
+        for path in workspace.rglob("*.pc.json"):
+            rel = path.relative_to(workspace)
+            if rel.as_posix() in copies:
+                installed.append(path)
+            elif LIVE_PARENT in rel.parts:
+                live.append(path)
+            else:
+                retired.append(path)
+    return sorted(live), sorted(installed), sorted(retired)
+
+
 def config_files(root: Path) -> tuple[list[Path], list[Path]]:
     """Split the corpus workspaces' `.pc.json` into (live, retired).
 
     The workspaces are `workspaces(root)`'s, and which they were is printed once.
 
-    An installed copy of a JetStore-owned configuration is neither: it is not the
-    workspace's material, and counting it would make the corpus depend on whether the
-    asset installer has run in the checkout being measured.
+    A copy an install wrote (`installed_files`) is neither: it is not the workspace's
+    material. A copy of a JetStore-owned configuration would make the corpus depend on
+    whether the asset installer has run in the checkout being measured, and a copy of an
+    asset package's would count each of its files once for every workspace that takes it.
     """
-    live: list[Path] = []
-    retired: list[Path] = []
-    assets = jetstore_assets()
-    selection = workspaces(root)
-    report(selection)
-    found = [
-        path
-        for ws in selection.counted
-        for path in (root / "workspaces" / ws).rglob("*.pc.json")
-    ]
-    for path in sorted(found):
-        if path.parent.name == LIVE_PARENT and path.name in assets:
-            continue
-        (live if LIVE_PARENT in path.parts else retired).append(path)
+    live, _, retired = _classify(root)
     return live, retired
 
 
+def installed_files(root: Path) -> list[Path]:
+    """The `.pc.json` an install wrote into the corpus workspaces, JetStore's own and
+    those of each asset package. They run, and they are not counted."""
+    return _classify(root)[1]
+
+
+def checked_files(root: Path) -> list[Path]:
+    """The configurations of the corpus workspaces that run: the counted ones and the
+    installed copies. For a check of whether what runs is right, never for a count."""
+    live, installed, _ = _classify(root)
+    line = f"checked: the {len(live)} configurations `corpus` counts"
+    if installed:
+        line += f", with the {len(installed)} installed copies it leaves out"
+    if line not in _reported:
+        _reported.add(line)
+        print(line, file=sys.stderr)
+    return sorted([*live, *installed])
+
+
 def gate_listing(root: Path, cwd: Path) -> str:
-    """The live corpus below `root`, one path per line, as the Go gate reads it.
+    """The configurations below `root` that run, one path per line, as the Go gate reads it.
 
     `cpipes-contract validate` hands this to `tools/cpipes_contract/validate` as its
-    `-files`, so the gate validates the files `config_files` counts rather than walking
-    the workspaces again by a rule of its own: until 2026-12-20 it did, and counted the
-    installed copies of JetStore's own configurations that `config_files` leaves out.
+    `-files`, so the gate does not walk the workspaces by a rule of its own, as it did
+    until 2026-12-20. It is `checked_files`' list: from that day to 2026-12-27 it was
+    `config_files`', and an installed copy, which runs, was validated only where the
+    workspace that publishes it was counted, and then at the publisher's version.
     The paths are relative to `cwd`, the directory the gate runs in.
     """
-    live, _ = config_files(root)
-    return "".join(f"{os.path.relpath(path, cwd)}\n" for path in live)
+    return "".join(f"{os.path.relpath(path, cwd)}\n" for path in checked_files(root))
 
 
 @dataclass

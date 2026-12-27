@@ -658,9 +658,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate":
         import subprocess
 
-        # The gate validates the files `corpus` counts, computed once, here
-        # (`config_files`), and handed over on standard input: it does not walk the
-        # workspaces by a rule of its own.
+        # The gate validates the files `corpus` counts and the installed copies it leaves
+        # out, which run (`checked_files`). The list is computed once, here, and handed
+        # over on standard input: the gate does not walk the workspaces by a rule of its own.
         listing = corpus_mod.gate_listing(args.code / args.corpus, args.code)
         proc = subprocess.run(
             [
